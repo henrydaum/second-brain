@@ -1,0 +1,9 @@
+"""What a plugin is allowed to import.
+
+This package is stdlib-only and is the only code that crosses into a box.
+The floor (the kernel) lives in floor/ and never gets imported by plugins.
+"""
+from secondbrain.plugin import Plugin, capability
+from secondbrain.sdk import SDK, Denied, Failed
+
+__all__ = ["Plugin", "capability", "SDK", "Denied", "Failed"]
