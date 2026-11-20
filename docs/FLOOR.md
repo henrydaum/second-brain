@@ -1,12 +1,12 @@
 # The floor
 
 The *floor* is the part of Second Brain that plugins cannot replace: the plugin
-contract, the SDK, the plugin manager, boxes, and the security policy. Everything
-else — conversations, the agent loop, the REPL, the LLM backends, tools — is a
-plugin that stands on it.
+contract, the SDK, the boxes code runs in, the security policy, and (next) the
+plugin manager. Everything else — conversations, the agent loop, the REPL, the
+LLM backends, tools — is a plugin that stands on it.
 
-This document is the design we are building toward. It is short on purpose; the
-tests pin the details. Where a decision is still open it is marked **open**.
+This is the map. Boxes have their own document, [BOXES.md](BOXES.md); the tests
+pin the details. Anything not yet decided is marked **open**.
 
 Sources: Henry's spec and messages; the old Second Brain code; Cordis, the
 DeepSeek Harness, and the paper Cordis is based on (notes in `~/research/`).
@@ -15,16 +15,17 @@ DeepSeek Harness, and the paper Cordis is based on (notes in `~/research/`).
 
 | word | meaning |
 |---|---|
-| **plugin** | one Python file holding one class that subclasses `Plugin`. It has a `name`, settings, the capabilities it **requires**, and the capabilities it **provides** (read from its `@capability` marks). |
-| **capability** | a named set of methods, e.g. `db`. The name is not the plugin's name: the plugin `database` may provide `db`, and other plugins require `db`. |
-| **method** | one callable of a capability, written `db.insert`; called as `self.sdk.db.insert(...)`. |
-| **grants** | every method a plugin's code calls through the SDK, worked out by the floor from the source. It is what the user's approval of the plugin covers. |
-| **SDK** | the object handed to every plugin (`self.sdk`). Its surface is the table of methods currently available; plugins extend it just by providing capabilities. |
-| **box** | a subprocess that runs one plugin (or script) with an SDK inside. Every SDK call leaves the box as a **request** and comes back as a **result**. |
-| **plugin manager** | loads a plugin once everything it requires is provided, unloads it when something it requires disappears, and updates only the affected boxes when a capability changes. |
-| **security policy** | rates every request `always_safe` / `safe` / `always_unsafe` and routes the unsafe ones to the user. Plugins never rate themselves. |
+| **plugin** | a Python file (`plugins/notes.py`), or a folder whose entry is `plugin.py` with helper files beside it, holding one class that subclasses `Plugin`. It has a `name`, settings, the capabilities it **requires**, and the capabilities it **provides**. |
+| **capability** | a named set of methods, e.g. `db`. Not the plugin's name: the plugin `database` may provide `db`, and other plugins require `db`. |
+| **method** | one callable of a capability, written `db.insert` and called as `sdk.db.insert(...)`. |
+| **SDK** | the object every plugin method receives as its `sdk` argument. Every call on it goes out of the box to the floor. |
+| **grants** | every method a plugin's files call through the SDK, found by the floor in the source. The most the plugin can ever be approved for. |
+| **box** | where one plugin (or script run) executes: a child process, or — for code that ships with the app — inline in the floor. See BOXES.md. |
+| **dispatch** | the single path every SDK call takes: find the provider, ask the policy, run it. |
+| **security policy** | rates every method `always_safe` / `safe` / `always_unsafe` and asks the user for `safe` ones. Plugins never rate themselves. |
+| **plugin manager** | (checkpoints 3–5) loads a plugin once everything it requires is provided, unloads it when something disappears, updates only the affected boxes. |
 
-## 2. The plugin contract (checkpoint 1)
+## 2. The plugin contract
 
 ```python
 from secondbrain import Plugin, capability
@@ -36,193 +37,175 @@ class HealthTracker(Plugin):
     pip = []                           # pip packages to install first
     settings = {"units": {"default": "metric", "description": "metric or imperial"}}
 
-    def on_load(self): ...             # runs once everything in requires is provided
-    def on_unload(self): ...           # release threads/sockets; SDK changes are undone by the floor
+    def on_load(self, sdk): ...        # runs once everything in requires is provided
+    def on_unload(self, sdk): ...      # release threads/sockets before the plugin goes
 
     @capability("health")              # provides health.log_steps
-    def log_steps(self, day: str, steps: int) -> None:
-        self.sdk.db.insert(table="health", row={"day": day, "steps": steps})
+    def log_steps(self, sdk, day: str, steps: int) -> None:
+        sdk.db.insert(table="health", row={"day": day, "steps": steps})
 
     @capability("health")              # provides health.summary
-    def summary(self, days: int = 7) -> str:
-        rows = self.sdk.db.query(table="health", limit=days)
+    def summary(self, sdk, days: int = 7) -> str:
+        rows = sdk.db.query(table="health", limit=days)
         try:
-            return self.sdk.charts.draw(rows=rows)     # optional: used, not required
-        except self.sdk.Failed:
+            return sdk.charts.draw(rows=rows)      # optional: called, not required
+        except sdk.Failed:
             return str(rows)
 ```
 
-The floor reads all of this by parsing the file — it never imports plugin code
-outside a box. `secondbrain.manifest.read(path)` gives:
+The SDK arrives as an argument — Henry's choice, so an agent writing a plugin
+can see where it comes from. Helpers that need it are handed it:
+`save(sdk, row)`, or `Thread(target=self.tick, args=(sdk,))`.
 
-- `requires` — capability names (`"db"`, not `"db.insert"`).
-- `provides` — the capabilities named in the `@capability(...)` marks, in order: `("health",)`.
-- `methods` — each provided method with its capability, parameters (names,
-  annotations, literal defaults), return annotation and docstring; enough to
-  validate calls at the box boundary and describe tools to an LLM later.
-- `grants` — every `capability.method` the code calls: `("charts.draw", "db.insert", "db.query")`.
-- `optional` — capabilities used but not required (`("charts",)`). If one is
-  missing, the call raises `sdk.Failed`; the plugin is not held back or
-  reloaded because of it.
+The floor reads all of this by parsing — it never imports plugin code outside a
+box. `secondbrain.manifest.read(path)` gives `requires`; `provides` (from the
+`@capability` marks); `methods` with their parameters, return annotation and
+docstring; `files` (every file reached by relative import, with its sha256);
+`grants`; and `optional` (called but not required).
 
-Rules (each refused with a message naming the file and line):
+Rules, each refused with a message naming the file and line:
 
-1. One file, one class subclassing `Plugin` directly. `name` is a lowercase literal.
+1. One `Plugin` subclass in the entry file, subclassing `Plugin` directly;
+   `name` is a lowercase literal. No overriding `__init__` (use `on_load`).
 2. Declarations are literals. `pip` entries are package names with optional
    versions — no flags, no URLs. Settings need a JSON-shaped `default`.
 3. `provides` and `grants` are never written; the floor works them out. A
-   plugin may not require what it provides. Because `provides` comes from the
-   marks, every provided capability has methods (the paper's "total on
-   provision" rule holds by construction).
-4. Every provided method says its capability: `@capability("db")`. Nothing else
-   may be passed — safety is the floor's. (A typo such as `"bd"` creates a second
-   capability rather than an error; `main.py` lists each plugin's `provides`,
-   which makes one visible.)
-5. Provided methods: no other decorators, no `*args`, not async (yet), not named
-   like a `Plugin` attribute; defaults must be JSON literals (they cross a process).
-6. The SDK may only be used as `self.sdk.<capability>.<method>(...)`,
-   `sdk.call("<capability>.<method>", ...)` with a literal name, `sdk.Failed` /
-   `sdk.Denied`, `sdk.available()`, or via a local `sdk = self.sdk`. Plugins may
-   not override `__init__` (use `on_load`). Passing the SDK around or
-   storing part of it is refused, because then the floor could not see what the
-   plugin calls. No renaming `Plugin`/`capability`/`secondbrain` on import.
+   plugin may not require what it provides.
+4. Every provided method says its capability, `@capability("db")`, and nothing
+   else — safety is the floor's. (A typo such as `"bd"` makes a second
+   capability; `main.py` lists each plugin's provides, which shows it.)
+5. Hooks are `def on_load(self, sdk)` / `def on_unload(self, sdk)`. Provided
+   methods start `(self, sdk, ...)`; no other decorators, no `*args`, not async
+   (yet), defaults are JSON literals (arguments cross as JSON; `**kwargs` is fine).
+6. The SDK is the name `sdk`: `sdk.<capability>.<method>(...)`,
+   `sdk.call("cap.method", ...)` with a literal name, `sdk.Failed` /
+   `sdk.Denied` / `sdk.available()`, or handed to a function. It can't be
+   stored, assigned or renamed, and there is no `self.sdk` — each would hide a
+   call from the grants list.
+7. A single-file plugin imports no sibling files; a folder plugin's relative
+   imports stay inside its folder. No symlinks.
 
-Errors plugins see: `sdk.Failed` (has `.error`), and `sdk.Denied`, a kind of
-`Failed`, so `except self.sdk.Failed` catches everything and `except
-self.sdk.Denied` first tells a refusal apart.
+Errors plugins see: `sdk.Failed` (`.error` message, `.code` reason such as
+`unavailable`, `timeout`, `invalid_argument`) and `sdk.Denied`, a kind of
+`Failed` — `except sdk.Failed` catches both; catch `sdk.Denied` first to tell a
+refusal apart.
 
-Settings are stored by the floor, keyed `<plugin>.<setting>`, and read as
-`self.settings["units"]` (the floor supplies defaults — not wired yet).
+Settings: the box gives the plugin `self.settings` — declared defaults, with
+stored values (the floor's `settings.json`) on top, then any values passed
+when it is opened.
 
-## 3. The SDK
+## 3. The SDK and the syscalls
 
-`self.sdk` is built from a table of methods the floor gives it:
-`sdk.<capability>.<method>(...)`. There is one primitive under it:
-`sdk.call("db.insert", ...)`, which (in a box) sends a request out and returns
-the result's data or raises `Failed` / `Denied`. Arguments may be positional or
-keyword; they travel as JSON either way.
+`sdk.db.insert(...)` is sugar for `sdk.call("db.insert", ...)`, which sends the
+call to the floor (see BOXES.md for how) and returns its result or raises.
+Arguments may be positional or keyword. A method that `yield`s returns a stream
+the caller iterates; `handle(obj)` returns a reference (BOXES.md §5).
 
-The table has two parts. Plugin code cannot tell them apart:
+Some capabilities are provided by the floor itself — the **syscalls**, in
+`floor/syscalls/`, one module per capability — and look exactly like plugin
+ones to plugin code. They are always there and no plugin may provide one of
+the same name. Each receives a **Caller** from the floor (who is asking, and
+through which chain), so a plugin can't act under another's name. They are
+the only doors to the outside world: `log`, `fs`, `net.http`, `proc`,
+`scripts.run`, `config` / `secrets`, `paths.get`, `plugins`, `app.stop` —
+plus `stream.next / close`, which the SDK calls itself. What's in and why:
+[SDK_BUILTINS.md](SDK_BUILTINS.md); how: [SYSCALLS_PLAN.md](SYSCALLS_PLAN.md).
+Everything else (the database, the Timekeeper, conversations) is a plugin,
+most of them bundled with the app.
 
-- **Core** — methods the floor itself provides, in `floor/core.py`. Always
-  present, never replaced by a plugin (discovery refuses a plugin that provides a
-  core capability). Each core method receives the calling plugin's name from the
-  floor, so a plugin cannot act under another's name. Today: `log.debug / info /
-  warning / error`, which write to `logs/second-brain.log` in the data folder
-  as `plugin.<name>`. Filesystem access and the rest follow later; the bar for
-  adding one is "this cannot be a plugin".
-- **Plugin-provided** — everything marked `@capability`. Comes and goes with its
-  provider; the floor swaps the table in place (`sdk.update`), no restart.
+## 4. The security policy (floor/policy.py)
 
-The floor's own logging uses the same file: `main.py` calls `floor.log.setup()`
-once and floor code logs with `logging.getLogger("floor.<part>")`.
+**Being redesigned — the next step.** Henry, 2026-11-20: grants last for the
+chain of provenance only; the only lasting permissions are four standing
+lists in the floor's settings (sites, writable folders, commands, script
+imports). The description below is the interim model.
 
-## 4. Approvals: grants and the call chain (checkpoint 2)
+- Ratings are the floor's. Core methods carry theirs (`log.*` always safe).
+  Every method a plugin provides is **safe** by default: calling it needs
+  approval, so capabilities plugins add get the same scrutiny as the core.
+- A **safe** call is allowed only if it is in the caller's `grants` (else
+  refused as `undeclared`) and the caller holds a grant for it.
+- Grants come from the user — asked once for the plugin's whole remaining list;
+  "always" is kept in memory for the session, "once" allows that call, "no" is
+  refused (and not asked again for 30 s) — or from trust: a plugin that ships
+  with the app (bundled) holds its whole list. Installing a store plugin
+  (checkpoint 3) is where its list will be approved.
+- A grant belongs to `<tree>:<name>`, so a workspace draft never inherits the
+  grants of the installed or bundled plugin of the same name.
+- The **chain** records who started the work and which plugins it went through
+  (`user → caller → cleaner`). When P calls Q, Q's calls are judged under Q's
+  grants. Asking needs the user at the root; otherwise the call is refused
+  (`unattended`), never left waiting. Best effort: a plugin's own thread can
+  claim to be part of a call the user is making, and get a question asked.
+- **open:** a grant survives edits to the plugin's code as long as its grants
+  list doesn't grow — an agent can rewrite an approved workspace script to do
+  something else with the same methods. Re-asking whenever workspace code
+  changes would close that.
 
-The old `requests = [...]` list existed so that one approval could cover a
-plugin's calls. It is now extracted, not written: `grants`. Tested against the
-old bundled plugins, a hand-written list had drifted from the code in several
-places; an extracted one cannot.
+## 5. The plugin manager (checkpoints 3–5, next)
 
-- Approving plugin P means "P may make the calls in P.grants".
-- When P calls Q, Q's calls run under Q's grant, not P's. The floor keeps the
-  **call chain** (who asked, through whom) for every request, so a prompt can
-  say "health_tracker → charts wants to write a file".
-- `grants` only ever *reduces* prompts. It never decides safety: ratings live in
-  the floor, per method. A call outside the grant goes to the user.
-- The parser is a convenience, not the security boundary. In Python a
-  determined plugin can reach an object through `getattr`, `vars` and the like;
-  a verifier found several such routes. The guarantee comes from the floor
-  checking, at dispatch time and outside the plugin's process, that each call is
-  inside the caller's grant — then any parser blind spot degrades to a prompt.
-  The box validator additionally refuses `exec`/`eval`/`getattr`/`vars` and
-  underscore attribute access.
-- Nobody attending ⇒ refuse, never block.
+Follows the paper's lifecycle, the simplest thing that is provably right:
 
-## 5. The plugin manager (checkpoints 3–5)
-
-Follows the paper's lifecycle, because it is the simplest thing that is provably right:
-
-- Lifecycle states, after DeepSeek's (Henry, 2026-11-20: keep this discipline,
-  which the old Second Brain lacked), as an explicit state machine:
+- States, after DeepSeek's (Henry, 2026-11-20: keep this discipline, which the
+  old Second Brain lacked), as an explicit state machine where every
+  transition goes through one checked function:
 
   `PENDING → LOADING → ACTIVE (or FAILED) → UNLOADING → DISPOSED`
 
-  PENDING: known, waiting for its required capabilities. LOADING: its box is
-  starting and `on_load` is running. ACTIVE: its capabilities are visible to
-  others. FAILED: loading raised; not retried until something changes.
-  UNLOADING: its capabilities are already hidden; waiting for dependents to
-  finish unloading, then undoing its effects. DISPOSED: gone; a new load is a
-  new instance. Every transition goes through one function that checks it is
-  legal.
-- It remembers the **committed view**: for each required capability, *which
-  provider instance* it loaded against. After any change the manager recomputes
-  the **target view** from currently *active* providers. Committed ≠ target ⇒
-  transition. Missing capability ⇒ unload. New provider instance ⇒ unload then
-  reload. Same provider ⇒ nothing. Only plugins that require a changed
-  capability are looked at.
-- One active provider per capability. Two installed plugins may both provide
-  `db` (e.g. sqlite and postgres backends); the manager activates one and
-  reports the other (discovery already lists these as conflicts). **open:** how
-  the user picks.
-- Teardown order: a provider is marked *unloading* first (dependents stop seeing
-  it), waits until no dependent is still committed to it, then undoes its
-  effects. Consumers unload before providers; providers load before consumers.
-  No load order is ever configured — it emerges.
-- Cycles are detectable from declarations; both sides stay inactive, user warned.
-- A plugin that needs an *optional* capability's arrival to be noticed gets its
-  SDK table refreshed live; it is not reloaded.
+  PENDING: known, waiting for its required capabilities. LOADING: box starting,
+  `on_load` running. ACTIVE: its capabilities are visible. FAILED: loading
+  raised; not retried until something changes. UNLOADING: capabilities hidden,
+  waiting for dependents to unload, then undoing its effects. DISPOSED: gone;
+  a new load is a new instance.
+- Each plugin remembers the **committed view** (which provider *instance* it
+  loaded against, per required capability). After any change the manager
+  recomputes the **target view** from active providers: different ⇒
+  transition; missing ⇒ unload; same ⇒ nothing. Only plugins requiring a
+  changed capability are looked at.
+- One active provider per capability (already enforced by dispatch). **open:**
+  how the user picks between two installed providers of `db`.
+- Consumers unload before providers; providers load before consumers. Cycles
+  are detected from declarations; both sides stay inactive, user warned.
+- Optional capabilities: the plugin's SDK method list is refreshed live (the
+  wire's `table` message); it is not reloaded.
+- Already in place for it: boxes stop cleanly (hide capabilities, let calls in
+  flight finish, `on_unload`, end), a crashed box steps aside on its own.
 
 ## 6. Undo: unload only
 
-Everything a plugin sets up through the floor while loaded — capabilities it
-provides, listeners, timers, child plugins — goes on an in-memory undo list,
-last in first out, and is undone on unload. This is what Cordis does; it is
-never persisted, because it runs on every unload, including shutdown.
+Everything a plugin sets up through the floor while loaded (capabilities it
+provides, listeners, timers) is undone on unload. Work it does *with* its
+capabilities (rows inserted, files written) is not. Henry, 2026-11-20: undoing
+a plugin's whole history "would not only defeat the purpose of ever using them,
+but also would be nearly impossible to implement since actions can be
+intertwined and are very time dependent." Uninstall (checkpoint 4) reverses
+only what installation did, from the record written at checkpoint 3.
 
-Work a plugin does *with* its capabilities (rows it inserts, files it writes)
-is not undone. Henry, 2026-11-20: undoing a plugin's whole history on uninstall
-"would not only defeat the purpose of ever using them, but also would be nearly
-impossible to implement since actions can be intertwined and are very time
-dependent." Neither Cordis nor the DeepSeek Harness does it either.
-
-Uninstall (checkpoint 4) reverses only what *installation* itself did: files
-copied, pip packages that nothing else needs, settings registered. The install
-record written at checkpoint 3 says what those were.
-
-## 7. Boxes and the security policy (checkpoint 2)
-
-- A box is `python -m secondbrain.box` with JSON lines over stdin/stdout, no
-  pickle, a size cap — the old design's wire format, which was sound.
-- `secondbrain/` is stdlib-only and is the only thing importable from a box.
-  After import, the box re-derives the provided methods from the class and
-  refuses a plugin whose code differs from its manifest.
-- The validator checks imports against `sys.stdlib_module_names` plus a short deny
-  list; non-stdlib ⇒ warning + mandatory subprocess. (`exec`, `eval`,
-  `getattr` on the SDK and similar are the validator's job, not the manifest's.)
-- An in-process path (same SDK, same request path, no pipe) for data-hungry plugins.
-- Ratings live in the floor, attached to methods by the floor/user, never by the
-  providing plugin. **open:** the default rating for a method a plugin adds —
-  `safe` (ask the user, grantable) seems right.
-
-## 8. Folder layout
+## 7. Folder layout
 
 ```
 second-brain/        the checkout — code only, never written at run time
-  main.py            bootstrap: paths, database, discover plugins, report
+  main.py            bootstrap: folders, logging, discover plugins, report
   floor/             the kernel — never imported by plugins
-                     paths.py  database.py  discovery.py  log.py (logging setup)  core.py (core SDK methods)
-  secondbrain/       what plugins import: Plugin, capability, SDK, manifest reader — stdlib only
-  bundled/plugins/   plugins that ship with the app
+    paths.py         every path, in one table (trees, roots, locate)
+    log.py           logging setup        store.py      the floor's JSON files
+    discovery.py     find plugins, read manifests, run the validator
+    validator.py     the bouncer
+    syscalls/        the built-in SDK: log, fs, net, proc, scripts, config, paths, plugins, app
+    boxes.py         process and inline boxes; open_plugin, run_script
+    dispatch.py      the one call path    policy.py     ratings, grants, chain
+    handles.py       handles and streams
+  secondbrain/       what plugins import (stdlib only; the only code inside a process box)
+    plugin.py  sdk.py  manifest.py  wire.py  loader.py  box.py
+  bundled/           plugins and scripts that ship with the app
   templates/         a worked example plugin
   tests/  docs/
 
 data folder (~/.local/share/second-brain, or $SECOND_BRAIN_DATA) — everything mutable
-  database.db
-  logs/  temp/
+  settings.json  plugins.json  logs/  temp/      (the floor keeps no database)
   installed/plugins  installed/scripts    the store's
   workspace/plugins  workspace/scripts    the agent's
 ```
-Plugins are found workspace → installed → bundled; the first plugin with a given
-name wins. All of this is spelled out once, in `floor/paths.py` (trees, roots,
-`locate()`); code imports the module and reads `paths.X`, never copies a path.
+Plugins are found workspace → installed → bundled; the first plugin with a
+given name wins. Code imports `floor.paths` and reads `paths.X`; it never
+copies a path.

@@ -1,0 +1,92 @@
+"""Syscalls: the SDK methods the floor itself provides to every plugin.
+
+A plugin reaches anything outside itself — files, the network, processes, the
+floor's settings — only through these. They look exactly like methods other
+plugins provide (sdk.fs.read(...) vs sdk.notes.search(...)), but they are
+always there, no plugin may provide one of the same name, and the floor
+implements them itself, so the security policy sees every door to the world.
+
+Each capability is one class in its own module, with a 'name', a default
+'rating' ('ratings' overrides it per method), and one method per SDK method.
+Every method receives a Caller first — who is asking, filled in by the floor,
+never by the plugin — then what the plugin passed. The list of what's here and
+why is docs/SDK_BUILTINS.md; the plan, docs/SYSCALLS_PLAN.md.
+"""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from floor.dispatch import Dispatcher
+    from floor.policy import Chain, Rating
+
+# Capabilities the floor provides through other machinery (floor/handles.py).
+RESERVED = ("stream",)
+
+
+@dataclass(frozen=True)
+class Caller:
+    """Who is making a syscall. Built by dispatch from the call chain."""
+    name: str                  # the plugin's name, 'script:<stem>', or 'floor'
+    key: str                   # '<tree>:<name>' — who it is to the policy
+    tree: str                  # 'bundled' | 'installed' | 'workspace' | 'floor' | ...
+    chain: "Chain"
+    dispatcher: "Dispatcher"
+
+
+def resolve_path(path: Any, base: Path | None = None, link: bool = False) -> Path:
+    """The real path a plugin's path points at: '~' expanded, relative paths
+    taken from 'base' (default: the agent workspace — never the box's working
+    folder), and symlinks followed, so what the policy judges is what the act
+    touches. link=True keeps the last part unresolved, for acts on a link
+    itself (delete it, move it)."""
+    from floor import paths
+    from secondbrain.sdk import Failed
+    if not isinstance(path, str) or not path or "\x00" in path:
+        raise Failed(f"{path!r} is not a path", "invalid_argument")
+    p = Path(os.path.expanduser(path))
+    if not p.is_absolute():
+        p = (base or paths.WORKSPACE.path) / p
+    p = Path(os.path.normpath(p))
+    if link:
+        return Path(os.path.realpath(p.parent)) / p.name
+    return Path(os.path.realpath(p))
+
+
+def standard() -> tuple:
+    """A fresh set of syscall objects (they hold state, e.g. running processes)."""
+    from floor.syscalls.app import App
+    from floor.syscalls.config import Config, Secrets
+    from floor.syscalls.fs import Fs
+    from floor.syscalls.log import Log
+    from floor.syscalls.net import Net
+    from floor.syscalls.paths import Paths
+    from floor.syscalls.plugins import Plugins
+    from floor.syscalls.proc import Proc
+    from floor.syscalls.scripts import Scripts
+    return (Log(), Fs(), Net(), Proc(), Scripts(), Config(), Secrets(), Paths(), Plugins(), App())
+
+
+def methods(objects) -> dict[str, tuple[Callable[..., Any], "Rating"]]:
+    """'fs.read' -> (handler taking a Caller first, rating) for every syscall."""
+    out: dict[str, tuple[Callable[..., Any], Rating]] = {}
+    for obj in objects:
+        per_method = getattr(obj, "ratings", {})
+        for attr in vars(type(obj)):
+            fn = getattr(obj, attr)
+            if attr.startswith("_") or not callable(fn) or attr in ("name", "rating", "ratings"):
+                continue
+            out[f"{obj.name}.{attr}"] = (fn, per_method.get(attr, obj.rating))
+    return out
+
+
+def names(objects) -> tuple[str, ...]:
+    """Capability names no plugin may provide."""
+    return tuple(o.name for o in objects) + RESERVED
+
+
+# Every name a standard floor provides — what discovery refuses in plugins.
+NAMES = ("log", "fs", "net", "proc", "scripts", "config", "secrets", "paths", "plugins", "app") + RESERVED

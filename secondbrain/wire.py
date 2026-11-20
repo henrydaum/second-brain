@@ -1,0 +1,157 @@
+"""The wire between a box and the floor: one JSON object per line.
+
+Values that may cross: None, bool, int, float (finite), str, list/tuple,
+dict with str keys, bytes (sent as {"__bytes__": base64}) and handles
+({"__handle__": token} / {"__stream__": token}). Anything else
+is refused in the sender, before a byte is written — live objects stay with
+their owner (see docs/BOXES.md §6). The same encode/decode runs for inline
+boxes too, so a plugin sees identical values wherever it runs.
+
+The conversation between the floor and a process box. Every message is an
+object with a kind 'k'; calls and requests carry an id chosen by their sender,
+so several can be in flight at once and nested calls work.
+
+  floor -> box
+    start   {mode: "plugin"|"script", name, package, root, files, entry,
+             class_name, methods, settings, available, memory_mb}
+    call    {id, method, args, kwargs}      a provided method, on_load/on_unload,
+                                            a script function, or the floor's
+                                            __stream_next__ / __release__
+    result  {id, ok, value | error}         answer to one of the box's requests
+    table   {available}                     the SDK's method list changed
+  box -> floor
+    ready   {ok, methods | error}           after loading and checking the code
+    request {id, call, method, args, kwargs}  plugin code used the SDK; 'call'
+                                            is the call it happened during
+    return  {id, ok, value | error}         answer to a call
+  error = {kind: "denied"|"failed", message, code, retryable}
+End of the floor's stream means stop: the box exits.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import math
+from typing import Any, BinaryIO
+
+from secondbrain.sdk import Denied, Failed, Handle
+
+MAX_MESSAGE = 16 * 1024 * 1024            # bytes per line; bigger data goes by file path
+RESERVED = ("__bytes__", "__handle__", "__stream__")   # dict keys the wire uses for itself
+
+
+class ProtocolError(Exception):
+    """The other side sent something that is not a valid message."""
+
+
+def encode(value: Any) -> Any:
+    """Turn a value into plain JSON data, or raise Failed naming what can't cross."""
+    if isinstance(value, str):
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError:
+            raise Failed("text with unpaired surrogate characters cannot cross the box boundary", "not_crossable") from None
+        return value
+    if value is None or isinstance(value, (bool, int)):
+        return value
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise Failed(f"{value!r} cannot cross the box boundary", "not_crossable")
+        return value
+    if isinstance(value, Handle):
+        return {"__stream__" if value.stream else "__handle__": value.token}
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return {"__bytes__": base64.b64encode(bytes(value)).decode("ascii")}
+    if isinstance(value, (list, tuple)):
+        return [encode(v) for v in value]
+    if isinstance(value, dict):
+        out = {}
+        for k, v in value.items():
+            if not isinstance(k, str):
+                raise Failed(f"dict key {k!r} cannot cross the box boundary; keys must be strings", "not_crossable")
+            if k in RESERVED and len(value) == 1:
+                raise Failed(f"a dict whose only key is {k!r} cannot cross the box boundary", "not_crossable")
+            out[k] = encode(v)
+        return out
+    raise Failed(f"a {type(value).__name__} cannot cross the box boundary; send data (text, numbers, "
+                 "lists, dicts, bytes) or a file path instead", "not_crossable")
+
+
+def decode(value: Any) -> Any:
+    if isinstance(value, list):
+        return [decode(v) for v in value]
+    if isinstance(value, dict):
+        if len(value) == 1:
+            if "__bytes__" in value:
+                return base64.b64decode(value["__bytes__"])
+            if "__handle__" in value:
+                return Handle(str(value["__handle__"]))
+            if "__stream__" in value:
+                return Handle(str(value["__stream__"]), stream=True)
+        return {k: decode(v) for k, v in value.items()}
+    return value
+
+
+def walk(value: Any, fn) -> Any:
+    """Rebuild a decoded value, replacing every Handle h in it with fn(h)."""
+    if isinstance(value, Handle):
+        return fn(value)
+    if isinstance(value, list):
+        return [walk(v, fn) for v in value]
+    if isinstance(value, dict):
+        return {k: walk(v, fn) for k, v in value.items()}
+    return value
+
+
+def roundtrip(value: Any) -> Any:
+    """What the other side of a wire would receive — same values, same errors,
+    same size limit. Inline boxes use this so both kinds behave alike."""
+    text = json.dumps(encode(value), ensure_ascii=False, allow_nan=False)
+    if len(text) > MAX_MESSAGE:
+        raise Failed(f"a value of {len(text)} characters is over the {MAX_MESSAGE} byte limit; "
+                     "send large data as a file path", "too_large")
+    return decode(json.loads(text))
+
+
+def pack(message: dict) -> bytes:
+    data = json.dumps(encode(message), separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8") + b"\n"
+    if len(data) > MAX_MESSAGE:
+        raise Failed(f"message of {len(data)} bytes is over the {MAX_MESSAGE} byte limit; "
+                     "send large data as a file path", "too_large")
+    return data
+
+
+def write(stream: BinaryIO, message: dict) -> None:
+    stream.write(pack(message))
+    stream.flush()
+
+
+def read(stream: BinaryIO) -> dict | None:
+    """The next message, or None at end of stream."""
+    line = stream.readline(MAX_MESSAGE + 1)
+    if not line:
+        return None
+    if len(line) > MAX_MESSAGE or not line.endswith(b"\n"):
+        raise ProtocolError("message too long or cut off")
+    try:
+        message = json.loads(line)
+    except ValueError as e:
+        raise ProtocolError(f"not JSON: {e}") from None
+    if not isinstance(message, dict) or not isinstance(message.get("k"), str):
+        raise ProtocolError("a message must be an object with a 'k' field")
+    return decode(message)
+
+
+def error_of(exc: BaseException) -> dict:
+    """The wire form of an exception: {"kind": "denied"|"failed", "message", "code"}."""
+    if isinstance(exc, Denied):
+        return {"kind": "denied", "message": str(exc), "code": exc.code}
+    if isinstance(exc, Failed):
+        return {"kind": "failed", "message": str(exc), "code": exc.code, "retryable": exc.retryable}
+    return {"kind": "failed", "message": f"{type(exc).__name__}: {exc}", "code": "error"}
+
+
+def raise_error(error: dict) -> None:
+    if error.get("kind") == "denied":
+        raise Denied(str(error.get("message", "")), str(error.get("code") or "denied"))
+    raise Failed(str(error.get("message", "")), str(error.get("code") or "failed"), bool(error.get("retryable")))

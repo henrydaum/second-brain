@@ -2,7 +2,7 @@
 
 main.py calls setup() once. Everything in the floor then logs the usual way —
 logging.getLogger("floor.<part>") — and plugins log through the SDK
-(self.sdk.log.info(...), see floor/core.py), which lands in the same file under
+(sdk.log.info(...), see floor/syscalls/log.py), which lands in the same file under
 the name "plugin.<plugin name>".
 
 The file is DATA_DIR/logs/second-brain.log, rotated so it cannot grow without bound.

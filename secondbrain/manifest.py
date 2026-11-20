@@ -1,15 +1,22 @@
 """Read a plugin's declarations from its source without importing it.
 
-The floor must never run plugin code outside a box, so everything it needs to
+The floor never runs plugin code outside a box, so everything it needs to
 decide whether and when a plugin may load — and which calls an approval grant
-covers ('grants') — is parsed from the file with 'ast'. read(path) returns a Manifest or
+covers ('grants') — is parsed with 'ast'. read(path) returns a Manifest or
 raises ManifestError with a message that names the file and says what to fix.
 
-The parser is deliberately strict: anything it cannot see through (aliased
-imports, SDK objects passed around, capability names built at run time,
-inheritance chains) is refused rather than guessed at, so that what the
-manifest says is exactly what the code does. The box re-checks the provided
-methods after import (checkpoint 2) and refuses a plugin that differs.
+A plugin is either one file (plugins/notes.py) or a folder whose entry is
+plugin.py (plugins/notes/plugin.py) plus helper files it imports with relative
+imports (from .parse import split). The reader follows those imports, so the
+manifest lists every file that will run in the box, with its sha256, and
+'grants' covers the SDK calls in all of them.
+
+The SDK reaches plugin code as an argument — def on_load(self, sdk),
+def insert(self, sdk, ...), and helper functions that are handed it. Every use
+the reader can see is 'sdk.<capability>.<method>(...)'. It refuses what it
+cannot see through (renamed imports, storing the SDK, computed names) rather
+than guessing. It is not the security boundary: the floor checks every call
+at dispatch time, so anything missed here costs a prompt, never a hole.
 """
 from __future__ import annotations
 
@@ -25,6 +32,7 @@ from typing import Any
 from secondbrain.plugin import NAME_RE, Plugin
 from secondbrain.sdk import SDK
 
+ENTRY = "plugin.py"                        # the entry file of a folder plugin
 DECLARATIONS = ("name", "description", "requires", "pip", "settings")
 BASE_NAMES = ("Plugin", "secondbrain.Plugin", "secondbrain.plugin.Plugin")
 CAPABILITY_NAMES = ("capability", "secondbrain.capability", "secondbrain.plugin.capability")
@@ -32,13 +40,14 @@ HOOKS = ("on_load", "on_unload")
 CONTRACT_NAMES = ("Plugin", "capability")
 SDK_NAMES = ("Failed", "Denied", "available")   # sdk attributes that are not capabilities
 
-# A method may not be named like anything on the Plugin base class (the
-# instance attribute would shadow it), and a capability may not be named like an
-# SDK attribute or a Python keyword (sdk.<capability> must resolve).
+# A method may not be named like anything on the Plugin base class, and a
+# capability may not be named like an SDK attribute or a Python keyword
+# (sdk.<capability> must resolve).
 RESERVED_METHODS = frozenset(a for a in dir(Plugin) if not a.startswith("__"))
 RESERVED_CAPABILITIES = frozenset(a for a in dir(SDK) if not a.startswith("_")) | {"plugin"} | frozenset(keyword.kwlist)
 
 PIP_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*(\[[A-Za-z0-9_.,-]+\])?\s*([<>=!~]=?\s*[A-Za-z0-9_.*+!-]+(\s*,\s*[<>=!~]=?\s*[A-Za-z0-9_.*+!-]+)*)?$")
+_PART = re.compile(r"^[a-z][a-z0-9_]*$")
 
 
 class ManifestError(ValueError):
@@ -57,7 +66,7 @@ class Parameter:
 class Method:
     capability: str                 # "db"
     name: str                       # "insert"
-    parameters: tuple[Parameter, ...] = ()
+    parameters: tuple[Parameter, ...] = ()   # not counting self and sdk
     returns: str = ""               # source text of the return annotation
     doc: str = ""
 
@@ -68,88 +77,203 @@ class Method:
 
 @dataclass(frozen=True)
 class Manifest:
-    path: Path
+    path: Path                            # the file, or the folder
     name: str
     class_name: str
+    root: Path                            # the folder the plugin's files live in
+    entry: str                            # the entry file, relative to root
+    files: dict[str, str] = field(default_factory=dict)   # relative path -> sha256, entry first
     description: str = ""
     requires: tuple[str, ...] = ()        # capability names, e.g. ("db",)
     provides: tuple[str, ...] = ()        # capability names, from the @capability marks, in order
     methods: tuple[Method, ...] = ()      # the methods of the provided capabilities
-    grants: tuple[str, ...] = ()          # "capability.method" this code calls through the SDK, sorted;
+    grants: tuple[str, ...] = ()          # "capability.method" the code calls through the SDK, sorted;
                                           # what the user's approval of this plugin covers
     pip: tuple[str, ...] = ()
     settings: dict[str, dict[str, Any]] = field(default_factory=dict)
     hooks: tuple[str, ...] = ()           # which lifecycle hooks the class defines
-    digest: str = ""                      # sha256 of the bytes that were parsed
+    digest: str = ""                      # one sha256 over all files: changes if any file changes
 
     @property
     def optional(self) -> tuple[str, ...]:
         """Capabilities this plugin calls but does not require: if one is missing,
-        the call raises sdk.Failed and the plugin carries on."""
+        the call raises sdk.Failed and the plugin carries on. (Core capabilities
+        such as log are always there, so they show up here too.)"""
         return tuple(sorted({g.split(".")[0] for g in self.grants} - set(self.requires) - set(self.provides)))
+
+    def defaults(self) -> dict[str, Any]:
+        return {k: spec["default"] for k, spec in self.settings.items()}
+
+
+@dataclass(frozen=True)
+class ScriptManifest:
+    """A script: one .py file with a module-level entry function, main(sdk, **kwargs)."""
+    path: Path
+    root: Path
+    entry: str
+    files: dict[str, str]
+    grants: tuple[str, ...]
+    functions: tuple[str, ...]            # module-level functions taking sdk first: possible entry points
+    digest: str
 
 
 def read(path: str | Path) -> Manifest:
+    """Read a plugin: a .py file, or a folder holding plugin.py."""
     path = Path(path)
+    if path.is_dir():
+        root, entry, folder = path, ENTRY, True
+        if not (path / ENTRY).is_file():
+            raise ManifestError(f"{path}: a folder plugin needs an entry file named {ENTRY}")
+    else:
+        root, entry, folder = path.parent, path.name, False
+    trees = _collect(root, entry, folder)
+    where = root / entry
+    tree = trees[entry]
+
+    _refuse_aliases(where, tree)
+    top_classes = {n.name: n for n in tree.body if isinstance(n, ast.ClassDef)}
+    classes = [n for n in tree.body if isinstance(n, ast.ClassDef) and _subclasses_plugin(n)]
+    for n in tree.body:
+        if isinstance(n, ast.ClassDef) and any(_dotted(b) in top_classes and _subclasses_plugin(top_classes[_dotted(b)]) for b in n.bases):
+            raise ManifestError(f"{where}:{n.lineno}: '{n.name}' must subclass Plugin directly, not another plugin class")
+    if not classes:
+        raise ManifestError(f"{where}: no class subclassing Plugin at module level")
+    if len(classes) > 1:
+        names = ", ".join(c.name for c in classes)
+        raise ManifestError(f"{where}: one plugin per file, found {len(classes)}: {names}")
+    cls = classes[0]
+
+    decl = _declarations(where, cls)
+    name = decl.get("name")
+    if not isinstance(name, str) or not NAME_RE.match(name):
+        raise ManifestError(f"{where}: 'name' is required and must match {NAME_RE.pattern!r}")
+    description = decl.get("description", "")
+    if not isinstance(description, str):
+        raise ManifestError(f"{where}: 'description' must be a string")
+    requires = _names(where, "requires", decl.get("requires", []))
+    pip = _str_list(where, "pip", decl.get("pip", []))
+    for spec in pip:
+        if not PIP_RE.match(spec):
+            raise ManifestError(f"{where}: pip entry {spec!r} must be a package name with an optional version, like 'requests>=2'")
+    settings = decl.get("settings", {})
+    if not isinstance(settings, dict) or not all(isinstance(k, str) and isinstance(v, dict) for k, v in settings.items()):
+        raise ManifestError(f"{where}: 'settings' must be a dict of {{name: {{'default': ..., 'description': ...}}}}")
+    for key, spec in settings.items():
+        if not NAME_RE.match(key):
+            raise ManifestError(f"{where}: setting name {key!r} must match {NAME_RE.pattern!r}")
+        if "default" not in spec or not _is_json(spec["default"]):
+            raise ManifestError(f"{where}: setting '{key}' needs a JSON-shaped 'default'")
+
+    methods, hooks = _methods(where, cls)
+    provides = list(dict.fromkeys(m.capability for m in methods))
+    for cap in provides:
+        if cap in RESERVED_CAPABILITIES:
+            raise ManifestError(f"{where}: '{cap}' is a reserved name and cannot be a capability")
+    for cap in set(requires) & set(provides):
+        raise ManifestError(f"{where}: '{name}' requires '{cap}', which it provides itself")
+
+    grants: set[str] = set()
+    for rel, t in trees.items():
+        grants |= _grants(root / rel, t)
+    files = {rel: _sha(root / rel) for rel in trees}
+    return Manifest(
+        path=path, name=name, class_name=cls.name, root=root, entry=entry, files=files,
+        description=description, requires=tuple(requires), provides=tuple(provides),
+        methods=tuple(methods), grants=tuple(sorted(grants)), pip=tuple(pip), settings=settings,
+        hooks=tuple(hooks), digest=_digest(files),
+    )
+
+
+def read_script(path: str | Path) -> ScriptManifest:
+    """Read a script: one file, entry functions at module level taking sdk first."""
+    path = Path(path)
+    trees = _collect(path.parent, path.name, folder=False)
+    tree = trees[path.name]
+    _refuse_aliases(path, tree)
+    functions = tuple(n.name for n in tree.body if isinstance(n, ast.FunctionDef)
+                      and n.args.args and n.args.args[0].arg == "sdk")
+    files = {path.name: _sha(path)}
+    return ScriptManifest(path=path, root=path.parent, entry=path.name, files=files,
+                          grants=tuple(sorted(_grants(path, tree))), functions=functions, digest=_digest(files))
+
+
+# --- files -------------------------------------------------------------------
+
+def _collect(root: Path, entry: str, folder: bool) -> dict[str, ast.Module]:
+    """Parse the entry file and every file it reaches by relative import."""
+    trees: dict[str, ast.Module] = {}
+    todo = [entry]
+    while todo:
+        rel = todo.pop(0)
+        if rel in trees:
+            continue
+        path = root / rel
+        if path.is_symlink() or not path.resolve().is_relative_to(root.resolve()):
+            raise ManifestError(f"{path}: plugin files may not be symlinks or lie outside the plugin's folder")
+        trees[rel] = tree = _parse(path)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.level:
+                if not folder:
+                    raise ManifestError(f"{path}:{node.lineno}: a single-file plugin has no files beside it to import; "
+                                        f"make it a folder with {ENTRY} and its helpers")
+                todo += _resolve(root, rel, node)
+    return trees
+
+
+def _resolve(root: Path, rel: str, node: ast.ImportFrom) -> list[str]:
+    """Which files 'from .x import y' in file rel refers to, relative to root."""
+    at = f"{root / rel}:{node.lineno}"
+    base = Path(rel).parent
+    for _ in range(node.level - 1):
+        if base == Path("."):
+            raise ManifestError(f"{at}: relative import climbs out of the plugin's folder")
+        base = base.parent
+    parts = node.module.split(".") if node.module else []
+    found = []
+    target = base.joinpath(*parts) if parts else base
+    module = _module_file(root, target)
+    if parts:
+        if module is None:
+            raise ManifestError(f"{at}: cannot find '{'.' * node.level}{node.module}' in the plugin's folder")
+        found.append(module)
+    elif (root / target / "__init__.py").is_file():
+        found.append((target / "__init__.py").as_posix())
+    for alias in node.names:                    # from .pkg import sub  -> pkg/sub.py, if it is a module
+        sub = _module_file(root, target / alias.name)
+        if sub:
+            found.append(sub)
+        elif not parts and not (root / target / "__init__.py").is_file():
+            raise ManifestError(f"{at}: cannot find '{'.' * node.level}{alias.name}' in the plugin's folder")
+    return found
+
+
+def _module_file(root: Path, target: Path) -> str | None:
+    if (root / target).with_suffix(".py").is_file():
+        return target.with_suffix(".py").as_posix()
+    if (root / target / "__init__.py").is_file():
+        return (target / "__init__.py").as_posix()
+    return None
+
+
+def _parse(path: Path) -> ast.Module:
     try:
         source = path.read_bytes()
     except OSError as e:
         raise ManifestError(f"{path}: cannot read ({e})") from e
     try:
-        tree = ast.parse(source, filename=str(path))
+        return ast.parse(source, filename=str(path))
     except (SyntaxError, ValueError) as e:
         lineno = getattr(e, "lineno", None)
         where = f"{path}:{lineno}" if lineno else str(path)
         raise ManifestError(f"{where}: syntax error: {getattr(e, 'msg', e)}") from e
 
-    _refuse_aliases(path, tree)
-    top_classes = {n.name: n for n in tree.body if isinstance(n, ast.ClassDef)}
-    classes = [n for n in tree.body if isinstance(n, ast.ClassDef) and _subclasses_plugin(n)]
-    for n in tree.body:
-        if isinstance(n, ast.ClassDef) and any(_dotted(b) in top_classes and _subclasses_plugin(top_classes[_dotted(b)]) for b in n.bases):
-            raise ManifestError(f"{path}:{n.lineno}: '{n.name}' must subclass Plugin directly, not another plugin class")
-    if not classes:
-        raise ManifestError(f"{path}: no class subclassing Plugin at module level")
-    if len(classes) > 1:
-        names = ", ".join(c.name for c in classes)
-        raise ManifestError(f"{path}: one plugin per file, found {len(classes)}: {names}")
-    cls = classes[0]
 
-    decl = _declarations(path, cls)
-    name = decl.get("name")
-    if not isinstance(name, str) or not NAME_RE.match(name):
-        raise ManifestError(f"{path}: 'name' is required and must match {NAME_RE.pattern!r}")
-    description = decl.get("description", "")
-    if not isinstance(description, str):
-        raise ManifestError(f"{path}: 'description' must be a string")
-    requires = _names(path, "requires", decl.get("requires", []))
-    pip = _str_list(path, "pip", decl.get("pip", []))
-    for spec in pip:
-        if not PIP_RE.match(spec):
-            raise ManifestError(f"{path}: pip entry {spec!r} must be a package name with an optional version, like 'requests>=2'")
-    settings = decl.get("settings", {})
-    if not isinstance(settings, dict) or not all(isinstance(k, str) and isinstance(v, dict) for k, v in settings.items()):
-        raise ManifestError(f"{path}: 'settings' must be a dict of {{name: {{'default': ..., 'description': ...}}}}")
-    for key, spec in settings.items():
-        if not NAME_RE.match(key):
-            raise ManifestError(f"{path}: setting name {key!r} must match {NAME_RE.pattern!r}")
-        if "default" not in spec or not _is_json(spec["default"]):
-            raise ManifestError(f"{path}: setting '{key}' needs a JSON-shaped 'default'")
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
-    methods, hooks = _methods(path, cls)
-    provides = list(dict.fromkeys(m.capability for m in methods))
-    for cap in provides:
-        if cap in RESERVED_CAPABILITIES:
-            raise ManifestError(f"{path}: '{cap}' is a reserved name and cannot be a capability")
-    for cap in set(requires) & set(provides):
-        raise ManifestError(f"{path}: '{name}' requires '{cap}', which it provides itself")
 
-    return Manifest(
-        path=path, name=name, class_name=cls.name, description=description,
-        requires=tuple(requires), provides=tuple(provides), methods=tuple(methods),
-        grants=tuple(sorted(_grants(path, tree))), pip=tuple(pip), settings=settings,
-        hooks=tuple(hooks), digest=hashlib.sha256(source).hexdigest(),
-    )
+def _digest(files: dict[str, str]) -> str:
+    return hashlib.sha256("\n".join(f"{k}:{v}" for k, v in sorted(files.items())).encode()).hexdigest()
 
 
 # --- declarations ------------------------------------------------------------
@@ -186,19 +310,24 @@ def _names(path: Path, key: str, value: Any) -> list[str]:
     return names
 
 
-# --- provided methods --------------------------------------------------------
+# --- provided methods and hooks ---------------------------------------------
 
 def _methods(path: Path, cls: ast.ClassDef) -> tuple[list[Method], list[str]]:
     methods, hooks, seen = [], [], set()
     for node in cls.body:
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
+        at = f"{path}:{node.lineno}"
+        if node.name == "__init__":
+            raise ManifestError(f"{at}: plugins may not override __init__; do setup in on_load(self, sdk)")
         if node.name in HOOKS:
+            a = node.args
+            if [x.arg for x in a.args] != ["self", "sdk"] or a.vararg or a.kwarg or a.kwonlyargs or a.posonlyargs:
+                raise ManifestError(f"{at}: {node.name} must be written 'def {node.name}(self, sdk):'")
             hooks.append(node.name)
         marks = [d for d in node.decorator_list if _dotted(d) in CAPABILITY_NAMES]
         if not marks:
             continue
-        at = f"{path}:{node.lineno}"
         if isinstance(node, ast.AsyncFunctionDef):
             raise ManifestError(f"{at}: method '{node.name}' cannot be async (yet)")
         if len(node.decorator_list) != 1:
@@ -229,13 +358,15 @@ def _capability_of(at: str, mark: ast.AST, method: str) -> str:
 
 def _method(at: str, cap: str, node: ast.FunctionDef) -> Method:
     a = node.args
-    if a.posonlyargs or not a.args or a.args[0].arg != "self":
-        raise ManifestError(f"{at}: '{node.name}' must be a method whose first parameter is self")
+    if a.posonlyargs or len(a.args) < 2 or a.args[0].arg != "self" or a.args[1].arg != "sdk":
+        raise ManifestError(f"{at}: '{node.name}' must start 'def {node.name}(self, sdk, ...)'")
     if a.vararg:
-        raise ManifestError(f"{at}: '{node.name}' cannot take *{a.vararg.arg}; arguments cross the box as keywords")
+        raise ManifestError(f"{at}: '{node.name}' cannot take *{a.vararg.arg}; arguments cross the box as JSON")
     params: list[Parameter] = []
-    ordered = a.args[1:] + a.kwonlyargs
-    defaults = [None] * (len(a.args) - 1 - len(a.defaults)) + list(a.defaults) + list(a.kw_defaults)
+    ordered = a.args[2:] + a.kwonlyargs
+    if len(a.defaults) > len(a.args) - 2:
+        raise ManifestError(f"{at}: 'sdk' cannot have a default")
+    defaults = [None] * (len(a.args) - 2 - len(a.defaults)) + list(a.defaults) + list(a.kw_defaults)
     for arg, default in zip(ordered, defaults):
         has_default = default is not None
         value = None
@@ -255,36 +386,37 @@ def _method(at: str, cap: str, node: ast.FunctionDef) -> Method:
 # --- grants: what the code calls through the SDK -----------------------------
 
 def _grants(path: Path, tree: ast.Module) -> set[str]:
-    """Every 'capability.method' the file reaches for through the SDK.
+    """Every 'capability.method' a file reaches for through the SDK.
 
-    The SDK is 'self.sdk', or a local named 'sdk' (sdk = self.sdk, or a
-    parameter). Allowed shapes: sdk.<cap>.<method>, sdk.call("<cap>.<method>", ...),
-    sdk.Failed / sdk.Denied, and 'sdk = self.sdk'. Anything else — passing the
-    SDK or one of its capabilities around, getattr, a computed name — is refused,
-    because then the floor could not tell what an approval grant should cover.
+    The SDK is the name 'sdk' — a parameter. Allowed uses:
+      sdk.<cap>.<method>(...)          the normal call
+      sdk.call("<cap>.<method>", ...)  the same, by literal name
+      sdk.Failed / sdk.Denied / sdk.available()
+      f(sdk), f(x, sdk=sdk)            handing it to a helper
+      Thread(target=f, args=(sdk,))    ... including in a tuple of arguments
+    Refused: assigning it or parts of it anywhere, self.sdk, computed names —
+    each would hide a call from the approval grant.
     """
     parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
     found: set[str] = set()
     for node in ast.walk(tree):
-        line = f"{path}:{getattr(node, 'lineno', '?')}"
+        at = f"{path}:{getattr(node, 'lineno', '?')}"
         if isinstance(node, ast.Constant) and isinstance(node.value, str) and (node.value == "sdk" or node.value.startswith("sdk.")):
             if not _is_docstring(node, parents):
-                raise ManifestError(f"{line}: the string {node.value!r} looks like a way round the SDK rules; write sdk.<capability>.<method>(...)")
-        if isinstance(node, ast.Attribute) and node.attr == "sdk" and not (isinstance(node.value, ast.Name) and node.value.id == "self"):
-            raise ManifestError(f"{line}: only 'self.sdk' may be used; the floor must see which object is the SDK")
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "__init__" and isinstance(parents.get(node), ast.ClassDef) and _subclasses_plugin(parents[node]):
-            raise ManifestError(f"{line}: plugins may not override __init__; do setup in on_load")
-        is_self_sdk = (isinstance(node, ast.Attribute) and node.attr == "sdk"
-                       and isinstance(node.value, ast.Name) and node.value.id == "self")
-        is_name_sdk = isinstance(node, ast.Name) and node.id == "sdk" and isinstance(node.ctx, ast.Load)
-        if not (is_self_sdk or is_name_sdk):
+                raise ManifestError(f"{at}: the string {node.value!r} looks like a way round the SDK rules; write sdk.<capability>.<method>(...)")
+        if isinstance(node, ast.Attribute) and node.attr == "sdk":
+            raise ManifestError(f"{at}: there is no '.sdk' attribute; sdk is passed to each method as an argument, e.g. def on_load(self, sdk)")
+        if not (isinstance(node, ast.Name) and node.id == "sdk"):
             continue
+        if not isinstance(node.ctx, ast.Load):
+            raise ManifestError(f"{at}: don't assign to 'sdk'; it is handed to your method as an argument")
         parent = parents.get(node)
-        at = line
-        if is_self_sdk and isinstance(parent, (ast.Assign, ast.AnnAssign)) and parent.value is node:
-            targets = parent.targets if isinstance(parent, ast.Assign) else [parent.target]
-            if all(isinstance(t, ast.Name) and t.id == "sdk" for t in targets):
+        if isinstance(parent, (ast.Tuple, ast.List)):      # Thread(target=f, args=(sdk,))
+            holder = parents.get(parent)
+            if isinstance(holder, ast.keyword) or (isinstance(holder, ast.Call) and parent in holder.args):
                 continue
+        if isinstance(parent, ast.keyword) or (isinstance(parent, ast.Call) and node in parent.args):
+            continue                                   # passing it to a helper function
         if isinstance(parent, ast.Attribute) and parent.value is node:
             if parent.attr in SDK_NAMES:
                 continue
@@ -304,15 +436,12 @@ def _grants(path: Path, tree: ast.Module) -> set[str]:
                 found.add(f"{parent.attr}.{grand.attr}")
                 continue
             raise ManifestError(f"{at}: use 'sdk.{parent.attr}.<method>(...)' directly; the floor must see which method is called")
-        raise ManifestError(f"{at}: the SDK can only be used as sdk.<capability>.<method>(...); "
-                            "don't pass it around or store parts of it, so the floor can see what this plugin calls")
+        raise ManifestError(f"{at}: sdk can be used as sdk.<capability>.<method>(...) or handed to a function; "
+                            "don't store it or pass it around otherwise, so the floor can see what this plugin calls")
     return found
 
 
 # --- helpers -----------------------------------------------------------------
-
-_PART = re.compile(r"^[a-z][a-z0-9_]*$")
-
 
 def _is_docstring(node: ast.Constant, parents: dict) -> bool:
     expr = parents.get(node)

@@ -16,7 +16,6 @@ def test_env_variable_overrides_the_data_folder(tmp_path, monkeypatch):
     monkeypatch.setenv("SECOND_BRAIN_DATA", str(tmp_path / "elsewhere"))
     paths.relocate()
     assert paths.DATA_DIR == (tmp_path / "elsewhere").resolve()
-    assert paths.DATABASE == paths.DATA_DIR / "database.db"
 
 
 def test_trees_in_precedence_order(data_dir):

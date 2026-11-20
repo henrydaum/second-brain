@@ -1,15 +1,29 @@
 """The plugin contract: the base class every plugin subclasses.
 
-A plugin is one file holding one Plugin subclass. Its class attributes are
-plain literals so the floor can read them by parsing the file (see
+A plugin is one file (plugins/notes.py), or a folder whose entry is plugin.py
+with helper files beside it. The entry holds one Plugin subclass whose class
+attributes are plain literals, so the floor can read them by parsing (see
 secondbrain.manifest) without ever importing plugin code.
+
+The SDK is handed to every method that may use it, as the argument 'sdk':
+
+    class HealthTracker(Plugin):
+        name = "health_tracker"
+        requires = ["db"]
+
+        def on_load(self, sdk):
+            sdk.db.define(table="health", columns=["day", "steps"])
+
+        @capability("health")
+        def log_steps(self, sdk, day: str, steps: int) -> None:
+            sdk.db.insert(table="health", row={"day": day, "steps": steps})
 
 Words:
   capability  a named set of methods other plugins can call, e.g. "db".
               The capability name is not the plugin name: the plugin "database"
               may provide "db", and other plugins require "db".
-  method      one callable of a capability, e.g. db.insert. Other plugins call
-              it as self.sdk.db.insert(...).
+  method      one callable of a capability, e.g. db.insert, called by other
+              plugins as sdk.db.insert(...).
 """
 from __future__ import annotations
 
@@ -25,7 +39,7 @@ def capability(name: str) -> Callable[[Callable], Callable]:
     """Mark a method as part of a capability this plugin provides.
 
         @capability("db")
-        def insert(self, table: str, row: dict) -> int: ...
+        def insert(self, sdk, table: str, row: dict) -> int: ...
 
     makes db.insert available to other plugins. The capability name is the only
     thing that can be passed — safety is decided by the floor, never by the plugin.
@@ -51,17 +65,17 @@ class Plugin:
 
     Worked out by the floor from the code, never written:
       provides     the capabilities named in this class's @capability marks
-      grants       every method this plugin calls through the SDK
-                   (self.sdk.db.insert -> "db.insert"). This is what the user's
+      grants       every method the plugin's files call through the SDK
+                   (sdk.db.insert -> "db.insert"). This is what the user's
                    approval of the plugin covers. A capability called but not
                    required is optional: if it is missing the call raises
-                   self.sdk.Failed.
+                   sdk.Failed.
 
-    Lifecycle hooks (optional):
-      on_load()    after every capability in 'requires' is available
-      on_unload()  before the plugin goes away; release what the floor can't see
-                   (threads, sockets). What was set up through the SDK is undone
-                   by the floor.
+    Methods the floor calls, all optional, all given the SDK:
+      on_load(self, sdk)      after every capability in 'requires' is available
+      on_unload(self, sdk)    before the plugin goes away; release what the
+                              floor can't see (threads, sockets)
+      @capability("x") methods: def name(self, sdk, ...)
     """
 
     name: str = ""
@@ -70,14 +84,13 @@ class Plugin:
     pip: list[str] = []
     settings: dict[str, dict[str, Any]] = {}
 
-    def __init__(self, sdk: Any, settings: dict[str, Any] | None = None) -> None:
-        self.sdk = sdk
+    def __init__(self, settings: dict[str, Any] | None = None) -> None:
         # Instance-level settings are the *values* (defaults filled in by the floor);
         # the class-level 'settings' dict is the declaration.
         self.settings = dict(settings or {})
 
-    def on_load(self) -> None: ...
-    def on_unload(self) -> None: ...
+    def on_load(self, sdk: Any) -> None: ...
+    def on_unload(self, sdk: Any) -> None: ...
 
     @classmethod
     def methods(cls) -> dict[str, Callable]:

@@ -1,0 +1,300 @@
+# The Second Brain SDK
+
+*How to write plugins and scripts for Second Brain. Read this before writing
+one; then copy `templates/plugin.py`.*
+
+## The model, in one paragraph
+
+Your code cannot act on the world directly. It **asks**: every file it
+reads, every request it sends, every command it runs is a call on `sdk`,
+and the floor (Second Brain's kernel) decides whether to allow it, does the
+work, and hands back the answer — or raises. Everything else — arithmetic,
+text handling, your own logic, the pure standard library — runs normally and
+costs nothing. Calls on `sdk` are ordinary blocking function calls: no
+async, no callbacks.
+
+## What to write
+
+| you need | write | where |
+|---|---|---|
+| a capability other plugins (and the agent) can call | a **plugin** | `<workspace>/plugins/<name>.py` |
+| a plugin with helper files | a plugin **folder** | `<workspace>/plugins/<name>/plugin.py` + helpers beside it |
+| a one-off or reusable routine | a **script** | `<workspace>/scripts/<name>.py` |
+
+`sdk.paths.get("plugins")` and `sdk.paths.get("scripts")` tell you the
+folders.
+
+### A script
+
+```python
+def main(sdk, path):
+    """Count the lines and words in a file."""
+    text = sdk.fs.read(path)
+    return {"lines": len(text.splitlines()), "words": len(text.split())}
+```
+
+Any module-level function whose first parameter is `sdk` can be an entry;
+`main` is the default. Run it with `sdk.scripts.run("count.py", path="notes.md")`
+— keyword arguments go to the function, and its return value comes back.
+Every script runs in a fresh process. Prefer a script to a shell command:
+everything a script does is an SDK call the floor can judge one by one.
+
+### A plugin
+
+```python
+from secondbrain import Plugin, capability
+
+
+class Notes(Plugin):
+    name = "notes"                       # lowercase letters, digits, _
+    description = "Search the user's notes."
+    requires = []                        # capabilities this can't run without, e.g. ["db"]
+    pip = []                             # pip packages it needs, e.g. ["rapidfuzz>=3"]
+    settings = {
+        "folder": {"default": "notes", "description": "Where the notes live."},
+    }
+
+    def on_load(self, sdk):              # optional: runs when everything in requires is available
+        sdk.log.info("notes ready")
+
+    def on_unload(self, sdk):            # optional: release threads or sockets you started
+        pass
+
+    @capability("notes")                 # provides notes.search
+    def search(self, sdk, query: str, limit: int = 10) -> list:
+        """Find notes mentioning the query."""
+        hits = sdk.fs.search(query, path=self.settings["folder"], mode="files", limit=limit)
+        return hits["results"]
+```
+
+- **`@capability("notes")`** puts the method into the capability `notes`;
+  other plugins call it as `sdk.notes.search("tax", limit=5)`. One plugin may
+  provide several capabilities. The capability name is not the plugin name.
+- Every method that may use the SDK receives it as its **`sdk`** argument:
+  hooks are `(self, sdk)`, provided methods `(self, sdk, ...)`. There is no
+  `self.sdk`. Hand it to helper functions as an argument: `save(sdk, row)`.
+- **`self.settings`** holds this plugin's settings: declared defaults, with
+  any value the user stored on top.
+- Declarations are plain literals (the floor reads them without running your
+  code). Don't write `provides` or `grants` — the floor works them out.
+- Arguments and return values cross between processes as JSON: text,
+  numbers, booleans, None, lists, dicts with text keys, and bytes. Return a
+  file **path** for anything big.
+
+### A folder plugin
+
+```
+plugins/notes/
+  plugin.py          the entry: the Plugin class
+  search.py          from .search import rank
+  parse/split.py     from .parse.split import words
+```
+
+Relative imports reach the plugin's own files and nothing else. Anything
+shared between plugins should be a capability, not a shared file.
+
+## Using the SDK
+
+```python
+text = sdk.fs.read("notes/today.md")      # returns the value
+sdk.fs.write("out/report.md", text)        # or just does it
+sdk.notes.search("tax")                    # another plugin's capability, the same way
+```
+
+**A call returns its value or raises.** Two exceptions, both on `sdk`:
+
+- `sdk.Failed` — anything went wrong: `exc.error` is the message,
+  `exc.code` a short reason (`not_found`, `invalid_argument`, `too_large`,
+  `timeout`, `unavailable`…), `exc.retryable` whether trying again later
+  could work.
+- `sdk.Denied` — the user or the security policy said no. It is a kind of
+  `Failed`, so `except sdk.Failed` catches both; catch `Denied` first to
+  tell them apart. Never retry a `Denied`.
+
+Catch a failure only when you can do something about it. **Optional
+capabilities** are just try/except — if nothing provides `charts` right now,
+the call raises `Failed` with code `unavailable`:
+
+```python
+try:
+    chart = sdk.charts.draw(rows=rows)
+except sdk.Failed:
+    chart = ""
+```
+
+List a capability in `requires` only if the plugin can't work at all
+without it; the floor then loads the plugin only once it is available.
+
+**Write every call out** as `sdk.<capability>.<method>(...)` (or
+`sdk.call("cap.method", ...)` with a literal name). The floor reads your code
+to learn which calls it makes, and that list is what approval covers; a call it
+can't see is refused. So don't store `sdk` or parts of it in variables, and
+don't build method names at run time.
+
+## The built-in calls (syscalls)
+
+Relative paths are in the agent workspace.
+
+### Files — `sdk.fs`
+```python
+sdk.fs.read(path) -> str                     # UTF-8, undecodable bytes replaced; up to 10 MB
+sdk.fs.read_bytes(path, offset=0, length=0) -> bytes   # anything not text; windows for big files
+sdk.fs.write(path, data, mode="overwrite")   # or mode="append"; makes missing folders
+sdk.fs.write_bytes(path, data, mode="overwrite")
+sdk.fs.stat(path) -> {path, name, is_file, is_dir, is_symlink, size, mtime}   # raises not_found
+sdk.fs.exists(path) -> bool
+sdk.fs.list(path=".", glob="*", recursive=False, files_only=False, details=False,
+            sort="name", limit=1000) -> {root, entries, truncated, scan_truncated}
+sdk.fs.search(pattern, path=".", glob="", regex=False, mode="content",
+              case_insensitive=False, multiline=False, context_lines=0, limit=100)
+             -> {root, mode, results, truncated, scan_truncated, skipped_binary, skipped_large}
+sdk.fs.move(src, dst, copy=False)             # to exactly dst; replaces a file there, refuses a folder
+sdk.fs.delete(path)                          # a file, or a folder and everything in it; a link, not its target
+sdk.fs.mkdir(path, exist_ok=True)            # only for a folder that must exist while empty
+sdk.fs.temp(directory=False, suffix="") -> str   # a fresh scratch file or folder, always allowed
+```
+Symlinks are followed: a path is judged and acted on where it really leads.
+`glob` filters file paths, `pattern` is the text to find. Globs: `*.py` is top level only, `**/*.py` any depth. Recursive walks skip
+`.git`, `node_modules` and similar, and never follow links. Search modes:
+`content` gives `"rel:line: text"` hits, `files` gives paths, `count` gives
+`[path, n]`; newest files first.
+
+### The network — `sdk.net`
+```python
+sdk.net.http(url, method="GET", headers=None, body=None, params=None, json=None,
+             parse=None, to_file=None, max_bytes=None)
+    -> {status, body, headers, truncated}
+```
+An HTTP error status (404, 429…) is an answer, not a failure — check
+`status`. Only "no reply at all" raises (`timeout`, `unreachable`; both
+retryable). `json=` sends a JSON body; `parse="json"` decodes the reply
+into `body`. Redirects come back as answers (`headers["location"]`): call
+again to follow one. **Downloads**: `to_file=path` streams the reply to disk
+(any size up to the user's limit) and answers `{status, path, bytes,
+content_type, final_url, ...}`; redirects within the same host are followed.
+Credentials: put the handle from `sdk.config.read("secret_...")` in a header,
+the query or the body; the floor swaps in the real value on the way out (never
+into the host). `headers` may not set Host, Content-Length or Transfer-Encoding.
+
+### Commands — `sdk.proc`
+```python
+sdk.proc.run(argv, timeout=120, cwd=None, shell=None) -> {code, stdout, stderr, command, truncated}
+sdk.proc.start(argv, cwd=None, shell=None, label="") -> {id, pid, command, label, log, running, code}
+sdk.proc.status(id=None, tail=4000)          # one process (+ output tail), or a list of yours
+sdk.proc.stop(id) -> {id, code, stopped, log}
+```
+`argv` is a list run directly, with no shell. For pipes or `&&`, pass a
+string and `shell="default"`. Commands get Second Brain's environment minus
+variables that look like credentials. A started process's output goes to its `log`
+file. Reach for a script before a command: a command is a program the floor
+can't see into.
+
+### Scripts — `sdk.scripts`
+```python
+sdk.scripts.run(path, entry="main", **kwargs)   # runs entry(sdk, **kwargs) in a fresh process
+```
+
+### Settings and secrets — `sdk.config`, `sdk.secrets`
+```python
+sdk.config.read("max_results")               # your own setting
+sdk.config.read("notes.max_results")         # another plugin's; "floor.max_download_mb" the floor's
+sdk.config.read()                            # all of yours
+sdk.config.write("max_results", 25)
+sdk.secrets.reveal("secret_api_key")         # plaintext, for libraries that open their own connections
+```
+A setting whose name starts with `secret_` is a credential: `config.read`
+returns a handle (`"<secret:notes.secret_api_key>"`), never the value. Pass the
+handle to `sdk.net.http` and the floor substitutes the value. Use
+`secrets.reveal` only when a library does its own networking.
+
+### Everything else
+```python
+sdk.log.info(message)                        # also debug, warning, error — into the Second Brain log
+sdk.paths.get(name)                          # workspace, scripts, plugins, temp, data, installed,
+                                             # bundled, python (use it for pip), platform
+sdk.plugins.list()                           # every plugin, and whether it is running
+sdk.plugins.describe(name)                   # its capabilities, methods and their parameters
+sdk.plugins.validate(path)                   # check a plugin before it is loaded; changes nothing
+sdk.app.stop(restart=False)
+sdk.available()                              # the methods you can call right now
+```
+
+## Objects: handles and streams
+
+Live objects (an open document, a client, a model) can't cross between
+processes, and don't need to: keep them and hand out references.
+
+```python
+from secondbrain import Plugin, capability, handle
+
+class Pdf(Plugin):
+    name = "pdf"
+
+    @capability("pdf")
+    def open(self, sdk, path: str):
+        return handle(load_document(path))        # callers get a Handle, not the object
+
+    @capability("pdf")
+    def page_text(self, sdk, doc, page: int) -> str:
+        return doc.pages[page].text               # here 'doc' is the real object again
+
+    @capability("pdf")
+    def words(self, sdk, doc):                    # a method that yields is a stream
+        for page in doc.pages:
+            yield from page.text.split()
+```
+
+```python
+doc = sdk.pdf.open("report.pdf")
+first = sdk.pdf.page_text(doc, 0)
+for word in sdk.pdf.words(doc):                   # items arrive in batches
+    if word == "Total":
+        break                                     # stops the provider; its finally runs
+```
+
+A handle works only with the plugin that made it, and dies when that plugin
+stops.
+
+## Where your code runs
+
+Plugins you write run in a **separate process**. A crash, a memory leak or
+an endless loop stays inside it, and a call that runs too long (5 minutes for
+a call from another plugin, 1 minute for `on_load` and, by default, for a
+script) is stopped. This does not change what your code may do: what is
+allowed is decided per call by the security policy.
+
+Anything you `print` goes to the Second Brain log, not to the caller. Use
+`sdk.log` for messages and return values for answers.
+
+## What gets refused, and what to write instead
+
+Checked when the plugin is read — run `sdk.plugins.validate(path)` after
+every edit:
+
+| written | instead |
+|---|---|
+| `self.sdk`, `x = sdk`, `db = sdk.db` | use `sdk` from the method's argument, and write calls out in full |
+| `sdk.call(name)` with a computed name | write `sdk.cap.method(...)` |
+| `@capability` with no name, or with extra arguments | `@capability("notes")` |
+| `def on_load(self)` | `def on_load(self, sdk)` |
+| a method `def go(self, x)` marked `@capability` | `def go(self, sdk, x)` |
+| `__init__` in a plugin | set things up in `on_load` |
+| `eval`, `exec`, `compile`, `__import__`, `globals()`, `vars()` | build the value directly |
+| importing `importlib`, `ctypes`, `inspect`, `gc`, `pickle` | — |
+| dunder attributes such as `.__dict__`, `.__class__`, `.__globals__` | — |
+| a single-file plugin importing a sibling file | make it a folder plugin |
+| a symlinked plugin file | a real file |
+
+Allowed, with a warning, and the plugin then always runs in its own process:
+libraries outside the standard library, and standard modules that reach the
+outside world themselves (`os`, `subprocess`, `socket`, `pathlib`,
+`threading`, `open()`…). Prefer the SDK: what you do through it can be
+approved; what a library does by itself can't be seen.
+
+## Approvals
+
+Some calls need the user's approval — writing outside the workspace, the
+network, commands. The user is asked when needed; if nobody is there to ask
+(for example in `on_load`, or on a thread you started), the call raises
+`sdk.Denied` with code `unattended` rather than waiting. *The approval rules
+are being finalised; this section will say exactly what asks.*

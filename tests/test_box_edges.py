@@ -1,0 +1,252 @@
+"""Edge cases the verifiers found, pinned so they stay fixed."""
+import os
+import time
+
+import pytest
+
+from conftest import log_lines
+from floor import paths
+from floor.syscalls.log import Log
+from floor.boxes import ProcessBox, open_plugin
+from floor.dispatch import Dispatcher
+from floor.handles import Handles
+from floor.policy import Chain
+from secondbrain import Denied, Failed, manifest, wire
+from secondbrain.manifest import ManifestError
+from test_boxes import WHERE, Asker, Danger, plugin
+
+
+@pytest.fixture
+def d(logfile):
+    d = Dispatcher()
+    yield d
+    for box in list(d.boxes.values()):
+        box.stop()
+
+
+@pytest.fixture
+def guarded(logfile):
+    danger, ask = Danger(), Asker()
+    d = Dispatcher(approver=ask, syscall_objects=(Log(), danger))
+    d.danger, d.ask = danger, ask
+    yield d
+    for box in list(d.boxes.values()):
+        box.stop()
+
+
+EDGY = '''
+import os
+import sys
+from secondbrain import Plugin, capability
+
+class Edgy(Plugin):
+    name = "edgy"
+
+    @capability("edgy")
+    def crash(self, sdk) -> None:
+        sys.stderr.write("about to fall over\\n")
+        sys.stderr.flush()
+        os._exit(3)
+
+    @capability("edgy")
+    def surrogate(self, sdk) -> str:
+        return "bad \\udc80 text"
+
+    @capability("edgy")
+    def ok(self, sdk) -> str:
+        return "ok"
+'''
+
+
+def test_symlinked_plugin_files_are_refused(tmp_path):
+    real = tmp_path / "real.py"
+    real.write_text("from secondbrain import Plugin\nclass P(Plugin):\n    name = 'p'\n")
+    folder = tmp_path / "p"
+    folder.mkdir()
+    (folder / "plugin.py").symlink_to(real)
+    with pytest.raises(ManifestError, match="may not be symlinks"):
+        manifest.read(folder)
+
+
+def test_a_crashed_box_steps_aside_and_says_why(d):
+    box = open_plugin(plugin("edgy", EDGY), d)
+    with pytest.raises(Failed) as err:
+        box.call("edgy.crash")
+    assert err.value.code == "box_exited"
+    assert "exited with code 3" in err.value.error and "about to fall over" in err.value.error
+    assert "edgy" not in d.providers                                     # callers now hear 'unavailable'
+    with pytest.raises(Failed) as err:
+        d.dispatch(Chain("floor"), "edgy.ok", [], {})
+    assert err.value.code == "unavailable"
+    again = open_plugin(plugin("edgy", EDGY), d)                        # and it can be opened again
+    assert again.call("edgy.ok") == "ok"
+
+
+def test_text_that_cannot_be_encoded_is_refused_not_hung(d):
+    box = open_plugin(plugin("edgy", EDGY), d)
+    with pytest.raises(Failed) as err:
+        box.call("edgy.surrogate", timeout=10)
+    assert err.value.code == "not_crossable"
+    with pytest.raises(Failed):
+        wire.roundtrip("\udc80")
+
+
+def test_a_hanging_on_load_times_out(d, monkeypatch):
+    import floor.boxes
+    monkeypatch.setattr(floor.boxes, "LOAD_TIMEOUT", 0.5)
+    m = plugin("stuck", "import time\nfrom secondbrain import Plugin\nclass S(Plugin):\n    name = 'stuck'\n"
+                        "    def on_load(self, sdk):\n        time.sleep(60)\n")
+    start = time.monotonic()
+    with pytest.raises(Failed) as err:
+        open_plugin(m, d)
+    assert err.value.code == "timeout" and time.monotonic() - start < 10
+    assert "stuck" not in d.boxes
+
+
+INLINE_ODD = '''
+import time
+from secondbrain import Plugin, capability
+
+class Odd(Plugin):
+    name = "odd"
+
+    def on_unload(self, sdk):
+        time.sleep(60)
+
+    @capability("odd")
+    def leave(self, sdk) -> None:
+        raise SystemExit(1)
+'''
+
+
+def test_inline_system_exit_and_hanging_unload_are_contained(d, monkeypatch):
+    import floor.boxes
+    monkeypatch.setattr(floor.boxes, "STOP_GRACE", 0.5)
+    box = open_plugin(plugin("odd", INLINE_ODD), d)
+    assert box.where == "inline"
+    with pytest.raises(Failed, match="SystemExit"):
+        box.call("odd.leave")
+    start = time.monotonic()
+    box.stop()
+    assert time.monotonic() - start < 5 and box.dead
+
+
+STREAMER = '''
+from secondbrain import Plugin, capability
+
+class Streamer(Plugin):
+    name = "streamer"
+
+    @capability("streamer")
+    def risky(self, sdk):
+        yield 1
+        yield 2
+        raise ValueError("went wrong after two")
+
+    @capability("streamer")
+    def guarded(self, sdk):
+        yield sdk.danger.delete("/tmp/s")
+
+    @capability("streamer")
+    def bundle(self, sdk):
+        return {"numbers": self.count(sdk, 3)}
+
+    def count(self, sdk, n):
+        for i in range(n):
+            yield i
+'''
+
+READER = '''
+from secondbrain import Plugin, capability
+
+class Reader(Plugin):
+    name = "reader"
+
+    @capability("reader")
+    def collect(self, sdk) -> dict:
+        got = []
+        try:
+            for x in sdk.streamer.risky():
+                got.append(x)
+        except sdk.Failed as exc:
+            return {"got": got, "error": exc.error}
+        return {"got": got}
+
+    @capability("reader")
+    def nested(self, sdk) -> list:
+        return list(sdk.streamer.bundle()["numbers"])
+
+    @capability("reader")
+    def guarded(self, sdk) -> list:
+        return list(sdk.streamer.guarded())
+'''
+
+
+@pytest.mark.parametrize("where", WHERE)
+def test_stream_items_before_an_error_arrive(d, where):
+    open_plugin(plugin("streamer", STREAMER), d, where=where)
+    reader = open_plugin(plugin("reader", READER), d, where=where)
+    out = reader.call("reader.collect")
+    assert out["got"] == [1, 2] and "went wrong after two" in out["error"]
+    assert reader.call("reader.nested") == [0, 1, 2]                  # a stream inside a returned dict
+
+
+def test_a_stream_runs_as_part_of_the_callers_chain(guarded):
+    open_plugin(plugin("streamer", STREAMER, tree="workspace"), guarded)
+    reader = open_plugin(plugin("reader", READER, tree="workspace"), guarded)
+    guarded.ask.answers = ["once", "once"]
+    assert reader.call("reader.guarded", chain=Chain("user")) == ["deleted /tmp/s"]
+    assert [str(q.chain) for q in guarded.ask.asked] == ["user → reader", "user → reader → streamer"]
+
+
+SLOW = '''
+import time
+from secondbrain import Plugin, capability
+class Slow(Plugin):
+    name = "slow"
+    @capability("slow")
+    def wait(self, sdk, seconds: float) -> str:
+        time.sleep(seconds)
+        return "done"
+'''
+
+
+def test_a_scripts_timeout_includes_the_plugins_it_calls(d):
+    open_plugin(plugin("slow", SLOW), d, where="process")
+    script = paths.BUNDLED.path / "scripts" / "patient.py"
+    script.parent.mkdir(parents=True, exist_ok=True)
+    script.write_text("def main(sdk):\n    for _ in range(3):\n        sdk.slow.wait(1)\n    return 'finished'\n")
+    from floor.boxes import run_script
+    start = time.monotonic()
+    with pytest.raises(Failed) as err:
+        run_script(script, d, timeout=1.5)
+    assert err.value.code == "timeout" and time.monotonic() - start < 3
+
+
+def test_handles_per_owner_are_limited(d, monkeypatch):
+    monkeypatch.setattr(Handles, "LIMIT", 3)
+    box = open_plugin(plugin("streamer", STREAMER), d, where="process")
+    for _ in range(3):
+        box.call("streamer.risky")
+    with pytest.raises(Failed) as err:
+        box.call("streamer.risky")
+    assert err.value.code == "too_many_handles"
+
+
+def test_a_process_box_leaves_no_temp_folder(d):
+    box = open_plugin(plugin("edgy", EDGY), d)
+    assert isinstance(box, ProcessBox) and box.cwd.is_dir()
+    box.stop()
+    assert not box.cwd.exists()
+
+
+def test_discovery_reports_the_validator(data_dir):
+    from floor import discovery
+    folder = paths.WORKSPACE.path / "plugins"
+    folder.mkdir(parents=True)
+    (folder / "ev.py").write_text("from secondbrain import Plugin\nclass P(Plugin):\n    name = 'ev'\n"
+                                  "    def on_load(self, sdk):\n        eval('1')\n")
+    (folder / "osy.py").write_text("import os\nfrom secondbrain import Plugin\nclass P(Plugin):\n    name = 'osy'\n")
+    found = discovery.discover(paths.dirs("plugins"))
+    assert list(found.plugins) == ["osy"] and "eval()" in str(found.errors[0])
+    assert "imports 'os'" in found.warnings["osy"][0]

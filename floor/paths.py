@@ -24,7 +24,7 @@ so the agent's draft overrides the package it is a draft of. Everything reads
 TREES in that one order.
 
 Rules that keep this file useful for the life of the project:
-  * Import the module, not the names: 'from floor import paths; paths.DATABASE'.
+  * Import the module, not the names: 'from floor import paths; paths.TEMP'.
     relocate() rebinds the names (tests do this), and a copied name goes stale.
   * A new folder gets a name here before any code uses it.
   * A root is listed only if the floor itself routes files in it.
@@ -60,7 +60,6 @@ def default_data_dir() -> Path:
 
 # Everything below is (re)bound by relocate(); see the rule above.
 DATA_DIR: Path
-DATABASE: Path     # DATA_DIR/database.db — the one SQLite file
 LOGS: Path         # DATA_DIR/logs — log files
 TEMP: Path         # DATA_DIR/temp — scratch files; safe to empty when nothing is running
 WORKSPACE: Tree
@@ -72,9 +71,8 @@ TREES: tuple[Tree, ...]
 def relocate(data_dir: str | Path | None = None, bundled: str | Path | None = None) -> None:
     """Point every path at a data folder (default: $SECOND_BRAIN_DATA or the platform folder).
     Tests call this with a temporary folder."""
-    global DATA_DIR, DATABASE, LOGS, TEMP, WORKSPACE, INSTALLED, BUNDLED, TREES
+    global DATA_DIR, LOGS, TEMP, WORKSPACE, INSTALLED, BUNDLED, TREES
     DATA_DIR = Path(data_dir or os.environ.get("SECOND_BRAIN_DATA") or default_data_dir()).resolve()
-    DATABASE = DATA_DIR / "database.db"
     LOGS = DATA_DIR / "logs"
     TEMP = DATA_DIR / "temp"
     WORKSPACE = Tree("workspace", DATA_DIR / "workspace", "agent")
@@ -105,11 +103,13 @@ class Located(NamedTuple):
     rel: Path          # the rest of the path, below the root (or the tree)
 
 
-def locate(path: str | Path) -> Located | None:
+def locate(path: str | Path, resolve: bool = True) -> Located | None:
     """Which tree and root a path is in, or None if it is in no tree.
     The floor uses this to decide how to treat a file (e.g. workspace code is
-    always boxed)."""
-    p = Path(path).resolve()
+    always boxed). resolve=False judges the path as written, without following
+    symlinks — what trust decisions need, so a link in the workspace pointing at
+    bundled code still counts as the workspace's."""
+    p = Path(path).resolve() if resolve else Path(os.path.abspath(path))
     for t in TREES:
         try:
             rel = p.relative_to(t.path)

@@ -1,8 +1,9 @@
 # Second Brain (rewrite)
 
 A self-hosted AI agent built on a small *floor* — the plugin contract, the SDK,
-the plugin manager, sandboxed boxes and the security policy — with everything
-else as plugins. See docs/FLOOR.md for the design.
+boxes that plugins run in, the security policy and (next) the plugin manager —
+with everything else as plugins. See docs/FLOOR.md for the map and
+docs/BOXES.md for boxes.
 
 ## Run
 
@@ -17,9 +18,9 @@ else as plugins. See docs/FLOOR.md for the design.
     secondbrain/     what plugins import: Plugin, capability, SDK (stdlib only)
     bundled/         plugins and scripts that ship with the app
     templates/       a worked example plugin
-    docs/FLOOR.md    the design
+    docs/            FLOOR.md (the map), BOXES.md (where plugins run)
     tests/
 
-Mutable data (database, installed plugins, the agent's workspace, logs) lives
+Mutable data (settings, installed plugins, the agent's workspace, logs) lives
 outside the checkout: ~/.local/share/second-brain, or $SECOND_BRAIN_DATA.
 Every path is defined once, in floor/paths.py.

@@ -1,7 +1,7 @@
 """Find plugin files and read their manifests.
 
-A plugin is any *.py file directly inside <tree>/plugins/ (helpers go in
-subfolders, which are not scanned). Trees are searched most specific first and
+A plugin is a *.py file directly inside <tree>/plugins/, or a folder there
+holding plugin.py (its helpers live beside it in the folder). Trees are searched most specific first and
 the first plugin with a given name wins; a shadowed one is reported, not loaded.
 """
 from __future__ import annotations
@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from floor import core
+from floor import syscalls, validator
 from secondbrain import manifest
 from secondbrain.manifest import Manifest, ManifestError
 
@@ -19,6 +19,7 @@ class Discovery:
     plugins: dict[str, Manifest] = field(default_factory=dict)
     shadowed: list[tuple[Manifest, Manifest]] = field(default_factory=list)   # (loser, winner)
     errors: list[ManifestError] = field(default_factory=list)
+    warnings: dict[str, list[str]] = field(default_factory=dict)   # plugin name -> validator warnings
 
     def providers(self) -> dict[str, list[str]]:
         """capability -> names of the plugins that provide it (more than one = a conflict
@@ -35,18 +36,25 @@ def discover(plugin_dirs: list[Path]) -> Discovery:
     for folder in plugin_dirs:
         if not folder.is_dir():
             continue
-        for path in sorted(folder.glob("*.py")):
-            if path.name.startswith("_"):
+        candidates = [p for p in folder.glob("*.py")] + [d for d in folder.iterdir() if d.is_dir() and (d / manifest.ENTRY).is_file()]
+        for path in sorted(candidates):
+            if path.name.startswith(("_", ".")):
                 continue
             try:
                 m = manifest.read(path)
             except ManifestError as e:
                 found.errors.append(e)
                 continue
-            taken = [cap for cap in m.provides if cap in core.CAPABILITIES]
+            taken = [cap for cap in m.provides if cap in syscalls.NAMES]
             if taken:
                 found.errors.append(ManifestError(f"{path}: '{taken[0]}' is provided by the floor; a plugin cannot provide it"))
                 continue
+            report = validator.validate({rel: m.root / rel for rel in m.files})
+            if not report.ok:
+                found.errors.append(ManifestError(f"{path}: refused by the validator: " + "; ".join(map(str, report.errors))))
+                continue
+            if report.warnings and m.name not in found.plugins:
+                found.warnings[m.name] = [str(w) for w in report.warnings]
             if m.name in found.plugins:
                 found.shadowed.append((m, found.plugins[m.name]))
             else:
