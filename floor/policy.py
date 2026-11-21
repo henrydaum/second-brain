@@ -61,7 +61,7 @@ STANDING = {
 class Ask:
     """The user decides. 'always' is what an "always allow" answer would add:
     (standing list, entries); None when no list applies."""
-    title: str                                           # "Write outside the workspace"
+    title: str                                           # "Change files outside the workspace"
     detail: str = ""                                     # "/home/me/notes.md is not in a folder you allowed"
     always: tuple[str, tuple[str, ...]] | None = None
 

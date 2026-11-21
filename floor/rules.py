@@ -57,7 +57,7 @@ def write_verdict(path: Any, link: bool = False) -> Verdict:
         return FREE
     folder = target if target.is_dir() else target.parent
     offer = ("writable_folders", (str(folder),)) if folder != Path(folder.anchor) else None
-    return Ask("Write outside the workspace", f"{target} is not in a folder you allowed", offer)
+    return Ask("Change files outside the workspace", f"{target} is not in a folder you allowed", offer)
 
 
 def _protected(target: Path) -> bool:
