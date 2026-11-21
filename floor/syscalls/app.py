@@ -8,12 +8,20 @@ from secondbrain.sdk import Failed
 
 class App:
     name = "app"
-    rule = rules.asks("Stop Second Brain")
+    rules = {"shutdown": rules.asks("Shut down Second Brain"), "restart": rules.asks("Restart Second Brain")}
 
-    def stop(self, caller: Caller, restart: bool = False) -> str:
-        """End Second Brain, or restart it. What /quit and /restart do."""
+    def shutdown(self, caller: Caller) -> str:
+        """Unload every plugin and end Second Brain. Always asks."""
+        return self._stop(caller, False)
+
+    def restart(self, caller: Caller) -> str:
+        """Unload every plugin and start Second Brain again. Always asks."""
+        return self._stop(caller, True)
+
+    @staticmethod
+    def _stop(caller: Caller, restart: bool) -> str:
         handler = caller.dispatcher.on_stop
         if handler is None:
             raise Failed("nothing here knows how to stop the app yet", "unavailable")
-        handler(bool(restart))
-        return "Restarting." if restart else "Stopping."
+        handler(restart)
+        return "Restarting." if restart else "Shutting down."

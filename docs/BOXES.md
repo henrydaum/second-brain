@@ -19,7 +19,7 @@ from floor.dispatch import Dispatcher
 from floor.policy import Chain
 from secondbrain import manifest
 
-d = Dispatcher(approver=ask_the_user)                # approver(Question) -> "once" | "always" | "turn" | "no"
+d = Dispatcher(approver=ask_the_user)                # approver(Question) -> "once" | "always" | "task" | "no"
 box = open_plugin(manifest.read(path), d)            # start, on_load, then its capabilities are callable
 box.call("hello.greet", ["Henry"], chain=Chain("user"))
 box.stop()                                           # hide, let calls finish, on_unload, end
@@ -143,6 +143,6 @@ same way as a plugin's. Whether its code may run is judged like a plugin's
 
 ## 7. Not done yet
 
-- The plugin manager (checkpoints 3–5): states, dependency order, live SDK
-  updates (the wire's `table` message exists; nothing sends it yet).
+- Installing plugins (pip, the store). Loading, unloading and live SDK
+  updates are built: LIFECYCLE.md.
 - A user's "isolate this plugin" switch.

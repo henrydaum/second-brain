@@ -7,7 +7,7 @@ is refused in the sender, before a byte is written — live objects stay with
 their owner (see docs/BOXES.md §6). The same encode/decode runs for inline
 boxes too, so a plugin sees identical values wherever it runs.
 
-The conversation between the floor and a process box. Every message is an
+The exchange between the floor and a process box. Every message is an
 object with a kind 'k'; calls and requests carry an id chosen by their sender,
 so several can be in flight at once and nested calls work.
 

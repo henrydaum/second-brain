@@ -1,8 +1,8 @@
 # The floor
 
 The *floor* is the part of Second Brain that plugins cannot replace: the plugin
-contract, the SDK, the boxes code runs in, the security policy, and (next) the
-plugin manager. Everything else — conversations, the agent loop, the REPL, the
+contract, the SDK, the boxes code runs in, the security policy, and the
+loading and unloading of plugins. Everything else — conversations, the agent loop, the REPL, the
 LLM backends, tools — is a plugin that stands on it.
 
 This is the map. Boxes have their own document, [BOXES.md](BOXES.md); the tests
@@ -107,7 +107,7 @@ ones to plugin code. They are always there and no plugin may provide one of
 the same name. Each receives a **Caller** from the floor (who is asking, and
 through which chain), so a plugin can't act under another's name. They are
 the only doors to the outside world: `log`, `fs`, `net.http`, `proc`,
-`scripts.run`, `config` / `secrets`, `paths.get`, `plugins`, `app.stop` —
+`scripts.run`, `config` / `secrets`, `paths.get`, `plugins`, `app.shutdown` / `restart`, `security` —
 plus `stream.next / close`, which the SDK calls itself. What's in and why:
 [SDK_BUILTINS.md](SDK_BUILTINS.md); how: [SYSCALLS_PLAN.md](SYSCALLS_PLAN.md).
 Everything else (the database, the Timekeeper, conversations) is a plugin,
@@ -121,38 +121,20 @@ paths, hosts, commands) or, for a plugin's method, by whether its code may run
 (trusted or bundled code runs freely; otherwise its unseen libraries must be
 on the allowed-imports list, or the user is asked). Nothing is remembered but
 four standing lists (sites, writable folders, commands, imports), written only
-by the user's "always allow". Modes lockdown / ask / yolo per conversation, in
+by the user's "always allow". Modes lockdown / ask / yolo per session, in
 memory, as in the old app. Asking needs the user at the root of the chain;
 otherwise the call is refused, never left waiting.
 
-## 5. The plugin manager (checkpoints 3–5, next)
+## 5. Loading and unloading plugins (floor/registry.py, watcher.py, lifecycle.py)
 
-Follows the paper's lifecycle, the simplest thing that is provably right:
-
-- States, after DeepSeek's (Henry, 2026-11-20: keep this discipline, which the
-  old Second Brain lacked), as an explicit state machine where every
-  transition goes through one checked function:
-
-  `PENDING → LOADING → ACTIVE (or FAILED) → UNLOADING → DISPOSED`
-
-  PENDING: known, waiting for its required capabilities. LOADING: box starting,
-  `on_load` running. ACTIVE: its capabilities are visible. FAILED: loading
-  raised; not retried until something changes. UNLOADING: capabilities hidden,
-  waiting for dependents to unload, then undoing its effects. DISPOSED: gone;
-  a new load is a new instance.
-- Each plugin remembers the **committed view** (which provider *instance* it
-  loaded against, per required capability). After any change the manager
-  recomputes the **target view** from active providers: different ⇒
-  transition; missing ⇒ unload; same ⇒ nothing. Only plugins requiring a
-  changed capability are looked at.
-- One active provider per capability (already enforced by dispatch). **open:**
-  how the user picks between two installed providers of `db`.
-- Consumers unload before providers; providers load before consumers. Cycles
-  are detected from declarations; both sides stay inactive, user warned.
-- Optional capabilities: the plugin's SDK method list is refreshed live (the
-  wire's `table` message); it is not reloaded.
-- Already in place for it: boxes stop cleanly (hide capabilities, let calls in
-  flight finish, `on_unload`, end), a crashed box steps aside on its own.
+Described in [LIFECYCLE.md](LIFECYCLE.md). The registry knows every plugin
+and its state; the watcher reports that the folders changed; the lifecycle
+alone changes states, on one thread, and settles by one rule after every
+change: a plugin runs only while every capability it requires is provided by
+an ACTIVE plugin. States, after Cordis:
+`PENDING → LOADING → ACTIVE (or FAILED) → UNLOADING → DISPOSED`.
+Installing plugins (pip, the store, the install record) is a separate system,
+not built yet.
 
 ## 6. Undo: unload only
 
@@ -168,11 +150,13 @@ only what installation did, from the record written at checkpoint 3.
 
 ```
 second-brain/        the checkout — code only, never written at run time
-  main.py            bootstrap: folders, logging, discover plugins, report
+  main.py            start the floor and run until stopped (--check: only report)
   floor/             the kernel — never imported by plugins
     paths.py         every path, in one table (trees, roots, locate)
     log.py           logging setup        store.py      the floor's JSON files
     discovery.py     find plugins, read manifests, run the validator
+    registry.py      every plugin and its state    watcher.py    notices folder changes
+    lifecycle.py     the only thing that loads and unloads    run.py    the three started together
     validator.py     the bouncer
     syscalls/        the built-in SDK: log, fs, net, proc, scripts, config, paths, plugins, app, security
     boxes.py         process and inline boxes; open_plugin, run_script

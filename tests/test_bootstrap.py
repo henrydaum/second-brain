@@ -39,6 +39,6 @@ def test_boot_discovers_with_precedence_and_records():
 
 def test_main_prints_a_report(capsys):
     plugin(paths.BUNDLED.path / "plugins", "clock")
-    assert main.main() == 0
+    assert main.main(["--check"]) == 0
     out = capsys.readouterr().out
     assert "plugins: 1" in out and "clock" in out

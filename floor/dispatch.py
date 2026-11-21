@@ -43,6 +43,7 @@ class Dispatcher:
         self.policy = Policy(approver)
         self.reserved = set(syscalls.names(self.syscall_objects))
         self.on_stop = None                        # set by whoever runs the app: on_stop(restart: bool)
+        self.lifecycle = None                      # set by floor.lifecycle.Lifecycle, when plugins are managed
         self.boxes: dict[str, "Box"] = {}          # every running box, by name
         self.providers: dict[str, "Box"] = {}      # capability -> the box providing it
         self._lock = threading.Lock()
@@ -74,6 +75,11 @@ class Dispatcher:
         with self._lock:
             for cap in [c for c, b in self.providers.items() if b is box]:
                 del self.providers[cap]
+
+    def died(self, box: "Box") -> None:
+        """A box ended by itself; whoever manages plugins should know."""
+        if self.lifecycle is not None:
+            self.lifecycle.box_died(box)
 
     def forget(self, box: "Box") -> None:
         self.withdraw(box)

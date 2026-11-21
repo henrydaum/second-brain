@@ -12,7 +12,7 @@ from floor.syscalls import Caller
 from floor.validator import validate
 from secondbrain import Denied, manifest
 
-USER = Chain("user", ("cleaner",), conversation="c1")
+USER = Chain("user", ("cleaner",), session="c1")
 ASK = Ask("Delete something", "a.txt")
 
 
@@ -53,7 +53,7 @@ def test_ask_shows_the_floors_question_and_a_yes_covers_one_call():
     q = ask.asked[0]
     assert (q.who, q.call, q.title, q.args, str(q.chain)) == ("workspace:cleaner", "files.delete", "Delete something",
                                                                {"path": "a.txt"}, "user → cleaner")
-    assert [a for a, _ in q.options] == ["once", "no"]             # no list applies, no turn in flight
+    assert [a for a, _ in q.options] == ["once", "no"]             # no list applies, no task in flight
     assert "user → cleaner" in q.describe() and "[Allow once]" in q.describe()
 
 
@@ -85,7 +85,7 @@ def test_always_adds_to_the_standing_list(data_dir):
 
 # --- modes --------------------------------------------------------------------------------
 
-def test_modes_per_conversation():
+def test_modes_per_session():
     ask = Asker()
     p = Policy(ask)
     p.set_mode("c1", "yolo")
@@ -95,22 +95,22 @@ def test_modes_per_conversation():
     assert code(lambda: check(p)) == "lockdown"
     assert code(lambda: check(p, verdict=Never("no"))) == "never"  # never stays never
     p.set_mode("c1", "yolo")
-    assert code(lambda: check(p, Chain("floor", ("cleaner",), conversation="c1"))) == "unattended"   # yolo doesn't reach unattended work
+    assert code(lambda: check(p, Chain("floor", ("cleaner",), session="c1"))) == "unattended"   # yolo doesn't reach unattended work
     assert ask.asked == []
 
 
-def test_rest_of_this_turn():
-    ask = Asker("turn")
+def test_rest_of_this_task():
+    ask = Asker("task")
     p = Policy(ask)
-    p.begin_turn("c1")
+    p.begin_task("c1")
     check(p)
-    assert [a for a, _ in ask.asked[0].options] == ["once", "turn", "no"]
+    assert [a for a, _ in ask.asked[0].options] == ["once", "task", "no"]
     assert p.mode("c1") == "yolo"
-    check(p)                                                       # not asked again this turn
-    p.end_turn("c1")
+    check(p)                                                       # not asked again this task
+    p.end_task("c1")
     assert p.mode("c1") == "ask" and len(ask.asked) == 1
     with pytest.raises(ValueError):
-        p.set_mode("c1", "yolo", scope="turn")                     # no turn in flight
+        p.set_mode("c1", "yolo", scope="task")                     # no task in flight
 
 
 # --- the rules beside the syscalls ----------------------------------------------------------
@@ -244,7 +244,7 @@ def test_a_plugins_syscalls_are_judged_on_their_arguments(writer, tmp_path):
         writer.call("writer.write", [str(tmp_path / "out.md")])
     assert err.value.code == "unattended"
     writer.ask.answers = ["always"]
-    chain = Chain("user", conversation="c1")
+    chain = Chain("user", session="c1")
     writer.call("writer.write", [str(tmp_path / "out.md")], chain=chain)
     (q,) = writer.ask.asked
     assert q.call == "fs.write" and q.who == "workspace:writer" and q.args["path"] == str(tmp_path / "out.md")
@@ -254,13 +254,13 @@ def test_a_plugins_syscalls_are_judged_on_their_arguments(writer, tmp_path):
 
 def test_plugins_cannot_widen_their_own_permissions(writer):
     with pytest.raises(Denied) as err:
-        writer.call("writer.standing", chain=Chain("user", conversation="c1"))
+        writer.call("writer.standing", chain=Chain("user", session="c1"))
     assert err.value.code == "never" and writer.ask.asked == []
 
 
 def test_the_mode_syscall(writer):
     d = writer.dispatcher
-    chain = Chain("user", conversation="c1")
+    chain = Chain("user", session="c1")
     assert writer.call("writer.tighten", chain=chain) == "lockdown"               # free
     assert d.policy.mode("c1") == "lockdown"
     with pytest.raises(Denied) as err:                                              # loosening asks; lockdown refuses

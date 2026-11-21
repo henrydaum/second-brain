@@ -212,12 +212,16 @@ handle to `sdk.net.http` and the floor substitutes the value. Use
 sdk.log.info(message)                        # also debug, warning, error — into the Second Brain log
 sdk.paths.get(name)                          # workspace, scripts, plugins, temp, data, installed,
                                              # bundled, python (use it for pip), platform
-sdk.plugins.list()                           # every plugin, and whether it is running
+sdk.plugins.list()                           # every plugin: its state, and why if it isn't running
 sdk.plugins.describe(name)                   # its capabilities, methods and their parameters
 sdk.plugins.validate(path)                   # check a plugin before it is loaded; changes nothing
-sdk.app.stop(restart=False)
-sdk.security.mode()                          # this conversation's mode: lockdown, ask or yolo
-sdk.security.set_mode(mode, scope="conversation")   # or scope="turn"; lockdown is free, looser asks
+sdk.plugins.load(name)                       # load a pending or failed plugin
+sdk.plugins.unload(name)                     # unload it (what needs it unloads first); stays unloaded
+sdk.plugins.reload(name)                     # unload, then load
+sdk.app.shutdown()                           # unload everything and stop Second Brain; always asks
+sdk.app.restart()                            # ...and start it again; always asks
+sdk.security.mode()                          # this session's mode: lockdown, ask or yolo
+sdk.security.set_mode(mode, scope="session") # or scope="task"; lockdown is free, looser asks
 sdk.available()                              # the methods you can call right now
 ```
 
@@ -256,6 +260,28 @@ for word in sdk.pdf.words(doc):                   # items arrive in batches
 
 A handle works only with the plugin that made it, and dies when that plugin
 stops.
+
+## When your plugin loads
+
+Save a plugin into the workspace's plugins folder and Second Brain notices
+within a second or two: it validates the file, starts it in its own process,
+runs `on_load`, and its capabilities become callable. Save it again and it is
+reloaded, together with the plugins that require it. Delete it and it is
+unloaded. Nothing needs restarting.
+
+`sdk.plugins.list()` tells you where each plugin stands:
+
+| state | meaning |
+|---|---|
+| `active` | loaded; its capabilities can be called |
+| `pending` | not running yet; `error` says what it waits for — a capability in `requires` that no active plugin provides, or the user's approval for a library |
+| `failed` | the file was refused (`error` has the validator's message) or `on_load` raised; fix the file and it is tried again |
+| `loading`, `unloading` | on its way |
+
+A plugin loads only when everything in its `requires` is provided by an
+active plugin, and unloads when one of those goes away — so inside your
+methods the capabilities you require are always there. After writing or
+editing a plugin, check `sdk.plugins.list()` before relying on it.
 
 ## Where your code runs
 
@@ -327,10 +353,10 @@ writes the question itself — you can't change what asks:
 When the answer is no, the call raises `sdk.Denied` with a code: `refused`
 (the user said no), `unattended` (nobody was there to ask — for example in
 `on_load`, or on a thread you started; it never waits), `lockdown` (the
-conversation is in lockdown), `never`, or `undeclared` (a call your code
+session is in lockdown), `never`, or `undeclared` (a call your code
 doesn't show). Catch it like any `sdk.Failed` and carry on without. A yes
 covers that one call only. The rules in full: docs/POLICY.md.
 
-`sdk.security.mode()` tells you the conversation's mode (`lockdown`, `ask`,
+`sdk.security.mode()` tells you the session's mode (`lockdown`, `ask`,
 `yolo`); `sdk.security.set_mode("lockdown")` is always allowed, anything
 looser asks.

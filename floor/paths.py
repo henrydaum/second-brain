@@ -84,6 +84,20 @@ def relocate(data_dir: str | Path | None = None, bundled: str | Path | None = No
 relocate()
 
 
+def use_workspace(folder: str | Path | None) -> bool:
+    """Make 'folder' the active workspace — the tree the agent writes and the
+    watcher watches (None: the default, DATA_DIR/workspace). Says whether it changed."""
+    global WORKSPACE, TREES
+    path = Path(folder).expanduser().resolve() if folder else DATA_DIR / "workspace"
+    if path == WORKSPACE.path:
+        return False
+    WORKSPACE = Tree("workspace", path, "agent")
+    TREES = (WORKSPACE, INSTALLED, BUNDLED)
+    for r in ROOTS:
+        (path / r).mkdir(parents=True, exist_ok=True)
+    return True
+
+
 def dirs(root: str) -> list[Path]:
     """<tree>/<root> for every tree, most specific first."""
     _check_root(root)

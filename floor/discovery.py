@@ -19,7 +19,9 @@ class Discovery:
     plugins: dict[str, Manifest] = field(default_factory=dict)
     shadowed: list[tuple[Manifest, Manifest]] = field(default_factory=list)   # (loser, winner)
     errors: list[ManifestError] = field(default_factory=list)
+    broken: dict[Path, str] = field(default_factory=dict)          # file or folder -> why it is not a loadable plugin
     warnings: dict[str, list[str]] = field(default_factory=dict)   # plugin name -> validator warnings
+    trusted: dict[str, bool] = field(default_factory=dict)         # plugin name -> the validator trusts its code
 
     def providers(self) -> dict[str, list[str]]:
         """capability -> names of the plugins that provide it (more than one = a conflict
@@ -42,19 +44,23 @@ def discover(plugin_dirs: list[Path]) -> Discovery:
                 continue
             try:
                 m = manifest.read(path)
+                taken = [cap for cap in m.provides if cap in syscalls.NAMES]
+                if taken:
+                    raise ManifestError(f"{path}: '{taken[0]}' is provided by the floor; a plugin cannot provide it")
+                report = validator.validate({rel: m.root / rel for rel in m.files})
+                if not report.ok:
+                    raise ManifestError(f"{path}: refused by the validator: " + "; ".join(map(str, report.errors)))
             except ManifestError as e:
                 found.errors.append(e)
+                found.broken[path] = str(e)
                 continue
-            taken = [cap for cap in m.provides if cap in syscalls.NAMES]
-            if taken:
-                found.errors.append(ManifestError(f"{path}: '{taken[0]}' is provided by the floor; a plugin cannot provide it"))
+            except OSError as e:                       # the file went away or changed while being read
+                found.broken[path] = f"{path}: could not be read ({e})"
                 continue
-            report = validator.validate({rel: m.root / rel for rel in m.files})
-            if not report.ok:
-                found.errors.append(ManifestError(f"{path}: refused by the validator: " + "; ".join(map(str, report.errors))))
-                continue
-            if report.warnings and m.name not in found.plugins:
-                found.warnings[m.name] = [str(w) for w in report.warnings]
+            if m.name not in found.plugins:
+                found.trusted[m.name] = report.trusted
+                if report.warnings:
+                    found.warnings[m.name] = [str(w) for w in report.warnings]
             if m.name in found.plugins:
                 found.shadowed.append((m, found.plugins[m.name]))
             else:

@@ -1,0 +1,287 @@
+"""The lifecycle: the only part of the floor that changes a plugin's state.
+
+One worker thread takes orders from a queue, one at a time, so transitions
+never race:
+
+  start()    scan the folders, register every plugin, load what is ready
+  sync()     the folders changed (the watcher says so): register what was
+             added, reload what was edited, dispose what was removed
+  load / unload / reload(name)    on request
+  stop()     unload everything, dependents first
+
+After every order it settles, by the rule borrowed from Cordis: a plugin runs
+only while every capability it requires is provided by an ACTIVE plugin.
+
+  * every PENDING plugin whose requirements are met loads — providers before
+    the plugins that need them, because the others are not ready until then
+  * every ACTIVE plugin whose provider went away or was replaced unloads —
+    and before any plugin stops, the plugins that loaded against it stop
+  * repeat until nothing moves
+
+An edit is an unload and a load of one plugin; the plugins that depend on it
+follow, because the provider they loaded against is gone. Whenever the set of
+capabilities changes, every running box is sent the new SDK table.
+"""
+from __future__ import annotations
+
+import logging
+import queue
+import threading
+from pathlib import Path
+from typing import Any, Callable
+
+from floor import paths, store
+from floor.boxes import open_plugin
+from floor.dispatch import Dispatcher
+from floor.policy import Chain
+from floor.registry import Changes, Record, Registry, State
+from secondbrain.sdk import Denied, Failed
+
+logger = logging.getLogger("floor.lifecycle")
+
+ASKABLE = ("unattended", "lockdown", "refused")      # a load refused for want of a yes: it waits, it hasn't failed
+
+
+class Lifecycle:
+    def __init__(self, dispatcher: Dispatcher, registry: Registry | None = None) -> None:
+        self.dispatcher = dispatcher
+        self.registry = registry or Registry()
+        dispatcher.lifecycle = self
+        self._orders: queue.Queue = queue.Queue()
+        self._thread: threading.Thread | None = None
+        self._lock = threading.Lock()              # guards adding and removing records
+        self._hook: str | None = None              # the plugin whose on_load / on_unload is running now
+
+    # --- orders -----------------------------------------------------------------------
+    def start(self) -> Changes:
+        """Begin taking orders, and load every plugin found in the folders."""
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._work, name="lifecycle", daemon=True)
+            self._thread.start()
+        return self.sync()
+
+    def stop(self) -> None:
+        """Unload every plugin, dependents first, and stop taking orders."""
+        if self._thread is None:
+            return
+        self._order(self._unload_all)
+        self._orders.put(None)
+        self._thread.join()
+        self._thread = None
+
+    def sync(self, wait: bool = True, hold: tuple[str, ...] = ()) -> Changes | None:
+        """Bring the registry in line with the plugin folders. 'hold' names plugin
+        files or folders still being written: they are left as they are for now."""
+        return self._order(lambda: self._sync(hold), wait=wait)
+
+    def load(self, name: str, chain: Chain | None = None, wait: bool = True) -> dict | None:
+        """Load a plugin that is pending or failed (asking the user, if its code needs a yes and 'chain' has one)."""
+        return self._order(lambda: self._on_request(name, "load", chain), wait=wait)
+
+    def unload(self, name: str, wait: bool = True) -> dict | None:
+        """Unload a plugin and keep it unloaded until load() or its file changes."""
+        return self._order(lambda: self._on_request(name, "unload", None), wait=wait)
+
+    def reload(self, name: str, chain: Chain | None = None, wait: bool = True) -> dict | None:
+        return self._order(lambda: self._on_request(name, "reload", chain), wait=wait)
+
+    def box_died(self, box) -> None:
+        """A box ended by itself (crash, killed call). Told by the dispatcher."""
+        if self._thread is not None:
+            self._order(lambda: self._died(box), wait=False)
+
+    # --- reading ------------------------------------------------------------------------
+    def list(self) -> list[dict]:
+        with self._lock:                           # records are not added or removed while we read
+            return [self.registry.describe(r) for _, r in sorted(self.registry.records.items())]
+
+    def get(self, name: str) -> Record | None:
+        return self.registry.records.get(name)
+
+    def can_wait(self, callers: tuple[str, ...], name: str, stops: bool) -> bool:
+        """May a call made by these plugins wait for an order about 'name'? Not if
+        the order would stop one of them (it would wait for the call to end), nor
+        if one of them is inside the on_load / on_unload the worker is running."""
+        if self._hook in callers:
+            return False
+        stopping: set[str] = set()
+        todo = [name] if stops else []
+        while todo:
+            record = self.registry.records.get(todo.pop())
+            if record is not None and record.name not in stopping:
+                stopping.add(record.name)
+                todo += [d.name for d in self.registry.dependents(record)]
+        return not (stopping & set(callers))
+
+    # --- the worker ---------------------------------------------------------------------
+    def _order(self, fn: Callable[[], Any], wait: bool = True) -> Any:
+        if self._thread is None:
+            raise Failed("the plugin lifecycle is not running", "unavailable")
+        if threading.current_thread() is self._thread:
+            return fn()                                # an order given while carrying one out
+        slot: dict = {"done": threading.Event()}
+        self._orders.put((fn, slot))
+        if not wait:
+            return None
+        slot["done"].wait()
+        if "error" in slot:
+            raise slot["error"]
+        return slot.get("value")
+
+    def _work(self) -> None:
+        while True:
+            order = self._orders.get()
+            if order is None:
+                return
+            fn, slot = order
+            try:
+                slot["value"] = fn()
+            except BaseException as e:  # noqa: BLE001 — the worker must outlive any one order
+                if not isinstance(e, Failed):
+                    logger.exception("a lifecycle order failed")
+                slot["error"] = e
+            finally:
+                slot["done"].set()
+
+    # --- what the orders do (worker thread only) ----------------------------------------------
+    def _sync(self, hold: tuple[str, ...] = ()) -> Changes:
+        wanted = store.read("settings").get("floor.workspace") or None
+        try:
+            if paths.use_workspace(wanted if isinstance(wanted, str) else None):
+                logger.info("the active workspace is now %s", paths.WORKSPACE.path)
+        except OSError as e:
+            logger.error("cannot use %r as the workspace: %s", wanted, e)
+        fresh = self.registry.scan()
+        for path in map(Path, hold):                 # still changing: keep what we have, take nothing new
+            fresh = {n: r for n, r in fresh.items() if r.path != path}
+            fresh.update({n: r for n, r in self.registry.records.items() if r.path == path})
+        changes = self.registry.diff(fresh)
+        for name in changes.removed:
+            record = self.registry.records[name]
+            self._unload(record)
+            record.state = State.DISPOSED
+            with self._lock:
+                del self.registry.records[name]
+            logger.info("%s: removed", name)
+        for name in changes.changed:
+            self._unload(self.registry.records[name])
+            with self._lock:
+                self.registry.records[name] = fresh[name]
+            logger.info("%s: changed; %s", name, _verdict(fresh[name]))
+        for name in changes.added:
+            with self._lock:
+                self.registry.records[name] = fresh[name]
+            logger.info("%s: found in %s; %s", name, fresh[name].tree, _verdict(fresh[name]))
+        for name in changes.added + changes.changed:
+            if fresh[name].state is State.FAILED:
+                logger.warning("%s: %s", name, fresh[name].error)
+        self._settle()
+        return changes
+
+    def _on_request(self, name: str, what: str, chain: Chain | None) -> dict:
+        record = self.registry.records.get(name)
+        if record is None:
+            raise Failed(f"no plugin named '{name}'", "not_found")
+        if what in ("unload", "reload"):
+            self._unload(record)
+        if what == "unload":
+            record.held = "unloaded on request"
+        elif record.state is not State.ACTIVE:
+            if record.manifest is None:
+                raise Failed(record.error, "invalid")
+            record.held, record.error = "", ""
+            record.state = State.PENDING
+            missing = self.registry.missing(record)
+            if not missing:
+                self._load(record, chain)
+        self._settle()
+        return self.registry.describe(record)
+
+    def _died(self, box) -> None:
+        for record in list(self.registry.records.values()):
+            if record.box is box and record.state is State.ACTIVE:
+                for dependent in self.registry.dependents(record):
+                    self._unload(dependent)
+                record.state, record.box, record.against = State.FAILED, None, {}
+                record.error = box._stopped() if hasattr(box, "_stopped") else f"'{record.name}' stopped"
+                logger.warning("%s: %s", record.name, record.error)
+                self._tables()
+                self._settle()
+
+    def _unload_all(self) -> None:
+        while True:
+            running = [r for r in self.registry.records.values() if r.state is State.ACTIVE]
+            if not running:
+                return
+            self._unload(running[0])
+
+    def _settle(self) -> None:
+        while True:
+            stale = self.registry.stale()
+            if stale:
+                self._unload(stale[0])
+                continue
+            ready = self.registry.ready()
+            if ready:
+                self._load(ready[0])
+                continue
+            return
+
+    # --- the two transitions ----------------------------------------------------------------
+    def _load(self, record: Record, chain: Chain | None = None) -> None:
+        """PENDING -> LOADING -> ACTIVE, or FAILED (or back to PENDING, held, if it needs a yes nobody gave)."""
+        record.state, record.error = State.LOADING, ""
+        record.against = {cap: p.name for cap in record.requires if (p := self.registry.provider(cap))}
+        self._hook = record.name
+        try:
+            record.box = open_plugin(record.manifest, self.dispatcher, chain=chain)
+            record.state = State.ACTIVE
+        except Denied as e:
+            record.against = {}
+            if e.code in ASKABLE:
+                record.state, record.held = State.PENDING, f"needs your approval: {e}"
+                logger.warning("%s: not loaded, %s", record.name, record.held)
+            else:
+                record.state, record.error = State.FAILED, str(e)
+        except Failed as e:
+            record.state, record.error, record.against = State.FAILED, str(e), {}
+            logger.warning("%s: failed to load: %s", record.name, e)
+        except Exception as e:  # noqa: BLE001
+            logger.exception("%s: failed to load", record.name)
+            record.state, record.error, record.against = State.FAILED, f"{type(e).__name__}: {e}", {}
+        finally:
+            self._hook = None
+        self._tables()
+
+    def _unload(self, record: Record) -> None:
+        """ACTIVE -> UNLOADING -> PENDING; the plugins that loaded against it go first."""
+        if record.state is not State.ACTIVE:
+            return
+        for dependent in self.registry.dependents(record):
+            self._unload(dependent)
+        record.state = State.UNLOADING
+        self._hook = record.name
+        try:
+            record.box.stop()
+        except Exception:  # noqa: BLE001
+            logger.exception("%s: while unloading", record.name)
+        finally:
+            self._hook = None
+        record.box, record.against, record.state = None, {}, State.PENDING
+        logger.info("unloaded %s", record.name)
+        self._tables()
+
+    def _tables(self) -> None:
+        """Send every running box the SDK's current method list."""
+        available = self.dispatcher.available()
+        for box in list(self.dispatcher.boxes.values()):
+            try:
+                box.refresh(available)
+            except Exception:  # noqa: BLE001
+                logger.exception("could not update %s's SDK", box.name)
+
+
+def _verdict(record: Record) -> str:
+    if record.manifest is None:
+        return "refused by the validator"
+    return "the validator trusts it" if record.trusted else "passes the validator, not trusted (runs in its own process)"

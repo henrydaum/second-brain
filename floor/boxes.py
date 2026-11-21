@@ -121,6 +121,9 @@ class Box:
         self.dead = True
         self.dispatcher.forget(self)
 
+    def refresh(self, available: list[str]) -> None:
+        """Tell the box's SDK which methods exist now."""
+
     # --- what each kind supplies ------------------------------------------------------
     def _call(self, method: str, args: list, kwargs: dict, chain: Chain, timeout: float | None) -> Any:
         raise NotImplementedError
@@ -231,6 +234,10 @@ class ProcessBox(Box):
             return answer.get("value")
         wire.raise_error(answer.get("error") or {"kind": "failed", "message": self._stopped(), "code": "box_exited"})
 
+    def refresh(self, available: list[str]) -> None:
+        if not self.dead and self.ready.is_set():
+            self._send({"k": "table", "available": available})
+
     # --- internals ------------------------------------------------------------
     def _send(self, message: dict) -> None:
         data = wire.pack(message)
@@ -323,6 +330,7 @@ class ProcessBox(Box):
             state.done.set()
         if self.proc is not None:
             self.proc.poll()                             # reap if it has exited
+        self.dispatcher.died(self)
 
     def _kill(self) -> None:
         self.dispatcher.withdraw(self)                   # new callers hear 'unavailable' at once
@@ -392,6 +400,10 @@ class InlineBox(Box):
             raise Failed(f"{type(e).__name__}: {e}", "error") from e
         finally:
             _current.reset(token)
+
+    def refresh(self, available: list[str]) -> None:
+        if not self.dead:
+            self.sdk.update(available)
 
     def _transport(self, method: str, args: list, kwargs: dict) -> Any:
         if self.dead:

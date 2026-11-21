@@ -1,4 +1,6 @@
-"""plugins — what is installed, what is running, and checking a plugin's code."""
+"""plugins — what is there, what state each plugin is in, loading and unloading
+them, and checking a plugin's code. All free: whether a plugin's *code* may run
+is judged when it loads (docs/POLICY.md §3), not here."""
 from __future__ import annotations
 
 from typing import Any
@@ -14,10 +16,12 @@ from secondbrain.sdk import Failed
 
 class Plugins:
     name = "plugins"
-    rules = {"load": rules.asks("Load a plugin"), "unload": rules.asks("Unload a plugin")}   # plugin manager: to be judged like running code
 
     def list(self, caller: Caller) -> list[dict]:
-        """Every plugin found in the three trees, and whether it is running."""
+        """Every plugin found in the three trees, with its state (pending, loading,
+        active, unloading, failed) and, if it is not running, why."""
+        if caller.dispatcher.lifecycle is not None:
+            return caller.dispatcher.lifecycle.list()
         found = discovery.discover(paths.dirs("plugins"))
         running = caller.dispatcher.boxes
         out = []
@@ -27,7 +31,8 @@ class Plugins:
             out.append({"name": m.name, "description": m.description, "provides": list(m.provides),
                         "requires": list(m.requires), "tree": located.tree.name if located else "elsewhere",
                         "path": str(m.path), "running": bool(box and not box.dead),
-                        "where": box.where if box and not box.dead else None})
+                        "state": "active" if box and not box.dead else "pending",
+                        "where": box.where if box and not box.dead else None, "error": ""})
         return out
 
     def describe(self, caller: Caller, name: str) -> dict:
@@ -53,11 +58,32 @@ class Plugins:
                 "errors": [str(f) for f in report.errors], "warnings": [str(f) for f in report.warnings],
                 "needs_process": report.needs_process, **_describe(m)}
 
-    def load(self, caller: Caller, name: str) -> None:
-        raise Failed("loading plugins arrives with the plugin manager (checkpoints 3–5)", "unavailable")
+    def load(self, caller: Caller, name: str) -> dict:
+        """Load a plugin that is pending or failed. Answers its entry from list()."""
+        return self._order(caller, "load", name)
 
-    def unload(self, caller: Caller, name: str) -> None:
-        raise Failed("unloading plugins arrives with the plugin manager (checkpoints 3–5)", "unavailable")
+    def unload(self, caller: Caller, name: str) -> dict:
+        """Unload a plugin (the plugins that need it unload first). It stays
+        unloaded until load() or until its file changes."""
+        return self._order(caller, "unload", name)
+
+    def reload(self, caller: Caller, name: str) -> dict:
+        """Unload and load a plugin again, with whatever depends on it."""
+        return self._order(caller, "reload", name)
+
+    @staticmethod
+    def _order(caller: Caller, what: str, name: str) -> dict:
+        life = caller.dispatcher.lifecycle
+        if life is None:
+            raise Failed("nothing here is managing plugins", "unavailable")
+        if life.get(name) is None:
+            raise Failed(f"no plugin named '{name}'", "not_found")
+        # A plugin can't wait for its own stop (or for a stop it is in the middle of
+        # causing): such an order is taken and carried out once the call returns.
+        wait = life.can_wait(caller.chain.links, name, stops=what != "load")
+        kwargs = {"wait": wait} if what == "unload" else {"wait": wait, "chain": caller.chain}
+        done = getattr(life, what)(name, **kwargs)
+        return done or {**life.registry.describe(life.get(name)), "scheduled": what}
 
 
 def _describe(m: manifest.Manifest) -> dict[str, Any]:

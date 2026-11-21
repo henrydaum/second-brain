@@ -1,0 +1,64 @@
+"""The running floor: the dispatcher, the plugin lifecycle and the watcher,
+started and stopped together.
+
+    floor = Floor(approver=ask_the_user)
+    floor.start()            # load every plugin found; start watching the folders
+    restart = floor.wait()   # until sdk.app.shutdown() / restart(), or floor.request_stop()
+    floor.stop()             # stop watching; unload every plugin, dependents first
+"""
+from __future__ import annotations
+
+import logging
+import threading
+
+from floor import paths
+from floor.dispatch import Dispatcher
+from floor.lifecycle import Lifecycle
+from floor.policy import Approver
+from floor.watcher import INTERVAL, Watcher
+
+logger = logging.getLogger("floor.run")
+
+
+class Floor:
+    def __init__(self, approver: Approver | None = None, watch_interval: float = INTERVAL) -> None:
+        self.dispatcher = Dispatcher(approver=approver)
+        self.lifecycle = Lifecycle(self.dispatcher)
+        self.registry = self.lifecycle.registry
+        self.watcher = Watcher(lambda found: self.lifecycle.sync(wait=False, hold=tuple(found["changing"])),
+                               interval=watch_interval)
+        self.dispatcher.on_stop = self.request_stop
+        self._stop = threading.Event()
+        self.restart = False
+        self.running = False
+
+    def start(self) -> None:
+        paths.ensure_layout()
+        self.lifecycle.start()
+        self.watcher.start()
+        self.running = True
+        logger.info("started; %d plugin(s) active", sum(p["running"] for p in self.lifecycle.list()))
+
+    def request_stop(self, restart: bool = False) -> None:
+        """Ask the app to shut down (what sdk.app.shutdown and restart do). The
+        one who called start() carries it out, after wait() returns."""
+        self.restart = bool(restart)
+        self._stop.set()
+
+    @property
+    def stop_requested(self) -> bool:
+        return self._stop.is_set()
+
+    def wait(self, timeout: float | None = None) -> bool:
+        """Block until a stop is requested; answers whether a restart was asked for."""
+        self._stop.wait(timeout)
+        return self.restart
+
+    def stop(self) -> None:
+        if not self.running:
+            return
+        self.running = False
+        self.watcher.stop()
+        self.lifecycle.stop()
+        self.dispatcher.close()
+        logger.info("stopped")

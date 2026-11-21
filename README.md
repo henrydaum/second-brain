@@ -1,14 +1,15 @@
 # Second Brain (rewrite)
 
 A self-hosted AI agent built on a small *floor* — the plugin contract, the SDK,
-boxes that plugins run in, the security policy and (next) the plugin manager —
+boxes that plugins run in, the security policy and the loading and unloading of plugins —
 with everything else as plugins. See docs/FLOOR.md for the map and
 docs/BOXES.md for boxes.
 
 ## Run
 
     python3 -m venv .venv && .venv/bin/pip install -e .[dev]
-    .venv/bin/python main.py          # sets up the data folder (~/.local/share/second-brain), finds plugins, reports
+    .venv/bin/python main.py          # loads every plugin, watches the plugin folders, runs until Ctrl-C
+    .venv/bin/python main.py --check  # only reports what is in the plugin folders
     .venv/bin/python -m pytest        # tests
 
 ## Layout

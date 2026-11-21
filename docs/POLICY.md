@@ -34,14 +34,14 @@ method; none means free.
 
 | syscall | free | ask | never |
 |---|---|---|---|
-| fs.read / read_bytes / stat / exists / list / search / temp, log.\*, paths.get, plugins.list / describe / validate, config.read, proc.status / stop, security.mode, scripts.run | always | | |
+| fs.read / read_bytes / stat / exists / list / search / temp, log.\*, paths.get, plugins.\* (list, describe, validate, load, unload, reload), config.read, proc.status / stop, security.mode, scripts.run | always | | |
 | fs.write / write_bytes / mkdir / delete / move | in the workspace, the temp folder, or a writable folder | elsewhere (offer: always allow this folder) | the data folder's own files (settings, logs, installed tree) and the app's code |
 | net.http | host on the allowed list (covers subdomains) | any other host (offer: always allow it); to_file judged as a write | |
 | proc.run / start | command on the allowed list ("git status", or "git" for all of git) | anything else (offer: always allow the command, unless it has shell syntax) | |
 | config.write | your own settings | anyone else's | the four standing lists |
 | secrets.reveal | a secret of a plugin in the chain | | anyone else's |
 | security.set_mode | to lockdown | anything looser | |
-| app.stop, plugins.load / unload | | always | |
+| app.shutdown, app.restart | | always | |
 
 Paths are resolved first (symlinks followed), so the rule judges what the act
 really touches. scripts.run is free as a call; running the script's code is
@@ -83,32 +83,33 @@ options); the approver shows it and returns an answer:
 |---|---|---|
 | once | always | this call only |
 | always | when a standing list applies | adds to the list, then allows |
-| turn | while a turn is in flight in the chain's conversation | yolo for the rest of the turn |
+| task | while a task is in flight in the chain's session | yolo for the rest of the task |
 | no | always | refused; the same caller isn't asked the same thing again for 30 s |
 
 Timeouts along the chain pause while the user is being asked.
 
 ## 6. Modes — as in the old Second Brain
 
-Per conversation, in memory only (a restart returns to ask):
+The floor knows nothing about conversations or agents, so modes hang on two
+neutral things: a **session** — any label whoever starts the work puts on the
+chain (`Chain(..., session=...)`) — and a **task**, a stretch of work inside
+a session that its owner brackets with `policy.begin_task(s)` /
+`end_task(s)`. (A conversation plugin would use one session per conversation
+and one task per turn.) Per session, in memory only (a restart returns to ask):
 **lockdown** refuses whatever would ask, **ask** asks, **yolo** allows it.
-`policy.begin_turn(c)` / `end_turn(c)` bracket a turn; "for the rest of this
-turn" sets the turn's mode, which outranks the conversation's until the turn
-ends. The mode only stands in for a question: free stays free, never stays
+"For the rest of this task" sets the task's mode, which outranks the session's
+until the task ends. The mode only stands in for a question: free stays free, never stays
 never, and unattended work is refused in every mode (yolo never reaches it).
 Plugins read and set it through `sdk.security.mode()` /
 `sdk.security.set_mode(mode, scope)` — lockdown free, anything looser asks (so
 lockdown can't be left that way; the front end sets the mode on the policy
-directly, as the old app's typed /mode did). The chain carries the
-conversation (`Chain(..., conversation=...)`); the conversation plugin
-(checkpoint 6) will set it, the REPL until then.
+directly, as the old app's typed /mode did).
 
 ## 7. Not done yet
 
 - A plugin asking the user itself, mid-method (Henry's pending decision: an
   SDK method that opens a permission dialog and returns the answer).
-- Installing: ask once, record the imports (checkpoint 3); plugins.load /
-  unload judged like running code (plugin manager).
+- Installing (the plugin manager, later): ask once, record the imports.
 - A way to list and revoke standing permissions (/permissions).
 - Polish the old app had: never offering "always" for shells and
   interpreters, merging list entries, a dialog timeout in the approver.

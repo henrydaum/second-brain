@@ -23,9 +23,10 @@ Who decides what (docs/POLICY.md):
     otherwise ask
   * the four standing permissions are lists in the floor's settings, written
     only by a user's "always allow" answer
-  * modes, per conversation and in memory, as in the old app: lockdown
+  * modes, per session and in memory, as in the old app: lockdown
     refuses whatever would ask, yolo allows it, ask (the default) asks;
-    "for the rest of this turn" is yolo for the turn in flight
+    "for the rest of this task" is yolo until whoever began the task ends it.
+    Sessions and tasks are the caller's to define (begin_task / end_task)
 
 Asking needs someone there: if the chain of calls did not start with the user
 (a timer, the floor loading a plugin, a thread the plugin started) a call that
@@ -89,13 +90,14 @@ def strictest(*verdicts: Verdict) -> Verdict:
 @dataclass(frozen=True)
 class Chain:
     """Who started the work, and the plugins it passed through, last = the caller.
-    'conversation' is the conversation the work belongs to (its mode applies);
+    'session' is a label whoever started the work gave it (the floor doesn't
+    know what it stands for); modes are kept per session;
     'clocks' are the timeouts running along the way; they stop while the user
     is being asked something."""
     root: str = "floor"                    # "user" | "floor" | "plugin" (a plugin's own thread)
     links: tuple[str, ...] = ()
     clocks: tuple = field(default=(), compare=False, repr=False)
-    conversation: str | None = None
+    session: str | None = None
 
     @property
     def caller(self) -> str:
@@ -106,10 +108,10 @@ class Chain:
         return self.root == "user"
 
     def push(self, name: str) -> "Chain":
-        return Chain(self.root, self.links + (name,), self.clocks, self.conversation)
+        return Chain(self.root, self.links + (name,), self.clocks, self.session)
 
     def timed(self, clock) -> "Chain":
-        return Chain(self.root, self.links, self.clocks + (clock,), self.conversation)
+        return Chain(self.root, self.links, self.clocks + (clock,), self.session)
 
     def __str__(self) -> str:
         return " → ".join((self.root, *self.links))
@@ -159,44 +161,44 @@ class Question:
 
 
 # The approver shows a Question and returns one of its options' answers:
-# "once", "always", "turn" or "no".
+# "once", "always", "task" or "no".
 Approver = Callable[[Question], str]
 
 
 class Policy:
     def __init__(self, approver: Approver | None = None) -> None:
         self.approver = approver
-        self._modes: dict[str, str] = {}              # conversation -> mode
-        self._turns: dict[str, str | None] = {}       # conversation -> its turn's mode, while a turn is in flight
+        self._modes: dict[str, str] = {}              # session -> mode
+        self._tasks: dict[str, str | None] = {}       # session -> its task's mode, while a task is in flight
         self._refused: dict[tuple[str, str], float] = {}
         self._lock = threading.RLock()                # one question at a time
 
     # --- modes (memory only: a restart returns to ask) ------------------------------
-    def mode(self, conversation: str | None) -> str:
+    def mode(self, session: str | None) -> str:
         with self._lock:
-            return self._turns.get(conversation) or self._modes.get(conversation, "ask")
+            return self._tasks.get(session) or self._modes.get(session, "ask")
 
-    def set_mode(self, conversation: str | None, mode: str, scope: str = "conversation") -> None:
+    def set_mode(self, session: str | None, mode: str, scope: str = "session") -> None:
         if mode not in MODES:
             raise ValueError(f"mode must be one of {MODES}")
         with self._lock:
-            if scope == "turn":
-                if conversation not in self._turns:
-                    raise ValueError("no turn is in flight in that conversation")
-                self._turns[conversation] = mode
+            if scope == "task":
+                if session not in self._tasks:
+                    raise ValueError("no task is in flight in that session")
+                self._tasks[session] = mode
             else:
-                self._modes[conversation] = mode
+                self._modes[session] = mode
 
-    def begin_turn(self, conversation: str) -> None:
+    def begin_task(self, session: str) -> None:
         with self._lock:
-            self._turns[conversation] = None
+            self._tasks[session] = None
 
-    def end_turn(self, conversation: str) -> None:
+    def end_task(self, session: str) -> None:
         with self._lock:
-            self._turns.pop(conversation, None)
+            self._tasks.pop(session, None)
 
-    def in_turn(self, conversation: str | None) -> bool:
-        return conversation in self._turns
+    def in_task(self, session: str | None) -> bool:
+        return session in self._tasks
 
     # --- deciding -------------------------------------------------------------------
     def check(self, chain: Chain, who: str, call: str, verdict: Verdict, args: dict | None = None) -> None:
@@ -208,20 +210,20 @@ class Policy:
         if not chain.attended or self.approver is None:
             raise Denied(f"'{who}' needs your approval for {call} ({_what(verdict)}), "
                          f"and nobody was there to give it", "unattended")
-        mode = self.mode(chain.conversation)
+        mode = self.mode(chain.session)
         if mode == "yolo":
             return
         if mode == "lockdown":
             raise Denied(f"'{who}' needs your approval for {call} ({_what(verdict)}); "
-                         f"this conversation is in lockdown", "lockdown")
+                         f"this session is in lockdown", "lockdown")
         with self._lock:
             if time.monotonic() - self._refused.get((who, call), -REFUSAL_MEMORY) < REFUSAL_MEMORY:
                 raise Denied(f"you did not allow '{who}' {call}", "refused")
             options = [("once", "Allow once")]
             if verdict.always:
                 options.append(("always", f"Always allow {', '.join(verdict.always[1])}"))
-            if self.in_turn(chain.conversation):
-                options.append(("turn", "Allow, and stop asking for the rest of this turn"))
+            if self.in_task(chain.session):
+                options.append(("task", "Allow, and stop asking for the rest of this task"))
             options.append(("no", "Deny"))
             question = Question(who, call, verdict.title, verdict.detail, dict(args or {}), chain, tuple(options))
             for clock in chain.clocks:
@@ -233,8 +235,8 @@ class Policy:
                     clock.resume()
             if answer == "always" and verdict.always:
                 remember(*verdict.always)
-            elif answer == "turn" and self.in_turn(chain.conversation):
-                self.set_mode(chain.conversation, "yolo", scope="turn")
+            elif answer == "task" and self.in_task(chain.session):
+                self.set_mode(chain.session, "yolo", scope="task")
             elif answer != "once":
                 self._refused[(who, call)] = time.monotonic()
                 raise Denied(f"you did not allow '{who}' {call}", "refused")

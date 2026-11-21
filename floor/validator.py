@@ -69,7 +69,7 @@ USE_SDK = {
     "socket": NET, "ssl": NET, "http": NET, "urllib": NET, "ftplib": NET, "smtplib": NET,
     "poplib": NET, "imaplib": NET, "telnetlib": NET, "xmlrpc": NET, "socketserver": NET,
     "_socket": NET, "requests": NET, "httpx": NET, "urllib3": NET, "aiohttp": NET,
-    "logging": "sdk.log", "signal": "sdk.app.stop (the floor owns signals)",
+    "logging": "sdk.log", "signal": "sdk.app.shutdown (the floor owns signals)",
 }
 
 # Machinery that runs code by other routes or reaches into the interpreter: will not load.
@@ -136,7 +136,7 @@ BANNED_BUILTINS = {
     "compile": "ordinary code", "__import__": "a plain import statement",
     "breakpoint": "sdk.log", "help": "nothing (it can run a pager and import modules)",
     "globals": "the names themselves", "locals": "the names themselves",
-    "vars": "the attribute by name", "exit": "sdk.app.stop", "quit": "sdk.app.stop",
+    "vars": "the attribute by name", "exit": "sdk.app.shutdown", "quit": "sdk.app.shutdown",
 }
 
 # Underscore names that are public API (namedtuple's); other objects' private parts make code untrusted.

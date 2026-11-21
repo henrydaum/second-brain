@@ -34,7 +34,7 @@ def test_every_syscall_is_registered_with_a_rule():
         assert callable(rule) and callable(fn), method
     assert set(syscalls.NAMES) == set(syscalls.names(d.syscall_objects))
     assert {"log.info", "config.read", "config.write", "secrets.reveal", "paths.get", "plugins.list",
-            "plugins.describe", "plugins.validate", "scripts.run", "app.stop", "security.mode", "security.set_mode"} <= set(d.syscalls)
+            "plugins.describe", "plugins.validate", "scripts.run", "app.shutdown", "app.restart", "plugins.load", "plugins.unload", "plugins.reload", "security.mode", "security.set_mode"} <= set(d.syscalls)
 
 
 def test_a_plugin_cannot_provide_a_syscall_capability(data_dir):
@@ -219,14 +219,15 @@ def test_a_damaged_settings_file_is_named(d):
         d.dispatch(Chain("floor"), "config.read", ["floor.max_download_mb"], {})
 
 
-def test_app_stop(d):
+def test_app_shutdown_and_restart(d):
     with pytest.raises(Failed) as err:
-        d.dispatch(Chain("floor"), "app.stop", [], {})
+        d.dispatch(Chain("floor"), "app.shutdown", [], {})
     assert err.value.code == "unavailable"
     asked = []
     d.on_stop = asked.append
-    assert d.dispatch(Chain("floor"), "app.stop", [], {"restart": True}) == "Restarting."
-    assert asked == [True]
+    assert d.dispatch(Chain("floor"), "app.restart", [], {}) == "Restarting."
+    assert d.dispatch(Chain("floor"), "app.shutdown", [], {}) == "Shutting down."
+    assert asked == [True, False]
 
 
 # --- scripts ------------------------------------------------------------------------------

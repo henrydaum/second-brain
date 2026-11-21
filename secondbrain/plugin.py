@@ -58,7 +58,7 @@ class Plugin:
 
     Declarations (literals, read without importing):
       name         required; lowercase [a-z0-9_]; identifies the plugin
-      description  one line for humans and the agent
+      description  one line saying what it does
       requires     capabilities this plugin cannot load without, e.g. ["db"]
       pip          pip packages to install before loading
       settings     {"key": {"default": ..., "description": "..."}} owned by this plugin

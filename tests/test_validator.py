@@ -109,7 +109,7 @@ def test_plugin_machinery_is_not_for_plugins(tmp_path, source):
 @pytest.mark.parametrize("call,fix", [
     ("open", "sdk.fs.read"), ("exec", "ordinary code"), ("eval", "json.loads"), ("compile", "ordinary code"),
     ("__import__", "import statement"), ("breakpoint", "sdk.log"), ("globals", ""), ("locals", ""),
-    ("vars", ""), ("input", "setting"), ("help", ""), ("exit", "sdk.app.stop"),
+    ("vars", ""), ("input", "setting"), ("help", ""), ("exit", "sdk.app.shutdown"),
 ])
 def test_banned_builtins_are_errors(tmp_path, call, fix):
     r = check(tmp_path, f"\nresult = {call}('x')\n")

@@ -30,6 +30,8 @@ FLOOR = "floor"
 # The floor's own settings. The security policy's standing permissions join these.
 FLOOR_SETTINGS: dict[str, dict[str, Any]] = {
     "max_download_mb": {"default": 200, "min": 1, "description": "Largest file net.http(to_file=...) may download, in MB."},
+    "workspace": {"default": "", "description": "The active workspace: the folder whose plugins and scripts are "
+                  "watched and that can be written freely. Empty means the default, inside the data folder."},
     **{name: {"default": [], "description": text} for name, text in policy.STANDING.items()},
 }
 

@@ -174,4 +174,4 @@ def sets_mode(caller, args: dict) -> Verdict:
     """Lockdown only tightens, so it is free; anything looser asks."""
     if args.get("mode") == "lockdown":
         return FREE
-    return Ask("Loosen this conversation's security", f"switch to {args.get('mode')!r}")
+    return Ask("Loosen this session's security", f"switch to {args.get('mode')!r}")
