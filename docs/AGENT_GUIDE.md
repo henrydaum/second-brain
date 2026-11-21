@@ -1,0 +1,388 @@
+# Writing plugins for Second Brain — start here
+
+*For an AI agent (or a person) with no other context. Everything here was run
+against the code as it stands on 2026-11-21.*
+
+## 1. What you are working with
+
+Second Brain is a small kernel, called **the floor**, that runs **plugins**.
+There is no agent, no chat and no user interface yet: those will be plugins
+too. What exists today:
+
+- A plugin is a Python file you drop into a folder. The floor notices it
+  within a second or two, checks it, and runs it in its own process.
+- Plugin code cannot touch the world directly. It **asks**, through an object
+  called `sdk`: `sdk.fs.read(path)`, `sdk.net.http(url)`,
+  `sdk.proc.run([...])`. The floor decides whether to allow each call.
+- A plugin can **provide** methods of its own (a *capability*), which other
+  plugins call the same way: `sdk.todo.add("buy milk")`.
+- A plugin can **require** capabilities; it loads only once something
+  provides them, and unloads when they go away.
+
+The repo is the folder this file is in (`docs/..`). You need Python 3.12+
+and nothing else: `python3 -m venv .venv && .venv/bin/pip install -e .[dev]`.
+
+## 2. Where things go
+
+Everything you write goes in the **data folder**, never in the repo:
+
+| what | where |
+|---|---|
+| the data folder | `$SECOND_BRAIN_DATA`, else `~/.local/share/second-brain` |
+| your plugins | `<data>/workspace/plugins/<name>.py` |
+| your scripts | `<data>/workspace/scripts/<name>.py` |
+| files your plugins may write freely | anywhere under `<data>/workspace/` |
+| the log | `<data>/logs/second-brain.log` |
+
+While experimenting, point `SECOND_BRAIN_DATA` at a scratch folder so you
+start clean: `export SECOND_BRAIN_DATA=/tmp/sb-play`.
+
+## 3. A worked example: two plugins and a script
+
+`kv` keeps values in a JSON file. `todo` requires `kv` and builds a to-do
+list on it. Save them as `<data>/workspace/plugins/kv.py` and `todo.py`.
+
+```python
+import json
+
+from secondbrain import Plugin, capability
+
+
+class Kv(Plugin):
+    name = "kv"
+    description = "A small key-value store kept in one JSON file in the workspace."
+    settings = {"file": {"default": "data/kv.json", "description": "Where the values are kept."}}
+
+    def _load(self, sdk) -> dict:
+        try:
+            return json.loads(sdk.fs.read(self.settings["file"]))
+        except sdk.Failed as exc:
+            if exc.code == "not_found":
+                return {}
+            raise
+
+    @capability("kv")
+    def get(self, sdk, key: str, default=None):
+        """The value stored under key, or default."""
+        return self._load(sdk).get(key, default)
+
+    @capability("kv")
+    def set(self, sdk, key: str, value) -> None:
+        """Store a JSON value under key."""
+        data = self._load(sdk)
+        data[key] = value
+        sdk.fs.write(self.settings["file"], json.dumps(data, indent=2))
+```
+
+```python
+import datetime
+
+from secondbrain import Plugin, capability
+
+
+class Todo(Plugin):
+    name = "todo"
+    description = "A to-do list."
+    requires = ["kv"]                     # loads only once some plugin provides kv
+
+    def on_load(self, sdk):
+        sdk.log.info(f"todo ready with {len(sdk.kv.get('todo', []))} item(s)")
+
+    @capability("todo")
+    def add(self, sdk, text: str) -> dict:
+        """Add an item; answers the item."""
+        items = sdk.kv.get("todo", [])
+        item = {"id": len(items) + 1, "text": text, "done": False,
+                "added": datetime.date.today().isoformat()}
+        sdk.kv.set("todo", items + [item])
+        return item
+
+    @capability("todo")
+    def done(self, sdk, id: int) -> bool:
+        """Mark an item done; answers whether it existed."""
+        items = sdk.kv.get("todo", [])
+        found = [i for i in items if i["id"] == id]
+        for i in found:
+            i["done"] = True
+        sdk.kv.set("todo", items)
+        return bool(found)
+
+    @capability("todo")
+    def list(self, sdk, open_only: bool = False) -> list:
+        return [i for i in sdk.kv.get("todo", []) if not (open_only and i["done"])]
+
+    @capability("todo")
+    def export(self, sdk, path: str) -> str:
+        """Write the list as Markdown to path; answers the path written."""
+        lines = [f"- [{'x' if i['done'] else ' '}] {i['text']}" for i in sdk.kv.get("todo", [])]
+        return sdk.fs.write(path, "\n".join(lines) + "\n")["path"]
+```
+
+And a script, `<data>/workspace/scripts/summary.py`:
+
+```python
+def main(sdk, title="To do"):
+    """How many items are open and done."""
+    items = sdk.todo.list()
+    done = sum(1 for i in items if i["done"])
+    return f"{title}: {len(items) - done} open, {done} done"
+```
+
+What to notice:
+
+- **`sdk` is an argument**: hooks are `(self, sdk)`, provided methods
+  `(self, sdk, ...)`, your own helper methods take it too (`self._load(sdk)`).
+  Never store it (`self.sdk = sdk` is refused).
+- **`@capability("todo")`** puts a method into the capability `todo`. The
+  capability's name need not be the plugin's name, and one plugin may provide
+  several.
+- **The class attributes are plain literals** (`name`, `description`,
+  `requires`, `settings`, `pip`): the floor reads them without running
+  your code. No `__init__`; set up in `on_load`.
+- **Relative paths are in the workspace**, so `data/kv.json` is
+  `<data>/workspace/data/kv.json`. Writing there is free.
+- **No `open()`, `os`, `pathlib`, `subprocess`, `requests`**: the
+  floor refuses the plugin and tells you the `sdk` call to use instead. The
+  pure standard library (`json`, `re`, `datetime`, `collections`,
+  `dataclasses`, `math`, `urllib.parse`…) is fine.
+- Arguments and return values must be JSON-shaped: text, numbers, booleans,
+  None, lists, dicts with text keys, bytes.
+
+## 4. Running the floor and calling your plugins
+
+There is no front end yet, so you drive the floor from a few lines of Python.
+Save this as `try.py` and run it with the repo on the path and the same data
+folder as in §2:
+`SECOND_BRAIN_DATA=/tmp/sb-play PYTHONPATH=/path/to/second-brain /path/to/second-brain/.venv/bin/python try.py`
+
+```python
+from floor import log, paths
+from floor.policy import Chain
+from floor.run import Floor
+
+
+def ask(question):                       # stands in for the user
+    print(question.describe())
+    return "once"                        # or "always" (adds to the user's allow-list), or "no"
+
+
+paths.ensure_layout()
+log.setup(console=False)                 # the log goes to <data folder>/logs/second-brain.log
+floor = Floor(approver=ask)
+floor.start()                            # loads every plugin; watches the folders
+
+
+def call(method, *args, **kwargs):
+    return floor.dispatcher.dispatch(Chain("user"), method, list(args), kwargs)
+
+
+try:
+    for p in floor.lifecycle.list():
+        print(p["name"], p["state"], p["error"])
+    print(call("todo.add", "buy milk"))
+    print(call("todo.add", "write the guide"))
+    print(call("todo.done", 1))
+    print(call("todo.list", open_only=True))
+    print(call("scripts.run", "summary.py", title="Today"))
+    print(call("todo.export", "/tmp/todo.md"))     # outside the workspace: the plugin's write asks
+finally:
+    floor.stop()                         # unloads everything
+```
+
+It prints each plugin's state, then the answers:
+
+```
+kv active
+todo active
+{'id': 1, 'text': 'buy milk', 'done': False, 'added': '2026-11-21'}
+...
+Today: 1 open, 1 done
+user → todo
+Change files outside the workspace: 'workspace:todo' wants fs.write
+  path: '/tmp/todo.md'
+  ...
+  [Allow once]  [Always allow /tmp]  [Deny]
+/tmp/todo.md
+```
+
+Things to know about this harness:
+
+- `call(...)` is you acting **as the floor**: those calls are not judged.
+  Calls your *plugins* make are judged, every time.
+- `ask` plays the user. It gets a question with the fields `who` (the
+  plugin asking, e.g. `workspace:todo`), `call` (`fs.write`), `title`,
+  `detail`, `args` (the call's arguments by name), `chain`, `options`
+  and returns `"once"`, `"always"` or `"no"`. Without an approver
+  (`Floor()`), every call that would ask is refused with `sdk.Denied`,
+  code `unattended`.
+- Outside a plugin the two error classes are
+  `from secondbrain import Failed, Denied`; `call` raises them like any
+  SDK call does.
+- The first line of a question is the chain: who started the work and which
+  plugins it passed through (`user → todo`).
+- `python main.py` also runs the floor, until Ctrl-C or `kill`, and logs
+  to the terminal — handy for watching plugins load while you edit them. Run
+  it from the repo with the same data folder:
+  `cd /path/to/second-brain && SECOND_BRAIN_DATA=/tmp/sb-play .venv/bin/python main.py`.
+  It has nobody to answer questions, so anything that asks is refused.
+
+## 5. The loop: write, check, fix
+
+1. Save the file. While the floor is running, it is picked up within a few
+   seconds; an edit reloads the plugin and whatever requires it.
+2. Look at its **state**: `floor.lifecycle.list()` from the harness, or
+   `sdk.plugins.list()` from a plugin. Each entry has `name`, `state` and
+   `error`:
+
+   | state | meaning | what to do |
+   |---|---|---|
+   | `active` | loaded; its methods can be called | |
+   | `pending` | waiting; `error` says for what | provide the missing capability, or see §7 for "needs your approval" |
+   | `failed` | the file was refused, or `on_load` raised; `error` has the message, with file and line | fix the file; it is tried again on save |
+
+3. To check a file without loading it:
+   `call("plugins.validate", "todo.py")` (a file or plugin folder in the
+   workspace's plugins folder, or a full path) answers `ok`, `trusted`, a
+   `verdict` in words, `errors` and `warnings` — and `provides` and
+   `grants`, the capabilities it offers and the SDK calls the floor saw in
+   its code.
+4. `sdk.log.info(...)` lands in the log file as `plugin.<name>: ...`;
+   anything you `print`, and tracebacks, as `box.<name>: ...` (for a script,
+   `script.<name>` and `box.script.<name>`).
+
+A call either returns its value or raises **`sdk.Failed`** (`exc.error` is
+the message, `exc.code` a short reason such as `not_found`,
+`invalid_argument`, `timeout`, `protected` for one of Second Brain's
+own record files, or `unavailable` when no active plugin provides the
+method — the message says so if the plugin exists but is pending or failed). **`sdk.Denied`** is the kind of `Failed` the security
+policy raises; never retry it. Its codes: `refused` (the user said no),
+`unattended` (nobody was there to ask), `never`, and
+`undeclared` (a call your code doesn't show). Catch a failure only when you
+can do something about it, as `kv._load` does.
+
+## 6. What the SDK offers
+
+The full reference, with every parameter, is **docs/SDK.md**. In short:
+
+| capability | methods | notes |
+|---|---|---|
+| `sdk.fs` | read, read_bytes, write, write_bytes, list, search, stat, exists, move, delete, mkdir, temp | reading is free anywhere except Second Brain's own records; writing is free in the workspace and the temp folder |
+| `sdk.net` | http | one call for everything: `sdk.net.http(url, method="GET", headers=, params=, json=, parse="json", to_file=)` → `{status, body, headers}`; a 404 is an answer, not an error |
+| `sdk.proc` | run, start, status, stop | `sdk.proc.run(["git", "status"])` → `{code, stdout, stderr}` |
+| `sdk.scripts` | run | `sdk.scripts.run("summary.py", title="Today")` |
+| `sdk.config`, `sdk.secrets` | read, write; reveal | your settings; names starting `secret_` are credentials (§8) |
+| `sdk.plugins` | list, describe, validate, load, unload, reload | `describe(name)` lists a plugin's methods and parameters |
+| `sdk.log` | debug, info, warning, error | |
+| `sdk.paths` | get | `workspace`, `plugins`, `scripts`, `temp`, `python`… |
+| `sdk.info` | list, describe | every method you can call now, built in or from a plugin; `describe("fs.read")` gives its parameters and docs |
+| `sdk.approvals` | modes, mode, set_mode | the approval mode; a plugin can offer one with `@approval_mode("name")` (docs/SDK.md) |
+| `sdk.app` | shutdown, restart | always asks |
+| any plugin's capability | `sdk.<capability>.<method>(...)` | `sdk.available()` lists what can be called right now |
+
+Write every call out in full, `sdk.fs.read(...)`. Don't keep `sdk.fs` in a
+variable or build method names at run time: the floor reads your code to see
+what it calls, and refuses what it can't see.
+
+A capability you can live without is just try/except — don't put it in
+`requires`:
+
+```python
+try:
+    chart = sdk.charts.draw(rows=rows)
+except sdk.Failed:
+    chart = ""
+```
+
+## 7. What is free, what asks, what is refused
+
+The floor judges every call your plugin makes, from its real arguments:
+
+- **Free:** reading; logging; your own settings; writing inside the workspace
+  and the temp folder; calling plugins whose code the floor trusts.
+- **Asks the user:** writing anywhere else; any web host not on the user's
+  allowed list; any command not on it; *changing* another plugin's settings
+  (reading them is free); shutting down.
+- **Never:** Second Brain's own files; the permission lists; another
+  plugin's secrets.
+
+**A yes covers that one call, and nothing is remembered.** A loop over ten
+URLs asks ten times. "Always" adds what the button names to the user's list —
+the folder; the host (not host:port; loopback addresses are hosts like any
+other); the library; or, for a command, the program and its first word if
+that is not an option or a path (`git status`, `uname`) — and from then on
+such calls are free, in this run and the next. The lists live
+in `<data>/settings.json` under `floor.allowed_hosts`,
+`floor.writable_folders`, `floor.allowed_commands` and
+`floor.allowed_imports`; only the user's "always" adds to them (a plugin
+cannot), and to start clean you edit or delete that file while the floor is
+stopped.
+
+**Libraries outside the pure standard library** (`numpy`, `PIL`, and also
+`sqlite3`, `zipfile`, `threading`, `asyncio`) are allowed, but the
+floor cannot see what they do, so the plugin is *untrusted*, and **running
+its code needs a yes unless its libraries are on the allowed list**:
+
+- At startup, and whenever the floor reloads it by itself (its file changed,
+  or a plugin it requires did), nobody is asked: it stays `pending` with
+  "needs your approval".
+- `floor.lifecycle.load("name", chain=Chain("user"))` from the harness asks
+  the approver. It returns the plugin's entry (read its `state` and
+  `error`; a "no" does not raise).
+- A "once" is for that one load. The next reload needs a yes again, and so
+  does every call *another plugin* makes into it. So in practice answer
+  **"always"** for a library you mean to use: then the plugin loads by itself,
+  reloads by itself, and is called freely.
+
+Two more things to know today:
+
+- `pip = ["rapidfuzz"]` is only a declaration; nothing installs it yet.
+  Install it yourself into the floor's interpreter:
+  `.venv/bin/pip install rapidfuzz`.
+- Prefer the SDK to a library whenever it can do the job (`sdk.net.http`
+  rather than `requests`): what goes through the SDK can be approved call by
+  call.
+
+## 8. Settings and secrets
+
+```python
+settings = {
+    "city": {"default": "Paris", "description": "Where to look up the weather."},
+    "secret_api_key": {"default": "", "description": "The weather service's key."},
+}
+```
+
+`self.settings["city"]` holds the value as of load (changing a setting does
+not reload the plugin); `sdk.config.read("city")` reads it live;
+`sdk.config.write("city", "Oslo")` changes it. From the
+harness, `call("config.write", "weather.city", "Oslo")` sets another
+plugin's.
+
+A setting named `secret_...` never comes back as text:
+`sdk.config.read("secret_api_key")` gives a handle,
+`"<secret:weather.secret_api_key>"`. Put the handle in a header, the query
+or the body of `sdk.net.http` and the floor swaps in the real value on the
+way out. Only the plugin that declared a secret may use it: another plugin
+can read the handle's text, but sending it or revealing it is refused
+(`sdk.Denied`, code `never`). The value itself sits in plain text in
+`<data>/settings.json`, which plugins cannot read.
+
+## 9. Bigger plugins
+
+- **Helpers:** make the plugin a folder, `plugins/todo/plugin.py`, with
+  helper files beside it, imported relatively (`from .render import table`).
+- **Live objects** (an open document, a client) stay in your process: return
+  `handle(obj)` and callers get a reference they pass back to your methods.
+  **A method that `yield`s is a stream** the caller iterates. Both are shown
+  in docs/SDK.md. A stream's provider runs ahead of its reader by a batch of
+  64 items, so don't give each item a side effect. From the harness a stream
+  arrives as a handle: read it with
+  `call("stream.next", h, max_items=64)` → `{"items": [...], "done": bool}`
+  and end it early with `call("stream.close", h)`.
+- **Time limits:** a call into a plugin may run five minutes, `on_load` one
+  minute; a plugin that runs over is stopped. A crash stays in its process.
+
+## 10. Not there yet
+
+No front end or agent loop; no automatic `pip install`; no database
+capability (write one as a plugin, as `kv` does with a file). When something in this
+guide and the code disagree, the code and its tests (`tests/`) are right.

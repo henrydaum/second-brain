@@ -23,19 +23,18 @@ Who decides what (docs/POLICY.md):
     otherwise ask
   * the four standing permissions are lists in the floor's settings, written
     only by a user's "always allow" answer
-  * modes, per session and in memory, as in the old app: lockdown
-    refuses whatever would ask, yolo allows it, ask (the default) asks;
-    "for the rest of this task" is yolo until whoever began the task ends it.
-    Sessions and tasks are the caller's to define (begin_task / end_task)
+  * an "ask" goes to the person, through the approver the front end gave the
+    floor; approval modes (lockdown, yolo, ...) are being redesigned
+    (docs/APPROVAL_MODES_PLAN.md)
 
-Asking needs someone there: if the chain of calls did not start with the user
-(a timer, the floor loading a plugin, a thread the plugin started) a call that
-would ask is refused, never left waiting, and yolo does not reach it.
+Asking the person needs someone there: if the chain of calls did not start
+with the user (a timer, the floor loading a plugin, a thread the plugin
+started), a question that reaches the person is refused, never left waiting.
+
 """
 from __future__ import annotations
 
 import threading
-import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable
 
@@ -43,8 +42,6 @@ from floor import store
 from secondbrain.sdk import Denied
 
 MAX_DEPTH = 8                  # longest chain of plugins calling plugins
-REFUSAL_MEMORY = 30.0          # seconds a "no" is remembered, so a plugin can't re-ask in a loop
-MODES = ("lockdown", "ask", "yolo")
 
 # The standing permissions: the only consent that outlasts a call. Kept in the
 # floor's settings (floor.<name>); a plugin can read them but never write them.
@@ -61,10 +58,12 @@ STANDING = {
 @dataclass(frozen=True)
 class Ask:
     """The user decides. 'always' is what an "always allow" answer would add:
-    (standing list, entries); None when no list applies."""
+    (standing list, entries); None when no list applies. 'person': only the
+    person may answer — never the approval mode (switching modes is one)."""
     title: str                                           # "Change files outside the workspace"
     detail: str = ""                                     # "/home/me/notes.md is not in a folder you allowed"
     always: tuple[str, tuple[str, ...]] | None = None
+    person: bool = False
 
 
 @dataclass(frozen=True)
@@ -90,14 +89,11 @@ def strictest(*verdicts: Verdict) -> Verdict:
 @dataclass(frozen=True)
 class Chain:
     """Who started the work, and the plugins it passed through, last = the caller.
-    'session' is a label whoever started the work gave it (the floor doesn't
-    know what it stands for); modes are kept per session;
-    'clocks' are the timeouts running along the way; they stop while the user
-    is being asked something."""
+    'clocks' are the timeouts running along the way; they stop while a question
+    is being answered."""
     root: str = "floor"                    # "user" | "floor" | "plugin" (a plugin's own thread)
     links: tuple[str, ...] = ()
     clocks: tuple = field(default=(), compare=False, repr=False)
-    session: str | None = None
 
     @property
     def caller(self) -> str:
@@ -108,10 +104,10 @@ class Chain:
         return self.root == "user"
 
     def push(self, name: str) -> "Chain":
-        return Chain(self.root, self.links + (name,), self.clocks, self.session)
+        return Chain(self.root, self.links + (name,), self.clocks)
 
     def timed(self, clock) -> "Chain":
-        return Chain(self.root, self.links, self.clocks + (clock,), self.session)
+        return Chain(self.root, self.links, self.clocks + (clock,))
 
     def __str__(self) -> str:
         return " → ".join((self.root, *self.links))
@@ -150,59 +146,68 @@ class Question:
     args: dict                     # the call's arguments by name
     chain: Chain
     options: tuple[tuple[str, str], ...]     # (answer, label), in the order to show them
+    person: bool = False           # only the person may answer it, never an approval mode
+    always: tuple[str, tuple[str, ...]] | None = None    # what "always" would add: (standing list, entries)
+    caller: dict = field(default_factory=dict)           # facts about the plugin asking (see data())
+
+    def data(self) -> dict:
+        """The whole question as plain data — everything an approval mode, a front
+        end or a log could want to know:
+
+          call        the method asked for ("fs.write"), or "run notes.search" /
+                      "load notes" / "run tidy.py" for running a plugin's or script's code
+          capability  its capability ("fs"); "" for code
+          title, detail   the floor's words: what would happen, and why it asks
+          args        the call's arguments by name (long values shortened)
+          who         the caller's key, "<tree>:<name>"
+          caller      {name, tree, trusted, description, provides, requires}:
+                      the plugin asking, as the registry knows it
+          chain       {root, links, attended, text}: who started the work
+                      ("user", "floor", "plugin"), the plugins it passed through,
+                      whether a person started it
+          options     the answers on offer, [{answer, label}]
+          always      what "always" would add: {list, entries}, or None
+          person      True if only a person may answer (never an approval mode)
+        """
+        return {"call": self.call, "capability": self.call.partition(".")[0] if " " not in self.call else "",
+                "title": self.title, "detail": self.detail,
+                "args": {k: v if len(repr(v)) <= 1000 else _short(v, 1000) for k, v in self.args.items()},
+                "who": self.who, "caller": dict(self.caller),
+                "chain": {"root": self.chain.root, "links": list(self.chain.links),
+                          "attended": self.chain.attended, "text": str(self.chain)},
+                "options": [{"answer": a, "label": l} for a, l in self.options],
+                "always": {"list": self.always[0], "entries": list(self.always[1])} if self.always else None,
+                "person": self.person}
 
     def describe(self) -> str:
         lines = [str(self.chain), f"{self.title}: '{self.who}' wants {self.call}"]
-        lines += [f"  {k}: {v!r}" for k, v in self.args.items()]
+        lines += [f"  {k}: {_short(v)}" for k, v in self.args.items() if v is not None]
         if self.detail:
             lines.append(f"  {self.detail}")
         lines.append("  " + "  ".join(f"[{label}]" for _, label in self.options))
         return "\n".join(lines)
 
 
-# The approver shows a Question and returns one of its options' answers:
-# "once", "always", "task" or "no".
+def _short(value: Any, limit: int = 100) -> str:
+    text = repr(value)
+    return text if len(text) <= limit else f"{text[:limit]}… ({len(text)} characters)"
+
+
+# The approver is the person's side, supplied by the front end: it shows a
+# Question and returns one of its options' answers: "once", "always" or "no".
 Approver = Callable[[Question], str]
 
 
 class Policy:
     def __init__(self, approver: Approver | None = None) -> None:
         self.approver = approver
-        self._modes: dict[str, str] = {}              # session -> mode
-        self._tasks: dict[str, str | None] = {}       # session -> its task's mode, while a task is in flight
-        self._refused: dict[tuple[str, str], float] = {}
-        self._lock = threading.RLock()                # one question at a time
+        self.mode = "ask"                             # the approval mode; memory only: every start is 'ask'
+        self._lock = threading.RLock()                # one question to the person at a time
 
-    # --- modes (memory only: a restart returns to ask) ------------------------------
-    def mode(self, session: str | None) -> str:
-        with self._lock:
-            return self._tasks.get(session) or self._modes.get(session, "ask")
-
-    def set_mode(self, session: str | None, mode: str, scope: str = "session") -> None:
-        if mode not in MODES:
-            raise ValueError(f"mode must be one of {MODES}")
-        with self._lock:
-            if scope == "task":
-                if session not in self._tasks:
-                    raise ValueError("no task is in flight in that session")
-                self._tasks[session] = mode
-            else:
-                self._modes[session] = mode
-
-    def begin_task(self, session: str) -> None:
-        with self._lock:
-            self._tasks[session] = None
-
-    def end_task(self, session: str) -> None:
-        with self._lock:
-            self._tasks.pop(session, None)
-
-    def in_task(self, session: str | None) -> bool:
-        return session in self._tasks
-
-    # --- deciding -------------------------------------------------------------------
-    def check(self, chain: Chain, who: str, call: str, verdict: Verdict, args: dict | None = None) -> None:
-        """Return if the call may go ahead; raise Denied if not."""
+    def check(self, chain: Chain, who: str, call: str, verdict: Verdict, args: dict | None = None,
+              caller: dict | None = None) -> None:
+        """Return if the call may go ahead; raise Denied if not. 'caller' is what
+        the floor knows about the plugin asking (Question.data)."""
         if verdict is FREE:
             return
         if isinstance(verdict, Never):
@@ -210,36 +215,24 @@ class Policy:
         if not chain.attended or self.approver is None:
             raise Denied(f"'{who}' needs your approval for {call} ({_what(verdict)}), "
                          f"and nobody was there to give it", "unattended")
-        mode = self.mode(chain.session)
-        if mode == "yolo":
-            return
-        if mode == "lockdown":
-            raise Denied(f"'{who}' needs your approval for {call} ({_what(verdict)}); "
-                         f"this session is in lockdown", "lockdown")
-        with self._lock:
-            if time.monotonic() - self._refused.get((who, call), -REFUSAL_MEMORY) < REFUSAL_MEMORY:
-                raise Denied(f"you did not allow '{who}' {call}", "refused")
-            options = [("once", "Allow once")]
-            if verdict.always:
-                options.append(("always", f"Always allow {', '.join(verdict.always[1])}"))
-            if self.in_task(chain.session):
-                options.append(("task", "Allow, and stop asking for the rest of this task"))
-            options.append(("no", "Deny"))
-            question = Question(who, call, verdict.title, verdict.detail, dict(args or {}), chain, tuple(options))
-            for clock in chain.clocks:
-                clock.pause()
-            try:
+        options = [("once", "Allow once")]
+        if verdict.always:
+            options.append(("always", f"Always allow {', '.join(verdict.always[1])}"))
+        options.append(("no", "Deny"))
+        question = Question(who, call, verdict.title, verdict.detail, dict(args or {}), chain, tuple(options),
+                            verdict.person, verdict.always, dict(caller or {}))
+        for clock in chain.clocks:                   # waiting for the person doesn't count against anyone's time
+            clock.pause()
+        try:
+            with self._lock:
                 answer = self.approver(question)
-            finally:
-                for clock in chain.clocks:
-                    clock.resume()
-            if answer == "always" and verdict.always:
-                remember(*verdict.always)
-            elif answer == "task" and self.in_task(chain.session):
-                self.set_mode(chain.session, "yolo", scope="task")
-            elif answer != "once":
-                self._refused[(who, call)] = time.monotonic()
-                raise Denied(f"you did not allow '{who}' {call}", "refused")
+        finally:
+            for clock in chain.clocks:
+                clock.resume()
+        if answer == "always" and verdict.always:
+            remember(*verdict.always)
+        elif answer not in ("once", "always"):
+            raise Denied(f"you did not allow '{who}' {call}", "refused")
 
 
 def _what(verdict: Ask) -> str:

@@ -220,10 +220,38 @@ sdk.plugins.unload(name)                     # unload it (what needs it unloads 
 sdk.plugins.reload(name)                     # unload, then load
 sdk.app.shutdown()                           # unload everything and stop Second Brain; always asks
 sdk.app.restart()                            # ...and start it again; always asks
-sdk.security.mode()                          # this session's mode: lockdown, ask or yolo
-sdk.security.set_mode(mode, scope="session") # or scope="task"; lockdown is free, looser asks
+sdk.approvals.modes()                        # the approval modes: lockdown, ask, yolo, and any a plugin offers
+sdk.approvals.mode()                         # the one in force (every start is "ask")
+sdk.approvals.set_mode(name)                 # ask and lockdown: free; yolo or a plugin's mode: asks the person
+sdk.info.list()                              # every method you can call now: [{name, provider, summary}]
+sdk.info.describe("fs.read")                 # its parameters, return type and docs; or "fs" for all of fs
 sdk.available()                              # the methods you can call right now
 ```
+
+## Offering an approval mode
+
+When a request needs approval, the approval mode decides how it is answered.
+The floor has three — lockdown, ask (the default), yolo — and a plugin may
+offer more:
+
+```python
+from secondbrain import Plugin, approval_mode
+
+class Careful(Plugin):
+    name = "careful"
+
+    @approval_mode("careful")
+    def careful(self, sdk, question):
+        """Allow writes inside /tmp; ask the person about the rest."""
+        if question["call"] == "fs.write" and question["args"]["path"].startswith("/tmp/"):
+            return True                   # allow
+        return None                       # ask the person (False: refuse)
+```
+
+The method is written `(self, sdk, question)` and answers True, False or
+None; its docstring is what the person sees when choosing. Offering a mode is
+free; choosing it with `sdk.approvals.set_mode("careful")` always needs the
+person's permission. One plugin per mode name.
 
 ## Objects: handles and streams
 
@@ -257,6 +285,9 @@ for word in sdk.pdf.words(doc):                   # items arrive in batches
     if word == "Total":
         break                                     # stops the provider; its finally runs
 ```
+
+Items travel in batches of 64, so a provider runs ahead of its reader by up
+to a batch before a `break` reaches it: don't give each item a side effect.
 
 A handle works only with the plugin that made it, and dies when that plugin
 stops.
@@ -321,8 +352,9 @@ every edit:
 | a single-file plugin importing a sibling file | make it a folder plugin |
 | a symlinked plugin file | a real file |
 
-Allowed, with a warning, but **not trusted** — the plugin then runs in its own
-process, and the user is told what it can't vouch for: libraries outside the
+Allowed, with a warning, but **not trusted** — loading the plugin, and calling
+into it, needs the user's yes unless those libraries are on the user's allowed
+list: libraries outside the
 standard library (`numpy`, `PIL`…); standard modules off the validator's
 pure list, such as those that do their own I/O or threads (`sqlite3`,
 `zipfile`, `asyncio`, `threading`…); and code it can't follow
@@ -344,7 +376,7 @@ writes the question itself — you can't change what asks:
   writing inside the workspace or the temp folder, and calling another plugin
   whose code the validator trusts.
 - **asks:** writing anywhere else, any site not on the user's allowed list,
-  any command not on it, another plugin's settings, stopping the app, and
+  any command not on it, changing another plugin's settings, stopping the app, and
   running code that uses libraries Second Brain can't see inside (unless the
   user has allowed those libraries).
 - **never:** Second Brain's own files, the user's permission lists, another
@@ -352,11 +384,7 @@ writes the question itself — you can't change what asks:
 
 When the answer is no, the call raises `sdk.Denied` with a code: `refused`
 (the user said no), `unattended` (nobody was there to ask — for example in
-`on_load`, or on a thread you started; it never waits), `lockdown` (the
-session is in lockdown), `never`, or `undeclared` (a call your code
+`on_load`, or on a thread you started; it never waits), `never`, or
+`undeclared` (a call your code
 doesn't show). Catch it like any `sdk.Failed` and carry on without. A yes
 covers that one call only. The rules in full: docs/POLICY.md.
-
-`sdk.security.mode()` tells you the session's mode (`lockdown`, `ask`,
-`yolo`); `sdk.security.set_mode("lockdown")` is always allowed, anything
-looser asks.

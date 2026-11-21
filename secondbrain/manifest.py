@@ -29,15 +29,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from secondbrain.plugin import NAME_RE, Plugin
+from secondbrain.plugin import BUILTIN_MODES, NAME_RE, Plugin
 from secondbrain.sdk import SDK
 
 ENTRY = "plugin.py"                        # the entry file of a folder plugin
 DECLARATIONS = ("name", "description", "requires", "pip", "settings")
 BASE_NAMES = ("Plugin", "secondbrain.Plugin", "secondbrain.plugin.Plugin")
 CAPABILITY_NAMES = ("capability", "secondbrain.capability", "secondbrain.plugin.capability")
+MODE_NAMES = ("approval_mode", "secondbrain.approval_mode", "secondbrain.plugin.approval_mode")
 HOOKS = ("on_load", "on_unload")
-CONTRACT_NAMES = ("Plugin", "capability")
+CONTRACT_NAMES = ("Plugin", "capability", "approval_mode")
 SDK_NAMES = ("Failed", "Denied", "available")   # sdk attributes that are not capabilities
 
 # A method may not be named like anything on the Plugin base class, and a
@@ -76,6 +77,14 @@ class Method:
 
 
 @dataclass(frozen=True)
+class Mode:
+    """An approval mode a plugin offers: @approval_mode("name") on def method(self, sdk, question)."""
+    name: str                       # "careful"
+    method: str                     # the Python method implementing it
+    doc: str = ""                   # its docstring: what the mode does, for the person choosing
+
+
+@dataclass(frozen=True)
 class Manifest:
     path: Path                            # the file, or the folder
     name: str
@@ -93,6 +102,7 @@ class Manifest:
     settings: dict[str, dict[str, Any]] = field(default_factory=dict)
     hooks: tuple[str, ...] = ()           # which lifecycle hooks the class defines
     digest: str = ""                      # one sha256 over all files: changes if any file changes
+    modes: tuple[Mode, ...] = ()          # the approval modes it offers (@approval_mode)
 
     @property
     def optional(self) -> tuple[str, ...]:
@@ -164,7 +174,7 @@ def read(path: str | Path) -> Manifest:
         if "default" not in spec or not _is_json(spec["default"]):
             raise ManifestError(f"{where}: setting '{key}' needs a JSON-shaped 'default'")
 
-    methods, hooks = _methods(where, cls)
+    methods, hooks, modes = _methods(where, cls)
     provides = list(dict.fromkeys(m.capability for m in methods))
     for cap in provides:
         if cap in RESERVED_CAPABILITIES:
@@ -180,7 +190,7 @@ def read(path: str | Path) -> Manifest:
         path=path, name=name, class_name=cls.name, root=root, entry=entry, files=files,
         description=description, requires=tuple(requires), provides=tuple(provides),
         methods=tuple(methods), grants=tuple(sorted(grants)), pip=tuple(pip), settings=settings,
-        hooks=tuple(hooks), digest=_digest(files),
+        hooks=tuple(hooks), digest=_digest(files), modes=tuple(modes),
     )
 
 
@@ -312,8 +322,8 @@ def _names(path: Path, key: str, value: Any) -> list[str]:
 
 # --- provided methods and hooks ---------------------------------------------
 
-def _methods(path: Path, cls: ast.ClassDef) -> tuple[list[Method], list[str]]:
-    methods, hooks, seen = [], [], set()
+def _methods(path: Path, cls: ast.ClassDef) -> tuple[list[Method], list[str], list[Mode]]:
+    methods, hooks, modes, seen = [], [], [], set()
     for node in cls.body:
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
@@ -325,6 +335,10 @@ def _methods(path: Path, cls: ast.ClassDef) -> tuple[list[Method], list[str]]:
             if [x.arg for x in a.args] != ["self", "sdk"] or a.vararg or a.kwarg or a.kwonlyargs or a.posonlyargs:
                 raise ManifestError(f"{at}: {node.name} must be written 'def {node.name}(self, sdk):'")
             hooks.append(node.name)
+        mode_marks = [d for d in node.decorator_list if _dotted(d) in MODE_NAMES]
+        if mode_marks:
+            modes.append(_mode(at, node, mode_marks, modes))
+            continue
         marks = [d for d in node.decorator_list if _dotted(d) in CAPABILITY_NAMES]
         if not marks:
             continue
@@ -341,7 +355,36 @@ def _methods(path: Path, cls: ast.ClassDef) -> tuple[list[Method], list[str]]:
             raise ManifestError(f"{at}: method '{node.name}' is defined twice")
         seen.add(node.name)
         methods.append(_method(at, cap, node))
-    return methods, hooks
+    for mode in modes:
+        if mode.method in seen:
+            raise ManifestError(f"{path}: method '{mode.method}' is defined twice")
+    return methods, hooks, modes
+
+
+def _mode(at: str, node: ast.FunctionDef | ast.AsyncFunctionDef, marks: list, earlier: list[Mode]) -> Mode:
+    """@approval_mode("name") on def method(self, sdk, question)."""
+    if isinstance(node, ast.AsyncFunctionDef):
+        raise ManifestError(f"{at}: approval mode '{node.name}' cannot be async")
+    if len(node.decorator_list) != 1:
+        raise ManifestError(f"{at}: '{node.name}' may carry @approval_mode and no other decorator")
+    mark = marks[0]
+    if not (isinstance(mark, ast.Call) and not mark.keywords and len(mark.args) == 1
+            and isinstance(mark.args[0], ast.Constant) and isinstance(mark.args[0].value, str)):
+        raise ManifestError(f"{at}: @approval_mode takes only the mode's name, e.g. @approval_mode(\"careful\")")
+    name = mark.args[0].value
+    if not NAME_RE.match(name):
+        raise ManifestError(f"{at}: approval mode name {name!r} must match {NAME_RE.pattern!r}")
+    if name in BUILTIN_MODES:
+        raise ManifestError(f"{at}: '{name}' is one of the floor's own approval modes; choose another name")
+    if any(m.name == name for m in earlier):
+        raise ManifestError(f"{at}: approval mode '{name}' is offered twice")
+    if node.name in RESERVED_METHODS or node.name in HOOKS:
+        raise ManifestError(f"{at}: '{node.name}' is reserved on Plugin; rename the method")
+    a = node.args
+    if [x.arg for x in a.args][:2] != ["self", "sdk"] or len(a.args) != 3 or a.vararg or a.kwarg \
+            or a.kwonlyargs or a.posonlyargs or a.defaults:
+        raise ManifestError(f"{at}: an approval mode must be written 'def {node.name}(self, sdk, question):'")
+    return Mode(name, node.name, ast.get_docstring(node) or "")
 
 
 def _capability_of(at: str, mark: ast.AST, method: str) -> str:

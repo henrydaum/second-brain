@@ -19,7 +19,7 @@ from floor.dispatch import Dispatcher
 from floor.policy import Chain
 from secondbrain import manifest
 
-d = Dispatcher(approver=ask_the_user)                # approver(Question) -> "once" | "always" | "task" | "no"
+d = Dispatcher(approver=ask_the_user)                # approver(Question) -> "once" | "always" | "no"
 box = open_plugin(manifest.read(path), d)            # start, on_load, then its capabilities are callable
 box.call("hello.greet", ["Henry"], chain=Chain("user"))
 box.stop()                                           # hide, let calls finish, on_unload, end

@@ -166,6 +166,8 @@ class Registry:
         return {"name": record.name, "description": m.description if m else "", "state": record.state.value,
                 "tree": record.tree, "trusted": record.trusted, "path": str(record.path), "provides": list(record.provides),
                 "requires": list(record.requires), "running": record.state is State.ACTIVE,
+                "modes": [mode.name for mode in m.modes] if m else [],
+                "modes": [mode.name for mode in m.modes] if m else [],
                 "where": box.where if box else None,
                 "error": self.waiting(record) if record.state is State.PENDING else record.error}
 

@@ -26,6 +26,7 @@ from secondbrain.sdk import SDK, Failed, Handle, Kept, Terminated
 # those always look like 'capability.method').
 STREAM_NEXT = "__stream_next__"
 RELEASE = "__release__"
+MODE = "mode:"                 # "mode:careful" runs the plugin's approval mode 'careful'
 
 
 class Owned:
@@ -93,7 +94,7 @@ def prepare(box, module, msg: dict) -> None:
     """After loading: find the plugin class, check it provides exactly what its
     manifest says, and create it. Sets box.functions and box.instance."""
     if msg.get("mode", "plugin") == "script":
-        box.functions, box.instance = {}, None
+        box.functions, box.instance, box.modes = {}, None, {}
         return
     cls = getattr(module, msg["class_name"], None)
     if not (isinstance(cls, type) and issubclass(cls, Plugin)):
@@ -102,6 +103,10 @@ def prepare(box, module, msg: dict) -> None:
     if sorted(box.functions) != sorted(msg.get("methods", [])):
         raise Failed(f"the code provides {sorted(box.functions)} but its manifest says "
                      f"{sorted(msg.get('methods', []))}; it was not loaded", "mismatch")
+    box.modes = cls.approval_modes()
+    if sorted(box.modes) != sorted(msg.get("modes", [])):
+        raise Failed(f"the code offers approval modes {sorted(box.modes)} but its manifest says "
+                     f"{sorted(msg.get('modes', []))}; it was not loaded", "mismatch")
     box.instance = cls(msg.get("settings") or {})
 
 
@@ -122,6 +127,15 @@ def invoke(box, method: str, args: list, kwargs: dict) -> Any:
         return box.owned.export(fn(box.sdk, *args, **kwargs))
     if method in ("on_load", "on_unload"):
         return getattr(box.instance, method)(box.sdk)
+    if method.startswith(MODE):
+        fn = box.modes.get(method[len(MODE):])
+        if fn is None:
+            raise Failed(f"this plugin offers no approval mode {method[len(MODE):]!r}", "unavailable")
+        answer = fn(box.instance, box.sdk, *args)
+        if answer not in (True, False, None):
+            raise Failed(f"approval mode {method[len(MODE):]!r} answered {answer!r}; "
+                         "it must answer True, False or None", "invalid")
+        return answer
     fn = box.functions.get(method)
     if fn is None:
         raise Failed(f"this plugin does not provide {method!r}", "unavailable")
@@ -151,6 +165,7 @@ class Child:
         self.module = None
         self.instance: Plugin | None = None
         self.functions: dict[str, Any] = {}
+        self.modes: dict[str, Any] = {}
         self.sdk: SDK | None = None
         self.owned = Owned()
 

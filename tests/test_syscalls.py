@@ -34,7 +34,7 @@ def test_every_syscall_is_registered_with_a_rule():
         assert callable(rule) and callable(fn), method
     assert set(syscalls.NAMES) == set(syscalls.names(d.syscall_objects))
     assert {"log.info", "config.read", "config.write", "secrets.reveal", "paths.get", "plugins.list",
-            "plugins.describe", "plugins.validate", "scripts.run", "app.shutdown", "app.restart", "plugins.load", "plugins.unload", "plugins.reload", "security.mode", "security.set_mode"} <= set(d.syscalls)
+            "plugins.describe", "plugins.validate", "scripts.run", "app.shutdown", "app.restart", "plugins.load", "plugins.unload", "plugins.reload", "info.list", "info.describe"} <= set(d.syscalls)
 
 
 def test_a_plugin_cannot_provide_a_syscall_capability(data_dir):

@@ -1,4 +1,4 @@
-"""The security policy: verdicts, the rules beside the syscalls, running code, modes."""
+"""The security policy: verdicts, the rules beside the syscalls, running code."""
 import dataclasses
 import textwrap
 
@@ -12,7 +12,7 @@ from floor.syscalls import Caller
 from floor.validator import validate
 from secondbrain import Denied, manifest
 
-USER = Chain("user", ("cleaner",), session="c1")
+USER = Chain("user", ("cleaner",))
 ASK = Ask("Delete something", "a.txt")
 
 
@@ -53,15 +53,16 @@ def test_ask_shows_the_floors_question_and_a_yes_covers_one_call():
     q = ask.asked[0]
     assert (q.who, q.call, q.title, q.args, str(q.chain)) == ("workspace:cleaner", "files.delete", "Delete something",
                                                                {"path": "a.txt"}, "user → cleaner")
-    assert [a for a, _ in q.options] == ["once", "no"]             # no list applies, no task in flight
+    assert [a for a, _ in q.options] == ["once", "no"]             # no list applies
     assert "user → cleaner" in q.describe() and "[Allow once]" in q.describe()
 
 
-def test_no_refuses_and_is_remembered_briefly():
-    ask = Asker("no")
+def test_no_refuses_this_call_and_nothing_more():
+    ask = Asker("no", "once")
     p = Policy(ask)
     assert code(lambda: check(p)) == "refused"
-    assert code(lambda: check(p)) == "refused" and len(ask.asked) == 1    # not asked again at once
+    check(p)                                                      # the next call is asked afresh, and may be allowed
+    assert len(ask.asked) == 2
 
 
 def test_nobody_there_means_refuse_never_wait():
@@ -81,36 +82,6 @@ def test_always_adds_to_the_standing_list(data_dir):
     assert policy.standing("allowed_hosts") == ["example.com"]
     policy.remember("allowed_hosts", ["example.com", "other.org"])
     assert policy.standing("allowed_hosts") == ["example.com", "other.org"]
-
-
-# --- modes --------------------------------------------------------------------------------
-
-def test_modes_per_session():
-    ask = Asker()
-    p = Policy(ask)
-    p.set_mode("c1", "yolo")
-    check(p)                                                       # yolo: allowed without asking
-    assert p.mode("c2") == "ask"
-    p.set_mode("c1", "lockdown")
-    assert code(lambda: check(p)) == "lockdown"
-    assert code(lambda: check(p, verdict=Never("no"))) == "never"  # never stays never
-    p.set_mode("c1", "yolo")
-    assert code(lambda: check(p, Chain("floor", ("cleaner",), session="c1"))) == "unattended"   # yolo doesn't reach unattended work
-    assert ask.asked == []
-
-
-def test_rest_of_this_task():
-    ask = Asker("task")
-    p = Policy(ask)
-    p.begin_task("c1")
-    check(p)
-    assert [a for a, _ in ask.asked[0].options] == ["once", "task", "no"]
-    assert p.mode("c1") == "yolo"
-    check(p)                                                       # not asked again this task
-    p.end_task("c1")
-    assert p.mode("c1") == "ask" and len(ask.asked) == 1
-    with pytest.raises(ValueError):
-        p.set_mode("c1", "yolo", scope="task")                     # no task in flight
 
 
 # --- the rules beside the syscalls ----------------------------------------------------------
@@ -150,6 +121,10 @@ def test_reaches(caller):
     assert rule(caller, {"url": "https://api.example.com/x", "to_file": None}) is FREE      # subdomains covered
     assert isinstance(rule(caller, {"url": "https://notexample.com/", "to_file": None}), Ask)
     assert isinstance(rule(caller, {"url": "https://example.com/", "to_file": str(paths.DATA_DIR / "plugins.json")}), Never)
+    mine = {"url": "https://example.com/", "to_file": None, "headers": {"K": "<secret:notes.secret_key>"}}
+    assert rule(caller, mine) is FREE                                             # its own secret
+    theirs = {"url": "https://unlisted.org/", "to_file": None, "headers": {"K": "<secret:mail.secret_key>"}}
+    assert isinstance(rule(caller, theirs), Never)                                # refused before any question is asked
 
 
 def test_runs(caller):
@@ -176,11 +151,6 @@ def test_settings_and_secrets(caller):
     reveal = rules.reveals_secret("key")
     assert reveal(caller, {"key": "secret_token"}) is FREE
     assert isinstance(reveal(caller, {"key": "mail.secret_password"}), Never)
-
-
-def test_set_mode():
-    assert rules.sets_mode(None, {"mode": "lockdown"}) is FREE                      # tightening is free
-    assert isinstance(rules.sets_mode(None, {"mode": "yolo"}), Ask)
 
 
 # --- running code ------------------------------------------------------------------------
@@ -211,13 +181,6 @@ class Writer(Plugin):
     def write(self, sdk, path: str) -> dict:
         return sdk.fs.write(path, "hi")
 
-    @capability("writer")
-    def loosen(self, sdk) -> str:
-        return sdk.security.set_mode("yolo")
-
-    @capability("writer")
-    def tighten(self, sdk) -> str:
-        return sdk.security.set_mode("lockdown")
 
     @capability("writer")
     def standing(self, sdk) -> None:
@@ -244,28 +207,21 @@ def test_a_plugins_syscalls_are_judged_on_their_arguments(writer, tmp_path):
         writer.call("writer.write", [str(tmp_path / "out.md")])
     assert err.value.code == "unattended"
     writer.ask.answers = ["always"]
-    chain = Chain("user", session="c1")
+    chain = Chain("user")
     writer.call("writer.write", [str(tmp_path / "out.md")], chain=chain)
     (q,) = writer.ask.asked
     assert q.call == "fs.write" and q.who == "workspace:writer" and q.args["path"] == str(tmp_path / "out.md")
+    data = q.data()                                                                 # the full context, as plain data
+    assert data["capability"] == "fs" and data["caller"] == {"name": "writer", "tree": "workspace", "trusted": True,
+                                                              "description": "", "provides": ["writer"], "requires": []}
+    assert data["chain"] == {"root": "user", "links": ["writer"], "attended": True, "text": "user → writer"}
+    assert data["always"] == {"list": "writable_folders", "entries": [str(tmp_path)]} and data["person"] is False
+    assert [o["answer"] for o in data["options"]] == ["once", "always", "no"] and data["args"]["data"] == "hi"
     writer.call("writer.write", [str(tmp_path / "again.md")])                       # the folder is allowed now
     assert policy.standing("writable_folders") == [str(tmp_path)]
 
 
 def test_plugins_cannot_widen_their_own_permissions(writer):
     with pytest.raises(Denied) as err:
-        writer.call("writer.standing", chain=Chain("user", session="c1"))
+        writer.call("writer.standing", chain=Chain("user"))
     assert err.value.code == "never" and writer.ask.asked == []
-
-
-def test_the_mode_syscall(writer):
-    d = writer.dispatcher
-    chain = Chain("user", session="c1")
-    assert writer.call("writer.tighten", chain=chain) == "lockdown"               # free
-    assert d.policy.mode("c1") == "lockdown"
-    with pytest.raises(Denied) as err:                                              # loosening asks; lockdown refuses
-        writer.call("writer.loosen", chain=chain)
-    assert err.value.code == "lockdown"
-    d.policy.set_mode("c1", "ask")                                                  # the user's own way back
-    writer.ask.answers = ["once"]
-    assert writer.call("writer.loosen", chain=chain) == "yolo" and d.policy.mode("c1") == "yolo"

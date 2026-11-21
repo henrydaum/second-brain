@@ -46,6 +46,7 @@ class Dispatcher:
         self.lifecycle = None                      # set by floor.lifecycle.Lifecycle, when plugins are managed
         self.boxes: dict[str, "Box"] = {}          # every running box, by name
         self.providers: dict[str, "Box"] = {}      # capability -> the box providing it
+        self.offering: set["Box"] = set()          # boxes whose capabilities and approval modes are on offer
         self._lock = threading.Lock()
 
     # --- who is here ----------------------------------------------------------
@@ -58,8 +59,13 @@ class Dispatcher:
             self.boxes[box.name] = box
 
     def provide(self, box: "Box") -> None:
-        """Make a box's capabilities callable. One provider per capability."""
+        """Make a box's capabilities callable. One provider per capability, and one
+        plugin per approval mode name."""
         with self._lock:
+            for mode in self.modes_of(box):
+                other = self.mode_owner(mode)
+                if other is not None and other is not box:
+                    raise Failed(f"approval mode '{mode}' is already offered by '{other.name}'", "conflict")
             for cap in box.provides:
                 if cap in self.reserved:
                     raise Failed(f"'{cap}' is provided by the floor", "conflict")
@@ -69,12 +75,27 @@ class Dispatcher:
             for cap in box.provides:
                 self.providers[cap] = box
             self.boxes[box.name] = box
+            self.offering.add(box)
 
     def withdraw(self, box: "Box") -> None:
         """Hide a box's capabilities (first step of stopping it, or it died)."""
         with self._lock:
             for cap in [c for c, b in self.providers.items() if b is box]:
                 del self.providers[cap]
+            self.offering.discard(box)
+
+    # --- approval modes offered by plugins (see floor/syscalls/approvals.py) --------
+    @staticmethod
+    def modes_of(box: "Box") -> list[str]:
+        manifest = getattr(box, "manifest", None)
+        return [m.name for m in manifest.modes] if manifest else []
+
+    def mode_owner(self, mode: str) -> "Box | None":
+        """The running plugin offering this approval mode, if any."""
+        for box in list(self.offering):
+            if not box.dead and mode in self.modes_of(box):
+                return box
+        return None
 
     def died(self, box: "Box") -> None:
         """A box ended by itself; whoever manages plugins should know."""
@@ -114,11 +135,21 @@ class Dispatcher:
                 raise Failed(f"{method} failed: {type(e).__name__}: {e}", "error") from e
         box = self.providers.get(method.partition(".")[0])
         if box is None or box.dead or method not in box.methods:
-            raise Failed(f"'{method}' is not available to '{chain.caller}'", "unavailable")
+            raise Failed(f"'{method}' is not available to '{chain.caller}'{self._why_not(method)}", "unavailable")
         if chain.links:
-            self._check(chain, method, policy.code(box.name, box.tree, box.report), dict(enumerate(args)) | kwargs,
-                        call=f"run {method}")
+            self._check(chain, method, policy.code(box.name, box.tree, box.report),
+                        dict(enumerate(args)) | kwargs, call=f"run {method}")
         return box.call(method, args, kwargs, chain, timeout=CALL_TIMEOUT)
+
+    def _why_not(self, method: str) -> str:
+        """If a known plugin would provide the method but isn't running, say so."""
+        if self.lifecycle is None:
+            return ""
+        capability = method.partition(".")[0]
+        for entry in self.lifecycle.list():
+            if capability in entry["provides"] and entry["state"] != "active":
+                return f": plugin '{entry['name']}' is {entry['state']}" + (f" ({entry['error']})" if entry["error"] else "")
+        return ""
 
     def close(self) -> None:
         """Stop every box, then let each syscall release what it holds (running processes)."""
@@ -147,7 +178,15 @@ class Dispatcher:
         if caller is None or method not in caller.grants:
             raise Denied(f"'{chain.caller}' calls {method}, which its code does not show; calls must be written "
                          f"out as sdk.<capability>.<method>(...)", "undeclared")
-        self.policy.check(chain, caller.key, call or method, verdict, named)
+        self.policy.check(chain, caller.key, call or method, verdict, named, facts(caller))
+
+
+def facts(box: "Box") -> dict:
+    """What the floor knows about a plugin, for whoever judges its request."""
+    m = getattr(box, "manifest", None)
+    return {"name": box.name, "tree": box.tree, "trusted": bool(box.report and box.report.trusted),
+            "description": m.description if m else "", "provides": list(box.provides),
+            "requires": list(m.requires) if m else []}
 
 
 def _named(fn, caller, args: list, kwargs: dict, method: str) -> dict:

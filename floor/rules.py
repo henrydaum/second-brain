@@ -102,8 +102,19 @@ def reaches(param: str = "url") -> Rule:
             Ask("Reach a site on the internet", f"{host or args[param]!r} is not on your allowed sites",
                 ("allowed_hosts", (host,)) if host else None)
         to_file = args.get("to_file")
-        return strictest(reach, write_verdict(to_file) if to_file is not None else FREE)
+        return strictest(_own_secrets(caller, args), reach, write_verdict(to_file) if to_file is not None else FREE)
     return rule
+
+
+def _own_secrets(caller, args: dict) -> Verdict:
+    """A secret handle in a request may be used only by the plugin that declared the
+    secret, or by one it called — the same rule as secrets.reveal."""
+    from floor.syscalls.config import HANDLE_RE
+    for m in HANDLE_RE.finditer(repr(args)):
+        owner = m.group(1)
+        if owner != caller.name and owner not in caller.chain.links:
+            return Never(f"the secret {owner}.{m.group(2)} belongs to '{owner}'; '{caller.name}' may not send it")
+    return FREE
 
 
 # --- commands ------------------------------------------------------------------------
@@ -168,10 +179,19 @@ def reveals_secret(param: str = "key") -> Rule:
     return rule
 
 
-# --- modes ---------------------------------------------------------------------------
+# --- approval modes ------------------------------------------------------------------
 
-def sets_mode(caller, args: dict) -> Verdict:
-    """Lockdown only tightens, so it is free; anything looser asks."""
-    if args.get("mode") == "lockdown":
+def switches_mode(caller, args: dict) -> Verdict:
+    """Switching to ask or lockdown is free; to yolo, or to a mode a plugin offers,
+    only the person may allow — the mode in force never answers this."""
+    name = args.get("name")
+    if name in ("ask", "lockdown"):
         return FREE
-    return Ask("Loosen this session's security", f"switch to {args.get('mode')!r}")
+    if name == "yolo":
+        return Ask("Switch the approval mode to yolo",
+                   "every request that needs approval would be allowed without asking you", person=True)
+    owner = caller.dispatcher.mode_owner(name) if caller.dispatcher and isinstance(name, str) else None
+    if owner is None:
+        return FREE                                      # no such mode: set_mode says so
+    return Ask(f"Let '{owner.name}' answer approval questions",
+               f"approval mode '{name}' would decide which requests are allowed", person=True)

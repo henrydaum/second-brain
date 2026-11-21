@@ -121,9 +121,9 @@ paths, hosts, commands) or, for a plugin's method, by whether its code may run
 (trusted or bundled code runs freely; otherwise its unseen libraries must be
 on the allowed-imports list, or the user is asked). Nothing is remembered but
 four standing lists (sites, writable folders, commands, imports), written only
-by the user's "always allow". Modes lockdown / ask / yolo per session, in
-memory, as in the old app. Asking needs the user at the root of the chain;
-otherwise the call is refused, never left waiting.
+by the user's "always allow". An "ask" goes to the person, which needs the
+user at the root of the chain; otherwise the call is refused, never left
+waiting. Approval modes are being redesigned (APPROVAL_MODES_PLAN.md).
 
 ## 5. Loading and unloading plugins (floor/registry.py, watcher.py, lifecycle.py)
 

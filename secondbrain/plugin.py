@@ -33,6 +33,8 @@ from typing import Any, Callable
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 
 CAPABILITY_MARK = "__capability__"
+APPROVAL_MODE_MARK = "__approval_mode__"
+BUILTIN_MODES = ("lockdown", "ask", "yolo")     # the floor's own approval modes
 
 
 def capability(name: str) -> Callable[[Callable], Callable]:
@@ -49,6 +51,29 @@ def capability(name: str) -> Callable[[Callable], Callable]:
 
     def mark(method: Callable) -> Callable:
         setattr(method, CAPABILITY_MARK, name)
+        return method
+    return mark
+
+
+def approval_mode(name: str) -> Callable[[Callable], Callable]:
+    """Offer a method as an approval mode — a way of answering the floor's
+    approval questions that the user may choose, next to lockdown, ask and yolo:
+
+        @approval_mode("careful")
+        def careful(self, sdk, question: dict):
+            '''Allow reading-only commands; ask the person about the rest.'''
+            return True if question["call"] == "proc.run" and ... else None
+
+    The method is called with the question as plain data and answers True
+    (allow), False (refuse) or None (ask the person). Offering a mode is free;
+    switching to it always needs the person's permission.
+    """
+    if not isinstance(name, str) or not NAME_RE.match(name) or name in BUILTIN_MODES:
+        raise TypeError(f'@approval_mode needs a mode name other than {", ".join(BUILTIN_MODES)}, '
+                        f'e.g. @approval_mode("careful"), got {name!r}')
+
+    def mark(method: Callable) -> Callable:
+        setattr(method, APPROVAL_MODE_MARK, name)
         return method
     return mark
 
@@ -76,6 +101,7 @@ class Plugin:
       on_unload(self, sdk)    before the plugin goes away; release what the
                               floor can't see (threads, sockets)
       @capability("x") methods: def name(self, sdk, ...)
+      @approval_mode("x") methods: def name(self, sdk, question) -> True | False | None
     """
 
     name: str = ""
@@ -101,6 +127,12 @@ class Plugin:
             if cap:
                 found[f"{cap}.{attr}"] = fn
         return found
+
+    @classmethod
+    def approval_modes(cls) -> dict[str, Callable]:
+        """mode name -> function, for every @approval_mode on this class."""
+        return {getattr(fn, APPROVAL_MODE_MARK): fn for fn in vars(cls).values()
+                if callable(fn) and getattr(fn, APPROVAL_MODE_MARK, None)}
 
     @classmethod
     def provides(cls) -> list[str]:

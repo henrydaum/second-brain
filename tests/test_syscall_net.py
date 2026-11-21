@@ -16,7 +16,7 @@ from floor.boxes import open_plugin
 from floor.dispatch import Dispatcher
 from floor.policy import Chain
 from floor.syscalls import net
-from secondbrain import Failed
+from secondbrain import Denied, Failed
 from test_boxes import plugin
 
 BIG = 3 * 1024 * 1024
@@ -235,6 +235,10 @@ def test_a_download_never_leaves_http(http, server, tmp_path):
 def test_secret_handles_are_revealed_on_the_way_out(d, http, server):
     d.boxes["svc"] = SimpleNamespace(declared={"secret_k": {"default": ""}}, stop=lambda: None)
     store.write("settings", {"svc.secret_k": "hunter2"})
+    with pytest.raises(Denied) as err:                        # a stranger's request may not carry svc's secret
+        http(f"{server}/headers", headers={"Authorization": "Bearer <secret:svc.secret_k>"})
+    assert err.value.code == "never" and "belongs to 'svc'" in str(err.value)
+    http = lambda url, **kw: d.dispatch(Chain("floor", ("svc", "tester")), "net.http", [url], kw)   # called by svc: fine
     a = http(f"{server}/headers", headers={"Authorization": "Bearer <secret:svc.secret_k>"}, parse="json")
     assert a["body"]["authorization"] == "Bearer hunter2"
     a = http(f"{server}/query?u=<secret:svc.secret_k>", params={"k": ["<secret:svc.secret_k>"]}, parse="json")

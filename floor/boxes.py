@@ -71,6 +71,7 @@ class Box:
         self.name, self.dispatcher, self.mode, self.tree = name, dispatcher, mode, tree or "elsewhere"
         self.key = f"{self.tree}:{name}"
         self.report = report                          # what the validator saw: decides whether its code may run freely
+        self.manifest: Manifest | None = None          # a plugin's manifest: its methods' parameters and docs
         self.root, self.files, self.entry, self.class_name = root, files, entry, class_name
         self.methods, self.provides, self.grants = tuple(methods), tuple(provides), tuple(grants)
         self.settings = settings or {}
@@ -135,6 +136,7 @@ class Box:
         return {"k": "start", "mode": self.mode, "name": self.name, "package": self.package,
                 "root": str(self.root), "files": self.files, "entry": self.entry,
                 "class_name": self.class_name, "methods": list(self.methods), "settings": self.settings,
+                "modes": [m.name for m in self.manifest.modes] if self.manifest else [],
                 "available": self.dispatcher.available()}
 
 
@@ -477,6 +479,7 @@ def open_plugin(manifest: Manifest, dispatcher: Dispatcher, where: str | None = 
                methods=tuple(m.full_name for m in manifest.methods), provides=manifest.provides,
                grants=manifest.grants, declared=manifest.settings, report=report,
                settings={**config.values(manifest.name, manifest.settings), **(settings or {})})
+    box.manifest = manifest
     dispatcher.enlist(box)
     try:
         box.start()

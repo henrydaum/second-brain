@@ -84,6 +84,7 @@ class Handles:
         return fn(chain, *args, **kwargs)
 
     def next(self, chain: "Chain", handle: Any, max_items: int = 64) -> dict:
+        """The next batch of a stream's items: {items, done}. (Iterating a stream does this for you.)"""
         entry = self._use(handle, chain.caller)
         if not entry.stream:
             raise Failed("that handle is not a stream", "invalid_argument")
@@ -94,6 +95,7 @@ class Handles:
         return batch
 
     def close(self, chain: "Chain", handle: Any) -> None:
+        """End a stream early; the provider's generator finishes (its finally runs)."""
         entry = self._use(handle, chain.caller)
         self._forget(handle.token)
         if not entry.owner.dead:

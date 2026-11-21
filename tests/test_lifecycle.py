@@ -87,6 +87,8 @@ def test_a_plugin_waits_for_what_it_requires(life):
     life.start()
     (entry,) = life.list()
     assert entry["state"] == "pending" and entry["error"] == "waiting for 'db' (no plugin provides it)"
+    with pytest.raises(Failed, match="plugin 'notes' is pending \\(waiting for 'db'"):   # the caller is told why
+        call(life, "notes.get")
     write("db", source("db", ["db"]))
     changes = life.sync()
     assert changes.added == ["db"] and states(life) == {"db": "active", "notes": "active"}
