@@ -1,69 +1,101 @@
-"""The security policy: may this call happen?
+"""The security policy: may this call happen now?
 
-BEING REDESIGNED (next step). Henry, 2026-11-20: grants "are meant to last for
-the chain of provenance only" — approving A's call to B does not let B do
-anything new, and nothing is approved "until the end of time". The only
-lasting permissions are four standing lists in the floor's settings (sites,
-folders, commands, script imports). What follows describes the interim
-model, which keeps "always" answers in memory for the life of the process.
+Every SDK call a plugin or script makes — a floor syscall, or a method another
+plugin provides — comes here before it runs, and so does running a plugin's or
+a script's code at all. The answer is one of three:
 
-Every call a plugin or script makes through the SDK comes here before it runs.
-Each method has a rating, set by the floor — never by the plugin:
+  free    runs without asking
+  ask     the user decides; if nobody is there to decide, refused
+  never   refused, whatever anyone says
 
-  always_safe    runs without asking (writing to the log, reading a stream
-                 you were given)
-  safe           needs approval; this is the default for every method a
-                 plugin provides, so capabilities plugins add get the same
-                 scrutiny as the floor's own
-  always_unsafe  refused
+It is worked out fresh for every call from the call chain, the call's own
+arguments, what the validator saw in the code that will run, and the four
+standing permissions. Nothing else is remembered: a yes covers that one call.
 
-A plugin's 'grants' — the SDK calls the floor found in its code — is the most
-it can ever be approved for. A safe call outside that list is refused
-('undeclared'); one inside it is allowed once the plugin holds a grant for it.
-Grants come from the user ("always" answers, kept in memory) or,
-for plugins that ship with the app, from trust: a bundled plugin holds its
-whole list. Installing a plugin (checkpoint 3) is where the user will approve
-a store plugin's list.
+Who decides what (docs/POLICY.md):
+  * each syscall has a rule beside it (floor/rules.py), a function of the
+    caller and the call's arguments — fs.write is free in the workspace and
+    asks elsewhere, net.http is free for an allowed host, and so on
+  * running code — calling a plugin's method, loading it, running a script —
+    is judged like a script in the old Second Brain: free if the validator
+    trusts the code or it ships with the app, free if every library it uses
+    that the validator can't see inside is on the allowed-imports list,
+    otherwise ask
+  * the four standing permissions are lists in the floor's settings, written
+    only by a user's "always allow" answer
+  * modes, per conversation and in memory, as in the old app: lockdown
+    refuses whatever would ask, yolo allows it, ask (the default) asks;
+    "for the rest of this turn" is yolo for the turn in flight
 
-A grant belongs to one plugin, identified by where it lives and its name
-('workspace:notes'), so a draft in the agent's workspace never inherits the
-grants of the installed plugin it shadows. When P calls Q, Q's calls are
-judged under Q's grants: approving P never silently approves what Q does.
-
-Asking needs someone present: if the chain of calls did not start with the
-user (a timer, the floor loading a plugin, a thread the plugin started), the
-call is refused rather than left waiting. This is best effort: a process box
-says which call each request belongs to, so a plugin's own background thread
-can claim to be part of a call the user is making, and get a question asked.
+Asking needs someone there: if the chain of calls did not start with the user
+(a timer, the floor loading a plugin, a thread the plugin started) a call that
+would ask is refused, never left waiting, and yolo does not reach it.
 """
 from __future__ import annotations
 
 import threading
 import time
 from dataclasses import dataclass, field
-from enum import Enum
-from typing import Callable, Iterable
+from typing import Any, Callable, Iterable
 
+from floor import store
 from secondbrain.sdk import Denied
 
 MAX_DEPTH = 8                  # longest chain of plugins calling plugins
 REFUSAL_MEMORY = 30.0          # seconds a "no" is remembered, so a plugin can't re-ask in a loop
+MODES = ("lockdown", "ask", "yolo")
+
+# The standing permissions: the only consent that outlasts a call. Kept in the
+# floor's settings (floor.<name>); a plugin can read them but never write them.
+STANDING = {
+    "allowed_hosts": "Sites plugins may reach without asking (a site covers its subdomains).",
+    "writable_folders": "Folders plugins may write in without asking, besides the workspace.",
+    "allowed_commands": "Commands plugins may run without asking: a program ('ls') or a program and sub-command ('git status').",
+    "allowed_imports": "Libraries Second Brain can't see inside that plugins and scripts may use without asking ('PIL', 'sqlite3').",
+}
 
 
-class Rating(str, Enum):
-    ALWAYS_SAFE = "always_safe"
-    SAFE = "safe"
-    ALWAYS_UNSAFE = "always_unsafe"
+# --- verdicts -----------------------------------------------------------------------
 
+@dataclass(frozen=True)
+class Ask:
+    """The user decides. 'always' is what an "always allow" answer would add:
+    (standing list, entries); None when no list applies."""
+    title: str                                           # "Write outside the workspace"
+    detail: str = ""                                     # "/home/me/notes.md is not in a folder you allowed"
+    always: tuple[str, tuple[str, ...]] | None = None
+
+
+@dataclass(frozen=True)
+class Never:
+    reason: str
+
+
+FREE = None
+Verdict = Ask | Never | None
+
+
+def strictest(*verdicts: Verdict) -> Verdict:
+    """never beats ask beats free."""
+    for kind in (Never, Ask):
+        for v in verdicts:
+            if isinstance(v, kind):
+                return v
+    return FREE
+
+
+# --- the call chain -----------------------------------------------------------------
 
 @dataclass(frozen=True)
 class Chain:
     """Who started the work, and the plugins it passed through, last = the caller.
+    'conversation' is the conversation the work belongs to (its mode applies);
     'clocks' are the timeouts running along the way; they stop while the user
     is being asked something."""
     root: str = "floor"                    # "user" | "floor" | "plugin" (a plugin's own thread)
     links: tuple[str, ...] = ()
     clocks: tuple = field(default=(), compare=False, repr=False)
+    conversation: str | None = None
 
     @property
     def caller(self) -> str:
@@ -74,101 +106,158 @@ class Chain:
         return self.root == "user"
 
     def push(self, name: str) -> "Chain":
-        return Chain(self.root, self.links + (name,), self.clocks)
+        return Chain(self.root, self.links + (name,), self.clocks, self.conversation)
 
     def timed(self, clock) -> "Chain":
-        return Chain(self.root, self.links, self.clocks + (clock,))
+        return Chain(self.root, self.links, self.clocks + (clock,), self.conversation)
 
     def __str__(self) -> str:
         return " → ".join((self.root, *self.links))
 
 
+# --- the standing permissions -------------------------------------------------------
+
+_lists_lock = threading.Lock()
+
+
+def standing(name: str) -> list[str]:
+    """One standing list, as stored (read live: a change applies to the next call)."""
+    value = store.read("settings").get(f"floor.{name}", [])
+    return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
+
+
+def remember(name: str, entries: Iterable[str]) -> None:
+    """Add to a standing list — only ever on a user's "always allow" answer."""
+    if name not in STANDING:
+        raise KeyError(name)
+    with _lists_lock:
+        def add(settings: dict) -> None:
+            now = settings.get(f"floor.{name}") or []
+            settings[f"floor.{name}"] = now + [e for e in entries if e not in now]
+        store.update("settings", add)
+
+
+# --- what the user is asked ---------------------------------------------------------
+
 @dataclass(frozen=True)
-class Approval:
-    """What the user is asked."""
-    plugin: str                    # who wants it, e.g. "workspace:cleaner"
-    method: str                    # the call that triggered the question
-    args: list
-    kwargs: dict
+class Question:
+    who: str                       # who wants it, e.g. "workspace:cleaner"
+    call: str                      # "fs.write", or "run images.resize"
+    title: str
+    detail: str
+    args: dict                     # the call's arguments by name
     chain: Chain
-    methods: tuple[str, ...]       # everything approving "always" would grant
+    options: tuple[tuple[str, str], ...]     # (answer, label), in the order to show them
 
     def describe(self) -> str:
-        also = [m for m in self.methods if m != self.method]
-        text = f"{self.chain}: '{self.plugin}' wants to call {self.method}"
-        return text + (f" (and may also use: {', '.join(also)})" if also else "")
+        lines = [str(self.chain), f"{self.title}: '{self.who}' wants {self.call}"]
+        lines += [f"  {k}: {v!r}" for k, v in self.args.items()]
+        if self.detail:
+            lines.append(f"  {self.detail}")
+        lines.append("  " + "  ".join(f"[{label}]" for _, label in self.options))
+        return "\n".join(lines)
 
 
-# The approver answers "once", "always" or "no".
-Approver = Callable[[Approval], str]
+# The approver shows a Question and returns one of its options' answers:
+# "once", "always", "turn" or "no".
+Approver = Callable[[Question], str]
+
 
 class Policy:
-    def __init__(self, ratings: dict[str, Rating], approver: Approver | None = None,
-                 default: Rating = Rating.SAFE) -> None:
-        self.ratings = dict(ratings)
-        self.default = default          # for methods plugins provide
+    def __init__(self, approver: Approver | None = None) -> None:
         self.approver = approver
-        self._granted: set[tuple[str, str]] = set()     # remembered "always" answers
-        self._trusted: set[tuple[str, str]] = set()     # held because the plugin ships with the app
+        self._modes: dict[str, str] = {}              # conversation -> mode
+        self._turns: dict[str, str | None] = {}       # conversation -> its turn's mode, while a turn is in flight
         self._refused: dict[tuple[str, str], float] = {}
-        self._lock = threading.RLock()  # one question at a time
+        self._lock = threading.RLock()                # one question at a time
 
-    def rate(self, method: str) -> Rating:
-        return self.ratings.get(method, self.default)
-
-    def granted(self, who: str, method: str) -> bool:
-        return (who, method) in self._granted or (who, method) in self._trusted
-
-    def trust(self, who: str, methods: Iterable[str]) -> None:
-        """Hold these methods for as long as this process runs (plugins that ship with the app)."""
+    # --- modes (memory only: a restart returns to ask) ------------------------------
+    def mode(self, conversation: str | None) -> str:
         with self._lock:
-            self._trusted.update((who, m) for m in methods)
+            return self._turns.get(conversation) or self._modes.get(conversation, "ask")
 
-    def grant(self, who: str, methods: Iterable[str]) -> None:
+    def set_mode(self, conversation: str | None, mode: str, scope: str = "conversation") -> None:
+        if mode not in MODES:
+            raise ValueError(f"mode must be one of {MODES}")
         with self._lock:
-            new = [(who, m) for m in methods if (who, m) not in self._granted]
-            self._granted.update(new)
+            if scope == "turn":
+                if conversation not in self._turns:
+                    raise ValueError("no turn is in flight in that conversation")
+                self._turns[conversation] = mode
+            else:
+                self._modes[conversation] = mode
 
-    def revoke(self, who: str) -> None:
+    def begin_turn(self, conversation: str) -> None:
         with self._lock:
-            self._granted = {g for g in self._granted if g[0] != who}
-            self._trusted = {g for g in self._trusted if g[0] != who}
+            self._turns[conversation] = None
 
-    def check(self, chain: Chain, method: str, args: list, kwargs: dict,
-              who: str | None = None, grants: Iterable[str] | None = None) -> None:
-        """Return if the call may go ahead; raise Denied if not. 'who' identifies
-        the caller for grants (default: its name); 'grants' is the caller's list —
-        None means the floor has no list for it, and then nothing is undeclared."""
-        rating = self.rate(method)
-        if rating is Rating.ALWAYS_SAFE:
+    def end_turn(self, conversation: str) -> None:
+        with self._lock:
+            self._turns.pop(conversation, None)
+
+    def in_turn(self, conversation: str | None) -> bool:
+        return conversation in self._turns
+
+    # --- deciding -------------------------------------------------------------------
+    def check(self, chain: Chain, who: str, call: str, verdict: Verdict, args: dict | None = None) -> None:
+        """Return if the call may go ahead; raise Denied if not."""
+        if verdict is FREE:
             return
-        if rating is Rating.ALWAYS_UNSAFE:
-            raise Denied(f"{method} is never allowed", "never")
-        who = who or chain.caller
-        grants = None if grants is None else tuple(grants)
-        if grants is not None and method not in grants:
-            raise Denied(f"'{who}' calls {method}, which its code does not show; calls must be written "
-                         f"out as sdk.<capability>.<method>(...) to be approved", "undeclared")
-        if self.granted(who, method):
-            return
+        if isinstance(verdict, Never):
+            raise Denied(f"{call} is not allowed: {verdict.reason}", "never")
         if not chain.attended or self.approver is None:
-            raise Denied(f"'{who}' needs your approval to call {method}, and nobody was there to give it", "unattended")
+            raise Denied(f"'{who}' needs your approval for {call} ({_what(verdict)}), "
+                         f"and nobody was there to give it", "unattended")
+        mode = self.mode(chain.conversation)
+        if mode == "yolo":
+            return
+        if mode == "lockdown":
+            raise Denied(f"'{who}' needs your approval for {call} ({_what(verdict)}); "
+                         f"this conversation is in lockdown", "lockdown")
         with self._lock:
-            if self.granted(who, method):                # answered while we waited for the lock
-                return
-            if time.monotonic() - self._refused.get((who, method), -REFUSAL_MEMORY) < REFUSAL_MEMORY:
-                raise Denied(f"you did not allow '{who}' to call {method}", "refused")
-            pending = [m for m in dict.fromkeys((*(grants or ()), method))
-                       if self.rate(m) is Rating.SAFE and not self.granted(who, m)]
+            if time.monotonic() - self._refused.get((who, call), -REFUSAL_MEMORY) < REFUSAL_MEMORY:
+                raise Denied(f"you did not allow '{who}' {call}", "refused")
+            options = [("once", "Allow once")]
+            if verdict.always:
+                options.append(("always", f"Always allow {', '.join(verdict.always[1])}"))
+            if self.in_turn(chain.conversation):
+                options.append(("turn", "Allow, and stop asking for the rest of this turn"))
+            options.append(("no", "Deny"))
+            question = Question(who, call, verdict.title, verdict.detail, dict(args or {}), chain, tuple(options))
             for clock in chain.clocks:
                 clock.pause()
             try:
-                answer = self.approver(Approval(who, method, list(args), dict(kwargs), chain, tuple(pending)))
+                answer = self.approver(question)
             finally:
                 for clock in chain.clocks:
                     clock.resume()
-            if answer == "always":
-                self.grant(who, pending)
+            if answer == "always" and verdict.always:
+                remember(*verdict.always)
+            elif answer == "turn" and self.in_turn(chain.conversation):
+                self.set_mode(chain.conversation, "yolo", scope="turn")
             elif answer != "once":
-                self._refused[(who, method)] = time.monotonic()
-                raise Denied(f"you did not allow '{who}' to call {method}", "refused")
+                self._refused[(who, call)] = time.monotonic()
+                raise Denied(f"you did not allow '{who}' {call}", "refused")
+
+
+def _what(verdict: Ask) -> str:
+    return f"{verdict.title}: {verdict.detail}" if verdict.detail else verdict.title
+
+
+# --- running code -------------------------------------------------------------------
+
+def code(name: str, tree: str, report) -> Verdict:
+    """May this plugin's or script's code run? Judged like a script in the old
+    Second Brain: free if the validator trusts it (everything it does goes
+    through the SDK, where each call is judged on its own) or it ships with the
+    app; free if every library it uses that the validator can't see inside is
+    on the allowed-imports list; otherwise ask."""
+    if tree == "bundled" or report is None or report.trusted:
+        return FREE
+    unseen = sorted((report.foreign | report.unmediated) - set(standing("allowed_imports")))
+    if not unseen and not report.opaque:
+        return FREE
+    what = ", ".join(unseen) if unseen else "code the validator can't follow"
+    return Ask(f"Run code Second Brain can't see inside",
+               f"'{name}' uses {what}; what that does is not checked",
+               ("allowed_imports", tuple(unseen)) if unseen and not report.opaque else None)

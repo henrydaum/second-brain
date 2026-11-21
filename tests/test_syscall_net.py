@@ -107,7 +107,7 @@ def server():
 @pytest.fixture
 def d():
     d = Dispatcher()
-    d.policy.check = lambda *a, **k: None          # these tests are about net, not the policy
+    d._check = lambda *a, **k: None          # these tests are about net, not the policy
     yield d
     for box in list(d.boxes.values()):
         box.stop()

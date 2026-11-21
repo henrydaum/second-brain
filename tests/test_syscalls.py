@@ -9,7 +9,7 @@ from conftest import log_lines
 from floor import paths, store, syscalls
 from floor.boxes import open_plugin
 from floor.dispatch import Dispatcher
-from floor.policy import Chain, Rating
+from floor.policy import Chain
 from secondbrain import Failed, manifest
 from test_boxes import WHERE, plugin
 
@@ -28,13 +28,13 @@ def as_plugin(name):
 
 # --- the registry -----------------------------------------------------------------
 
-def test_every_syscall_is_registered_with_a_rating():
+def test_every_syscall_is_registered_with_a_rule():
     d = Dispatcher()
-    for method, (fn, rating) in d.syscalls.items():
-        assert isinstance(rating, Rating) and callable(fn), method
+    for method, (fn, rule) in d.syscalls.items():
+        assert callable(rule) and callable(fn), method
     assert set(syscalls.NAMES) == set(syscalls.names(d.syscall_objects))
     assert {"log.info", "config.read", "config.write", "secrets.reveal", "paths.get", "plugins.list",
-            "plugins.describe", "plugins.validate", "scripts.run", "app.stop"} <= set(d.syscalls)
+            "plugins.describe", "plugins.validate", "scripts.run", "app.stop", "security.mode", "security.set_mode"} <= set(d.syscalls)
 
 
 def test_a_plugin_cannot_provide_a_syscall_capability(data_dir):
@@ -190,7 +190,7 @@ def test_the_same_script_can_run_twice_at_once(d):
     import threading
     (paths.WORKSPACE.path / "scripts").mkdir(parents=True, exist_ok=True)
     (paths.WORKSPACE.path / "scripts" / "nap.py").write_text("import time\ndef main(sdk):\n    time.sleep(0.5)\n    return 'ok'\n")
-    d.policy.check = lambda *a, **k: None
+    d._check = lambda *a, **k: None
     out = []
     runs = [threading.Thread(target=lambda: out.append(d.dispatch(Chain("floor"), "scripts.run", ["nap.py"], {})))
             for _ in range(2)]
@@ -202,7 +202,7 @@ def test_the_same_script_can_run_twice_at_once(d):
 
 
 def test_floor_settings_keep_their_type(d):
-    d.policy.check = lambda *a, **k: None
+    d._check = lambda *a, **k: None
     with pytest.raises(Failed) as err:
         d.dispatch(Chain("floor"), "config.write", ["floor.max_download_mb", "lots"], {})
     assert err.value.code == "invalid_argument"

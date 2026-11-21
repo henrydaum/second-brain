@@ -37,7 +37,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from floor import paths, validator
+from floor import paths, policy, validator
 from floor.syscalls import config
 from floor.dispatch import Dispatcher
 from floor.policy import Chain
@@ -67,9 +67,10 @@ class Box:
                  root: Path, files: dict[str, str], entry: str, class_name: str = "",
                  methods: tuple[str, ...] = (), provides: tuple[str, ...] = (),
                  grants: tuple[str, ...] = (), settings: dict | None = None,
-                 declared: dict | None = None) -> None:
+                 declared: dict | None = None, report: validator.Report | None = None) -> None:
         self.name, self.dispatcher, self.mode, self.tree = name, dispatcher, mode, tree or "elsewhere"
         self.key = f"{self.tree}:{name}"
+        self.report = report                          # what the validator saw: decides whether its code may run freely
         self.root, self.files, self.entry, self.class_name = root, files, entry, class_name
         self.methods, self.provides, self.grants = tuple(methods), tuple(provides), tuple(grants)
         self.settings = settings or {}
@@ -455,11 +456,14 @@ def open_plugin(manifest: Manifest, dispatcher: Dispatcher, where: str | None = 
     if where == "inline" and needed == "process":
         reasons = "; ".join(str(w) for w in report.warnings) or f"it lives in the {tree} tree, not the app's own"
         raise Failed(f"'{manifest.name}' must run in a process: {reasons}", "invalid")
+    chain = chain or Chain("floor")
+    dispatcher.policy.check(chain, dispatcher.caller(chain).key, f"load {manifest.name}",
+                            policy.code(manifest.name, tree, report))
     kind = ProcessBox if (where or needed) == "process" else InlineBox
     box = kind(manifest.name, dispatcher, tree=tree, root=manifest.root, files=manifest.files,
                entry=manifest.entry, class_name=manifest.class_name,
                methods=tuple(m.full_name for m in manifest.methods), provides=manifest.provides,
-               grants=manifest.grants, declared=manifest.settings,
+               grants=manifest.grants, declared=manifest.settings, report=report,
                settings={**config.values(manifest.name, manifest.settings), **(settings or {})})
     dispatcher.enlist(box)
     try:
@@ -469,7 +473,7 @@ def open_plugin(manifest: Manifest, dispatcher: Dispatcher, where: str | None = 
         dispatcher.forget(box)
         raise
     try:
-        box.call("on_load", chain=chain or Chain("floor"), timeout=LOAD_TIMEOUT)
+        box.call("on_load", chain=chain, timeout=LOAD_TIMEOUT)
         dispatcher.provide(box)
     except BaseException:
         box.stop(unload=False)
@@ -487,14 +491,17 @@ def run_script(path: str | Path, dispatcher: Dispatcher, entry: str = "main", ch
     if entry not in sm.functions:
         raise Failed(f"{Path(path).name} has no function '{entry}(sdk, ...)'", "unavailable")
     name = f"script:{Path(path).stem}"
-    tree, _, _ = _where(name, sm.root, sm.files)
+    tree, _, report = _where(name, sm.root, sm.files)
+    chain = chain or Chain("floor")
+    dispatcher.policy.check(chain, dispatcher.caller(chain).key, f"run {Path(path).name}",
+                            policy.code(name, tree, report))
     if name in dispatcher.boxes:                       # the same script already running: number this run
         name = f"{name}_{next(_numbers)}"
     box = ProcessBox(name, dispatcher, mode="script", tree=tree, root=sm.root,
-                     files=sm.files, entry=sm.entry, grants=sm.grants)
+                     files=sm.files, entry=sm.entry, grants=sm.grants, report=report)
     dispatcher.enlist(box)
     try:
         box.start()
-        return box.call(entry, list(args), kwargs, chain=chain or Chain("floor"), timeout=timeout)
+        return box.call(entry, list(args), kwargs, chain=chain, timeout=timeout)
     finally:
         box.stop(unload=False)

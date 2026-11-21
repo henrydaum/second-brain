@@ -35,8 +35,7 @@ def guarded(logfile):
 
 
 EDGY = '''
-import os
-import sys
+from platform import os, sys   # untrusted code can reach anything; the validator can't follow 'platform'
 from secondbrain import Plugin, capability
 
 class Edgy(Plugin):
@@ -194,9 +193,9 @@ def test_stream_items_before_an_error_arrive(d, where):
 def test_a_stream_runs_as_part_of_the_callers_chain(guarded):
     open_plugin(plugin("streamer", STREAMER, tree="workspace"), guarded)
     reader = open_plugin(plugin("reader", READER, tree="workspace"), guarded)
-    guarded.ask.answers = ["once", "once"]
+    guarded.ask.answers = ["once"]
     assert reader.call("reader.guarded", chain=Chain("user")) == ["deleted /tmp/s"]
-    assert [str(q.chain) for q in guarded.ask.asked] == ["user → reader", "user → reader → streamer"]
+    assert [str(q.chain) for q in guarded.ask.asked] == ["user → reader → streamer"]
 
 
 SLOW = '''
@@ -247,6 +246,9 @@ def test_discovery_reports_the_validator(data_dir):
     (folder / "ev.py").write_text("from secondbrain import Plugin\nclass P(Plugin):\n    name = 'ev'\n"
                                   "    def on_load(self, sdk):\n        eval('1')\n")
     (folder / "osy.py").write_text("import os\nfrom secondbrain import Plugin\nclass P(Plugin):\n    name = 'osy'\n")
+    (folder / "sq.py").write_text("import sqlite3\nfrom secondbrain import Plugin\nclass P(Plugin):\n    name = 'sq'\n")
     found = discovery.discover(paths.dirs("plugins"))
-    assert list(found.plugins) == ["osy"] and "eval()" in str(found.errors[0])
-    assert "imports 'os'" in found.warnings["osy"][0]
+    assert list(found.plugins) == ["sq"]
+    errors = sorted(map(str, found.errors))
+    assert "eval()" in errors[0] and "imports 'os'" in errors[1] and "sdk.fs" in errors[1]
+    assert "imports 'sqlite3'" in found.warnings["sq"][0]

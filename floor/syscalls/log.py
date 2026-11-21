@@ -9,13 +9,11 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from floor.policy import Rating
 from floor.syscalls import Caller
 
 
 class Log:
     name = "log"
-    rating = Rating.ALWAYS_SAFE
 
     def debug(self, caller: Caller, message: Any) -> None:
         self._write(caller, logging.DEBUG, message)

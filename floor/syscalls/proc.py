@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from floor import paths
-from floor.policy import Rating
+from floor import rules
 from floor.syscalls import Caller, resolve_path
 from secondbrain.sdk import Failed
 
@@ -41,7 +41,7 @@ GROUP = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if WINDOWS else {
 
 class Proc:
     name = "proc"
-    rating = Rating.SAFE                    # placeholder until the policy step
+    rules = {"run": rules.runs("argv"), "start": rules.runs("argv")}          # status and stop are free
 
     def __init__(self) -> None:
         self._procs: dict[str, dict[str, Any]] = {}

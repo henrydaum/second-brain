@@ -19,10 +19,10 @@ DeepSeek Harness, and the paper Cordis is based on (notes in `~/research/`).
 | **capability** | a named set of methods, e.g. `db`. Not the plugin's name: the plugin `database` may provide `db`, and other plugins require `db`. |
 | **method** | one callable of a capability, written `db.insert` and called as `sdk.db.insert(...)`. |
 | **SDK** | the object every plugin method receives as its `sdk` argument. Every call on it goes out of the box to the floor. |
-| **grants** | every method a plugin's files call through the SDK, found by the floor in the source. The most the plugin can ever be approved for. |
+| **grants** | every method a plugin's files call through the SDK, found by the floor in the source. A call that would need approval must be among them. |
 | **box** | where one plugin (or script run) executes: a child process, or — for code that ships with the app — inline in the floor. See BOXES.md. |
 | **dispatch** | the single path every SDK call takes: find the provider, ask the policy, run it. |
-| **security policy** | rates every method `always_safe` / `safe` / `always_unsafe` and asks the user for `safe` ones. Plugins never rate themselves. |
+| **security policy** | judges every call — free, ask or never — from its arguments, the chain, the code that will run and four standing lists. Plugins never judge themselves. See POLICY.md. |
 | **plugin manager** | (checkpoints 3–5) loads a plugin once everything it requires is provided, unloads it when something disappears, updates only the affected boxes. |
 
 ## 2. The plugin contract
@@ -115,32 +115,15 @@ most of them bundled with the app.
 
 ## 4. The security policy (floor/policy.py)
 
-**Being redesigned — the next step.** Henry, 2026-11-20: grants last for the
-chain of provenance only; the only lasting permissions are four standing
-lists in the floor's settings (sites, writable folders, commands, script
-imports). The description below is the interim model.
-
-- Ratings are the floor's. Core methods carry theirs (`log.*` always safe).
-  Every method a plugin provides is **safe** by default: calling it needs
-  approval, so capabilities plugins add get the same scrutiny as the core.
-- A **safe** call is allowed only if it is in the caller's `grants` (else
-  refused as `undeclared`) and the caller holds a grant for it.
-- Grants come from the user — asked once for the plugin's whole remaining list;
-  "always" is kept in memory for the session, "once" allows that call, "no" is
-  refused (and not asked again for 30 s) — or from trust: a plugin that ships
-  with the app (bundled) holds its whole list. Installing a store plugin
-  (checkpoint 3) is where its list will be approved.
-- A grant belongs to `<tree>:<name>`, so a workspace draft never inherits the
-  grants of the installed or bundled plugin of the same name.
-- The **chain** records who started the work and which plugins it went through
-  (`user → caller → cleaner`). When P calls Q, Q's calls are judged under Q's
-  grants. Asking needs the user at the root; otherwise the call is refused
-  (`unattended`), never left waiting. Best effort: a plugin's own thread can
-  claim to be part of a call the user is making, and get a question asked.
-- **open:** a grant survives edits to the plugin's code as long as its grants
-  list doesn't grow — an agent can rewrite an approved workspace script to do
-  something else with the same methods. Re-asking whenever workspace code
-  changes would close that.
+Described in [POLICY.md](POLICY.md). In one paragraph: every call is judged
+fresh — free, ask or never — by the rule beside the syscall (argument-aware:
+paths, hosts, commands) or, for a plugin's method, by whether its code may run
+(trusted or bundled code runs freely; otherwise its unseen libraries must be
+on the allowed-imports list, or the user is asked). Nothing is remembered but
+four standing lists (sites, writable folders, commands, imports), written only
+by the user's "always allow". Modes lockdown / ask / yolo per conversation, in
+memory, as in the old app. Asking needs the user at the root of the chain;
+otherwise the call is refused, never left waiting.
 
 ## 5. The plugin manager (checkpoints 3–5, next)
 
@@ -191,9 +174,10 @@ second-brain/        the checkout — code only, never written at run time
     log.py           logging setup        store.py      the floor's JSON files
     discovery.py     find plugins, read manifests, run the validator
     validator.py     the bouncer
-    syscalls/        the built-in SDK: log, fs, net, proc, scripts, config, paths, plugins, app
+    syscalls/        the built-in SDK: log, fs, net, proc, scripts, config, paths, plugins, app, security
     boxes.py         process and inline boxes; open_plugin, run_script
-    dispatch.py      the one call path    policy.py     ratings, grants, chain
+    dispatch.py      the one call path    policy.py     verdicts, modes, the chain
+    rules.py         the rule beside each syscall
     handles.py       handles and streams
   secondbrain/       what plugins import (stdlib only; the only code inside a process box)
     plugin.py  sdk.py  manifest.py  wire.py  loader.py  box.py

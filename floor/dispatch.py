@@ -5,7 +5,9 @@ box, a call arrives here as (chain, "capability.method", args, kwargs) and goes:
 
   1. find who provides it — the floor's syscalls, or the box of the plugin
      that provides that capability (one provider per capability)
-  2. ask the security policy (floor/policy.py) — may the caller do this?
+  2. ask the security policy (floor/policy.py) — may the caller do this? A
+     syscall is judged by its rule (floor/rules.py) on its real arguments; a
+     plugin's method by whether its code may run (policy.code)
   3. run it — the syscall, handed a Caller saying who is asking, or a call
      into the provider's box, which extends the chain with the provider's name
 
@@ -14,15 +16,16 @@ many boxes they pass through.
 """
 from __future__ import annotations
 
+import inspect
 import logging
 import threading
 from typing import Any, TYPE_CHECKING
 
 from floor import syscalls
 from floor.handles import Handles
-from floor.policy import MAX_DEPTH, Approver, Chain, Policy, Rating
-from secondbrain.box import check_arguments
-from secondbrain.sdk import Failed
+from floor import policy
+from floor.policy import MAX_DEPTH, Approver, Chain, Policy, Verdict
+from secondbrain.sdk import Denied, Failed
 
 if TYPE_CHECKING:
     from floor.boxes import Box
@@ -37,8 +40,7 @@ class Dispatcher:
         self.handles = Handles()
         self.syscall_objects = syscall_objects if syscall_objects is not None else syscalls.standard()
         self.syscalls = syscalls.methods(self.syscall_objects)
-        self.policy = Policy({m: r for m, (_, r) in self.syscalls.items()} | {m: Rating.ALWAYS_SAFE for m in Handles.METHODS},
-                             approver=approver)
+        self.policy = Policy(approver)
         self.reserved = set(syscalls.names(self.syscall_objects))
         self.on_stop = None                        # set by whoever runs the app: on_stop(restart: bool)
         self.boxes: dict[str, "Box"] = {}          # every running box, by name
@@ -47,15 +49,12 @@ class Dispatcher:
 
     # --- who is here ----------------------------------------------------------
     def enlist(self, box: "Box") -> None:
-        """Know about a running box, without offering its capabilities yet.
-        A box from the app's own tree holds its whole grants list."""
+        """Know about a running box, without offering its capabilities yet."""
         with self._lock:
             other = self.boxes.get(box.name)
             if other is not None and other is not box and not other.dead:
                 raise Failed(f"a box named '{box.name}' is already running", "conflict")
             self.boxes[box.name] = box
-        if box.tree == "bundled":
-            self.policy.trust(box.key, box.grants)
 
     def provide(self, box: "Box") -> None:
         """Make a box's capabilities callable. One provider per capability."""
@@ -95,10 +94,11 @@ class Dispatcher:
         if method in Handles.METHODS:                  # stream.next / stream.close
             return self.handles.call(chain, method, args, kwargs)
         if method in self.syscalls:
-            fn, _ = self.syscalls[method]
-            self._check(chain, method, args, kwargs)
+            fn, rule = self.syscalls[method]
             caller = self.caller(chain)
-            check_arguments(fn, [caller, *args], kwargs, method)
+            named = _named(fn, caller, args, kwargs, method)
+            if chain.links:                            # the floor itself is not judged
+                self._check(chain, method, rule(caller, named), named)
             try:
                 return fn(caller, *args, **kwargs)
             except Failed:
@@ -109,7 +109,9 @@ class Dispatcher:
         box = self.providers.get(method.partition(".")[0])
         if box is None or box.dead or method not in box.methods:
             raise Failed(f"'{method}' is not available to '{chain.caller}'", "unavailable")
-        self._check(chain, method, args, kwargs)
+        if chain.links:
+            self._check(chain, method, policy.code(box.name, box.tree, box.report), dict(enumerate(args)) | kwargs,
+                        call=f"run {method}")
         return box.call(method, args, kwargs, chain, timeout=CALL_TIMEOUT)
 
     def close(self) -> None:
@@ -130,11 +132,26 @@ class Dispatcher:
             return syscalls.Caller(chain.caller, chain.caller, "floor" if not chain.links else "unknown", chain, self)
         return syscalls.Caller(box.name, box.key, box.tree, chain, self)
 
-    def _check(self, chain: Chain, method: str, args: list, kwargs: dict) -> None:
-        if not chain.links:                            # the floor itself is asking
+    def _check(self, chain: Chain, method: str, verdict: Verdict, named: dict, call: str | None = None) -> None:
+        """A call that isn't free must be written out in the caller's code (its
+        grants: what the user is shown of it); then the policy decides."""
+        if verdict is None:
             return
         caller = self.boxes.get(chain.caller)
-        if caller is None:
-            self.policy.check(chain, method, args, kwargs, who=f"unknown:{chain.caller}", grants=())
-        else:
-            self.policy.check(chain, method, args, kwargs, who=caller.key, grants=caller.grants)
+        if caller is None or method not in caller.grants:
+            raise Denied(f"'{chain.caller}' calls {method}, which its code does not show; calls must be written "
+                         f"out as sdk.<capability>.<method>(...)", "undeclared")
+        self.policy.check(chain, caller.key, call or method, verdict, named)
+
+
+def _named(fn, caller, args: list, kwargs: dict, method: str) -> dict:
+    """The call's arguments by parameter name, defaults filled in (what rules judge);
+    Failed('invalid_argument') if fn can't take them."""
+    try:
+        bound = inspect.signature(fn).bind(caller, *args, **kwargs)
+    except TypeError as e:
+        raise Failed(f"{method}: {e}", "invalid_argument") from None
+    bound.apply_defaults()
+    named = dict(bound.arguments)
+    named.pop(next(iter(named)))                       # the Caller
+    return named

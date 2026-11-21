@@ -7,7 +7,8 @@ always there, no plugin may provide one of the same name, and the floor
 implements them itself, so the security policy sees every door to the world.
 
 Each capability is one class in its own module, with a 'name', a default
-'rating' ('ratings' overrides it per method), and one method per SDK method.
+'rule' saying when a call may happen ('rules' overrides it per method; see
+floor/rules.py), and one method per SDK method.
 Every method receives a Caller first — who is asking, filled in by the floor,
 never by the plugin — then what the plugin passed. The list of what's here and
 why is docs/SDK_BUILTINS.md; the plan, docs/SYSCALLS_PLAN.md.
@@ -21,7 +22,7 @@ from typing import Any, Callable, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from floor.dispatch import Dispatcher
-    from floor.policy import Chain, Rating
+    from floor.policy import Chain
 
 # Capabilities the floor provides through other machinery (floor/handles.py).
 RESERVED = ("stream",)
@@ -67,19 +68,21 @@ def standard() -> tuple:
     from floor.syscalls.plugins import Plugins
     from floor.syscalls.proc import Proc
     from floor.syscalls.scripts import Scripts
-    return (Log(), Fs(), Net(), Proc(), Scripts(), Config(), Secrets(), Paths(), Plugins(), App())
+    from floor.syscalls.security import Security
+    return (Log(), Fs(), Net(), Proc(), Scripts(), Config(), Secrets(), Paths(), Plugins(), App(), Security())
 
 
-def methods(objects) -> dict[str, tuple[Callable[..., Any], "Rating"]]:
-    """'fs.read' -> (handler taking a Caller first, rating) for every syscall."""
-    out: dict[str, tuple[Callable[..., Any], Rating]] = {}
+def methods(objects) -> dict[str, tuple[Callable[..., Any], Callable]]:
+    """'fs.read' -> (handler taking a Caller first, its rule) for every syscall."""
+    from floor import rules
+    out: dict[str, tuple[Callable[..., Any], Callable]] = {}
     for obj in objects:
-        per_method = getattr(obj, "ratings", {})
+        per_method = getattr(obj, "rules", {})
         for attr in vars(type(obj)):
             fn = getattr(obj, attr)
-            if attr.startswith("_") or not callable(fn) or attr in ("name", "rating", "ratings"):
+            if attr.startswith("_") or not callable(fn) or attr in ("name", "rule", "rules"):
                 continue
-            out[f"{obj.name}.{attr}"] = (fn, per_method.get(attr, obj.rating))
+            out[f"{obj.name}.{attr}"] = (fn, per_method.get(attr, getattr(type(obj), "rule", rules.free)))
     return out
 
 
@@ -89,4 +92,4 @@ def names(objects) -> tuple[str, ...]:
 
 
 # Every name a standard floor provides — what discovery refuses in plugins.
-NAMES = ("log", "fs", "net", "proc", "scripts", "config", "secrets", "paths", "plugins", "app") + RESERVED
+NAMES = ("log", "fs", "net", "proc", "scripts", "config", "secrets", "paths", "plugins", "app", "security") + RESERVED

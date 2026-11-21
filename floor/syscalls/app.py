@@ -1,14 +1,14 @@
 """app — the application itself."""
 from __future__ import annotations
 
-from floor.policy import Rating
+from floor import rules
 from floor.syscalls import Caller
 from secondbrain.sdk import Failed
 
 
 class App:
     name = "app"
-    rating = Rating.SAFE                    # asks, always (policy step)
+    rule = rules.asks("Stop Second Brain")
 
     def stop(self, caller: Caller, restart: bool = False) -> str:
         """End Second Brain, or restart it. What /quit and /restart do."""

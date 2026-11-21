@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from floor import discovery, paths, validator
-from floor.policy import Rating
+from floor import rules
 from floor.syscalls import Caller, resolve_path
 from floor.syscalls.fs import _protected
 from secondbrain import manifest
@@ -14,8 +14,7 @@ from secondbrain.sdk import Failed
 
 class Plugins:
     name = "plugins"
-    rating = Rating.ALWAYS_SAFE
-    ratings = {"load": Rating.SAFE, "unload": Rating.SAFE}
+    rules = {"load": rules.asks("Load a plugin"), "unload": rules.asks("Unload a plugin")}   # plugin manager: to be judged like running code
 
     def list(self, caller: Caller) -> list[dict]:
         """Every plugin found in the three trees, and whether it is running."""
@@ -50,8 +49,8 @@ class Plugins:
         except ManifestError as e:
             return {"ok": False, "errors": [str(e)], "warnings": []}
         report = validator.validate({rel: m.root / rel for rel in m.files})
-        return {"ok": report.ok, "errors": [str(f) for f in report.errors],
-                "warnings": [str(f) for f in report.warnings],
+        return {"ok": report.ok, "trusted": report.trusted, "verdict": report.render(),
+                "errors": [str(f) for f in report.errors], "warnings": [str(f) for f in report.warnings],
                 "needs_process": report.needs_process, **_describe(m)}
 
     def load(self, caller: Caller, name: str) -> None:

@@ -19,7 +19,7 @@ import zlib
 from pathlib import Path
 from typing import Any
 
-from floor.policy import Rating
+from floor import rules
 from floor.syscalls import Caller, resolve_path
 from floor.syscalls.config import FLOOR, FLOOR_SETTINGS, HANDLE_RE, reveal_handles, values
 from secondbrain.sdk import Failed
@@ -66,7 +66,7 @@ FORBIDDEN_HEADERS = ("host", "content-length", "transfer-encoding")      # the f
 
 class Net:
     name = "net"
-    rating = Rating.SAFE            # placeholder: the policy step judges host_of(url) and to_file
+    rules = {"http": rules.reaches("url")}
 
     def http(self, caller: Caller, url: str, method: str = "GET", headers: dict | None = None,
              body: str | bytes | None = None, params: dict | list | None = None, json: Any = None,

@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from floor import paths
+from floor import paths, policy
 from floor.boxes import open_plugin
 from floor.dispatch import Dispatcher
 from floor.policy import Chain
@@ -35,7 +35,7 @@ def caller(d, name="tester"):
 
 @pytest.fixture
 def proc(d):
-    d.policy.check = lambda *a, **k: None        # these tests are about proc itself; the policy is tested elsewhere
+    d._check = lambda *a, **k: None        # these tests are about proc itself; the policy is tested elsewhere
     return caller(d)
 
 
@@ -219,6 +219,7 @@ class Runner(Plugin):
 
 @pytest.mark.parametrize("where", WHERE)
 def test_a_plugin_runs_and_stops_a_command(d, where):
+    policy.remember("allowed_commands", ["echo", "sleep", "no-such-program-here"])   # else each would ask
     box = open_plugin(plugin("runner", RUNNER), d, where=where)
     assert box.call("runner.shout", ["over the wire"]) == "over the wire\n"
     started, listed, stopped = box.call("runner.serve")

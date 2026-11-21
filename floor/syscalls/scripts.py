@@ -4,7 +4,6 @@ from __future__ import annotations
 from typing import Any
 
 from floor import paths
-from floor.policy import Rating
 from floor.syscalls import Caller, resolve_path
 from secondbrain.manifest import ManifestError
 from secondbrain.sdk import Failed
@@ -12,7 +11,6 @@ from secondbrain.sdk import Failed
 
 class Scripts:
     name = "scripts"
-    rating = Rating.SAFE                    # placeholder: free unless it imports foreign code (policy step)
 
     def run(self, caller: Caller, path: str, /, entry: str = "main", **kwargs: Any) -> Any:
         """Run entry(sdk, **kwargs) from the .py script at 'path' (relative paths

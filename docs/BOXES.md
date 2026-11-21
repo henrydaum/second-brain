@@ -19,7 +19,7 @@ from floor.dispatch import Dispatcher
 from floor.policy import Chain
 from secondbrain import manifest
 
-d = Dispatcher(conn, approver=ask_the_user)          # approver(Approval) -> "once" | "always" | "no"
+d = Dispatcher(approver=ask_the_user)                # approver(Question) -> "once" | "always" | "turn" | "no"
 box = open_plugin(manifest.read(path), d)            # start, on_load, then its capabilities are callable
 box.call("hello.greet", ["Henry"], chain=Chain("user"))
 box.stop()                                           # hide, let calls finish, on_unload, end
@@ -56,10 +56,9 @@ Without that wall, trust in `bundled/` is only as good as that folder's
 write permissions: a verifier's workspace plugin wrote a new file into
 `bundled/plugins/`, which the floor then loaded inline and trusted. That write
 went around the SDK: the plugin called `open()` itself, which the validator
-only warns about (and sends to a process). **open:** whether code that does its
-own I/O should need approval before it runs, as the old design did for scripts
-with foreign imports — otherwise the policy only governs code that chooses to
-use the SDK.
+then only warned about (it is now refused: see §3). Code that does its own
+I/O now needs approval before it runs, as the old design did for scripts with
+foreign imports (POLICY.md §3).
 
 A timeout kills the provider's whole process, so one caller's runaway call
 stops that plugin for every caller; it then steps aside and can be reopened.
@@ -75,11 +74,15 @@ plugins inline too.
 1. `manifest.read` parses the plugin and every file it reaches by relative
    import, and records each file's sha256. Symlinks are refused.
 2. `open_plugin` re-reads those files, checks the hashes, and runs the validator
-   on exactly those bytes. The validator refuses (`exec`, `eval`,
-   `importlib`, interpreter internals…) or warns and requires a process
-   (libraries outside the stdlib; stdlib modules that reach files, network or
-   processes). Which tree the files are in decides trust, judged without
-   following links.
+   on exactly those bytes. The validator is an allow-list, like the old
+   Second Brain's: it refuses what the SDK has a way for (`open`, `os`,
+   `subprocess`, `socket`…, naming the SDK call to use) and interpreter
+   internals (`exec`, `eval`, `importlib`, `__globals__`, frames…); it
+   warns, marks the code untrusted and requires a process for libraries
+   outside the stdlib, stdlib modules off its pure list (`sqlite3`,
+   `threading`…) and code it can't follow; everything else is trusted.
+   Which tree the files are in decides whether trusted code runs inline,
+   judged without following links.
 3. The box creates package `box_<name>_<n>` over the listed files only. Each
    file is executed from the bytes just hashed; an edited or unlisted file is
    refused. A relative import can reach the plugin's own files and nothing else.
@@ -135,11 +138,11 @@ A script is a file with a module-level `def main(sdk, **kwargs)` (any
 function whose first parameter is `sdk` can be the entry). `run_script`
 reads and validates it, runs it in a fresh process box, and returns what the
 function returns — the old Second Brain's contract. Its grants are found the
-same way as a plugin's and it is approved as `<tree>:script:<name>`.
+same way as a plugin's. Whether its code may run is judged like a plugin's
+(POLICY.md §3), with the caller's chain.
 
 ## 7. Not done yet
 
 - The plugin manager (checkpoints 3–5): states, dependency order, live SDK
   updates (the wire's `table` message exists; nothing sends it yet).
-- Path-aware policy for the built-in SDK methods (docs/SDK_BUILTINS.md).
 - A user's "isolate this plugin" switch.

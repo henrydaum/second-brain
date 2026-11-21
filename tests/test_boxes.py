@@ -16,16 +16,17 @@ from floor import paths
 from floor.syscalls.log import Log
 from floor.boxes import InlineBox, ProcessBox, open_plugin, run_script
 from floor.dispatch import Dispatcher
-from floor.policy import Approval, Chain, Rating
+from floor import policy, rules
+from floor.policy import Chain, Question
 from secondbrain import Denied, Failed, manifest
 
 WHERE = ["process", "inline"]
 
 
 class Danger:
-    """A floor capability rated 'safe' (needs approval), to exercise the policy."""
+    """A floor capability that always asks, to exercise the policy."""
     name = "danger"
-    rating = Rating.SAFE
+    rule = rules.asks("Delete something")
 
     def __init__(self):
         self.deleted = []
@@ -39,7 +40,7 @@ class Asker:
     def __init__(self, *answers, delay=0.0):
         self.answers, self.asked, self.delay = list(answers), [], delay
 
-    def __call__(self, approval: Approval) -> str:
+    def __call__(self, approval: Question) -> str:
         self.asked.append(approval)
         time.sleep(self.delay)
         return self.answers.pop(0)
@@ -145,15 +146,12 @@ def test_a_plugin_calls_another(dispatcher, a, b):
     greeter = open_(dispatcher, plugin("greeter", GREETER), b)
     assert greeter.call("greeter.welcome", ["Henry"]) == "Hello, Henry!"
     assert dispatcher.dispatch(Chain("floor"), "greeter.welcome", [], {"who": "you"}) == "Hello, you!"
-    with pytest.raises(Denied) as err:                 # a caller the floor doesn't know has no grants
-        dispatcher.dispatch(Chain("floor", ("someone",)), "greeter.welcome", [], {"who": "you"})
-    assert err.value.code == "undeclared"
     assert greeter.call("greeter.try_missing") == "no charts (unavailable)"
 
 
 def test_the_chain_of_a_request_names_everyone(dispatcher):
     seen = []
-    dispatcher.policy.check = lambda chain, *a, **k: seen.append(str(chain))
+    dispatcher._check = lambda chain, *a, **k: seen.append(str(chain))
     open_(dispatcher, plugin("hello", HELLO), "process")
     greeter = open_(dispatcher, plugin("greeter", GREETER), "process")
     seen.clear()
@@ -200,7 +198,7 @@ def test_bundled_stdlib_plugins_run_inline(dispatcher):
 
 
 OS_USER = '''
-import os
+from platform import os, sys   # untrusted code can reach anything; the validator can't follow 'platform'
 from secondbrain import Plugin, capability
 
 class Env(Plugin):
@@ -212,11 +210,7 @@ class Env(Plugin):
 
     @capability("env")
     def floor_importable(self, sdk) -> bool:
-        try:
-            import floor
-            return True
-        except ImportError:
-            return False
+        return any(f.find_spec("floor", None) for f in sys.meta_path if hasattr(f, "find_spec"))
 
     @capability("env")
     def noisy(self, sdk) -> str:
@@ -403,33 +397,64 @@ class Caller(Plugin):
 '''
 
 
-def test_approval_is_asked_for_each_plugin_that_acts(guarded):
-    """Approving the caller covers its call to cleaner; cleaner still needs its own grant."""
+def test_each_call_is_judged_where_it_happens(guarded):
+    """Calling a trusted plugin is free; the call that acts asks, naming the whole chain; a yes covers that call only."""
     open_(guarded, plugin("cleaner", CLEANER, tree="workspace"))
     caller = open_(guarded, plugin("caller", CALLER, tree="workspace"))
-    guarded.ask.answers = ["always", "always"]
+    guarded.ask.answers = ["once", "once"]
     assert caller.call("caller.go", ["/tmp/x"], chain=Chain("user")) == "deleted /tmp/x"
-    first, second = guarded.ask.asked
-    assert (first.plugin, first.method, str(first.chain)) == ("workspace:caller", "cleaner.tidy", "user → caller")
-    assert (second.plugin, second.method, str(second.chain)) == ("workspace:cleaner", "danger.delete", "user → caller → cleaner")
-    assert second.args == ["/tmp/x"] and guarded.danger.deleted == [("cleaner", "/tmp/x")]
-    assert caller.call("caller.go", ["/tmp/y"], chain=Chain("user")) == "deleted /tmp/y"   # granted: no new question
+    (q,) = guarded.ask.asked
+    assert (q.who, q.call, str(q.chain)) == ("workspace:cleaner", "danger.delete", "user → caller → cleaner")
+    assert q.args == {"path": "/tmp/x"} and guarded.danger.deleted == [("cleaner", "/tmp/x")]
+    assert caller.call("caller.go", ["/tmp/y"], chain=Chain("user")) == "deleted /tmp/y"   # nothing remembered: asked again
     assert len(guarded.ask.asked) == 2
 
 
-def test_plugins_that_ship_with_the_app_hold_their_grants(guarded):
-    box = open_(guarded, plugin("cleaner", CLEANER))                  # bundled: trusted, inline
+def test_plugins_that_ship_with_the_app_are_judged_like_any_other(guarded):
+    box = open_(guarded, plugin("cleaner", CLEANER))                  # bundled: its code runs freely...
     assert box.where == "inline"
-    assert box.call("cleaner.tidy", ["/tmp/x"]) == "deleted /tmp/x"    # no one asked, even unattended
-    assert guarded.ask.asked == []
-
-
-def test_a_workspace_plugin_does_not_inherit_a_bundled_plugins_grants(guarded):
-    open_(guarded, plugin("cleaner", CLEANER)).stop()                # bundled cleaner held danger.delete
-    box = open_(guarded, plugin("cleaner", CLEANER, tree="workspace"))
-    with pytest.raises(Denied) as err:
+    with pytest.raises(Denied) as err:                                # ...but what it does is still judged
         box.call("cleaner.tidy", ["/tmp/x"])
     assert err.value.code == "unattended" and guarded.danger.deleted == []
+
+
+LITE = '''
+import sqlite3
+from secondbrain import Plugin, capability
+
+class Lite(Plugin):
+    name = "lite"
+
+    @capability("lite")
+    def version(self, sdk) -> int:
+        return sqlite3.sqlite_version_info[0]
+'''
+
+LITE_USER = '''
+from secondbrain import Plugin, capability
+class User(Plugin):
+    name = "user"
+    @capability("user")
+    def go(self, sdk) -> int:
+        return sdk.lite.version()
+'''
+
+
+def test_code_the_validator_cannot_see_into_asks_to_run(guarded):
+    m = plugin("lite", LITE, tree="workspace")
+    with pytest.raises(Denied) as err:                                # loading runs its code: nobody there to ask
+        open_plugin(m, guarded)
+    assert err.value.code == "unattended" and "sqlite3" in str(err.value)
+    guarded.ask.answers = ["once", "always"]
+    open_plugin(m, guarded, chain=Chain("user"))                      # asked, allowed once
+    user = open_(guarded, plugin("user", LITE_USER, tree="workspace"))
+    assert user.call("user.go", chain=Chain("user")) == 3             # asked again: "always"
+    load, run = guarded.ask.asked
+    assert load.call == "load lite" and run.call == "run lite.version" and str(run.chain) == "user → user"
+    assert "sqlite3" in run.detail and ("always", "Always allow sqlite3") in run.options
+    assert policy.standing("allowed_imports") == ["sqlite3"]
+    assert user.call("user.go") == 3                                  # on the list now: free, even unattended
+    assert len(guarded.ask.asked) == 2
 
 
 SNEAKY = '''
@@ -510,7 +535,8 @@ def test_a_to_b_to_a_does_not_deadlock(dispatcher, where):
 def test_a_script_runs_in_a_fresh_process(dispatcher, logfile):
     script = paths.WORKSPACE.path / "scripts" / "double.py"
     script.parent.mkdir(parents=True, exist_ok=True)
-    script.write_text("import os\n\ndef main(sdk, n=1):\n    sdk.log.info(f'doubling {n}')\n    return {'pid': os.getpid(), 'n': n * 2}\n")
+    script.write_text("from platform import os\n\ndef main(sdk, n=1):\n    sdk.log.info(f'doubling {n}')\n    return {'pid': os.getpid(), 'n': n * 2}\n")
+    policy.remember("allowed_imports", ["platform"])                           # the test's stand-in for a foreign library
     first = run_script(script, dispatcher, kwargs={"n": 21})
     second = run_script(script, dispatcher, kwargs={"n": 1})
     assert first["n"] == 42 and second["n"] == 2 and first["pid"] != second["pid"] != os.getpid()

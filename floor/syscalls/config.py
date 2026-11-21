@@ -21,7 +21,7 @@ import re
 from typing import Any
 
 from floor import store
-from floor.policy import Rating
+from floor import policy, rules
 from floor.syscalls import Caller
 from secondbrain.sdk import Failed
 
@@ -30,6 +30,7 @@ FLOOR = "floor"
 # The floor's own settings. The security policy's standing permissions join these.
 FLOOR_SETTINGS: dict[str, dict[str, Any]] = {
     "max_download_mb": {"default": 200, "min": 1, "description": "Largest file net.http(to_file=...) may download, in MB."},
+    **{name: {"default": [], "description": text} for name, text in policy.STANDING.items()},
 }
 
 HANDLE_RE = re.compile(r"<secret:([a-z][a-z0-9_]*)\.(secret_[a-z0-9_]+)>")
@@ -37,8 +38,7 @@ HANDLE_RE = re.compile(r"<secret:([a-z][a-z0-9_]*)\.(secret_[a-z0-9_]+)>")
 
 class Config:
     name = "config"
-    rating = Rating.SAFE                    # placeholder until the policy step
-    ratings = {"read": Rating.ALWAYS_SAFE}
+    rules = {"write": rules.writes_setting("key")}
 
     def read(self, caller: Caller, key: str | None = None) -> Any:
         """One setting's value (secrets as handles), or all of the caller's own settings."""
@@ -75,7 +75,7 @@ class Config:
 
 class Secrets:
     name = "secrets"
-    rating = Rating.SAFE                    # placeholder: asks, except the owner (policy step)
+    rule = rules.reveals_secret("key")
 
     def reveal(self, caller: Caller, key: str) -> Any:
         """The plaintext of a secret_ setting."""

@@ -1,0 +1,177 @@
+"""The rules beside each syscall: may this call happen, judged from its arguments.
+
+A rule is a function (caller, args) -> verdict, where args are the call's
+arguments by parameter name, defaults filled in. Each syscall class names its
+rules: 'rule' for every method, 'rules' per method overriding it. A syscall
+with no rule is free.
+
+    class Fs:
+        rule = free
+        rules = {"write": writes("path"), "delete": writes("path")}
+
+The verdicts are floor.policy's: FREE (None), Ask(...), Never(...).
+"""
+from __future__ import annotations
+
+import re
+import shlex
+from pathlib import Path
+from typing import Any, Callable
+
+from floor import paths, policy
+from floor.policy import FREE, Ask, Never, Verdict, strictest
+
+Rule = Callable[[Any, dict], Verdict]
+
+
+def free(caller, args: dict) -> Verdict:
+    return FREE
+
+
+def asks(title: str, detail: str = "") -> Rule:
+    """Always asks."""
+    return lambda caller, args: Ask(title, detail)
+
+
+def never(reason: str) -> Rule:
+    return lambda caller, args: Never(reason)
+
+
+# --- files ---------------------------------------------------------------------------
+
+def writes(*params: str, link: bool = False) -> Rule:
+    """Free inside the workspace, the temp folder and the allowed folders; never
+    the floor's own files or the app's code; otherwise ask."""
+    def rule(caller, args: dict) -> Verdict:
+        return strictest(*(write_verdict(args[p], link) for p in params if args.get(p) is not None))
+    return rule
+
+
+def write_verdict(path: Any, link: bool = False) -> Verdict:
+    from floor.syscalls import resolve_path
+    target = resolve_path(path, link=link)
+    if _protected(target):
+        return Never(f"{target} belongs to Second Brain itself")
+    free_places = [paths.WORKSPACE.path, paths.TEMP, *map(_folder, policy.standing("writable_folders"))]
+    if any(_within(target, place) for place in free_places if place is not None):
+        return FREE
+    folder = target if target.is_dir() else target.parent
+    offer = ("writable_folders", (str(folder),)) if folder != Path(folder.anchor) else None
+    return Ask("Write outside the workspace", f"{target} is not in a folder you allowed", offer)
+
+
+def _protected(target: Path) -> bool:
+    """The app's code, and the data folder apart from the workspace and temp."""
+    if _within(target, paths.WORKSPACE.path) or _within(target, paths.TEMP):
+        return False
+    return _within(target, paths.ROOT_DIR) or _within(target, paths.DATA_DIR)
+
+
+def _within(target: Path, place: Path) -> bool:
+    try:
+        target.relative_to(place)
+        return True
+    except ValueError:
+        return False
+
+
+def _folder(entry: str) -> Path | None:
+    from floor.syscalls import resolve_path
+    try:
+        return resolve_path(entry)
+    except Exception:
+        return None
+
+
+def move(caller, args: dict) -> Verdict:
+    """fs.move: the destination is written; the source too, unless copying."""
+    src = FREE if args.get("copy") else write_verdict(args["src"], link=True)
+    return strictest(src, write_verdict(args["dst"]))
+
+
+# --- the network ---------------------------------------------------------------------
+
+def reaches(param: str = "url") -> Rule:
+    """Free for a host on the allowed list (a site covers its subdomains); otherwise ask.
+    A download (to_file) must also be a free write."""
+    def rule(caller, args: dict) -> Verdict:
+        from floor.syscalls.net import host_of
+        host = host_of(args[param])
+        allowed = [h.lower().lstrip(".") for h in policy.standing("allowed_hosts")]
+        reach = FREE if host and any(host == h or host.endswith("." + h) for h in allowed) else \
+            Ask("Reach a site on the internet", f"{host or args[param]!r} is not on your allowed sites",
+                ("allowed_hosts", (host,)) if host else None)
+        to_file = args.get("to_file")
+        return strictest(reach, write_verdict(to_file) if to_file is not None else FREE)
+    return rule
+
+
+# --- commands ------------------------------------------------------------------------
+
+SHELL_SYNTAX = re.compile(r"[|&;<>()$`\\\n*?]")
+
+
+def runs(param: str = "argv") -> Rule:
+    """Free for a command on the allowed list; otherwise ask."""
+    def rule(caller, args: dict) -> Verdict:
+        prefix = command_prefix(args[param], args.get("shell"))
+        allowed = [" ".join(a.lower().split()) for a in policy.standing("allowed_commands")]
+        if prefix and any(prefix == a or prefix.startswith(a + " ") for a in allowed):
+            return FREE
+        argv = args[param]
+        line = argv if isinstance(argv, str) else shlex.join(map(str, argv)) if isinstance(argv, list) else repr(argv)
+        return Ask("Run a command", line, ("allowed_commands", (prefix,)) if prefix else None)
+    return rule
+
+
+def command_prefix(argv: Any, shell: Any = None) -> str:
+    """'git status' for git status --short, 'ls' for ls -la; '' when the line has
+    shell syntax (pipes, redirections, ;) and so can't be judged by its first words."""
+    if isinstance(argv, str):
+        if SHELL_SYNTAX.search(argv):
+            return ""
+        try:
+            argv = shlex.split(argv)
+        except ValueError:
+            return ""
+    if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv):
+        return ""
+    program = Path(argv[0]).name.lower().removesuffix(".exe")
+    if len(argv) > 1 and not argv[1].startswith("-") and "/" not in argv[1] and "\\" not in argv[1] and "." not in argv[1]:
+        return f"{program} {argv[1].lower()}"
+    return program
+
+
+# --- settings ------------------------------------------------------------------------
+
+def writes_setting(param: str = "key") -> Rule:
+    """Your own settings are free; another's ask; the standing lists, never."""
+    def rule(caller, args: dict) -> Verdict:
+        from floor.syscalls.config import FLOOR, resolve
+        owner, short = resolve(caller, args[param])
+        if owner == FLOOR and short in policy.STANDING:
+            return Never("the standing permissions change only by your own 'always allow' answers")
+        if owner == caller.name:
+            return FREE
+        return Ask("Change another plugin's setting", f"{owner}.{short}")
+    return rule
+
+
+def reveals_secret(param: str = "key") -> Rule:
+    """A secret's plaintext goes only to a plugin in the chain that declared it."""
+    def rule(caller, args: dict) -> Verdict:
+        from floor.syscalls.config import resolve
+        owner, short = resolve(caller, args[param])
+        if owner in caller.chain.links or owner == caller.name:
+            return FREE
+        return Never(f"the secret {owner}.{short} belongs to '{owner}'")
+    return rule
+
+
+# --- modes ---------------------------------------------------------------------------
+
+def sets_mode(caller, args: dict) -> Verdict:
+    """Lockdown only tightens, so it is free; anything looser asks."""
+    if args.get("mode") == "lockdown":
+        return FREE
+    return Ask("Loosen this conversation's security", f"switch to {args.get('mode')!r}")

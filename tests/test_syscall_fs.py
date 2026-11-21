@@ -23,7 +23,7 @@ def d(data_dir):
 
 @pytest.fixture
 def fs(d):
-    d.policy.check = lambda *a, **k: None        # these tests are about fs itself; the policy is tested elsewhere
+    d._check = lambda *a, **k: None        # these tests are about fs itself; the policy is tested elsewhere
     def call(method, *args, **kwargs):
         return d.dispatch(Chain("floor", ("tester",)), f"fs.{method}", list(args), kwargs)
     return call

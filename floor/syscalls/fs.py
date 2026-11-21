@@ -21,7 +21,7 @@ import tempfile
 from pathlib import Path
 
 from floor import paths, store
-from floor.policy import Rating
+from floor import rules
 from floor.syscalls import Caller, resolve_path
 from secondbrain import wire
 from secondbrain.sdk import Failed
@@ -38,10 +38,8 @@ STORE_FILES = ("settings", "plugins", "pending")     # floor/store.py's files
 
 class Fs:
     name = "fs"
-    rating = Rating.SAFE                             # placeholder until the policy step
-    ratings = {"read": Rating.ALWAYS_SAFE, "read_bytes": Rating.ALWAYS_SAFE, "stat": Rating.ALWAYS_SAFE,
-               "exists": Rating.ALWAYS_SAFE, "list": Rating.ALWAYS_SAFE, "search": Rating.ALWAYS_SAFE,
-               "temp": Rating.ALWAYS_SAFE}
+    rules = {"write": rules.writes("path"), "write_bytes": rules.writes("path"), "mkdir": rules.writes("path"),
+             "delete": rules.writes("path", link=True), "move": rules.move}     # reading is free
 
     # --- reading ----------------------------------------------------------------------
     def read(self, caller: Caller, path: str) -> str:

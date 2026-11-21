@@ -4,14 +4,12 @@ from __future__ import annotations
 import sys
 
 from floor import paths
-from floor.policy import Rating
 from floor.syscalls import Caller
 from secondbrain.sdk import Failed
 
 
 class Paths:
     name = "paths"
-    rating = Rating.ALWAYS_SAFE
 
     def get(self, caller: Caller, name: str) -> str:
         """workspace, scripts, plugins (the agent's), temp, data, installed,

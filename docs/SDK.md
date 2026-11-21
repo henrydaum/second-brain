@@ -216,6 +216,8 @@ sdk.plugins.list()                           # every plugin, and whether it is r
 sdk.plugins.describe(name)                   # its capabilities, methods and their parameters
 sdk.plugins.validate(path)                   # check a plugin before it is loaded; changes nothing
 sdk.app.stop(restart=False)
+sdk.security.mode()                          # this conversation's mode: lockdown, ask or yolo
+sdk.security.set_mode(mode, scope="conversation")   # or scope="turn"; lockdown is free, looser asks
 sdk.available()                              # the methods you can call right now
 ```
 
@@ -279,22 +281,56 @@ every edit:
 | `def on_load(self)` | `def on_load(self, sdk)` |
 | a method `def go(self, x)` marked `@capability` | `def go(self, sdk, x)` |
 | `__init__` in a plugin | set things up in `on_load` |
-| `eval`, `exec`, `compile`, `__import__`, `globals()`, `vars()` | build the value directly |
-| importing `importlib`, `ctypes`, `inspect`, `gc`, `pickle` | — |
-| dunder attributes such as `.__dict__`, `.__class__`, `.__globals__` | — |
+| `open()` | `sdk.fs.read` / `sdk.fs.write` |
+| importing `os`, `pathlib`, `shutil`, `glob`, `tempfile` | `sdk.fs` (string paths; `posixpath` builds them), `sdk.paths.get`, `sdk.fs.temp` |
+| importing `subprocess`, `multiprocessing` | `sdk.proc.run` / `sdk.proc.start` |
+| importing `socket`, `urllib.request`, `http`, `requests`, `httpx` | `sdk.net.http` (`urllib.parse` is fine) |
+| importing `sys`, `logging` | `sdk.log`, `sdk.config.read` |
+| `eval`, `exec`, `compile`, `__import__`, `globals()`, `locals()`, `vars()` | build the value directly (`json.loads`, `ast.literal_eval` for data) |
+| importing `importlib`, `ctypes`, `inspect`, `gc`, `pickle`, `runpy`, `timeit` | — |
+| dunder attributes such as `.__dict__`, `.__globals__`, `.__subclasses__`, and frame attributes (`.gi_frame`, `.f_globals`) | — |
+| reaching a module through another (`shlex.os`, `random._os`), `codecs.open`, `io.open` | import what you need directly, or use the SDK |
+| changing a shared module (`json.dumps = ...`) | keep your own state |
+| `path.read_text()`, `.write_text()`, `.mkdir()`, `.unlink()` on anything but the SDK | `sdk.fs.read`, `sdk.fs.write`, `sdk.fs.mkdir`, `sdk.fs.delete` |
 | a single-file plugin importing a sibling file | make it a folder plugin |
 | a symlinked plugin file | a real file |
 
-Allowed, with a warning, and the plugin then always runs in its own process:
-libraries outside the standard library, and standard modules that reach the
-outside world themselves (`os`, `subprocess`, `socket`, `pathlib`,
-`threading`, `open()`…). Prefer the SDK: what you do through it can be
-approved; what a library does by itself can't be seen.
+Allowed, with a warning, but **not trusted** — the plugin then runs in its own
+process, and the user is told what it can't vouch for: libraries outside the
+standard library (`numpy`, `PIL`…); standard modules off the validator's
+pure list, such as those that do their own I/O or threads (`sqlite3`,
+`zipfile`, `asyncio`, `threading`…); and code it can't follow
+(`getattr` with a computed name). Prefer the SDK: what you do through it can
+be approved; what a library does by itself can't be seen.
+
+A plugin that uses only the pure standard library (`json`, `re`,
+`datetime`, `collections`, `dataclasses`, `urllib.parse`… — the list is
+`PURE_MODULES` in `floor/validator.py`), `secondbrain` and its own files
+is **trusted**: everything it does to the outside world goes through the SDK.
+`sdk.plugins.validate(path)` returns `ok`, `trusted` and a `verdict` in words.
 
 ## Approvals
 
-Some calls need the user's approval — writing outside the workspace, the
-network, commands. The user is asked when needed; if nobody is there to ask
-(for example in `on_load`, or on a thread you started), the call raises
-`sdk.Denied` with code `unattended` rather than waiting. *The approval rules
-are being finalised; this section will say exactly what asks.*
+Some calls need the user's approval. The floor decides, call by call, and
+writes the question itself — you can't change what asks:
+
+- **free:** reading files, listing, searching, logging, your own settings,
+  writing inside the workspace or the temp folder, and calling another plugin
+  whose code the validator trusts.
+- **asks:** writing anywhere else, any site not on the user's allowed list,
+  any command not on it, another plugin's settings, stopping the app, and
+  running code that uses libraries Second Brain can't see inside (unless the
+  user has allowed those libraries).
+- **never:** Second Brain's own files, the user's permission lists, another
+  plugin's secrets.
+
+When the answer is no, the call raises `sdk.Denied` with a code: `refused`
+(the user said no), `unattended` (nobody was there to ask — for example in
+`on_load`, or on a thread you started; it never waits), `lockdown` (the
+conversation is in lockdown), `never`, or `undeclared` (a call your code
+doesn't show). Catch it like any `sdk.Failed` and carry on without. A yes
+covers that one call only. The rules in full: docs/POLICY.md.
+
+`sdk.security.mode()` tells you the conversation's mode (`lockdown`, `ask`,
+`yolo`); `sdk.security.set_mode("lockdown")` is always allowed, anything
+looser asks.
