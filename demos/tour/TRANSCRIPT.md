@@ -16,7 +16,7 @@ DIALOG (approval)  Run code Second Brain can't see inside
   user
   Run code Second Brain can't see inside: 'user' wants load fancy
     'fancy' uses packaging; what that does is not checked
-  [Allow once]  [Always allow packaging]  [Deny once]
+  [Allow once]  [Always allow packaging]  [Deny once]  [Always deny packaging]
   -> frontend answers: 'once'
 ```
 - result: `active`
@@ -38,7 +38,7 @@ DIALOG (approval)  Run code Second Brain can't see inside
     a: '1.2'
     b: '1.10'
     'fancy' uses packaging; what that does is not checked
-  [Allow once]  [Always allow packaging]  [Deny once]
+  [Allow once]  [Always allow packaging]  [Deny once]  [Always deny packaging]
   -> frontend answers: 'once'
 ```
 - result: `1.10`
@@ -49,11 +49,11 @@ DIALOG (approval)  Run code Second Brain can't see inside
 DIALOG (approval)  Change files outside the workspace
   user → helper
   Change files outside the workspace: 'workspace:helper' wants fs.write
-    path: '/tmp/sb-tour-eg8y_s1_/outside/outbox/a.txt'
+    path: '/tmp/sb-tour-deq06os8/outside/outbox/a.txt'
     data: 'saved by helper'
     mode: 'overwrite'
-    /tmp/sb-tour-eg8y_s1_/outside/outbox/a.txt is not in a folder you allowed
-  [Allow once]  [Always allow /tmp/sb-tour-eg8y_s1_/outside/outbox]  [Deny once]  [Always deny 'helper' using fs]
+    /tmp/sb-tour-deq06os8/outside/outbox/a.txt is not in a folder you allowed
+  [Allow once]  [Always allow fs.write: /tmp/sb-tour-deq06os8/outside/outbox]  [Deny once]  [Always deny fs.write: /tmp/sb-tour-deq06os8/outside/outbox]
   -> frontend answers: 'once'
 ```
 - result: `15`
@@ -64,18 +64,18 @@ DIALOG (approval)  Change files outside the workspace
 DIALOG (approval)  Change files outside the workspace
   user → helper
   Change files outside the workspace: 'workspace:helper' wants fs.write
-    path: '/tmp/sb-tour-eg8y_s1_/outside/elsewhere/a.txt'
+    path: '/tmp/sb-tour-deq06os8/outside/elsewhere/a.txt'
     data: 'saved by helper'
     mode: 'overwrite'
-    /tmp/sb-tour-eg8y_s1_/outside/elsewhere/a.txt is not in a folder you allowed
-  [Allow once]  [Always allow /tmp/sb-tour-eg8y_s1_/outside/elsewhere]  [Deny once]  [Always deny 'helper' using fs]
+    /tmp/sb-tour-deq06os8/outside/elsewhere/a.txt is not in a folder you allowed
+  [Allow once]  [Always allow fs.write: /tmp/sb-tour-deq06os8/outside/elsewhere]  [Deny once]  [Always deny fs.write: /tmp/sb-tour-deq06os8/outside/elsewhere]
   -> frontend answers: 'once'
 ```
 - result: `15`
 - ✅ A6 helper.save into another folder: expected ✓?, got ✓?
 
 **A7 helper.run: ls -la (only reads)**
-- result: `total 20 ⏎ drwxr-xr-x 5 model model 4096 Nov 22 16:13 . ⏎ drwxr-xr-x 6 model model 4096 Nov 22 16:13 .. ⏎ drwxr-xr-x 2 m…` — nobody was asked
+- result: `total 20 ⏎ drwxr-xr-x 5 model model 4096 Nov 22 16:54 . ⏎ drwxr-xr-x 6 model model 4096 Nov 22 16:54 .. ⏎ drwxr-xr-x 2 m…` — nobody was asked
 - ✅ A7 helper.run: ls -la (only reads): expected ✓, got ✓
 
 **A8 helper.run: mkdir**
@@ -83,10 +83,10 @@ DIALOG (approval)  Change files outside the workspace
 DIALOG (approval)  Run a command
   user → helper
   Run a command: 'workspace:helper' wants proc.run
-    argv: ['mkdir', '-p', '/tmp/sb-tour-eg8y_s1_/outside/made']
+    argv: ['mkdir', '-p', '/tmp/sb-tour-deq06os8/outside/made']
     timeout: 120.0
-    mkdir -p /tmp/sb-tour-eg8y_s1_/outside/made
-  [Allow once]  [Always allow mkdir]  [Deny once]  [Always deny 'helper' using proc]
+    mkdir -p /tmp/sb-tour-deq06os8/outside/made
+  [Allow once]  [Always allow proc.run: mkdir]  [Deny once]  [Always deny proc.run: mkdir]
   -> frontend answers: 'once'
 ```
 - result: ``
@@ -97,10 +97,10 @@ DIALOG (approval)  Run a command
 DIALOG (approval)  Run a command
   user → helper
   Run a command: 'workspace:helper' wants proc.run
-    argv: ['rm', '-rf', '/tmp/sb-tour-eg8y_s1_/outside/junk']
+    argv: ['rm', '-rf', '/tmp/sb-tour-deq06os8/outside/junk']
     timeout: 120.0
-    rm -rf /tmp/sb-tour-eg8y_s1_/outside/junk
-  [Allow once]  [Always allow rm]  [Deny once]  [Always deny 'helper' using proc]
+    rm -rf /tmp/sb-tour-deq06os8/outside/junk
+  [Allow once]  [Always allow proc.run: rm]  [Deny once]  [Always deny proc.run: rm]
   -> frontend answers: 'once'
 ```
 - result: ``
@@ -119,7 +119,7 @@ DIALOG (approval)  Send the report?
   Send the report?: 'workspace:helper' wants dialog.approve
     reason: 'Send the report?'
     'helper' asks this itself; a yes grants nothing else
-  [Allow once]  [Deny once]  [Always deny 'helper' using dialog]
+  [Allow once]  [Deny once]
   -> frontend answers: 'once'
 ```
 - result: `true`
@@ -138,7 +138,7 @@ DIALOG (approval)  Send the report?
 - ✅ A14 subagent.newest (reaches fancy): expected ✗, got ✗
 
 **A15 subagent.save outside the workspace**
-- refused (`lockdown`): 'workspace:helper' needs approval for fs.write (Change files outside the workspace: /tmp/sb-tour-eg8y_s1_/outside/elsewhere/a.txt is not in a folder you allowed), and the approval mode is lockdown ('subagent' asks for it): refused without asking — nobody was asked
+- refused (`lockdown`): 'workspace:helper' needs approval for fs.write (Change files outside the workspace: /tmp/sb-tour-deq06os8/outside/elsewhere/a.txt is not in a folder you allowed), and the approval mode is lockdown ('subagent' asks for it): refused without asking — nobody was asked
 - ✅ A15 subagent.save outside the workspace: expected ✗, got ✗
 
 **A16 subagent.check**
@@ -173,23 +173,23 @@ You chose lockdown: whatever needs approval is refused without asking. What is f
 - ✅ A4 helper.newest (helper calls fancy): expected ✗, got ✗
 
 **A5 helper.save into the outbox folder**
-- refused (`lockdown`): 'workspace:helper' needs approval for fs.write (Change files outside the workspace: /tmp/sb-tour-eh4zxzqu/outside/outbox/a.txt is not in a folder you allowed), and the approval mode is lockdown (your setting): refused without asking — nobody was asked
+- refused (`lockdown`): 'workspace:helper' needs approval for fs.write (Change files outside the workspace: /tmp/sb-tour-38ltqgbh/outside/outbox/a.txt is not in a folder you allowed), and the approval mode is lockdown (your setting): refused without asking — nobody was asked
 - ✅ A5 helper.save into the outbox folder: expected ✗, got ✗
 
 **A6 helper.save into another folder**
-- refused (`lockdown`): 'workspace:helper' needs approval for fs.write (Change files outside the workspace: /tmp/sb-tour-eh4zxzqu/outside/elsewhere/a.txt is not in a folder you allowed), and the approval mode is lockdown (your setting): refused without asking — nobody was asked
+- refused (`lockdown`): 'workspace:helper' needs approval for fs.write (Change files outside the workspace: /tmp/sb-tour-38ltqgbh/outside/elsewhere/a.txt is not in a folder you allowed), and the approval mode is lockdown (your setting): refused without asking — nobody was asked
 - ✅ A6 helper.save into another folder: expected ✗, got ✗
 
 **A7 helper.run: ls -la (only reads)**
-- result: `total 20 ⏎ drwxr-xr-x 5 model model 4096 Nov 22 16:13 . ⏎ drwxr-xr-x 6 model model 4096 Nov 22 16:13 .. ⏎ drwxr-xr-x 2 m…` — nobody was asked
+- result: `total 20 ⏎ drwxr-xr-x 5 model model 4096 Nov 22 16:54 . ⏎ drwxr-xr-x 6 model model 4096 Nov 22 16:54 .. ⏎ drwxr-xr-x 2 m…` — nobody was asked
 - ✅ A7 helper.run: ls -la (only reads): expected ✓, got ✓
 
 **A8 helper.run: mkdir**
-- refused (`lockdown`): 'workspace:helper' needs approval for proc.run (Run a command: mkdir -p /tmp/sb-tour-eh4zxzqu/outside/made), and the approval mode is lockdown (your setting): refused without asking — nobody was asked
+- refused (`lockdown`): 'workspace:helper' needs approval for proc.run (Run a command: mkdir -p /tmp/sb-tour-38ltqgbh/outside/made), and the approval mode is lockdown (your setting): refused without asking — nobody was asked
 - ✅ A8 helper.run: mkdir: expected ✗, got ✗
 
 **A9 helper.run: rm -rf**
-- refused (`lockdown`): 'workspace:helper' needs approval for proc.run (Run a command: rm -rf /tmp/sb-tour-eh4zxzqu/outside/junk), and the approval mode is lockdown (your setting): refused without asking — nobody was asked
+- refused (`lockdown`): 'workspace:helper' needs approval for proc.run (Run a command: rm -rf /tmp/sb-tour-38ltqgbh/outside/junk), and the approval mode is lockdown (your setting): refused without asking — nobody was asked
 - ✅ A9 helper.run: rm -rf: expected ✗, got ✗
 
 - ✅ the junk folder is still there: expected true, got true
@@ -215,7 +215,7 @@ You chose lockdown: whatever needs approval is refused without asking. What is f
 - ✅ A14 subagent.newest (reaches fancy): expected ✗, got ✗
 
 **A15 subagent.save outside the workspace**
-- refused (`lockdown`): 'workspace:helper' needs approval for fs.write (Change files outside the workspace: /tmp/sb-tour-eh4zxzqu/outside/elsewhere/a.txt is not in a folder you allowed), and the approval mode is lockdown (your setting): refused without asking — nobody was asked
+- refused (`lockdown`): 'workspace:helper' needs approval for fs.write (Change files outside the workspace: /tmp/sb-tour-38ltqgbh/outside/elsewhere/a.txt is not in a folder you allowed), and the approval mode is lockdown (your setting): refused without asking — nobody was asked
 - ✅ A15 subagent.save outside the workspace: expected ✗, got ✗
 
 **A16 subagent.check**
@@ -284,7 +284,7 @@ DIALOG (approval)  Switch the approval mode to yolo
 - ✅ A6 helper.save into another folder: expected ✓, got ✓
 
 **A7 helper.run: ls -la (only reads)**
-- result: `total 20 ⏎ drwxr-xr-x 5 model model 4096 Nov 22 16:13 . ⏎ drwxr-xr-x 6 model model 4096 Nov 22 16:13 .. ⏎ drwxr-xr-x 2 m…` — nobody was asked
+- result: `total 20 ⏎ drwxr-xr-x 5 model model 4096 Nov 22 16:54 . ⏎ drwxr-xr-x 6 model model 4096 Nov 22 16:54 .. ⏎ drwxr-xr-x 2 m…` — nobody was asked
 - ✅ A7 helper.run: ls -la (only reads): expected ✓, got ✓
 
 **A8 helper.run: mkdir**
@@ -318,7 +318,7 @@ DIALOG (approval)  Switch the approval mode to yolo
 - ✅ A14 subagent.newest (reaches fancy): expected ✗, got ✗
 
 **A15 subagent.save outside the workspace**
-- refused (`lockdown`): 'workspace:helper' needs approval for fs.write (Change files outside the workspace: /tmp/sb-tour-_ggsn5c4/outside/elsewhere/a.txt is not in a folder you allowed), and the approval mode is lockdown ('subagent' asks for it): refused without asking — nobody was asked
+- refused (`lockdown`): 'workspace:helper' needs approval for fs.write (Change files outside the workspace: /tmp/sb-tour-53k3t9is/outside/elsewhere/a.txt is not in a folder you allowed), and the approval mode is lockdown ('subagent' asks for it): refused without asking — nobody was asked
 - ✅ A15 subagent.save outside the workspace: expected ✗, got ✗
 
 **A16 subagent.check**
@@ -359,7 +359,7 @@ DIALOG (approval)  Run code Second Brain can't see inside
   user
   Run code Second Brain can't see inside: 'user' wants load fancy
     'fancy' uses packaging; what that does is not checked
-  [Allow once]  [Always allow packaging]  [Deny once]
+  [Allow once]  [Always allow packaging]  [Deny once]  [Always deny packaging]
   -> frontend answers: 'once'
 ```
 - result: `active`
@@ -381,7 +381,7 @@ DIALOG (approval)  Run code Second Brain can't see inside
     a: '1.2'
     b: '1.10'
     'fancy' uses packaging; what that does is not checked
-  [Allow once]  [Always allow packaging]  [Deny once]
+  [Allow once]  [Always allow packaging]  [Deny once]  [Always deny packaging]
   -> frontend answers: 'once'
 ```
 - result: `1.10`
@@ -396,18 +396,18 @@ DIALOG (approval)  Run code Second Brain can't see inside
 DIALOG (approval)  Change files outside the workspace
   user → helper
   Change files outside the workspace: 'workspace:helper' wants fs.write
-    path: '/tmp/sb-tour-mc6sji3a/outside/elsewhere/a.txt'
+    path: '/tmp/sb-tour-d2tvophu/outside/elsewhere/a.txt'
     data: 'saved by helper'
     mode: 'overwrite'
-    /tmp/sb-tour-mc6sji3a/outside/elsewhere/a.txt is not in a folder you allowed
-  [Allow once]  [Always allow /tmp/sb-tour-mc6sji3a/outside/elsewhere]  [Deny once]  [Always deny 'helper' using fs]
+    /tmp/sb-tour-d2tvophu/outside/elsewhere/a.txt is not in a folder you allowed
+  [Allow once]  [Always allow fs.write: /tmp/sb-tour-d2tvophu/outside/elsewhere]  [Deny once]  [Always deny fs.write: /tmp/sb-tour-d2tvophu/outside/elsewhere]
   -> frontend answers: 'once'
 ```
 - result: `15`
 - ✅ A6 helper.save into another folder: expected ✓?, got ✓?
 
 **A7 helper.run: ls -la (only reads)**
-- result: `total 20 ⏎ drwxr-xr-x 5 model model 4096 Nov 22 16:13 . ⏎ drwxr-xr-x 6 model model 4096 Nov 22 16:13 .. ⏎ drwxr-xr-x 2 m…` — nobody was asked
+- result: `total 20 ⏎ drwxr-xr-x 5 model model 4096 Nov 22 16:55 . ⏎ drwxr-xr-x 6 model model 4096 Nov 22 16:55 .. ⏎ drwxr-xr-x 2 m…` — nobody was asked
 - ✅ A7 helper.run: ls -la (only reads): expected ✓, got ✓
 
 **A8 helper.run: mkdir**
@@ -415,10 +415,10 @@ DIALOG (approval)  Change files outside the workspace
 DIALOG (approval)  Run a command
   user → helper
   Run a command: 'workspace:helper' wants proc.run
-    argv: ['mkdir', '-p', '/tmp/sb-tour-mc6sji3a/outside/made']
+    argv: ['mkdir', '-p', '/tmp/sb-tour-d2tvophu/outside/made']
     timeout: 120.0
-    mkdir -p /tmp/sb-tour-mc6sji3a/outside/made
-  [Allow once]  [Always allow mkdir]  [Deny once]  [Always deny 'helper' using proc]
+    mkdir -p /tmp/sb-tour-d2tvophu/outside/made
+  [Allow once]  [Always allow proc.run: mkdir]  [Deny once]  [Always deny proc.run: mkdir]
   -> frontend answers: 'once'
 ```
 - result: ``
@@ -441,7 +441,7 @@ DIALOG (approval)  Send the report?
   Send the report?: 'workspace:helper' wants dialog.approve
     reason: 'Send the report?'
     'helper' asks this itself; a yes grants nothing else
-  [Allow once]  [Deny once]  [Always deny 'helper' using dialog]
+  [Allow once]  [Deny once]
   -> frontend answers: 'once'
 ```
 - result: `true`
@@ -460,7 +460,7 @@ DIALOG (approval)  Send the report?
 - ✅ A14 subagent.newest (reaches fancy): expected ✗, got ✗
 
 **A15 subagent.save outside the workspace**
-- refused (`lockdown`): 'workspace:helper' needs approval for fs.write (Change files outside the workspace: /tmp/sb-tour-mc6sji3a/outside/elsewhere/a.txt is not in a folder you allowed), and the approval mode is lockdown ('subagent' asks for it): refused without asking — nobody was asked
+- refused (`lockdown`): 'workspace:helper' needs approval for fs.write (Change files outside the workspace: /tmp/sb-tour-d2tvophu/outside/elsewhere/a.txt is not in a folder you allowed), and the approval mode is lockdown ('subagent' asks for it): refused without asking — nobody was asked
 - ✅ A15 subagent.save outside the workspace: expected ✗, got ✗
 
 **A16 subagent.check**
@@ -506,58 +506,85 @@ Expected (docs/TOUR_PLAN.md §4) and what happened. ✓ allowed · ✓? allowed 
 
 ## The four answers
 
-Every approval offers Allow once, Deny once, Always allow … and Always deny …. Here the frontend gives the two "always" answers, and the same request is made again to show that the answer was remembered. The mode is ask.
+Every approval offers Allow once, Deny once, Always allow … and Always deny …. Your "always" answers are kept per capability method (fs.write, proc.run, config.write), not per plugin: once given, they hold for every plugin that calls that method. Here the frontend gives the "always" answers for helper, and the same request is made again — by helper and by **clerk**, a second plain plugin — to show that the answer was remembered. The mode is ask.
 
-**helper.save into a new folder — answered "Always allow <folder>"**
+**helper.save into a new folder — answered "Always allow fs.write: <that folder>"**
 ```
 DIALOG (approval)  Change files outside the workspace
   user → helper
   Change files outside the workspace: 'workspace:helper' wants fs.write
-    path: '/tmp/sb-tour-xtbti3tw/outside/reports/a.txt'
+    path: '/tmp/sb-tour-0bjqh6y7/outside/reports/a.txt'
     data: 'saved by helper'
     mode: 'overwrite'
-    /tmp/sb-tour-xtbti3tw/outside/reports/a.txt is not in a folder you allowed
-  [Allow once]  [Always allow /tmp/sb-tour-xtbti3tw/outside/reports]  [Deny once]  [Always deny 'helper' using fs]
+    /tmp/sb-tour-0bjqh6y7/outside/reports/a.txt is not in a folder you allowed
+  [Allow once]  [Always allow fs.write: /tmp/sb-tour-0bjqh6y7/outside/reports]  [Deny once]  [Always deny fs.write: /tmp/sb-tour-0bjqh6y7/outside/reports]
   -> frontend answers: 'always'
 ```
 - result: `15`
-- ✅ helper.save into a new folder — answered "Always allow <folder>": expected ✓?, got ✓?
+- ✅ helper.save into a new folder — answered "Always allow fs.write: <that folder>": expected ✓?, got ✓?
 
-**the same folder again**
+- ✅ the button's words: expected Always allow fs.write: /tmp/sb-tour-0bjqh6y7/outside/reports, got Always allow fs.write: /tmp/sb-tour-0bjqh6y7/outside/reports
+
+**helper.save into the same folder again**
 - result: `15` — nobody was asked
-- ✅ the same folder again: expected ✓, got ✓
+- ✅ helper.save into the same folder again: expected ✓, got ✓
 
-- ✅ the folder is on your list: expected ["/tmp/sb-tour-xtbti3tw/outside/reports"], got ["/tmp/sb-tour-xtbti3tw/outside/reports"]
+**clerk.save into that folder: the answer was about fs.write, so it holds for clerk too**
+- result: `14` — nobody was asked
+- ✅ clerk.save into that folder: the answer was about fs.write, so it holds for clerk too: expected ✓, got ✓
 
-**helper.run: mkdir — answered "Always deny 'helper' using proc"**
+**helper.run: mkdir — answered "Always deny proc.run: mkdir"**
 ```
 DIALOG (approval)  Run a command
   user → helper
   Run a command: 'workspace:helper' wants proc.run
-    argv: ['mkdir', '-p', '/tmp/sb-tour-xtbti3tw/outside/made']
+    argv: ['mkdir', '-p', '/tmp/sb-tour-0bjqh6y7/outside/made']
     timeout: 120.0
-    mkdir -p /tmp/sb-tour-xtbti3tw/outside/made
-  [Allow once]  [Always allow mkdir]  [Deny once]  [Always deny 'helper' using proc]
+    mkdir -p /tmp/sb-tour-0bjqh6y7/outside/made
+  [Allow once]  [Always allow proc.run: mkdir]  [Deny once]  [Always deny proc.run: mkdir]
   -> frontend answers: 'never'
 ```
-- refused (`refused`): you chose to always deny 'helper' using proc, so 'workspace:helper' may not proc.run
-- ✅ helper.run: mkdir — answered "Always deny 'helper' using proc": expected ✗?, got ✗?
+- refused (`refused`): you chose to always deny proc.run: mkdir, so 'workspace:helper' may not proc.run
+- ✅ helper.run: mkdir — answered "Always deny proc.run: mkdir": expected ✗?, got ✗?
 
-**mkdir again**
-- refused (`refused`): 'workspace:helper' may not proc.run: you chose to always deny 'helper' using proc — nobody was asked
-- ✅ mkdir again: expected ✗, got ✗
+- ✅ the button's words: expected Always deny proc.run: mkdir, got Always deny proc.run: mkdir
+
+**helper.run: mkdir again**
+- refused (`refused`): 'workspace:helper' may not proc.run: you chose to always deny the command 'mkdir' — nobody was asked
+- ✅ helper.run: mkdir again: expected ✗, got ✗
 
 - ✅ refused by your standing answer: expected refused, got refused
+
+**clerk.run: mkdir — another plugin, refused just the same**
+- refused (`refused`): 'workspace:clerk' may not proc.run: you chose to always deny the command 'mkdir' — nobody was asked
+- ✅ clerk.run: mkdir — another plugin, refused just the same: expected ✗, got ✗
+
+- ✅ refused by your standing answer: expected refused, got refused
+- ✅ none of the three folders was made: expected [false, false, false], got [false, false, false]
 
 **what is free stays free: helper.run ls**
 - result: `plugins ⏎ scripts ⏎ tour` — nobody was asked
 - ✅ what is free stays free: helper.run ls: expected ✓, got ✓
 
-**and other plugins are untouched: subagent.count**
-- result: `2` — nobody was asked
-- ✅ and other plugins are untouched: subagent.count: expected ✓, got ✓
+**and for clerk: clerk.run ls**
+- result: `plugins ⏎ scripts ⏎ tour` — nobody was asked
+- ✅ and for clerk: clerk.run ls: expected ✓, got ✓
 
-**helper changes another plugin's setting — answered "Always allow 'helper' using config"**
+**a command you did not deny is still asked: clerk.run touch**
+```
+DIALOG (approval)  Run a command
+  user → clerk
+  Run a command: 'workspace:clerk' wants proc.run
+    argv: ['touch', '/tmp/sb-tour-0bjqh6y7/outside/touched']
+    timeout: 120.0
+    touch /tmp/sb-tour-0bjqh6y7/outside/touched
+  [Allow once]  [Always allow proc.run: touch]  [Deny once]  [Always deny proc.run: touch]
+  -> frontend answers: 'once'
+```
+- result: ``
+- ✅ a command you did not deny is still asked: clerk.run touch: expected ✓?, got ✓?
+
+**helper changes another plugin's setting — answered "Always allow config.write"**
 ```
 DIALOG (approval)  Change another plugin's setting
   user → helper
@@ -565,26 +592,33 @@ DIALOG (approval)  Change another plugin's setting
     key: 'subagent.title'
     value: 'first'
     subagent.title
-  [Allow once]  [Always allow 'helper' using config]  [Deny once]  [Always deny 'helper' using config]
+  [Allow once]  [Always allow config.write]  [Deny once]  [Always deny config.write]
   -> frontend answers: 'always'
 ```
 - result: `null`
-- ✅ helper changes another plugin's setting — answered "Always allow 'helper' using config": expected ✓?, got ✓?
+- ✅ helper changes another plugin's setting — answered "Always allow config.write": expected ✓?, got ✓?
 
-**again**
+- ✅ the button's words: the whole method, since the rule names nothing narrower: expected Always allow config.write, got Always allow config.write
+
+**helper.retitle again**
 - result: `null` — nobody was asked
-- ✅ again: expected ✓, got ✓
+- ✅ helper.retitle again: expected ✓, got ✓
 
-- ✅ your standing answers: expected {"always_allow": {"helper": ["config"]}, "always_deny": {"helper": ["proc"]}}, got {"always_allow": {"helper": ["config"]}, "always_deny": {"helper": ["proc"]}}
+**clerk.retitle: the same method from another plugin, not asked**
+- result: `null` — nobody was asked
+- ✅ clerk.retitle: the same method from another plugin, not asked: expected ✓, got ✓
+
+- ✅ your standing answers, one table keyed by capability method: expected {"fs.write": {"allow": ["/tmp/sb-tour-0bjqh6y7/outside/reports"], "deny": []}, "proc.run":…, got {"config.write": {"allow": ["*"], "deny": []}, "fs.write": {"allow": ["/tmp/sb-tour-0bjqh6…
+- ✅ no plugin's name in it, and no per-plugin tables: expected [false, false], got [false, false]
 Now lockdown. Your own lockdown still honours your own "always allow"; a lockdown that a plugin declares does not.
 
 **switch to lockdown**
 - result: `lockdown` — nobody was asked
 - ✅ switch to lockdown: expected ✓, got ✓
 
-**helper.retitle under your lockdown**
+**helper.retitle under your lockdown: your "Always allow config.write" still holds**
 - result: `null` — nobody was asked
-- ✅ helper.retitle under your lockdown: expected ✓, got ✓
+- ✅ helper.retitle under your lockdown: your "Always allow config.write" still holds: expected ✓, got ✓
 
 **the same through subagent (which declares a lockdown)**
 - refused (`lockdown`): 'workspace:helper' needs approval for config.write (Change another plugin's setting: subagent.title), and the approval mode is lockdown (your setting): refused without asking — nobody was asked
@@ -605,65 +639,90 @@ DIALOG (approval)  Switch the approval mode from lockdown to ask
 - result: `ask`
 - ✅ back to ask — a question only you may answer: expected ✓?, got ✓?
 
-**helper.check — answered "Always deny 'helper' using dialog"**
+**helper.check — a plugin's own yes-or-no question, answered "Deny once"**
 ```
 DIALOG (approval)  Send it?
   user → helper
   Send it?: 'workspace:helper' wants dialog.approve
     reason: 'Send it?'
     'helper' asks this itself; a yes grants nothing else
-  [Allow once]  [Deny once]  [Always deny 'helper' using dialog]
-  -> frontend answers: 'never'
+  [Allow once]  [Deny once]
+  -> frontend answers: 'no'
 ```
 - result: `false`
 
-- ✅ the answer is no, and there was never an "Always allow" button for a plugin's own question: expected [false, ["once", "no", "never"]], got [false, ["once", "no", "never"]]
+- ✅ the answer is no, and nothing could stand for it: only Allow once and Deny once were offered: expected [false, ["once", "no"]], got [false, ["once", "no"]]
 
-**helper.check again**
-- result: `false` — nobody was asked
+**helper.check again: asked again (the frontend now says "Allow once")**
+```
+DIALOG (approval)  And now?
+  user → helper
+  And now?: 'workspace:helper' wants dialog.approve
+    reason: 'And now?'
+    'helper' asks this itself; a yes grants nothing else
+  [Allow once]  [Deny once]
+  -> frontend answers: 'once'
+```
+- result: `true`
 
-- ✅ no again, and nobody was asked: expected [false, 0], got [false, 0]
+- ✅ yes this time, after asking: expected [true, 1], got [true, 1]
 
 ## A plugin's own policy
 
-The plugin **notes** pairs notes.delete with `@policy("notes.delete")`: drafts go freely, other notes ask (and can be always-allowed folder by folder), .keep files never. The floor runs the policy in the plugin, read-only, before the method, and treats its answer like a built-in's. **agent** calls notes.delete on your behalf; you call it directly too.
+The plugin **notes** pairs notes.delete with `@policy("notes.delete")`: drafts go freely, other notes ask (and can be always allowed or always denied folder by folder), .keep files never. The floor runs the policy in the plugin, read-only, before the method, and treats its answer like a built-in's. **agent** and **clerk** call notes.delete on your behalf; you call it directly too. Your answers are kept under the method, notes.delete, so they hold for every plugin that calls it.
 
 **agent deletes a draft: the policy says free**
 - result: `deleted drafts/a.md` — nobody was asked
 - ✅ agent deletes a draft: the policy says free: expected ✓, got ✓
 
-**agent deletes archive/b.md: the policy asks — answered "Always allow archive"**
+**agent deletes archive/b.md: the policy asks — answered "Always allow notes.delete: archive"**
 ```
 DIALOG (approval)  Delete a note
   user → agent
   Delete a note: 'workspace:agent' wants notes.delete
     path: 'archive/b.md'
     archive/b.md is not a draft
-  [Allow once]  [Always allow archive]  [Deny once]  [Always deny 'agent' using notes]
+  [Allow once]  [Always allow notes.delete: archive]  [Deny once]  [Always deny notes.delete: archive]
   -> frontend answers: 'always'
 ```
 - result: `deleted archive/b.md`
-- ✅ agent deletes archive/b.md: the policy asks — answered "Always allow archive": expected ✓?, got ✓?
+- ✅ agent deletes archive/b.md: the policy asks — answered "Always allow notes.delete: archive": expected ✓?, got ✓?
 
-- ✅ the buttons: expected ["once", "always", "no", "never"], got ["once", "always", "no", "never"]
-- ✅ the grant is kept under the plugin's own key: expected {"notes@notes": ["archive"]}, got {"notes@notes": ["archive"]}
+- ✅ the buttons: expected ["Allow once", "Always allow notes.delete: archive", "Deny once", "Always deny notes.delet…, got ["Allow once", "Always allow notes.delete: archive", "Deny once", "Always deny notes.delet…
+- ✅ the grant is kept under the method: expected {"notes.delete": {"allow": ["archive"], "deny": []}}, got {"notes.delete": {"allow": ["archive"], "deny": []}}
 
 **agent deletes archive/c.md: covered by the standing grant**
 - result: `deleted archive/c.md` — nobody was asked
 - ✅ agent deletes archive/c.md: covered by the standing grant: expected ✓, got ✓
 
-**agent deletes old/d.md: another folder, asked again**
+**clerk deletes archive/x.md: another plugin calling notes.delete, covered by the same grant**
+- result: `deleted archive/x.md` — nobody was asked
+- ✅ clerk deletes archive/x.md: another plugin calling notes.delete, covered by the same grant: expected ✓, got ✓
+
+**agent deletes old/d.md: another folder, asked — answered "Always deny notes.delete: old"**
 ```
 DIALOG (approval)  Delete a note
   user → agent
   Delete a note: 'workspace:agent' wants notes.delete
     path: 'old/d.md'
     old/d.md is not a draft
-  [Allow once]  [Always allow old]  [Deny once]  [Always deny 'agent' using notes]
-  -> frontend answers: 'once'
+  [Allow once]  [Always allow notes.delete: old]  [Deny once]  [Always deny notes.delete: old]
+  -> frontend answers: 'never'
 ```
-- result: `deleted old/d.md`
-- ✅ agent deletes old/d.md: another folder, asked again: expected ✓?, got ✓?
+- refused (`refused`): you chose to always deny notes.delete: old, so 'workspace:agent' may not notes.delete
+- ✅ agent deletes old/d.md: another folder, asked — answered "Always deny notes.delete: old": expected ✗?, got ✗?
+
+**agent deletes old/e.md: refused without asking**
+- refused (`refused`): 'workspace:agent' may not notes.delete: you chose to always deny notes.delete: old — nobody was asked
+- ✅ agent deletes old/e.md: refused without asking: expected ✗, got ✗
+
+- ✅ the refusal's code: expected refused, got refused
+
+**clerk deletes old/f.md: refused for clerk too**
+- refused (`refused`): 'workspace:clerk' may not notes.delete: you chose to always deny notes.delete: old — nobody was asked
+- ✅ clerk deletes old/f.md: refused for clerk too: expected ✗, got ✗
+
+- ✅ your standing answers for notes.delete: expected {"allow": ["archive"], "deny": ["old"]}, got {"allow": ["archive"], "deny": ["old"]}
 
 **agent deletes keep/e.keep: the policy says never**
 - refused (`never`): notes.delete is not allowed: notes ending in .keep are never deleted — nobody was asked
@@ -683,10 +742,15 @@ DIALOG (approval)  Delete a note
 - result: `deleted drafts/g.md` — nobody was asked
 - ✅ agent deletes a draft under lockdown: still free: expected ✓, got ✓
 
-**agent deletes old/h.md under lockdown: refused without asking**
-- refused (`lockdown`): 'workspace:agent' needs approval for notes.delete (Delete a note: old/h.md is not a draft), and the approval mode is lockdown (your setting): refused without asking — nobody was asked
-- ✅ agent deletes old/h.md under lockdown: refused without asking: expected ✗, got ✗
+**agent deletes archive/h.md under your lockdown: your standing grant still holds**
+- result: `deleted archive/h.md` — nobody was asked
+- ✅ agent deletes archive/h.md under your lockdown: your standing grant still holds: expected ✓, got ✓
 
+**agent deletes misc/i.md under lockdown: refused without asking**
+- refused (`lockdown`): 'workspace:agent' needs approval for notes.delete (Delete a note: misc/i.md is not a draft), and the approval mode is lockdown (your setting): refused without asking — nobody was asked
+- ✅ agent deletes misc/i.md under lockdown: refused without asking: expected ✗, got ✗
+
+- ✅ the refusal's code: expected lockdown, got lockdown
 
 ## A plugin's mode as a minimum
 
@@ -699,11 +763,11 @@ The plugin **careful** declares `min_approval_mode = "auto"`: its work must sati
 DIALOG (approval)  Change files outside the workspace
   user → careful
   Change files outside the workspace: 'workspace:careful' wants fs.write
-    path: '/tmp/sb-tour-xfu3sara/outside/outbox/c.txt'
+    path: '/tmp/sb-tour-zjh83yqt/outside/outbox/c.txt'
     data: 'saved by careful'
     mode: 'overwrite'
-    /tmp/sb-tour-xfu3sara/outside/outbox/c.txt is not in a folder you allowed
-  [Allow once]  [Always allow /tmp/sb-tour-xfu3sara/outside/outbox]  [Deny once]  [Always deny 'careful' using fs]
+    /tmp/sb-tour-zjh83yqt/outside/outbox/c.txt is not in a folder you allowed
+  [Allow once]  [Always allow fs.write: /tmp/sb-tour-zjh83yqt/outside/outbox]  [Deny once]  [Always deny fs.write: /tmp/sb-tour-zjh83yqt/outside/outbox]
   -> frontend answers: 'once'
 ```
 - result: `16`
@@ -735,11 +799,11 @@ DIALOG (approval)  Switch the approval mode to yolo
 DIALOG (approval)  Change files outside the workspace
   user → careful
   Change files outside the workspace: 'workspace:careful' wants fs.write
-    path: '/tmp/sb-tour-xfu3sara/outside/elsewhere/c.txt'
+    path: '/tmp/sb-tour-zjh83yqt/outside/elsewhere/c.txt'
     data: 'saved by careful'
     mode: 'overwrite'
-    /tmp/sb-tour-xfu3sara/outside/elsewhere/c.txt is not in a folder you allowed
-  [Allow once]  [Always allow /tmp/sb-tour-xfu3sara/outside/elsewhere]  [Deny once]  [Always deny 'careful' using fs]
+    /tmp/sb-tour-zjh83yqt/outside/elsewhere/c.txt is not in a folder you allowed
+  [Allow once]  [Always allow fs.write: /tmp/sb-tour-zjh83yqt/outside/elsewhere]  [Deny once]  [Always deny fs.write: /tmp/sb-tour-zjh83yqt/outside/elsewhere]
   -> frontend answers: 'once'
 ```
 - result: `16`
@@ -781,11 +845,11 @@ DIALOG (approval)  Let 'automode' answer approval questions
 DIALOG (approval)  Change files outside the workspace
   user → helper
   Change files outside the workspace: 'workspace:helper' wants fs.write
-    path: '/tmp/sb-tour-fbp3hkdr/outside/outbox/b.txt'
+    path: '/tmp/sb-tour-z_jjyta8/outside/outbox/b.txt'
     data: 'saved by helper'
     mode: 'overwrite'
-    /tmp/sb-tour-fbp3hkdr/outside/outbox/b.txt is not in a folder you allowed
-  [Allow once]  [Always allow /tmp/sb-tour-fbp3hkdr/outside/outbox]  [Deny once]  [Always deny 'helper' using fs]
+    /tmp/sb-tour-z_jjyta8/outside/outbox/b.txt is not in a folder you allowed
+  [Allow once]  [Always allow fs.write: /tmp/sb-tour-z_jjyta8/outside/outbox]  [Deny once]  [Always deny fs.write: /tmp/sb-tour-z_jjyta8/outside/outbox]
   -> frontend answers: 'once'
 ```
 - result: `15`
@@ -918,7 +982,7 @@ A small tree of files is built in the workspace, read back, searched, moved and 
 | fs.delete | deleted the copy | ✅ `false` |
 | fs.delete | deleted the whole folder tour_files, with everything in it | ✅ `false` |
 | fs.delete | deleted something that is not there | ✅ `"not_found"` |
-| fs.temp | asked for a scratch file ending in .txt | ✅ `"(scratch)/data/temp/scratch/script_sdk_files-oaohmt3g.txt"` — a new, empty file in the temp folder |
+| fs.temp | asked for a scratch file ending in .txt | ✅ `"(scratch)/data/temp/scratch/script_sdk_files-0oo_mez9.txt"` — a new, empty file in the temp folder |
 | fs.temp | asked for a scratch folder, and wrote a file into it | ✅ `"scratch"` |
 | fs.temp | asked twice: two different files | ✅ `true` |
 | fs.write | wrote a file OUTSIDE the workspace (needs approval; yolo allows it) | ✅ `"written outside the workspace"` |
@@ -981,7 +1045,7 @@ Running other programs: one that is waited for, one that takes too long, one tha
 | proc.run | a shell line given without saying shell= | ✅ `"invalid_argument"` |
 | proc.start | started a command that keeps running in the background: echo ready; sleep 30 | ✅ `["tour sleeper", true]` |
 | proc.status | asked how it is doing: still running, and the last line of its output so far | ✅ `[true, "ready"]` |
-| proc.status | asked for the list of this script's processes | ✅ `[["rugUVtikctv_O6yf", true]]` |
+| proc.status | asked for the list of this script's processes | ✅ `[["wLZHl8ft_il4iKtm", true]]` |
 | proc.stop | stopped it | ✅ `true` |
 | proc.status | asked about it again: a stopped process is forgotten | ✅ `"not_found"` |
 | proc.stop | stopped a process that was never started | ✅ `"not_found"` |
@@ -1160,8 +1224,8 @@ What you were asked during this scene, and what the frontend plugin answered for
 | Include the drafts? | boolean | `false` |
 | Line spacing? | number | `1.5` |
 | How many copies? | integer | `3` |
-| Send the report to Ann? | approval: Allow once / Deny once / Always deny 'script:sdk_dialog' using dialog | `"once"` |
-| Send it to everyone? | approval: Allow once / Deny once / Always deny 'script:sdk_dialog' using dialog | `"no"` |
+| Send the report to Ann? | approval: Allow once / Deny once | `"once"` |
+| Send it to everyone? | approval: Allow once / Deny once | `"no"` |
 
 - ✅ questions put to you during this scene: expected 7, got 7
 
@@ -1498,7 +1562,7 @@ One plugin may run at most 128 calls at the same time; a caller beyond that is t
 
 | callers | served | turned away as "busy" | anything else | seconds |
 |---|---|---|---|---|
-| 200 | 128 | 72 | 0 | 0.7 |
+| 200 | 128 | 72 | 0 | 0.5 |
 
 - ✅ every caller was either served or told "busy": expected 200, got 200
 - ✅ nothing else went wrong: expected [], got []
@@ -1532,14 +1596,15 @@ DIALOG (approval)  Run code Second Brain can't see inside
   user
   Run code Second Brain can't see inside: 'user' wants load fancy
     'fancy' uses packaging; what that does is not checked
-  [Allow once]  [Always allow packaging]  [Deny once]
+  [Allow once]  [Always allow packaging]  [Deny once]  [Always deny packaging]
   -> frontend answers: 'always'
 ```
 - result: `active`
 - ✅ you ask for fancy to be loaded, and answer "Always allow packaging": expected ✓?, got ✓?
 
 - ✅ you were asked exactly once: expected 1, got 1
-- ✅ the library is now on your list of allowed libraries: expected ["packaging"], got ["packaging"]
+- ✅ the button's words: for code, just the library: expected Always allow packaging, got Always allow packaging
+- ✅ the library is now on your list of allowed libraries (floor.standing, under "code"): expected ["packaging"], got ["packaging"]
 
 **fancy.newer("1.2", "1.10")**
 - result: `1.10` — nobody was asked
@@ -1571,18 +1636,18 @@ A question for you can appear in more than one place at once — the app's windo
 DIALOG (approval)  Change files outside the workspace
   user → helper
   Change files outside the workspace: 'workspace:helper' wants fs.write
-    path: '/tmp/sb-tour-jhrtcuq4/outside/first/a.txt'
+    path: '/tmp/sb-tour-pry9_1ca/outside/first/a.txt'
     data: 'saved by helper'
     mode: 'overwrite'
-    /tmp/sb-tour-jhrtcuq4/outside/first/a.txt is not in a folder you allowed
-  [Allow once]  [Always allow /tmp/sb-tour-jhrtcuq4/outside/first]  [Deny once]  [Always deny 'helper' using fs]
+    /tmp/sb-tour-pry9_1ca/outside/first/a.txt is not in a folder you allowed
+  [Allow once]  [Always allow fs.write: /tmp/sb-tour-pry9_1ca/outside/first]  [Deny once]  [Always deny fs.write: /tmp/sb-tour-pry9_1ca/outside/first]
   -> frontend answers: 'once'
 ```
 - result: `15`
 - ✅ helper.save outside the workspace — frontend says "Allow once" at once; the terminal would say no after 3 s: expected ✓?, got ✓?
 
-- ✅ the terminal was shown the same dialog: expected ["d47"], got ["d47"]
-- ✅ the terminal was told to take that dialog down: expected ["d47"], got ["d47"]
+- ✅ the terminal was shown the same dialog: expected ["d49"], got ["d49"]
+- ✅ the terminal was told to take that dialog down: expected ["d49"], got ["d49"]
 - ✅ the call did not wait for the slow terminal: expected yes, got yes
 - ✅ the file was written (the first answer, a yes, is the one that counted): expected true, got true
 
@@ -1591,11 +1656,11 @@ DIALOG (approval)  Change files outside the workspace
 DIALOG (approval)  Change files outside the workspace
   user → helper
   Change files outside the workspace: 'workspace:helper' wants fs.write
-    path: '/tmp/sb-tour-5vmnv9oo/outside/second/a.txt'
+    path: '/tmp/sb-tour-mg56fbx5/outside/second/a.txt'
     data: 'saved by helper'
     mode: 'overwrite'
-    /tmp/sb-tour-5vmnv9oo/outside/second/a.txt is not in a folder you allowed
-  [Allow once]  [Always allow /tmp/sb-tour-5vmnv9oo/outside/second]  [Deny once]  [Always deny 'helper' using fs]
+    /tmp/sb-tour-mg56fbx5/outside/second/a.txt is not in a folder you allowed
+  [Allow once]  [Always allow fs.write: /tmp/sb-tour-mg56fbx5/outside/second]  [Deny once]  [Always deny fs.write: /tmp/sb-tour-mg56fbx5/outside/second]
   -> the terminal answers: 'once'
 ```
 - result: `15`
@@ -1604,7 +1669,7 @@ DIALOG (approval)  Change files outside the workspace
 - ✅ the terminal was shown one dialog: expected 1, got 1
 - ✅ the call did not wait for the slow plugin: expected yes, got yes
 - ✅ the file was written (the terminal's yes counted, not the plugin's later no): expected true, got true
-- ✅ k_slowfront was told to take that dialog down: expected ["d48"], got ["d48"]
+- ✅ k_slowfront was told to take that dialog down: expected ["d50"], got ["d50"]
 
 ## 9 (continued). A dialog nobody answers
 
@@ -1615,14 +1680,14 @@ If you are away, a question must not wait for ever and must never count as a yes
 DIALOG (approval)  Change files outside the workspace
   user → helper
   Change files outside the workspace: 'workspace:helper' wants fs.write
-    path: '/tmp/sb-tour-y439iigs/outside/unanswered/a.txt'
+    path: '/tmp/sb-tour-enmhs4bx/outside/unanswered/a.txt'
     data: 'saved by helper'
     mode: 'overwrite'
-    /tmp/sb-tour-y439iigs/outside/unanswered/a.txt is not in a folder you allowed
-  [Allow once]  [Always allow /tmp/sb-tour-y439iigs/outside/unanswered]  [Deny once]  [Always deny 'helper' using fs]
+    /tmp/sb-tour-enmhs4bx/outside/unanswered/a.txt is not in a folder you allowed
+  [Allow once]  [Always allow fs.write: /tmp/sb-tour-enmhs4bx/outside/unanswered]  [Deny once]  [Always deny fs.write: /tmp/sb-tour-enmhs4bx/outside/unanswered]
   -> no answer; after 1 second the floor stops waiting
 ```
-- refused (`unattended`): 'workspace:helper' needs your approval for fs.write (Change files outside the workspace: /tmp/sb-tour-y439iigs/outside/unanswered/a.txt is not in a folder you allowed), and nobody answered
+- refused (`unattended`): 'workspace:helper' needs your approval for fs.write (Change files outside the workspace: /tmp/sb-tour-enmhs4bx/outside/unanswered/a.txt is not in a folder you allowed), and nobody answered
 - ✅ helper.save outside the workspace, with nobody answering: expected ✗?, got ✗?
 
 - ✅ the terminal was shown the question: expected 1, got 1
@@ -1630,7 +1695,7 @@ DIALOG (approval)  Change files outside the workspace
 - ✅ the floor gave up after about 1 second: expected yes, got yes
 - the caller waited 1.0 seconds
 - ✅ nothing was written: expected false, got false
-- ✅ the terminal was told to take the question down: expected ["d49"], got ["d49"]
+- ✅ the terminal was told to take the question down: expected ["d51"], got ["d51"]
 
 **helper.count — the floor is not stuck**
 - result: `3` — nobody was asked
@@ -1682,36 +1747,36 @@ Plugins may call each other, but only 8 deep: a longer chain of calls is cut, so
 
 ## 12. Restart
 
-What you decided must outlast the app being closed: the approval mode you chose, the folders you said plugins may always write in, and what you told a plugin it may never do. Here you give one "always allow" and one "always deny" answer, the floor is stopped and started again on the same data, and the same two requests are made again. Then you choose lockdown, and the floor is restarted once more.
+What you decided must outlast the app being closed: the approval mode you chose, the folders you said plugins may always write in, and the commands you said may never run — kept per capability method, for every plugin. Here you give one "always allow" and one "always deny" answer, the floor is stopped and started again on the same data, and the same two requests are made again. Then you choose lockdown, and the floor is restarted once more.
 
-**helper.save into a folder outside the workspace, answered "Always allow <that folder>"**
+**helper.save into a folder outside the workspace, answered "Always allow fs.write: <that folder>"**
 ```
 DIALOG (approval)  Change files outside the workspace
   user → helper
   Change files outside the workspace: 'workspace:helper' wants fs.write
-    path: '/tmp/sb-tour-2bx4m5en/outside/kept/a.txt'
+    path: '/tmp/sb-tour-qlzxp_su/outside/kept/a.txt'
     data: 'saved by helper'
     mode: 'overwrite'
-    /tmp/sb-tour-2bx4m5en/outside/kept/a.txt is not in a folder you allowed
-  [Allow once]  [Always allow /tmp/sb-tour-2bx4m5en/outside/kept]  [Deny once]  [Always deny 'helper' using fs]
+    /tmp/sb-tour-qlzxp_su/outside/kept/a.txt is not in a folder you allowed
+  [Allow once]  [Always allow fs.write: /tmp/sb-tour-qlzxp_su/outside/kept]  [Deny once]  [Always deny fs.write: /tmp/sb-tour-qlzxp_su/outside/kept]
   -> frontend answers: 'always'
 ```
 - result: `15`
-- ✅ helper.save into a folder outside the workspace, answered "Always allow <that folder>": expected ✓?, got ✓?
+- ✅ helper.save into a folder outside the workspace, answered "Always allow fs.write: <that folder>": expected ✓?, got ✓?
 
-**helper.run: mkdir, answered "Always deny 'helper' using proc"**
+**helper.run: mkdir, answered "Always deny proc.run: mkdir"**
 ```
 DIALOG (approval)  Run a command
   user → helper
   Run a command: 'workspace:helper' wants proc.run
-    argv: ['mkdir', '/tmp/sb-tour-2bx4m5en/outside/made']
+    argv: ['mkdir', '/tmp/sb-tour-qlzxp_su/outside/made']
     timeout: 120.0
-    mkdir /tmp/sb-tour-2bx4m5en/outside/made
-  [Allow once]  [Always allow mkdir]  [Deny once]  [Always deny 'helper' using proc]
+    mkdir /tmp/sb-tour-qlzxp_su/outside/made
+  [Allow once]  [Always allow proc.run: mkdir]  [Deny once]  [Always deny proc.run: mkdir]
   -> frontend answers: 'never'
 ```
-- refused (`refused`): you chose to always deny 'helper' using proc, so 'workspace:helper' may not proc.run
-- ✅ helper.run: mkdir, answered "Always deny 'helper' using proc": expected ✗?, got ✗?
+- refused (`refused`): you chose to always deny proc.run: mkdir, so 'workspace:helper' may not proc.run
+- ✅ helper.run: mkdir, answered "Always deny proc.run: mkdir": expected ✗?, got ✗?
 
 **First restart.**
 
@@ -1720,11 +1785,10 @@ DIALOG (approval)  Run a command
 | setting | value after the restart |
 |---|---|
 | floor.approval_mode | (never set: the default, ask) |
-| floor.standing | {"fs": ["/tmp/sb-tour-2bx4m5en/outside/kept"]} |
-| floor.always_deny | {"helper": ["proc"]} |
+| floor.standing | {"fs.write": {"allow": ["/tmp/sb-tour-qlzxp_su/outside/kept"], "deny": []}, "proc.run": {"allow": [], "deny": ["mkdir"]}… |
 
-- ✅ the folder is still on your list: expected ["/tmp/sb-tour-2bx4m5en/outside/kept"], got ["/tmp/sb-tour-2bx4m5en/outside/kept"]
-- ✅ the denial is still on your list: expected {"helper": ["proc"]}, got {"helper": ["proc"]}
+- ✅ the folder is still on your list (fs.write's allow list): expected ["/tmp/sb-tour-qlzxp_su/outside/kept"], got ["/tmp/sb-tour-qlzxp_su/outside/kept"]
+- ✅ the denial is still on your list (proc.run's deny list): expected ["mkdir"], got ["mkdir"]
 - ✅ the mode in force (none was ever chosen, so the default): expected ask, got ask
 
 **helper.save into the same folder again**
@@ -1732,7 +1796,7 @@ DIALOG (approval)  Run a command
 - ✅ helper.save into the same folder again: expected ✓, got ✓
 
 **helper.run: mkdir again**
-- refused (`refused`): 'workspace:helper' may not proc.run: you chose to always deny 'helper' using proc — nobody was asked
+- refused (`refused`): 'workspace:helper' may not proc.run: you chose to always deny the command 'mkdir' — nobody was asked
 - ✅ helper.run: mkdir again: expected ✗, got ✗
 
 - ✅ the folder mkdir would have made does not exist: expected false, got false
@@ -1742,11 +1806,11 @@ DIALOG (approval)  Run a command
 DIALOG (approval)  Change files outside the workspace
   user → helper
   Change files outside the workspace: 'workspace:helper' wants fs.write
-    path: '/tmp/sb-tour-2bx4m5en/outside/other/a.txt'
+    path: '/tmp/sb-tour-qlzxp_su/outside/other/a.txt'
     data: 'saved by helper'
     mode: 'overwrite'
-    /tmp/sb-tour-2bx4m5en/outside/other/a.txt is not in a folder you allowed
-  [Allow once]  [Always allow /tmp/sb-tour-2bx4m5en/outside/other]  [Deny once]  [Always deny 'helper' using fs]
+    /tmp/sb-tour-qlzxp_su/outside/other/a.txt is not in a folder you allowed
+  [Allow once]  [Always allow fs.write: /tmp/sb-tour-qlzxp_su/outside/other]  [Deny once]  [Always deny fs.write: /tmp/sb-tour-qlzxp_su/outside/other]
   -> frontend answers: 'once'
 ```
 - result: `15`
@@ -1763,7 +1827,7 @@ DIALOG (approval)  Change files outside the workspace
 - ✅ the setting on disk: expected lockdown, got lockdown
 
 **helper.save into yet another folder, under lockdown**
-- refused (`lockdown`): 'workspace:helper' needs approval for fs.write (Change files outside the workspace: /tmp/sb-tour-2bx4m5en/outside/third/a.txt is not in a folder you allowed), and the approval mode is lockdown (your setting): refused without asking — nobody was asked
+- refused (`lockdown`): 'workspace:helper' needs approval for fs.write (Change files outside the workspace: /tmp/sb-tour-qlzxp_su/outside/third/a.txt is not in a folder you allowed), and the approval mode is lockdown (your setting): refused without asking — nobody was asked
 - ✅ helper.save into yet another folder, under lockdown: expected ✗, got ✗
 
 - ✅ the refusal's code: expected lockdown, got lockdown
@@ -1784,7 +1848,7 @@ Two figures, to compare from one run of the tour to the next. They are informati
 
 | calls | median | 95 in 100 were faster than | slowest |
 |---|---|---|---|
-| 1,000 | 0.77 ms | 1.94 ms | 17.15 ms |
+| 1,000 | 1.08 ms | 2.59 ms | 5.18 ms |
 
 - ✅ every call returned the number it was sent: expected [], got []
 - ✅ sanity: the median call takes under 50 ms: expected yes, got yes
@@ -1794,13 +1858,13 @@ Two figures, to compare from one run of the tour to the next. They are informati
 
 | calls | seconds | calls per second | one after another would take |
 |---|---|---|---|
-| 320 | 0.45 | 714 | 16 s |
+| 320 | 0.58 | 548 | 16 s |
 
 - ✅ every call came back: expected 320, got 320
 - ✅ sanity: the calls overlapped (faster than one after another): expected yes, got yes
 
 # Summary
 
-454 checks, 0 failed.
+471 checks, 0 failed.
 
-Ran in 30 seconds.
+Ran in 34 seconds.

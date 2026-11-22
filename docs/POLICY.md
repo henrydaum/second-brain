@@ -89,27 +89,41 @@ ask once and add its imports to the list.
 
 ## 4. The standing answers
 
-Kept in the floor's settings and read live on every call; only the person's
-"always" answers write them (`policy.remember`, `policy.remember_always`),
-and `config.write` refuses them all, so no plugin can widen its own
-permissions:
+The person's "Always allow …" and "Always deny …" answers are the only
+consent (or refusal) that outlasts a call. They are kept in one table in the
+floor's settings, `floor.standing`, read live on every call, written only by
+those answers (`policy.remember`) — `config.write` refuses it, so no plugin
+can widen its own permissions. The table is keyed by **capability method**,
+and each method has an allow list and a deny list:
 
-- **standing grants**, one table `floor.standing`, keyed by what each grant
-  is about: `{"fs": ["/home/me/notes"], "net": ["example.com"], "proc": ["git
-  push"], "code": ["packaging"], "notes@notes": ["archive"]}`. The floor
-  stores the entries as opaque strings; the capability's policy alone says
-  what they mean and whether a request is covered (a folder covers its
-  subfolders, a site its subdomains, every command on a line must be
-  covered). A plugin's own key carries the plugin that phrased the grants
-  (`notes@notes`), so a later plugin providing the same capability doesn't
-  inherit them. Grants hold for every plugin. (An older settings file's
-  four lists — allowed_hosts, writable_folders, allowed_commands,
-  allowed_imports — are read into the table and dropped on the next "always".)
-- two tables about one plugin using one capability, whole:
-  `floor.always_allow` (`{"cleaner": ["config"]}`) and
-  `floor.always_deny` (`{"backup": ["net"]}`)
+```json
+{"proc.run":       {"allow": ["git push", "make"], "deny": ["rm"]},
+ "fs.write":       {"allow": ["/home/me/notes"]},
+ "net.http":       {"allow": ["example.com"]},
+ "calculator.add": {"allow": ["*"]},
+ "code":           {"allow": ["packaging"]}}
+```
 
-A plugin's **grants** (in its manifest) are a different thing: the calls its
+- `"*"` is the whole method. The other entries are **grants**, in the words
+  of the method's policy (a folder, a site, a command). `"code"` holds the
+  libraries plugins may use (§3).
+- The levels, from broad to narrow, are plugin > capability > method >
+  grant. Answers are kept at the last two: the whole method, or a grant
+  within it. Broader answers (a whole capability, a whole plugin) could be
+  added later.
+- An answer holds for **every plugin** that calls the method: allowing
+  `calculator.add` once means no plugin is asked about it again.
+- Deny entries are matched exactly against what a policy offers (`"*"`
+  denies every call to the method). Allow entries are matched exactly by the
+  floor too, and a policy may cover more with its own rule: a folder covers
+  its subfolders, a site its subdomains, `git` covers `git push`.
+- The fs methods are separate keys: allowing writes into a folder does not
+  allow deleting there.
+- Older settings files are read into the table: writable_folders → the
+  five fs methods, allowed_hosts → net.http, allowed_commands → proc.run
+  and proc.start, allowed_imports → code.
+
+A plugin's **grants** in its manifest are a different thing: the calls its
 code shows, which the person's approval of the plugin covers, for as long as
 that code is what runs.
 
@@ -130,7 +144,7 @@ def delete_policy(self, sdk, request):
 The floor runs it before the method, in the plugin's own process, and treats
 its answer — `None` (free), `sdk.ask(title, detail, grant=[...])`,
 `sdk.never(reason)` — exactly like a built-in's: the ask goes through the
-always-answers, the modes and the dialog, under the key `notes@notes`. A
+standing answers, the modes and the dialog, under the key `notes.delete`. A
 policy can only tighten: the code question (§3) is judged first and
 separately. It runs **read-only** — on a chain where only the reading
 built-ins answer (fs.read / read_bytes / list / search / stat / exists,
@@ -155,22 +169,19 @@ and the first valid answer wins; the others are told to take it down. Every
 | answer | label | effect |
 |---|---|---|
 | once | Allow once | this call only |
-| always | Always allow … | for fs, net, proc and unseen code: adds the folder, site, command or libraries to the list, for every plugin. For anything else: adds the capability to this plugin's `always_allow` |
+| always | Always allow <what> | adds to the method's allow list: the grants the policy offered ("proc.run: git push"), or the whole method ("calculator.add"); for every plugin |
 | no | Deny once | this call refused |
-| never | Always deny '<plugin>' using <capability> | adds the capability to this plugin's `always_deny`; this call refused |
+| never | Always deny <what> | adds the same to the method's deny list; this call refused |
 
-"This plugin" is the one making the request. Both tables only touch
-requests that need approval — what is free stays free. The order in
-`Policy.check`: "always deny" first; then a lockdown that a plugin in the
-chain declared, which lets nothing through; then "always allow", which
-outranks every other mode — your own lockdown included, since it is your own
-rule (as your allowed folders and sites stay free under it). fs, net and proc are never allowed whole, only by folder, site
-or command (when no list entry applies there is no "always allow"), and
-neither is `dialog`, since each question a plugin asks is a new one.
-Questions only the person may answer (switching the mode, stopping the app,
-moving the workspace) and questions about running unseen code offer no
-per-plugin "always". A plugin whose `dialog` capability is always denied
-cannot raise `sdk.dialog.ask` either.
+Both "always" answers only touch requests that need approval — what is free
+stays free. The order in `Policy.check`: a standing deny first; then a
+lockdown that a plugin in the chain declared, which lets nothing through;
+then a standing allow, which outranks every other mode — your own lockdown
+included, since it is your own rule. No "always" is offered when nothing can
+stand for the request (a command line with no name, a plugin's own
+`dialog.approve` question, code the validator can't follow) or when only the
+person may answer (switching modes, stopping the app, moving the
+workspace).
 
 **Who may ask.** Every plugin: on the person's behalf, from a timer, from a
 thread of its own (`Chain("plugin", (name,))`). Only the floor's own work —

@@ -14,11 +14,14 @@ class Notes(Plugin):
 
     @policy("notes.delete")
     def delete_policy(self, sdk, request):
-        """Drafts go freely; other notes ask, folder by folder; .keep files never."""
+        """Drafts go freely; other notes ask, folder by folder; .keep files never.
+        request["standing"] is what you always allow or always deny for
+        notes.delete ({"allow": [...], "deny": [...]}): a folder always allowed
+        goes freely (the floor itself refuses a folder always denied)."""
         path = request["args"]["path"]
         if path.endswith(".keep"):
             return sdk.never("notes ending in .keep are never deleted")
         folder = path.rsplit("/", 1)[0] if "/" in path else "."
-        if folder == "drafts" or folder in request["standing"]:
+        if folder == "drafts" or folder in request["standing"]["allow"]:
             return None
         return sdk.ask("Delete a note", f"{path} is not a draft", grant=[folder])

@@ -195,25 +195,24 @@ class Dispatcher:
             named = _by_name(box, method, args, kwargs)
             self._check(chain, method, policy.code(box.name, box.tree, box.report), named, call=f"run {method}")
             if _policy_of(box, method):               # the plugin's own rule for this method
-                key = f"{method.partition('.')[0]}@{box.name}"
-                self._check(chain, method, self._judge_policy(box, method, named, chain, key), named, key=key)
+                self._check(chain, method, self._judge_policy(box, method, named, chain), named)
         return box.call(method, args, kwargs, chain, timeout=box.timeout or CALL_TIMEOUT)
 
     def _request(self, chain: Chain, method: str, named: dict) -> dict:
         """What a built-in's policy is asked about — the same shape a plugin's
-        policy receives: the arguments by name, who asks, and the standing grants
-        for the capability (the key is its plain name: "fs", "net", "proc")."""
+        policy receives: the arguments by name, who asks, and the person's
+        standing answers for the method ({"allow": [...], "deny": [...]})."""
         asker = self.boxes.get(chain.caller)
-        return {"args": named, "standing": policy.standing(method.partition(".")[0]),
+        return {"args": named, "standing": policy.standing(method),
                 "caller": {**(facts(asker) if asker else {"name": chain.caller}), "chain": str(chain)}}
 
-    def _judge_policy(self, box: "Box", method: str, named: dict, chain: Chain, key: str) -> Verdict:
+    def _judge_policy(self, box: "Box", method: str, named: dict, chain: Chain) -> Verdict:
         """Run the provider's @policy for this method, in its own box, read-only,
         and turn its answer into a verdict. A policy that fails, takes too long
         or answers nonsense leaves the question to the person (never a silent
         allow, never a silent refusal)."""
         asker = self.boxes.get(chain.caller)
-        request = {"args": {k: v for k, v in named.items()}, "standing": policy.standing(key),
+        request = {"args": {k: v for k, v in named.items()}, "standing": policy.standing(method),
                    "caller": {**(facts(asker) if asker else {"name": chain.caller}), "chain": str(chain)}}
         for clock in chain.clocks:                    # the policy's time is not the asker's
             clock.pause()

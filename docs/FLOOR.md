@@ -120,9 +120,9 @@ fresh — free, ask or never — by the rule beside the syscall (argument-aware:
 paths, hosts, commands) or, for a plugin's method, by whether its code may run
 (trusted or bundled code runs freely; otherwise its unseen libraries must be
 on the allowed-imports list, or the user is asked). Nothing is remembered but
-the user's standing answers: one table of standing grants (folders, sites,
-commands, libraries, and what a plugin's own policy offered) and what each
-plugin is always allowed or denied, by capability. An
+the user's standing answers: one table keyed by capability method, each
+with an allow and a deny list (the whole method, or grants within it —
+folders, sites, commands, libraries, or what a plugin's own policy offered). An
 "ask" is answered by the approval modes in force — lockdown says no, ask
 puts it to the person as a dialog (any plugin may raise one; only the
 floor's own work may not), yolo says yes, a plugin's mode decides — and

@@ -16,7 +16,7 @@ from __future__ import annotations
 from typing import Any
 
 from floor.dialogs import TYPES, Dialog
-from floor.policy import Ask, always
+from floor.policy import Ask
 from floor.syscalls import Caller
 from secondbrain.plugin import capability
 from secondbrain.sdk import Denied, Failed
@@ -43,9 +43,9 @@ class DialogSyscall:
     def approve(self, caller: Caller, reason: str) -> bool:
         """Ask for a yes or no, as an approval: the approval modes in force
         decide how (lockdown: False without asking; ask: the person answers;
-        yolo: True; a plugin's mode: its answer). No answer is False, and so
-        is every answer once the person chose "always deny" for this plugin's
-        dialogs. It grants nothing: it is the plugin's own question."""
+        yolo: True; a plugin's mode: its answer). No answer is False. It offers
+        no "always": each question a plugin asks is a new one. It grants
+        nothing: it is the plugin's own question."""
         if not isinstance(reason, str) or not reason.strip() or len(reason) > MAX_TITLE:
             raise Failed(f"the reason must be words, at most {MAX_TITLE} characters", "invalid_argument")
         from floor.dispatch import facts
@@ -98,9 +98,6 @@ class DialogSyscall:
             if m.mode == "lockdown":
                 raise Denied(f"'{caller.name}' asked you \"{dialog.title}\", and the approval mode is lockdown "
                              f"({m.why}): nothing is asked", "lockdown")
-        if "dialog" in always("always_deny", caller.name):
-            raise Denied(f"'{caller.name}' asked you \"{dialog.title}\", and you chose to always deny its "
-                         "dialogs", "refused")
         if not caller.chain.attended or not dialogs.can_answer(caller.chain):
             raise Denied(f"'{caller.name}' asked you \"{dialog.title}\", and nobody was there to answer",
                          "unattended")

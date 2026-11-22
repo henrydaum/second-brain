@@ -92,14 +92,14 @@ def policy(method_name: str) -> Callable[[Callable], Callable]:
             path = request["args"]["path"]
             if path.endswith(".keep"):
                 return sdk.never("notes ending in .keep are never deleted")
-            if path.startswith("drafts/") or path.rsplit("/", 1)[0] in request["standing"]:
+            if path.startswith("drafts/") or path.rsplit("/", 1)[0] in request["standing"]["allow"]:
                 return None                           # free
             return sdk.ask("Delete a note", f"{path} is not a draft", grant=[path.rsplit("/", 1)[0]])
 
     'request' is plain data: 'args' (the call's arguments by name), 'caller'
-    (who asks: name, tree, trusted, description, chain) and 'standing' (what
-    the person already always-allowed for this capability, as this policy
-    phrased it). It answers None (free), sdk.ask(...) or sdk.never(...). A
+    (who asks: name, tree, trusted, description, chain) and 'standing' (the
+    person's standing answers for this method: {"allow": [...], "deny": [...]},
+    grants as this policy phrased them, "*" for the whole method). It answers None (free), sdk.ask(...) or sdk.never(...). A
     policy can only tighten; it may read through the SDK but change nothing;
     it has 10 seconds; if it fails, the person is asked. Named by the full
     method ("notes.delete"), one per method, written (self, sdk, request).

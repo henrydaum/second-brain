@@ -364,7 +364,10 @@ def cold_start(tour: Tour) -> None:
         stage.answers("always")
         out = act(tour, "you ask for fancy to be loaded, and answer \"Always allow packaging\"", stage.load("fancy"), YQ)
         tour.check("you were asked exactly once", 1, len(out.dialogs))
-        tour.check("the library is now on your list of allowed libraries", ["packaging"], stage.settings().get("floor.standing", {}).get("code"))
+        tour.check("the button's words: for code, just the library", "Always allow packaging",
+                   next((o["label"] for o in out.dialogs[0]["options"] if o["answer"] == "always"), None) if out.dialogs else None)
+        tour.check("the library is now on your list of allowed libraries (floor.standing, under \"code\")", ["packaging"],
+                   stage.settings().get("floor.standing", {}).get("code", {}).get("allow"))
         act(tour, "fancy.newer(\"1.2\", \"1.10\")", stage.call("fancy.newer", "1.2", "1.10"), Y)
 
         step(tour, "The floor is stopped and started again on the same data.")
@@ -596,7 +599,8 @@ def chain_limit(tour: Tour) -> None:
 
 def restart(tour: Tour) -> None:
     tour.scene("12. Restart", "What you decided must outlast the app being closed: the approval mode you chose, the "
-               "folders you said plugins may always write in, and what you told a plugin it may never do. Here you "
+               "folders you said plugins may always write in, and the commands you said may never run — kept per "
+               "capability method, for every plugin. Here you "
                "give one \"always allow\" and one \"always deny\" answer, the floor is stopped and started again on the "
                "same data, and the same two requests are made again. Then you choose lockdown, and the floor is "
                "restarted once more.")
@@ -604,10 +608,10 @@ def restart(tour: Tour) -> None:
     with Stage(tour, plugins=["frontend", "helper"]) as stage:
         kept, made = stage.outside / "kept", stage.outside / "made"
         stage.answers("always")
-        act(tour, "helper.save into a folder outside the workspace, answered \"Always allow <that folder>\"",
+        act(tour, "helper.save into a folder outside the workspace, answered \"Always allow fs.write: <that folder>\"",
                     stage.call("helper.save", str(kept / "a.txt")), YQ)
         stage.answers("never")
-        act(tour, "helper.run: mkdir, answered \"Always deny 'helper' using proc\"", stage.call("helper.run", ["mkdir", str(made)]), NQ)
+        act(tour, "helper.run: mkdir, answered \"Always deny proc.run: mkdir\"", stage.call("helper.run", ["mkdir", str(made)]), NQ)
         before = stage.settings()
 
         step(tour, "First restart.")
@@ -615,9 +619,10 @@ def restart(tour: Tour) -> None:
         tour.check("the plugins are running again", running, stage.states())
         tour.check("the settings are as they were before the restart", before, stage.settings(), show=False)
         tour.table(["setting", "value after the restart"], [[k, short(stage.settings().get(k, "(never set: the default, ask)"), 120)] for k in
-                   ("floor.approval_mode", "floor.standing", "floor.always_deny")])
-        tour.check("the folder is still on your list", [str(kept)], stage.settings().get("floor.standing", {}).get("fs"))
-        tour.check("the denial is still on your list", {"helper": ["proc"]}, stage.settings().get("floor.always_deny"))
+                   ("floor.approval_mode", "floor.standing")])
+        standing = stage.settings().get("floor.standing", {})
+        tour.check("the folder is still on your list (fs.write's allow list)", [str(kept)], standing.get("fs.write", {}).get("allow"))
+        tour.check("the denial is still on your list (proc.run's deny list)", ["mkdir"], standing.get("proc.run", {}).get("deny"))
         tour.check("the mode in force (none was ever chosen, so the default)", "ask", stage.call("approvals.mode").value)
         act(tour, "helper.save into the same folder again", stage.call("helper.save", str(kept / "b.txt")), Y)
         act(tour, "helper.run: mkdir again", stage.call("helper.run", ["mkdir", str(made)]), N)

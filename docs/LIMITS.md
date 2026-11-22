@@ -73,12 +73,11 @@ at the end.)
 
 ## The settings, for comparison
 
-Seven, all the floor's own, kept in settings.json: `floor.workspace`,
+Five, all the floor's own, kept in settings.json: `floor.workspace`,
 `floor.approval_mode` (and `floor.approval_mode_from`, the floor's note of
-the plugin it was chosen from), `floor.max_download_mb`, the standing
-grants `floor.standing` (one table: folders for fs, sites for net,
-commands for proc, libraries for code, and whatever a plugin's own policy
-offered), and the two per-plugin tables `floor.always_allow` and
-`floor.always_deny`. The grants and tables are written only by the
-person's "always" answers; the approval mode changes only through
-`approvals.set_mode`.
+the plugin it was chosen from), `floor.max_download_mb`, and the standing
+answers `floor.standing` — one table keyed by capability method
+(`proc.run`, `fs.write`, `notes.delete`; `code` for libraries), each with an
+allow and a deny list of grants or `"*"` for the whole method. The standing
+answers are written only by the person's "always" answers; the approval
+mode changes only through `approvals.set_mode`.

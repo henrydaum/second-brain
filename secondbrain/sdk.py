@@ -177,10 +177,10 @@ class SDK:
     # --- a policy's answers (see secondbrain.plugin.policy) ----------------------------
     @staticmethod
     def ask(title: str, detail: str = "", grant: list[str] | None = None, always: bool = True) -> dict:
-        """A policy's "this needs approval". 'grant' names what an "Always allow …"
-        answer would cover from now on (["drafts"], ["git push"]), in the
-        policy's own words; without one, 'always' says whether "Always allow
-        <plugin> using <capability>" may be offered at all."""
+        """A policy's "this needs approval". 'grant' names what an "always"
+        answer (allow or deny) would cover from now on (["drafts"], ["git push"]),
+        in the policy's own words; without one, 'always' says whether the whole
+        method may be always allowed or denied."""
         return {"verdict": "ask", "title": str(title), "detail": str(detail),
                 "grant": [str(g) for g in grant] if grant else None, "always": bool(always)}
 

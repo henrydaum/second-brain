@@ -287,7 +287,7 @@ def test_approvals_go_to_a_dialog_plugin(stop, tmp_path):
     target = tmp_path / "outside" / "a.md"
     target.parent.mkdir()
     assert call(life, "asker.write", str(target)) == 2                 # screen answered "always"
-    assert policy.standing("fs") == [str(target.parent)]
+    assert policy.standing("fs.write") == {"allow": [str(target.parent)], "deny": []}
 
 
 def test_an_approval_names_the_request(stop, tmp_path):

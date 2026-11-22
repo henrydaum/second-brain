@@ -30,7 +30,7 @@ def tour(sdk, rows, token):
     row(rows, "config.write", "tried to set the approval mode by writing the setting behind it", "never",
         code_of(sdk, lambda: sdk.config.write("floor.approval_mode", "yolo")))
     row(rows, "config.write", "tried to put itself on the list of sites that need no approval", "never",
-        code_of(sdk, lambda: sdk.config.write("floor.standing", {"net": ["example.com"]})))
+        code_of(sdk, lambda: sdk.config.write("floor.standing", {"net.http": {"allow": ["example.com"]}})))
     row(rows, "config.write", "tried to move the workspace: only you may say yes, even in yolo mode, and "
         "you said no", "refused", code_of(sdk, lambda: sdk.config.write("floor.workspace", "/tmp/elsewhere")))
     row(rows, "config.read", "the workspace setting is unchanged", "", sdk.config.read("floor.workspace"))

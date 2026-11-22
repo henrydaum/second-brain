@@ -181,8 +181,7 @@ class Registry:
                 "modes": [mode.name for mode in m.modes] if m else [],
                 "policies": [p.method for p in m.policies] if m else [],       # the methods it has its own rules for
                 "answers_dialogs": bool(m and m.dialog), "autoload": m.autoload if m else True,
-                "min_approval_mode": m.min_approval_mode if m else "", "always_allow": policy.always("always_allow", record.name),
-                "always_deny": policy.always("always_deny", record.name),
+                "min_approval_mode": m.min_approval_mode if m else "",
                 "where": box.where if box else None,
                 "error": self.waiting(record) if record.state is State.PENDING else record.error}
 

@@ -303,24 +303,27 @@ class Setter(Plugin):
 
     @capability("setter")
     def lists(self, sdk) -> None:
-        sdk.config.write("floor.always_allow", {"setter": ["config"]})
+        sdk.config.write("floor.standing", {"config.write": {"allow": ["*"]}})
 '''
 
 
-def test_always_allow_and_always_deny_are_per_plugin_and_capability(life, out):
+def test_always_allow_and_deny_are_per_method_for_every_plugin(life, out):
     write("writer", WRITER.replace('    name = "writer"', '    name = "writer"\n    settings = {"note": {"default": "", "description": "A note."}}'))
     write("setter", SETTER)
+    write("other", SETTER.replace("setter", "other").replace("Setter", "Other"))
     life.sync()
     life.person.answers = ["always"]
     call(life, "setter.change", "a")                                 # config.write to another plugin's setting: asked
     q = life.person.asked[-1]
-    assert q.options == (("once", "Allow once"), ("always", "Always allow 'setter' using config"),
-                         ("no", "Deny once"), ("never", "Always deny 'setter' using config"))
-    assert q.data()["subject"] == {"plugin": "setter", "capability": "config"}
-    assert store.read("settings")["floor.always_allow"] == {"setter": ["config"]}
+    assert q.options == (("once", "Allow once"), ("always", "Always allow config.write"),   # no grant: the whole method
+                         ("no", "Deny once"), ("never", "Always deny config.write"))
+    assert q.grant == ("config.write", ("*",)) and q.data()["grant"] == {"key": "config.write", "entries": ["*"]}
+    assert "subject" not in q.data()
+    assert store.read("settings")["floor.standing"] == {"config.write": {"allow": ["*"], "deny": []}}
     call(life, "setter.change", "b")                                 # from now on: not asked
+    call(life, "other.change", "b2")                                 # nor for any other plugin calling the method
     assert len(life.person.asked) == 1
-    assert {p["name"]: p["always_allow"] for p in life.list()}["setter"] == ["config"]
+    assert not [p for p in life.list() if "always_allow" in p or "always_deny" in p]   # nothing kept per plugin
     call(life, "writer.to", "lockdown")                              # your own lockdown honours your "always"
     call(life, "setter.change", "c")
     assert len(life.person.asked) == 1
@@ -334,36 +337,51 @@ def test_always_allow_and_always_deny_are_per_plugin_and_capability(life, out):
     call(life, "writer.to", "ask")
     asked_so_far = len(life.person.asked)
 
-    life.person.answers = ["never"]                                  # fs: allowed by folder, denied by plugin
+    folder = str(out / "outside")
+    life.person.answers = ["never"]                                  # fs.write: denied for the folder offered
     with pytest.raises(Denied) as err:
         call(life, "writer.write", outside(out))
     assert len(life.person.asked) == asked_so_far + 1
     q = life.person.asked[-1]
-    assert [a for a, _ in q.options] == ["once", "always", "no", "never"]
-    assert q.options[1][1].startswith("Always allow /") and q.options[3][1] == "Always deny 'writer' using fs"
-    assert err.value.code == "refused" and store.read("settings")["floor.always_deny"] == {"writer": ["fs"]}
+    assert q.options == (("once", "Allow once"), ("always", f"Always allow fs.write: {folder}"),
+                         ("no", "Deny once"), ("never", f"Always deny fs.write: {folder}"))
+    assert err.value.code == "refused"
+    assert store.read("settings")["floor.standing"]["fs.write"] == {"allow": [], "deny": [folder]}
     asked = len(life.person.asked)
     with pytest.raises(Denied) as err:                               # refused from now on, nobody asked
         call(life, "writer.write", outside(out, "b.md"))
-    assert "always deny 'writer' using fs" in str(err.value) and len(life.person.asked) == asked
+    assert f"you chose to always deny writing in {folder}" in str(err.value) and len(life.person.asked) == asked
+    with pytest.raises(Denied) as err:                               # whichever plugin asks, under any mode
+        call(life, "strict.write", outside(out, "c.md"))
+    assert err.value.code == "refused" and len(life.person.asked) == asked
+    (out / "outside" / "sub").mkdir()
+    with pytest.raises(Denied) as err:                               # a denied folder covers what is under it
+        call(life, "writer.write", str(out / "outside" / "sub" / "e.md"))
+    assert err.value.code == "refused" and f"always deny writing in {folder}" in str(err.value)
+    assert len(life.person.asked) == asked and not (out / "outside" / "sub" / "e.md").exists()
     assert call(life, "writer.write", "inside.md") == 2              # what is free stays free
     life.person.answers = ["once"]
-    assert call(life, "strict.write", outside(out, "c.md")) == 2     # another plugin is not affected
+    assert call(life, "writer.write", str(out / "d.md")) == 2        # the folder above it is not denied: asked
+    assert len(life.person.asked) == asked + 1 and life.person.asked[-1].grant == ("fs.write", (str(out),))
 
-    with pytest.raises(Denied) as err:                               # the lists are the person's alone
+    with pytest.raises(Denied) as err:                               # the table is the person's alone
         call(life, "setter.lists")
     assert err.value.code == "never"
 
 
-def test_always_deny_dialogs_quiets_a_plugin(life):
-    life.person.answers = ["never"]
+def test_dialog_approve_offers_no_always_and_dialog_ask_stands_alone(life):
+    life.person.answers = ["no"]
     assert call(life, "writer.approve", "May I?") is False
-    assert life.person.asked[-1].options == (("once", "Allow once"), ("no", "Deny once"),
-                                             ("never", "Always deny 'writer' using dialog"))   # never "always allow"
-    assert call(life, "writer.approve", "And now?") is False and len(life.person.asked) == 1
-    with pytest.raises(Denied) as err:
-        call(life, "writer.ask", "Name?")
-    assert err.value.code == "refused" and len(life.person.asked) == 1
+    q = life.person.asked[-1]
+    assert q.options == (("once", "Allow once"), ("no", "Deny once"))    # the plugin's own question: nothing can stand
+    assert q.grant is None and q.data()["grant"] is None
+    life.person.answers = ["never"]                                  # an answer not on offer is a no, and kept nowhere
+    assert call(life, "writer.approve", "And now?") is False
+    life.person.answers = ["once"]
+    assert call(life, "writer.approve", "Once more?") is True and len(life.person.asked) == 3
+    assert "floor.standing" not in store.read("settings")
+    life.person.answers = ["Ann"]
+    assert call(life, "writer.ask", "Name?") == "Ann"                # sdk.dialog.ask has no standing answers at all
 
 
 def test_questions_only_the_person_may_answer_offer_no_always(life):
@@ -453,7 +471,7 @@ class Stopper(Plugin):
 def test_a_declared_lockdown_beats_always_allow_but_the_persons_own_does_not():
     from floor import policy
     from floor.policy import Ask, Policy
-    policy.remember_always("always_allow", "tool", "config")
+    policy.remember("config.write", ["*"])                          # "Always allow config.write"
     ask = Ask("Change another plugin's setting", "x.y")
     mine = Policy(lambda q: "no")                                    # nobody declares anything
     mine.choose("lockdown")

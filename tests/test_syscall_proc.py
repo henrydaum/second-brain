@@ -11,7 +11,7 @@ from floor.boxes import open_plugin
 from floor.dispatch import Dispatcher
 from floor.policy import Chain
 from floor.syscalls import proc as proc_module
-from secondbrain import Failed
+from secondbrain import Denied, Failed
 from test_boxes import WHERE, plugin
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="POSIX process groups and signals")
@@ -209,6 +209,10 @@ class Runner(Plugin):
         return started, listed, sdk.proc.stop(started["id"])
 
     @capability("runner")
+    def line(self, sdk, line):
+        return sdk.proc.run(line, shell="default")["stdout"]
+
+    @capability("runner")
     def missing(self, sdk):
         try:
             sdk.proc.run(["no-such-program-here"])
@@ -219,13 +223,68 @@ class Runner(Plugin):
 
 @pytest.mark.parametrize("where", WHERE)
 def test_a_plugin_runs_and_stops_a_command(d, where):
-    policy.remember("proc", ["echo", "sleep", "no-such-program-here"])   # else each would ask
+    policy.remember("proc.run", ["echo", "no-such-program-here", "sleep"])   # else each would ask
     box = open_plugin(plugin("runner", RUNNER), d, where=where)
     assert box.call("runner.shout", ["over the wire"]) == "over the wire\n"
+    with pytest.raises(Denied) as err:                                   # starting is a method of its own
+        box.call("runner.serve")
+    assert err.value.code == "unattended" and "proc.start" in str(err.value)
+    policy.remember("proc.start", ["sleep"])
     started, listed, stopped = box.call("runner.serve")
     assert [p["id"] for p in listed] == [started["id"]] and listed[0]["label"] == "server"
     assert stopped["stopped"] and not alive(started["pid"])
     assert box.call("runner.missing") == "not_found"
+
+
+class Person:
+    def __init__(self, *answers):
+        self.answers, self.asked = list(answers), []
+
+    def __call__(self, dialog):
+        self.asked.append(dialog.question)
+        return self.answers.pop(0)
+
+
+def test_a_denied_command_refuses_every_line_that_runs_it(data_dir):
+    """"Always deny proc.run: rm" refuses every line with an 'rm' anywhere on it,
+    without asking; a denied 'git' covers 'git push' as an allowed one would, but
+    not 'gitk'; a line without them is asked as before."""
+    paths.ensure_layout()
+    person = Person()
+    d = Dispatcher(answerer=person)
+    try:
+        policy.remember("proc.run", ["echo"])
+        policy.remember("proc.run", ["rm", "git"], kind="deny")
+        box = open_plugin(plugin("runner", RUNNER), d)
+        user = Chain("user")
+        assert box.call("runner.line", ["echo hi"], chain=user) == "hi\n"
+        for line, command in (("rm -f nothing-here", "rm"), ("echo hi && rm -f nothing-here", "rm"),
+                              ("touch x; rm -f x", "rm"), ("git push origin main", "git"),
+                              ("git -C /elsewhere pull", "git"), ("git status", "git")):   # even what only reads
+            with pytest.raises(Denied) as err:
+                box.call("runner.line", [line], chain=user)
+            assert err.value.code == "refused", line
+            assert f"you chose to always deny the command '{command}'" in str(err.value), line
+        assert person.asked == [] and not (paths.WORKSPACE.path / "x").exists()
+        person.answers = ["no", "no"]
+        for line, offered in (("gitk --all", "gitk"), ("rmdir gone", "rmdir gone")):    # another program: asked
+            with pytest.raises(Denied) as err:
+                box.call("runner.line", [line], chain=user)
+            assert err.value.code == "refused" and person.asked[-1].grant == ("proc.run", (offered,)), line
+        person.asked.clear()
+        person.answers = ["once"]
+        assert box.call("runner.line", ["touch made.txt"], chain=user) == ""    # not rm: asked, and allowed once
+        (q,) = person.asked
+        assert q.grant == ("proc.run", ("touch",)) and (paths.WORKSPACE.path / "made.txt").exists()
+        assert [a for a, _ in q.options] == ["once", "always", "no", "never"]
+        person.answers = ["no"]
+        with pytest.raises(Denied) as err:                                      # a line with no name: only once / no
+            box.call("runner.line", ["echo hi | sh"], chain=user)
+        assert err.value.code == "refused" and person.asked[-1].options == (("once", "Allow once"), ("no", "Deny once"))
+    finally:
+        for box in list(d.boxes.values()):
+            box.stop()
+        d.close()
 
 
 def test_commands_do_not_see_credentials(proc, monkeypatch):

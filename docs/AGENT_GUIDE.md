@@ -312,9 +312,9 @@ The floor judges every call your plugin makes, from its real arguments:
   itself. Modes only get stricter along a chain of calls: a plugin with
   `min_approval_mode = "lockdown"` in its class runs everything it starts
   under lockdown as well. The user's answers are Allow once, Deny once,
-  Always allow (a folder, site, command or library; otherwise *your plugin
-  using that capability*) and Always deny (your plugin using that
-  capability: refused from then on without asking).
+  Always allow and Always deny — the "always" ones about a capability
+  method (`calculator.add`) or a grant within it (`proc.run: git push`, a
+  folder for `fs.write`, a site for `net.http`), for every plugin from then on.
 - **Never:** Second Brain's own files; the permission lists; another
   plugin's secrets.
 
@@ -323,13 +323,12 @@ URLs asks ten times. "Always" adds what the button names to the user's list —
 the folder; the host (not host:port; loopback addresses are hosts like any
 other); the library; or, for a command, the program and its first word if
 that is not an option or a path (`git status`, `uname`) — and from then on
-such calls are free, in this run and the next. These standing grants live
-in `<data>/settings.json` under `floor.standing`, one table keyed by
-capability (`fs`, `net`, `proc`, `code` for libraries, and a plugin's own
-key such as `notes@notes`); only the user's "always" adds to it (a plugin
-cannot), and to start clean you edit or delete that file while the floor is
-stopped. The same file holds `floor.approval_mode` (the user's choice) and
-the per-plugin answers, `floor.always_allow` and `floor.always_deny`.
+such calls are free, in this run and the next, for every plugin. These
+standing answers live in `<data>/settings.json` under `floor.standing`, one
+table keyed by capability method (`fs.write`, `net.http`, `proc.run`,
+`notes.delete`, and `code` for libraries), each with an allow and a deny
+list; only the user's answers add to it (a plugin cannot), and to start
+clean you edit or delete that file while the floor is stopped. The same file holds `floor.approval_mode` (the user's choice).
 
 **Libraries outside the pure standard library** (`numpy`, `PIL`, and also
 `sqlite3`, `zipfile`, `threading`, `asyncio`) are allowed, but the

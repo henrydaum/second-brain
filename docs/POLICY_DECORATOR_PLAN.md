@@ -1,5 +1,10 @@
 # @policy — a capability's own rule, and standing grants for everyone
 
+*Built 2026-11-22. One change since this plan: standing answers are keyed by
+capability **method** ("proc.run", "notes.delete"), with allow and deny lists,
+and hold for every plugin — no "cap@plugin" keys and no per-plugin tables
+(Henry, 08:38). docs/POLICY.md §4–5 describes what runs.*
+
 2026-11-22, for Henry. Not built. Replaces docs/CHECKS_PLAN.md: the idea is
 the same, renamed `@policy` at your suggestion, and mapped out in full,
 including the part you asked about last — making argument-level standing

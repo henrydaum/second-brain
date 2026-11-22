@@ -349,19 +349,23 @@ class Notes(Plugin):
         if path.endswith(".keep"):
             return sdk.never("notes ending in .keep are never deleted")
         folder = path.rsplit("/", 1)[0] if "/" in path else "."
-        if folder == "drafts" or folder in request["standing"]:
+        if folder == "drafts" or folder in request["standing"]["allow"]:
             return None                                          # free
         return sdk.ask("Delete a note", f"{path} is not a draft", grant=[folder])
 ```
 
 `request` is plain data: `args`, the call's arguments by name; `caller`,
 who is asking (`name`, `tree`, `trusted`, `description`, and `chain` such as
-`"user → agent → notes"`); and `standing`, what the user has already
-answered "Always allow" to for this capability, in your policy's own words.
-Answer `None` for free, `sdk.ask(title, detail, grant=[...])` when the user
-should decide — `grant` names what an "Always allow …" would cover from now
-on; leave it out to offer "Always allow '<caller>' using notes"; pass
-`always=False` to offer no "always" at all — or `sdk.never(reason)`.
+`"user → agent → notes"`); and `standing`, the user's standing answers for
+this method, `{"allow": [...], "deny": [...]}` — grants in your policy's own
+words, `"*"` for the whole method. Answer `None` for free,
+`sdk.ask(title, detail, grant=[...])` when the user should decide — `grant`
+names what an "Always allow …" or "Always deny …" would cover from now on
+(the floor matches those exactly; cover more, like subfolders, in your own
+code); leave it out to offer the whole method ("Always allow
+notes.delete"); pass `always=False` to offer no "always" at all — or
+`sdk.never(reason)`. The user's "always" answers hold for every plugin that
+calls the method.
 
 The floor runs the policy in your plugin, **read-only**: it may call the
 reading built-ins (`fs.read`, `fs.list`, `fs.exists`, `config.read`,

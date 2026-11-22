@@ -17,7 +17,8 @@ from floor.policy import Chain
 from secondbrain import Denied, Failed, manifest
 from secondbrain.manifest import ManifestError
 
-# The plugin from docs/POLICY_DECORATOR_PLAN.md, as written there.
+# The plugin from docs/POLICY_DECORATOR_PLAN.md, reading the person's standing
+# answers as they are now kept ({"allow": [...], "deny": [...]}, docs/SDK.md).
 NOTES = '''
 from secondbrain import Plugin, capability, policy
 
@@ -37,7 +38,7 @@ class Notes(Plugin):
         if path.endswith(".keep"):
             return sdk.never("notes ending in .keep are never deleted")
         folder = path.rsplit("/", 1)[0] if "/" in path else "."
-        if folder == "drafts" or folder in request["standing"]:
+        if folder == "drafts" or folder in request["standing"]["allow"]:
             return None                                         # free
         return sdk.ask("Delete a note", f"{path} is not a draft", grant=[folder])
 '''
@@ -157,9 +158,10 @@ def test_an_ask_answer_puts_the_question_with_the_policys_grant(life):
     q = life.person.asked[-1]
     assert q.call == "notes.delete" and q.title == "Delete a note" and q.detail == "work/plan.md is not a draft"
     assert q.who == "workspace:agent" and q.args == {"path": "work/plan.md"}
-    assert q.options == (("once", "Allow once"), ("always", "Always allow work"),
-                         ("no", "Deny once"), ("never", "Always deny 'agent' using notes"))
-    assert q.grant == ("notes@notes", ("work",))
+    assert q.options == (("once", "Allow once"), ("always", "Always allow notes.delete: work"),
+                         ("no", "Deny once"), ("never", "Always deny notes.delete: work"))
+    assert q.grant == ("notes.delete", ("work",))
+    assert q.data()["grant"] == {"key": "notes.delete", "entries": ["work"]}
     with pytest.raises(Denied) as err:                               # "no" refuses this one call
         call(life, "agent.delete", "work/other.md")
     assert err.value.code == "refused" and len(life.person.asked) == 2
@@ -170,12 +172,12 @@ def test_an_ask_answer_puts_the_question_with_the_policys_grant(life):
 def test_always_keeps_a_standing_grant_in_the_policys_own_words(life):
     life.person.answers = ["always"]
     assert call(life, "agent.delete", "work/plan.md") is True
-    assert store.read("settings")["floor.standing"] == {"notes@notes": ["work"]}
+    assert store.read("settings")["floor.standing"] == {"notes.delete": {"allow": ["work"], "deny": []}}
     assert call(life, "agent.delete", "work/other.md") is True       # the policy sees it in request["standing"]
     assert len(life.person.asked) == 1
     life.person.answers = ["once"]
     assert call(life, "agent.delete", "home/plan.md") is True        # another folder: asked again
-    assert life.person.asked[-1].options[1] == ("always", "Always allow home")
+    assert life.person.asked[-1].options[1] == ("always", "Always allow notes.delete: home")
 
 
 def test_a_never_answer_refuses_without_asking(life):
@@ -193,6 +195,113 @@ def test_a_never_answer_refuses_without_asking(life):
 def test_the_persons_own_call_is_not_judged(life):
     assert call(life, "notes.delete", "work/plan.keep") is True
     assert life.person.asked == []
+
+
+# --- the person's "always" holds for the method, whoever calls it ------------------------------
+
+CALCULATOR = '''
+from secondbrain import Plugin, capability, policy
+
+class Calculator(Plugin):
+    name = "calculator"
+
+    @capability("calculator")
+    def add(self, sdk, a: int, b: int) -> int:
+        return a + b
+
+    @capability("calculator")
+    def sub(self, sdk, a: int, b: int) -> int:
+        return a - b
+
+    @policy("calculator.add")
+    def add_policy(self, sdk, request):
+        return sdk.ask("Add numbers", f"standing: {request['standing']}")    # no grant: about the whole method
+
+    @policy("calculator.sub")
+    def sub_policy(self, sdk, request):
+        return sdk.ask("Subtract numbers")
+'''
+
+USER_OF = '''
+from secondbrain import Plugin, capability
+
+class User(Plugin):
+    name = "NAME"
+
+    @capability("NAME")
+    def add(self, sdk, a: int, b: int) -> int:
+        return sdk.calculator.add(a, b)
+
+    @capability("NAME")
+    def sub(self, sdk, a: int, b: int) -> int:
+        return sdk.calculator.sub(a, b)
+
+    @capability("NAME")
+    def delete(self, sdk, path: str) -> bool:
+        return sdk.notes.delete(path)
+'''
+
+
+@pytest.fixture
+def users(life):
+    write("calculator", CALCULATOR)
+    for name in ("abacus", "slide"):
+        write(name, USER_OF.replace("NAME", name))
+    life.sync()
+    return life
+
+
+def test_always_allow_for_a_method_frees_every_plugin_that_calls_it(users):
+    life = users
+    life.person.answers = ["always"]
+    assert call(life, "abacus.add", 1, 2) == 3
+    (q,) = life.person.asked
+    assert q.call == "calculator.add" and q.who == "workspace:abacus"
+    assert q.detail == "standing: {'allow': [], 'deny': []}"                  # the policy's request["standing"]
+    assert q.options == (("once", "Allow once"), ("always", "Always allow calculator.add"),
+                         ("no", "Deny once"), ("never", "Always deny calculator.add"))
+    assert q.grant == ("calculator.add", ("*",))
+    assert store.read("settings")["floor.standing"] == {"calculator.add": {"allow": ["*"], "deny": []}}
+    assert call(life, "slide.add", 2, 3) == 5                                 # another plugin: not asked
+    assert call(life, "abacus.add", 4, 5, chain=Chain("plugin")) == 9         # nor on a plugin's own thread
+    assert len(life.person.asked) == 1
+    life.person.answers = ["once"]
+    assert call(life, "slide.sub", 5, 3) == 2                                 # another method: its own answers
+    assert life.person.asked[-1].call == "calculator.sub"
+
+
+def test_always_deny_for_a_method_refuses_every_plugin_without_asking(users):
+    life = users
+    life.person.answers = ["never"]
+    with pytest.raises(Denied) as err:
+        call(life, "abacus.add", 1, 2)
+    assert err.value.code == "refused"
+    assert store.read("settings")["floor.standing"] == {"calculator.add": {"allow": [], "deny": ["*"]}}
+    with pytest.raises(Denied) as err:
+        call(life, "slide.add", 1, 2)
+    assert err.value.code == "refused" and "you chose to always deny calculator.add" in str(err.value)
+    assert len(life.person.asked) == 1
+    life.person.answers = ["once"]
+    assert call(life, "slide.sub", 5, 3) == 2 and len(life.person.asked) == 2
+    assert call(life, "calculator.add", 1, 1) == 2                            # the person's own call is not judged
+
+
+def test_always_deny_of_a_grant_refuses_that_grant_for_every_plugin(users):
+    life = users
+    life.person.answers = ["never"]
+    with pytest.raises(Denied) as err:
+        call(life, "abacus.delete", "work/plan.md")
+    assert err.value.code == "refused" and life.person.asked[-1].options[3] == ("never", "Always deny notes.delete: work")
+    assert store.read("settings")["floor.standing"] == {"notes.delete": {"allow": [], "deny": ["work"]}}
+    for who in ("abacus", "slide", "agent"):
+        with pytest.raises(Denied) as err:
+            call(life, f"{who}.delete", "work/other.md")
+        assert err.value.code == "refused" and "notes.delete: work" in str(err.value), who
+    assert len(life.person.asked) == 1
+    assert call(life, "slide.delete", "drafts/x.md") is True                   # what the policy frees stays free
+    life.person.answers = ["once"]
+    assert call(life, "slide.delete", "home/x.md") is True                    # another grant: asked as before
+    assert life.person.asked[-1].grant == ("notes.delete", ("home",))
 
 
 # --- a policy that cannot be trusted to answer: the person decides -------------------------------
@@ -387,7 +496,7 @@ def test_code_whose_policies_differ_from_its_manifest_is_refused(logfile, where)
         assert err.value.code == "mismatch" and "notes" not in d.boxes
         box = open_plugin(m, d, where=where)
         with pytest.raises(Failed) as err:
-            box.call("policy:notes.other", [{"args": {}, "caller": {}, "standing": []}])
+            box.call("policy:notes.other", [{"args": {}, "caller": {}, "standing": {"allow": [], "deny": []}}])
         assert err.value.code == "unavailable"
     finally:
         d.close()

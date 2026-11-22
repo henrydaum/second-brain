@@ -15,9 +15,12 @@ several share (where a file may be written) is in one place:
         def delete_policy(self, caller, request):
             return rules.writes(caller, request, link=True)
 
-A rule reads the standing grants from request["standing"] — never a list of
-its own — and says what its entries mean (a folder covers what is under it, a
-site its subdomains, a command its arguments). The verdicts are floor.policy's:
+A rule reads the person's standing answers for its method from
+request["standing"] ({"allow": [...], "deny": [...]}) — never a list of its
+own — and says what its entries cover, allowed and denied alike: a folder
+what is under it, a site its subdomains, a command its sub-commands and
+arguments. (The floor also matches both lists exactly against the grants a
+rule offers; "*" is the whole method.) A covering deny is a Refused verdict. The verdicts are floor.policy's:
 FREE (None), Ask(...), Never(...).
 """
 from __future__ import annotations
@@ -27,7 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from floor import commands, paths, policy
-from floor.policy import FREE, Ask, Never, Verdict, strictest
+from floor.policy import FREE, Ask, Never, Refused, Verdict, strictest
 
 
 # --- files ---------------------------------------------------------------------------
@@ -40,14 +43,19 @@ def writes(caller, request: dict, link: bool = False) -> Verdict:
     return write_verdict(path, request["standing"], link) if path is not None else FREE
 
 
-def write_verdict(path: Any, standing: list[str], link: bool = False) -> Verdict:
-    """The verdict on writing one path, 'standing' being the folders the person
-    always allowed (fs's standing grants)."""
+def write_verdict(path: Any, standing: dict, link: bool = False) -> Verdict:
+    """The verdict on writing one path, 'standing' being the person's standing
+    answers for the method: folders always allowed (and everything under them)
+    and folders always denied (likewise)."""
     from floor.syscalls import resolve_path
     target = resolve_path(path, link=link)
     if _protected(target):
         return Never(f"{target} belongs to Second Brain itself")
-    free_places = [paths.WORKSPACE.path, paths.TEMP, *map(_folder, standing)]
+    for entry in standing.get("deny", []):
+        place = _folder(entry)
+        if place is not None and _within(target, place):
+            return Refused(f"you chose to always deny writing in {place}")
+    free_places = [paths.WORKSPACE.path, paths.TEMP, *map(_folder, standing.get("allow", []))]
     if any(_within(target, place) for place in free_places if place is not None):
         return FREE
     folder = target if target.is_dir() else target.parent
@@ -93,14 +101,18 @@ def reaches(caller, request: dict) -> Verdict:
     from floor.syscalls.net import host_of
     args = request["args"]
     host = host_of(args["url"])
-    allowed = [h.lower().lstrip(".") for h in request["standing"]]
-    reach = FREE if host and any(host == h or host.endswith("." + h) for h in allowed) else \
+    allowed = [h.lower().lstrip(".") for h in request["standing"]["allow"]]
+    denied = [h.lower().lstrip(".") for h in request["standing"]["deny"]]
+    refused = next((h for h in denied if host and (host == h or host.endswith("." + h))), None)
+    reach = Refused(f"you chose to always deny {refused}") if refused else \
+        FREE if host and any(host == h or host.endswith("." + h) for h in allowed) else \
         Ask("Reach a site on the internet", f"{host or args['url']!r} is not on your allowed sites",
             (host,) if host else None, always=False)
     to_file = args.get("to_file")
-    # A download is a write too: fs's rule judges it, with fs's own standing grants
-    # (the request carries net's), so a folder always allowed for fs counts here as well.
-    download = write_verdict(to_file, policy.standing("fs")) if to_file is not None else FREE
+    # A download is a write too: fs.write's rule judges it, with fs.write's standing
+    # answers (the request carries net.http's), so a folder always allowed for
+    # writing counts here as well.
+    download = write_verdict(to_file, policy.standing("fs.write")) if to_file is not None else FREE
     return strictest(_own_secrets(caller, args), reach, download)
 
 
@@ -136,10 +148,14 @@ def runs(caller, request: dict) -> Verdict:
     if _names_own_file(parts, cwd):
         return Ask("Run a command", f"{line} (asked every time: it names one of Second Brain's own files)",
                    always=False)
-    allowed = [" ".join(a.lower().split()) for a in request["standing"]]
+    allowed = [" ".join(a.lower().split()) for a in request["standing"]["allow"]]
+    denied = [" ".join(d.lower().split()) for d in request["standing"]["deny"]]
     missing = []                                     # the names of the commands nothing covers; "" for one without a name
     for part in parts:
         prefix = commands.command_prefix(part)
+        refused = next((d for d in denied if prefix and (prefix == d or prefix.startswith(d + " "))), None)
+        if refused:                                  # a denied command anywhere on the line refuses the line
+            return Refused(f"you chose to always deny the command {refused!r}")
         listed = prefix and any(prefix == a or prefix.startswith(a + " ") for a in allowed)
         if not listed and not commands.read_only(part, shell, cwd):
             missing.append(prefix)
@@ -190,7 +206,7 @@ def writes_setting(caller, request: dict) -> Verdict:
     from floor.syscalls.config import FLOOR, resolve
     args = request["args"]
     owner, short = resolve(caller, args["key"])
-    if owner == FLOOR and (short == "standing" or short in policy.OLD_LISTS or short in policy.ALWAYS):
+    if owner == FLOOR and (short == "standing" or short in policy.OLD_LISTS or short in ("always_allow", "always_deny")):
         return Never("the standing permissions change only by your own 'always' answers")
     if owner == FLOOR and f"{FLOOR}.{short}" in (policy.MODE_SETTING, policy.MODE_FROM):
         return Never("the approval mode changes only through approvals.set_mode")

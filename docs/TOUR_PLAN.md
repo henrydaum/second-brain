@@ -1,6 +1,6 @@
 # The tour — test design (2026-11-21, for Henry)
 
-**Built.** Run `.venv/bin/python demos/tour/tour.py` (or `--part security|sdk|kernel`); it writes
+**Built.** (Standing answers are now kept per capability method, for every plugin; the built tour's rows reflect that — where this plan's rows say "Always deny 'helper' using …", the tour uses method-level answers.) Run `.venv/bin/python demos/tour/tour.py` (or `--part security|sdk|kernel`); it writes
 `demos/tour/TRANSCRIPT.md`. The code is in demos/tour/ (common.py, security.py, sdk_tour.py,
 kernel.py, plugins/, scripts/). The tables below are the plan; where the built tour differs
 (the action numbers in part 1 changed once the command parser landed: `ls` and `ls | wc` are

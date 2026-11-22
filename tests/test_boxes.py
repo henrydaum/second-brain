@@ -458,7 +458,7 @@ def test_code_the_validator_cannot_see_into_asks_to_run(guarded):
     load, run = guarded.ask.asked
     assert load.call == "load lite" and run.call == "run lite.version" and str(run.chain) == "user → user"
     assert "sqlite3" in run.detail and ("always", "Always allow sqlite3") in run.options
-    assert policy.standing("code") == ["sqlite3"]
+    assert policy.standing("code") == {"allow": ["sqlite3"], "deny": []}
     assert user.call("user.go") == 3                                  # on the list now: free, even unattended
     assert len(guarded.ask.asked) == 2
 

@@ -22,7 +22,7 @@ from typing import Any
 
 from floor import store
 from floor import rules
-from floor.policy import ALWAYS, STANDING_DOC, Verdict
+from floor.policy import STANDING_DOC, Verdict
 from floor.syscalls import Caller
 from secondbrain.plugin import capability, policy
 from secondbrain.sdk import Failed
@@ -39,7 +39,6 @@ FLOOR_SETTINGS: dict[str, dict[str, Any]] = {
     "approval_mode_from": {"default": "", "description": "The plugin the approval mode was chosen from (empty for "
                            "the floor's own modes). The floor's own note, written by approvals.set_mode."},
     "standing": {"default": {}, "description": STANDING_DOC},
-    **{name: {"default": {}, "description": text} for name, text in ALWAYS.items()},
 }
 
 HANDLE_RE = re.compile(r"<secret:([a-z][a-z0-9_]*)\.(secret_[a-z0-9_]+)>")
