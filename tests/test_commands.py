@@ -1,5 +1,6 @@
 """Commands: splitting a line into its commands, naming them, the read-only ones,
-and the rule for sdk.proc built from the three (floor/commands.py, rules.runs).
+and the rule for sdk.proc built from the three (floor/commands.py, rules.runs —
+the policy behind proc.run and proc.start).
 
 Adapted from the old Second Brain's tests/test_shell_recognizer.py. The refusals
 matter more than the allowances: a wrong "ask" gets noticed, a wrong "free" does not.
@@ -20,9 +21,13 @@ def caller(data_dir):
 
 @pytest.fixture
 def run(caller):
-    """The verdict of the rule for proc.run on one call."""
-    rule = rules.runs("argv")
-    return lambda argv, shell=None, cwd=None: rule(caller, {"argv": argv, "shell": shell, "cwd": cwd})
+    """The verdict of the rule for proc.run on one call, given the request a
+    built-in's policy receives (the arguments, who asks, proc's standing grants)."""
+    def verdict(argv, shell=None, cwd=None):
+        request = {"args": {"argv": argv, "shell": shell, "cwd": cwd}, "caller": {"name": "notes", "chain": "user → notes"},
+                   "standing": policy.standing("proc")}
+        return rules.runs(caller, request)
+    return verdict
 
 
 def sh(line):
@@ -32,8 +37,8 @@ def sh(line):
 def offered(verdict):
     """What "Always allow ..." would add, or None when it is not offered."""
     assert isinstance(verdict, Ask), verdict
-    assert verdict.always is None or verdict.always[0] == "allowed_commands"
-    return verdict.always and verdict.always[1]
+    assert verdict.always is False                   # a command is never allowed whole
+    return verdict.grant
 
 
 # --- what will run -----------------------------------------------------------------------
@@ -257,7 +262,7 @@ def test_read_only_commands_are_free_without_any_list(run):
     assert run(["ls", "-la"], "default") is FREE
     assert run("git status && git diff --stat | wc -l", "default") is FREE
     assert run("git status", "powershell") is FREE
-    assert policy.standing("allowed_commands") == []
+    assert policy.standing("proc") == []
 
 
 def test_anything_else_asks_and_offers_its_name(run):
@@ -267,7 +272,7 @@ def test_anything_else_asks_and_offers_its_name(run):
 
 
 def test_an_allowed_name_covers_the_command_with_any_arguments(run):
-    policy.remember("allowed_commands", ["git push", "  NPM   Install "])
+    policy.remember("proc", ["git push", "  NPM   Install "])
     assert run(["git", "push"]) is FREE
     assert run(["git", "push", "origin", "main", "--force"]) is FREE
     assert run("git push origin main", "default") is FREE
@@ -276,17 +281,17 @@ def test_an_allowed_name_covers_the_command_with_any_arguments(run):
 
 
 def test_a_program_on_the_list_covers_all_its_subcommands(run):
-    policy.remember("allowed_commands", ["git"])
+    policy.remember("proc", ["git"])
     assert run(["git", "push"]) is FREE
     assert run(["git", "-C", "/elsewhere", "pull"]) is FREE
     assert offered(run(["gitk"])) == ("gitk",)
 
 
 def test_every_command_on_a_line_must_be_covered(run):
-    policy.remember("allowed_commands", ["git push"])
+    policy.remember("proc", ["git push"])
     assert offered(run("git push && rm -rf x", "default")) == ("rm",)
     assert offered(run("git push; rm -rf x", "default")) == ("rm",)
-    policy.remember("allowed_commands", ["rm"])
+    policy.remember("proc", ["rm"])
     assert run("git push && rm -rf x", "default") is FREE
     assert run("git status && git push", "default") is FREE              # one reads, one is listed
 
@@ -304,7 +309,7 @@ def test_always_is_all_or_nothing(run):
 
 
 def test_a_line_that_cannot_be_split_asks_with_no_always(run):
-    policy.remember("allowed_commands", ["git push", "echo", "ls"])
+    policy.remember("proc", ["git push", "echo", "ls"])
     for line in ("git push > out.txt", "git push $(whoami)", "git push `whoami`", "X=1 git push",
                  'git push "unbalanced', "(git push)", "echo hi > ~/x", "ls\nrm -rf x"):
         assert offered(run(line, "default")) is None, line
@@ -314,13 +319,13 @@ def test_a_line_that_cannot_be_split_asks_with_no_always(run):
 
 
 def test_a_path_program_is_not_the_bare_one(run):
-    policy.remember("allowed_commands", ["git", "git status"])
+    policy.remember("proc", ["git", "git status"])
     assert offered(run(["/tmp/x/git", "status"])) is None
     assert offered(run("/tmp/x/git status", "default")) is None
 
 
 def test_shells_and_interpreters_are_never_offered_and_never_matched(run):
-    policy.remember("allowed_commands", ["python", "python3", "sh", "bash", "env", "sudo", "xargs", "python train"])
+    policy.remember("proc", ["python", "python3", "sh", "bash", "env", "sudo", "xargs", "python train"])
     for argv in (["python", "train.py"], ["python3", "-c", "print(1)"], ["python", "train"], ["sh", "-c", "rm -rf x"],
                  ["bash", "script.sh"], ["env", "rm", "-rf", "x"], ["sudo", "rm", "x"], ["xargs", "rm"],
                  ["python3.12", "x.py"]):
@@ -332,7 +337,7 @@ def test_shells_and_interpreters_are_never_offered_and_never_matched(run):
 def test_a_command_naming_one_of_second_brains_own_files_always_asks(run, tmp_path):
     """What fs refuses must not have a cheaper door through a command."""
     settings = paths.DATA_DIR / "settings.json"
-    policy.remember("allowed_commands", ["cat", "grep", "rm", "dd"])      # creates the settings file
+    policy.remember("proc", ["cat", "grep", "rm", "dd"])      # creates the settings file
     (tmp_path / "alias.txt").symlink_to(settings)
     (tmp_path / "twin.txt").hardlink_to(settings)
     (tmp_path / "notes.txt").write_text("hello")
@@ -361,7 +366,7 @@ def test_the_rule_asks_and_never_refuses(run):
 
 def test_on_windows_the_default_shell_is_not_split(run, monkeypatch):
     monkeypatch.setattr(commands, "WINDOWS", True)
-    policy.remember("allowed_commands", ["git push", "rm"])
+    policy.remember("proc", ["git push", "rm"])
     assert offered(run("git push && rm -rf x", "default")) is None
     assert run("git push origin main", "default") is FREE
     assert not read_only(["ls"], "default")

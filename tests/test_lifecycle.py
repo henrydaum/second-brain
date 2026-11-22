@@ -305,7 +305,7 @@ def test_a_crashed_plugin_fails_and_its_dependents_wait(life):
             os.kill(os.getpid(), 9)
         '''))
     write("notes", source("notes", ["notes"], ["db"]))
-    policy.remember("allowed_imports", ["platform"])
+    policy.remember("code", ["platform"])
     life.start()
     assert states(life) == {"db": "active", "notes": "active"}
     with pytest.raises(Failed):

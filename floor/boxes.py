@@ -142,6 +142,7 @@ class Box:
                 "class_name": self.class_name, "methods": list(self.methods), "settings": self.settings,
                 "modes": [m.name for m in self.manifest.modes] if self.manifest else [],
                 "dialog": self.manifest.dialog if self.manifest else "",
+                "policies": [p.method for p in self.manifest.policies] if self.manifest else [],
                 "available": self.dispatcher.available()}
 
 

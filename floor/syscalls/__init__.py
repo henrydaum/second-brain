@@ -6,9 +6,12 @@ plugins provide (sdk.fs.read(...) vs sdk.notes.search(...)), but they are
 always there, no plugin may provide one of the same name, and the floor
 implements them itself, so the security policy sees every door to the world.
 
-Each capability is one class in its own module, with a 'name', a default
-'rule' saying when a call may happen ('rules' overrides it per method; see
-floor/rules.py), and one method per SDK method.
+Each capability is one class in its own module, written the way a plugin is:
+a 'name', one @capability("fs") method per SDK method, and beside a method
+that needs judging a @policy("fs.write") method — its rule, (self, caller,
+request) -> verdict, fed the same request a plugin's policy gets (see
+floor/rules.py). A method with no policy is free; a method without the
+@capability mark is a helper, not part of the SDK.
 Every method receives a Caller first — who is asking, filled in by the floor,
 never by the plugin — then what the plugin passed. The list of what's here and
 why is docs/SDK_BUILTINS.md; the plan, docs/SYSCALLS_PLAN.md.
@@ -19,6 +22,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, TYPE_CHECKING
+
+from secondbrain.plugin import CAPABILITY_MARK, POLICY_MARK
 
 if TYPE_CHECKING:
     from floor.dispatch import Dispatcher
@@ -75,17 +80,26 @@ def standard() -> tuple:
             DialogSyscall())
 
 
-def methods(objects) -> dict[str, tuple[Callable[..., Any], Callable]]:
-    """'fs.read' -> (handler taking a Caller first, its rule) for every syscall."""
-    from floor import rules
-    out: dict[str, tuple[Callable[..., Any], Callable]] = {}
+def methods(objects) -> dict[str, tuple[Callable[..., Any], Callable | None]]:
+    """'fs.read' -> (handler taking a Caller first, its policy or None) for every
+    @capability method of every syscall object. A marked method under another
+    name than the object's, or a @policy naming no method of its class, is a
+    slip in the floor's own code and fails here, at startup."""
+    out: dict[str, tuple[Callable[..., Any], Callable | None]] = {}
     for obj in objects:
-        per_method = getattr(obj, "rules", {})
-        for attr in vars(type(obj)):
-            fn = getattr(obj, attr)
-            if attr.startswith("_") or not callable(fn) or attr in ("name", "rule", "rules"):
+        policies = {}                                    # 'fs.write' -> the bound policy method
+        for attr, fn in vars(type(obj)).items():
+            if callable(fn) and getattr(fn, POLICY_MARK, None):
+                policies[getattr(fn, POLICY_MARK)] = getattr(obj, attr)
+        for attr, fn in vars(type(obj)).items():
+            cap = getattr(fn, CAPABILITY_MARK, None) if callable(fn) else None
+            if cap is None:
                 continue
-            out[f"{obj.name}.{attr}"] = (fn, per_method.get(attr, getattr(type(obj), "rule", rules.free)))
+            if cap != obj.name:
+                raise TypeError(f"{type(obj).__name__}.{attr} is marked @capability({cap!r}) but the class provides {obj.name!r}")
+            out[f"{cap}.{attr}"] = (getattr(obj, attr), policies.pop(f"{cap}.{attr}", None))
+        if policies:
+            raise TypeError(f"{type(obj).__name__} has a @policy for {', '.join(policies)}, which it does not provide")
     return out
 
 

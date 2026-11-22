@@ -22,6 +22,7 @@ at the end.)
 | a script run | 60 s and 4096 MB by default; the script's own `timeout` (at most 3600 s) and `memory_mb` (64 to 16384) | `read_script`, secondbrain/manifest.py |
 | background scripts | 16 running per caller (more: `busy`); 64 finished results kept until collected | `MAX_RUNNING`, `KEEP`, floor/syscalls/scripts.py |
 | a plugin's approval mode judging one question | 30 s, then the person is asked | `JUDGE_TIMEOUT`, floor/dispatch.py |
+| a plugin's @policy judging one request | 10 s; one that overruns in a process box stops its plugin and the call fails (`unavailable`); in the app's own box the person is asked instead | `POLICY_TIMEOUT`, floor/dispatch.py |
 | items a stream sends per read | 64 | `Handles.next`, floor/handles.py |
 
 ## Dialogs
@@ -72,11 +73,12 @@ at the end.)
 
 ## The settings, for comparison
 
-Ten, all the floor's own, kept in settings.json: `floor.workspace`,
+Seven, all the floor's own, kept in settings.json: `floor.workspace`,
 `floor.approval_mode` (and `floor.approval_mode_from`, the floor's note of
-the plugin it was chosen from), `floor.max_download_mb`, the four lists
-`floor.allowed_hosts`, `floor.writable_folders`, `floor.allowed_commands`,
-`floor.allowed_imports`, and the two per-plugin tables `floor.always_allow`
-and `floor.always_deny`. The lists and tables are written only by the
+the plugin it was chosen from), `floor.max_download_mb`, the standing
+grants `floor.standing` (one table: folders for fs, sites for net,
+commands for proc, libraries for code, and whatever a plugin's own policy
+offered), and the two per-plugin tables `floor.always_allow` and
+`floor.always_deny`. The grants and tables are written only by the
 person's "always" answers; the approval mode changes only through
 `approvals.set_mode`.

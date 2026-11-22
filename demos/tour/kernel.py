@@ -364,7 +364,7 @@ def cold_start(tour: Tour) -> None:
         stage.answers("always")
         out = act(tour, "you ask for fancy to be loaded, and answer \"Always allow packaging\"", stage.load("fancy"), YQ)
         tour.check("you were asked exactly once", 1, len(out.dialogs))
-        tour.check("the library is now on your list of allowed libraries", ["packaging"], stage.settings().get("floor.allowed_imports"))
+        tour.check("the library is now on your list of allowed libraries", ["packaging"], stage.settings().get("floor.standing", {}).get("code"))
         act(tour, "fancy.newer(\"1.2\", \"1.10\")", stage.call("fancy.newer", "1.2", "1.10"), Y)
 
         step(tour, "The floor is stopped and started again on the same data.")
@@ -615,8 +615,8 @@ def restart(tour: Tour) -> None:
         tour.check("the plugins are running again", running, stage.states())
         tour.check("the settings are as they were before the restart", before, stage.settings(), show=False)
         tour.table(["setting", "value after the restart"], [[k, short(stage.settings().get(k, "(never set: the default, ask)"), 120)] for k in
-                   ("floor.approval_mode", "floor.writable_folders", "floor.always_deny")])
-        tour.check("the folder is still on your list", [str(kept)], stage.settings().get("floor.writable_folders"))
+                   ("floor.approval_mode", "floor.standing", "floor.always_deny")])
+        tour.check("the folder is still on your list", [str(kept)], stage.settings().get("floor.standing", {}).get("fs"))
         tour.check("the denial is still on your list", {"helper": ["proc"]}, stage.settings().get("floor.always_deny"))
         tour.check("the mode in force (none was ever chosen, so the default)", "ask", stage.call("approvals.mode").value)
         act(tour, "helper.save into the same folder again", stage.call("helper.save", str(kept / "b.txt")), Y)

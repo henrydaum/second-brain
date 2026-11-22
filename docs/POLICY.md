@@ -26,11 +26,19 @@ judged call by call, with the whole chain in the question
 A call that isn't free must also be written out in the caller's code (its
 grants); one the floor can't see is refused as `undeclared`.
 
-## 2. Syscalls: a rule beside each one (floor/rules.py)
+## 2. Built-ins: a policy beside each method
 
-A rule is `rule(caller, args) -> verdict`, args being the call's arguments by
-name. A syscall class names them: `rule` for all its methods, `rules` per
-method; none means free.
+Every built-in is written like a plugin (floor/syscalls/*.py): its methods
+carry `@capability("fs")`, and the rule for one of them is a method of the
+same class carrying `@policy("fs.write")`, written
+`(self, caller, request) -> verdict`. `request` is `{"args": the call's
+arguments by name, "caller": who asks, "standing": the standing grants for
+this capability}` — exactly what a plugin's policy is given. A method with
+no policy is free. The bodies of the built-ins' policies live in
+floor/rules.py (folders, sites, commands, settings) with the command parser
+in floor/commands.py, so that logic is in one place; a built-in answers with
+the floor's own verdicts (FREE, Ask, Never) and runs in the floor itself
+rather than in a box with the 10-second limit — the only differences.
 
 | syscall | free | ask | never |
 |---|---|---|---|
@@ -68,8 +76,8 @@ judged in `run_script` (§3).
   there;
 - it ships with the app (bundled) → **free**;
 - every library it uses that the validator can't see inside (foreign, or
-  stdlib off the pure list like sqlite3 or threading) is on
-  **allowed_imports** → **free**;
+  stdlib off the pure list like sqlite3 or threading) is among the standing
+  grants under **code** → **free**;
 - otherwise **ask** — "Run code Second Brain can't see inside: 'images' uses
   PIL" — offering to always allow those libraries. Code the validator can't
   follow (a computed getattr) always asks, with no "always" offer.
@@ -86,15 +94,53 @@ Kept in the floor's settings and read live on every call; only the person's
 and `config.write` refuses them all, so no plugin can widen its own
 permissions:
 
-- four lists of things any plugin may do without asking:
-  `floor.allowed_hosts`, `floor.writable_folders`,
-  `floor.allowed_commands`, `floor.allowed_imports`
-- two tables about one plugin using one capability:
+- **standing grants**, one table `floor.standing`, keyed by what each grant
+  is about: `{"fs": ["/home/me/notes"], "net": ["example.com"], "proc": ["git
+  push"], "code": ["packaging"], "notes@notes": ["archive"]}`. The floor
+  stores the entries as opaque strings; the capability's policy alone says
+  what they mean and whether a request is covered (a folder covers its
+  subfolders, a site its subdomains, every command on a line must be
+  covered). A plugin's own key carries the plugin that phrased the grants
+  (`notes@notes`), so a later plugin providing the same capability doesn't
+  inherit them. Grants hold for every plugin. (An older settings file's
+  four lists — allowed_hosts, writable_folders, allowed_commands,
+  allowed_imports — are read into the table and dropped on the next "always".)
+- two tables about one plugin using one capability, whole:
   `floor.always_allow` (`{"cleaner": ["config"]}`) and
   `floor.always_deny` (`{"backup": ["net"]}`)
 
+A plugin's **grants** (in its manifest) are a different thing: the calls its
+code shows, which the person's approval of the plugin covers, for as long as
+that code is what runs.
+
 Removing entries: by hand in settings.json for now (a /permissions command
 later).
+
+## 4a. A plugin's own policy (`@policy`)
+
+A plugin may pair a capability method with a rule of its own, written the
+same way as the built-ins' (docs/SDK.md, "Judging your own methods"):
+
+```python
+@policy("notes.delete")
+def delete_policy(self, sdk, request):
+    """Drafts go freely; other notes ask; .keep files never."""
+```
+
+The floor runs it before the method, in the plugin's own process, and treats
+its answer — `None` (free), `sdk.ask(title, detail, grant=[...])`,
+`sdk.never(reason)` — exactly like a built-in's: the ask goes through the
+always-answers, the modes and the dialog, under the key `notes@notes`. A
+policy can only tighten: the code question (§3) is judged first and
+separately. It runs **read-only** — on a chain where only the reading
+built-ins answer (fs.read / read_bytes / list / search / stat / exists,
+config.read, paths.get, info, plugins.list / describe, approvals.mode /
+in_force, log); a write, even in the workspace, a command, a request, a
+dialog or a call into another plugin is refused (`read_only`). It has 10
+seconds. One that fails, is late or answers nonsense leaves the request to
+the person: "'notes' could not judge this request", with the four answers.
+Without a policy a method is judged as before: free when its code is. Calls
+the person makes directly are not judged, as with built-ins.
 
 ## 5. The question
 

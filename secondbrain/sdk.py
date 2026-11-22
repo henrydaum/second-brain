@@ -174,6 +174,21 @@ class SDK:
         """Names of the methods this plugin can call right now."""
         return list(self._available)
 
+    # --- a policy's answers (see secondbrain.plugin.policy) ----------------------------
+    @staticmethod
+    def ask(title: str, detail: str = "", grant: list[str] | None = None, always: bool = True) -> dict:
+        """A policy's "this needs approval". 'grant' names what an "Always allow …"
+        answer would cover from now on (["drafts"], ["git push"]), in the
+        policy's own words; without one, 'always' says whether "Always allow
+        <plugin> using <capability>" may be offered at all."""
+        return {"verdict": "ask", "title": str(title), "detail": str(detail),
+                "grant": [str(g) for g in grant] if grant else None, "always": bool(always)}
+
+    @staticmethod
+    def never(reason: str) -> dict:
+        """A policy's "this is never allowed, whatever anyone says"."""
+        return {"verdict": "never", "reason": str(reason)}
+
     def call(self, name: str, /, *args: Any, **kwargs: Any) -> Any:   # '/' so a method may take a 'name' argument
         parts = name.split(".") if isinstance(name, str) else []
         if len(parts) != 2 or not all(_PART.match(p) for p in parts):

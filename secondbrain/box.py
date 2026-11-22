@@ -28,6 +28,7 @@ STREAM_NEXT = "__stream_next__"
 RELEASE = "__release__"
 MODE = "mode:"                 # "mode:careful" runs the plugin's approval mode 'careful'
 DIALOG = "dialog:"             # runs the plugin's @dialog method with one dialog
+POLICY = "policy:"             # "policy:notes.delete" runs the plugin's @policy for notes.delete with one request
 THREAD_STACK = 2 * 1024 * 1024    # bytes of stack reserved for each call's thread
 
 
@@ -96,7 +97,7 @@ def prepare(box, module, msg: dict) -> None:
     """After loading: find the plugin class, check it provides exactly what its
     manifest says, and create it. Sets box.functions and box.instance."""
     if msg.get("mode", "plugin") == "script":
-        box.functions, box.instance, box.modes, box.dialog = {}, None, {}, None
+        box.functions, box.instance, box.modes, box.dialog, box.policies = {}, None, {}, None, {}
         return
     cls = getattr(module, msg["class_name"], None)
     if not (isinstance(cls, type) and issubclass(cls, Plugin)):
@@ -112,6 +113,10 @@ def prepare(box, module, msg: dict) -> None:
     box.dialog = cls.dialog_method()
     if (box.dialog.__name__ if box.dialog else "") != msg.get("dialog", ""):
         raise Failed("the code's @dialog method is not the one its manifest says; it was not loaded", "mismatch")
+    box.policies = cls.policies()
+    if sorted(box.policies) != sorted(msg.get("policies", [])):
+        raise Failed(f"the code has policies for {sorted(box.policies)} but its manifest says "
+                     f"{sorted(msg.get('policies', []))}; it was not loaded", "mismatch")
     box.instance = cls(msg.get("settings") or {})
 
 
@@ -145,11 +150,40 @@ def invoke(box, method: str, args: list, kwargs: dict) -> Any:
             raise Failed(f"approval mode {method[len(MODE):]!r} answered {answer!r}; "
                          "it must answer True, False or None", "invalid")
         return answer
+    if method.startswith(POLICY):
+        fn = box.policies.get(method[len(POLICY):])
+        if fn is None:
+            raise Failed(f"this plugin has no policy for {method[len(POLICY):]!r}", "unavailable")
+        answer = fn(box.instance, box.sdk, *args)
+        if not is_policy_answer(answer):
+            raise Failed(f"the policy for {method[len(POLICY):]!r} answered {answer!r}; it must answer None (free), "
+                         "sdk.ask(title, detail) or sdk.never(reason)", "invalid")
+        return answer
     fn = box.functions.get(method)
     if fn is None:
         raise Failed(f"this plugin does not provide {method!r}", "unavailable")
     check_arguments(fn, [box.instance, box.sdk, *args], kwargs, method)
     return box.owned.export(fn(box.instance, box.sdk, *args, **kwargs))
+
+
+def is_policy_answer(answer: Any) -> bool:
+    """Is this what a policy may answer: None, or a dict as sdk.ask() / sdk.never()
+    build them? The floor judges by the same rule (floor.policy.from_data);
+    checking here too means a plugin hears about a bad answer where it was made."""
+    if answer is None:
+        return True
+    if not isinstance(answer, dict):
+        return False
+    kind = answer.get("verdict")
+    if kind == "never":
+        return isinstance(answer.get("reason"), str) and bool(answer["reason"].strip())
+    if kind == "ask":
+        grant = answer.get("grant")
+        if grant is not None and not (isinstance(grant, list) and grant and all(isinstance(g, str) and g for g in grant)):
+            return False
+        return (isinstance(answer.get("title"), str) and bool(answer["title"].strip())
+                and isinstance(answer.get("detail", ""), str) and isinstance(answer.get("always", True), bool))
+    return False
 
 
 def check_arguments(fn, args: list, kwargs: dict, name: str) -> None:
@@ -176,6 +210,7 @@ class Child:
         self.functions: dict[str, Any] = {}
         self.modes: dict[str, Any] = {}
         self.dialog = None
+        self.policies: dict[str, Any] = {}
         self.sdk: SDK | None = None
         self.owned = Owned()
 

@@ -6,7 +6,7 @@ box, a call arrives here as (chain, "capability.method", args, kwargs) and goes:
   1. find who provides it — the floor's syscalls, or the box of the plugin
      that provides that capability (one provider per capability)
   2. ask the security policy (floor/policy.py) — may the caller do this? A
-     syscall is judged by its rule (floor/rules.py) on its real arguments; a
+     syscall is judged by its @policy on its real arguments; a
      plugin's method by whether its code may run (policy.code)
   3. run it — the syscall, handed a Caller saying who is asking, or a call
      into the provider's box, which extends the chain with the provider's name
@@ -34,6 +34,13 @@ if TYPE_CHECKING:
 logger = logging.getLogger("floor.dispatch")
 
 CALL_TIMEOUT = 300.0       # seconds a plugin-to-plugin call may run (its own running time)
+POLICY_TIMEOUT = 10.0      # seconds a plugin's @policy may take over one request
+# What a plugin's policy may call: the built-ins that only read. Nothing else
+# answers on a read-only chain — no writes (even in the workspace), commands,
+# requests, dialogs, or calls into other plugins.
+READ_ONLY = frozenset({"fs.read", "fs.read_bytes", "fs.list", "fs.search", "fs.stat", "fs.exists", "config.read",
+                       "paths.get", "info.list", "info.describe", "plugins.list", "plugins.describe",
+                       "approvals.mode", "approvals.in_force", "log.debug", "log.info", "log.warning", "log.error"})
 JUDGE_TIMEOUT = 30.0       # seconds a plugin's approval mode may take over one question
 
 
@@ -160,14 +167,18 @@ class Dispatcher:
     def dispatch(self, chain: Chain, method: str, args: list, kwargs: dict) -> Any:
         if len(chain.links) > MAX_DEPTH:
             raise Failed(f"calls nested more than {MAX_DEPTH} plugins deep: {chain}", "too_deep")
+        if chain.read_only and method not in READ_ONLY:   # a plugin's policy may only read
+            raise Denied(f"a policy may only read, and {method} would do more; it can use: "
+                         f"{', '.join(sorted(READ_ONLY))}", "read_only")
         if method in Handles.METHODS:                  # stream.next / stream.close
             return self.handles.call(chain, method, args, kwargs)
         if method in self.syscalls:
-            fn, rule = self.syscalls[method]
+            fn, policy_fn = self.syscalls[method]
             caller = self.caller(chain)
             named = _named(fn, caller, args, kwargs, method)
             if chain.links:                            # the floor itself is not judged
-                self._check(chain, method, rule(caller, named), named)
+                verdict = policy_fn(caller, self._request(chain, method, named)) if policy_fn else policy.FREE
+                self._check(chain, method, verdict, named)
             try:
                 return fn(caller, *args, **kwargs)
             except Failed:
@@ -181,9 +192,49 @@ class Dispatcher:
         if len(chain.links) >= MAX_DEPTH:              # this call would make the chain one plugin longer
             raise Failed(f"calls nested more than {MAX_DEPTH} plugins deep: {chain} → {box.name}", "too_deep")
         if chain.links:
-            self._check(chain, method, policy.code(box.name, box.tree, box.report),
-                        _by_name(box, method, args, kwargs), call=f"run {method}")
+            named = _by_name(box, method, args, kwargs)
+            self._check(chain, method, policy.code(box.name, box.tree, box.report), named, call=f"run {method}")
+            if _policy_of(box, method):               # the plugin's own rule for this method
+                key = f"{method.partition('.')[0]}@{box.name}"
+                self._check(chain, method, self._judge_policy(box, method, named, chain, key), named, key=key)
         return box.call(method, args, kwargs, chain, timeout=box.timeout or CALL_TIMEOUT)
+
+    def _request(self, chain: Chain, method: str, named: dict) -> dict:
+        """What a built-in's policy is asked about — the same shape a plugin's
+        policy receives: the arguments by name, who asks, and the standing grants
+        for the capability (the key is its plain name: "fs", "net", "proc")."""
+        asker = self.boxes.get(chain.caller)
+        return {"args": named, "standing": policy.standing(method.partition(".")[0]),
+                "caller": {**(facts(asker) if asker else {"name": chain.caller}), "chain": str(chain)}}
+
+    def _judge_policy(self, box: "Box", method: str, named: dict, chain: Chain, key: str) -> Verdict:
+        """Run the provider's @policy for this method, in its own box, read-only,
+        and turn its answer into a verdict. A policy that fails, takes too long
+        or answers nonsense leaves the question to the person (never a silent
+        allow, never a silent refusal)."""
+        asker = self.boxes.get(chain.caller)
+        request = {"args": {k: v for k, v in named.items()}, "standing": policy.standing(key),
+                   "caller": {**(facts(asker) if asker else {"name": chain.caller}), "chain": str(chain)}}
+        for clock in chain.clocks:                    # the policy's time is not the asker's
+            clock.pause()
+        try:
+            answer = box.call(f"policy:{method}", [request], chain=Chain("floor", read_only=True),
+                              timeout=POLICY_TIMEOUT)
+        except (Failed, Denied) as e:
+            logger.warning("%s: its policy for %s failed: %s", box.name, method, e)
+            stopped = box.dead or self.providers.get(method.partition(".")[0]) is not box
+            if stopped:                               # a process box that overran was stopped: nothing to allow now
+                raise Failed(f"'{box.name}' could not judge this request and was stopped: {e}", "unavailable") from None
+            return policy.Ask(f"'{box.name}' could not judge this request", f"{method}: its policy failed ({e})")
+        finally:
+            for clock in chain.clocks:
+                clock.resume()
+        verdict = policy.from_data(answer)
+        if verdict is policy.INVALID:
+            logger.warning("%s: its policy for %s answered %r", box.name, method, answer)
+            return policy.Ask(f"'{box.name}' could not judge this request",
+                              f"{method}: its policy answered {answer!r}, which is not an answer")
+        return verdict
 
     def _why_not(self, method: str) -> str:
         """If a known plugin would provide the method but isn't running, say so."""
@@ -219,7 +270,8 @@ class Dispatcher:
             return syscalls.Caller(chain.caller, chain.caller, "floor" if not chain.links else "unknown", chain, self)
         return syscalls.Caller(box.name, box.key, box.tree, chain, self)
 
-    def _check(self, chain: Chain, method: str, verdict: Verdict, named: dict, call: str | None = None) -> None:
+    def _check(self, chain: Chain, method: str, verdict: Verdict, named: dict, call: str | None = None,
+               key: str | None = None) -> None:
         """A call that isn't free must be written out in the caller's code (its
         grants: what the user is shown of it); then the policy decides."""
         if verdict is None:
@@ -228,7 +280,13 @@ class Dispatcher:
         if caller is None or method not in caller.grants:
             raise Denied(f"'{chain.caller}' calls {method}, which its code does not show; calls must be written "
                          f"out as sdk.<capability>.<method>(...)", "undeclared")
-        self.policy.check(chain, caller.key, call or method, verdict, named, facts(caller))
+        self.policy.check(chain, caller.key, call or method, verdict, named, facts(caller), key)
+
+
+def _policy_of(box: "Box", method: str):
+    """The provider's @policy for a method, from its manifest, or None."""
+    manifest = getattr(box, "manifest", None)
+    return next((p for p in getattr(manifest, "policies", ()) if p.method == method), None)
 
 
 def _by_name(box: "Box", method: str, args: list, kwargs: dict) -> dict:

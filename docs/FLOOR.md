@@ -22,7 +22,7 @@ DeepSeek Harness, and the paper Cordis is based on (notes in `~/research/`).
 | **grants** | every method a plugin's files call through the SDK, found by the floor in the source. A call that would need approval must be among them. |
 | **box** | where one plugin (or script run) executes: a child process, or — for code that ships with the app — inline in the floor. See BOXES.md. |
 | **dispatch** | the single path every SDK call takes: find the provider, ask the policy, run it. |
-| **security policy** | judges every call — free, ask or never — from its arguments, the chain, the code that will run and four standing lists. Plugins never judge themselves. See POLICY.md. |
+| **security policy** | judges every call — free, ask or never — from its arguments, the chain, the code that will run and the user's standing grants. Every capability's rule is a `@policy` beside its method, the built-ins' and a plugin's own alike; a plugin's policy can only tighten. See POLICY.md. |
 | **plugin manager** | (checkpoints 3–5) loads a plugin once everything it requires is provided, unloads it when something disappears, updates only the affected boxes. |
 
 ## 2. The plugin contract
@@ -120,8 +120,9 @@ fresh — free, ask or never — by the rule beside the syscall (argument-aware:
 paths, hosts, commands) or, for a plugin's method, by whether its code may run
 (trusted or bundled code runs freely; otherwise its unseen libraries must be
 on the allowed-imports list, or the user is asked). Nothing is remembered but
-the user's standing answers: four lists (sites, writable folders, commands,
-imports) and what each plugin is always allowed or denied, by capability. An
+the user's standing answers: one table of standing grants (folders, sites,
+commands, libraries, and what a plugin's own policy offered) and what each
+plugin is always allowed or denied, by capability. An
 "ask" is answered by the approval modes in force — lockdown says no, ask
 puts it to the person as a dialog (any plugin may raise one; only the
 floor's own work may not), yolo says yes, a plugin's mode decides — and
@@ -166,7 +167,7 @@ second-brain/        the checkout — code only, never written at run time
     boxes.py         process and inline boxes; open_plugin, run_script
     dispatch.py      the one call path    policy.py     verdicts, modes, the chain
     dialogs.py       questions to the person: every answerer at once, first answer wins
-    rules.py         the rule beside each syscall
+    rules.py         the bodies of the built-ins' @policy methods (folders, sites, commands, settings)
     handles.py       handles and streams
   secondbrain/       what plugins import (stdlib only; the only code inside a process box)
     plugin.py  sdk.py  manifest.py  wire.py  loader.py  box.py

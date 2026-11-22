@@ -35,6 +35,7 @@ NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 CAPABILITY_MARK = "__capability__"
 APPROVAL_MODE_MARK = "__approval_mode__"
 DIALOG_MARK = "__dialog__"
+POLICY_MARK = "__policy__"
 MAX_TIMEOUT = 3600.0           # the longest 'timeout' a plugin may declare, in seconds
 MAX_MEMORY_MB = 16384          # the most 'memory_mb' a plugin may declare
 BUILTIN_MODES = ("lockdown", "ask", "yolo")     # the floor's own approval modes
@@ -77,6 +78,38 @@ def approval_mode(name: str) -> Callable[[Callable], Callable]:
 
     def mark(method: Callable) -> Callable:
         setattr(method, APPROVAL_MODE_MARK, name)
+        return method
+    return mark
+
+
+def policy(method_name: str) -> Callable[[Callable], Callable]:
+    """Mark a method as the policy for one capability method — the plugin's own
+    rule, run by the floor before that method, in the plugin's process, read-only:
+
+        @policy("notes.delete")
+        def delete_policy(self, sdk, request):
+            '''Drafts go freely; other notes ask; .keep files never.'''
+            path = request["args"]["path"]
+            if path.endswith(".keep"):
+                return sdk.never("notes ending in .keep are never deleted")
+            if path.startswith("drafts/") or path.rsplit("/", 1)[0] in request["standing"]:
+                return None                           # free
+            return sdk.ask("Delete a note", f"{path} is not a draft", grant=[path.rsplit("/", 1)[0]])
+
+    'request' is plain data: 'args' (the call's arguments by name), 'caller'
+    (who asks: name, tree, trusted, description, chain) and 'standing' (what
+    the person already always-allowed for this capability, as this policy
+    phrased it). It answers None (free), sdk.ask(...) or sdk.never(...). A
+    policy can only tighten; it may read through the SDK but change nothing;
+    it has 10 seconds; if it fails, the person is asked. Named by the full
+    method ("notes.delete"), one per method, written (self, sdk, request).
+    The floor's own built-ins are written the same way.
+    """
+    if not isinstance(method_name, str) or not re.fullmatch(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", method_name):
+        raise TypeError(f'@policy needs the method it judges, e.g. @policy("notes.delete"), got {method_name!r}')
+
+    def mark(method: Callable) -> Callable:
+        setattr(method, POLICY_MARK, method_name)
         return method
     return mark
 
@@ -134,6 +167,7 @@ class Plugin:
       @capability("x") methods: def name(self, sdk, ...)
       @approval_mode("x") methods: def name(self, sdk, question) -> True | False | None
       @dialog method:               def name(self, sdk, dialog) -> the answer, or None
+      @policy("cap.method") methods: def name(self, sdk, request) -> None | sdk.ask(...) | sdk.never(...)
     """
 
     name: str = ""
@@ -170,6 +204,12 @@ class Plugin:
         """mode name -> function, for every @approval_mode on this class."""
         return {getattr(fn, APPROVAL_MODE_MARK): fn for fn in vars(cls).values()
                 if callable(fn) and getattr(fn, APPROVAL_MODE_MARK, None)}
+
+    @classmethod
+    def policies(cls) -> dict[str, Callable]:
+        """method name ("notes.delete") -> function, for every @policy on this class."""
+        return {getattr(fn, POLICY_MARK): fn for fn in vars(cls).values()
+                if callable(fn) and getattr(fn, POLICY_MARK, None)}
 
     @classmethod
     def dialog_method(cls) -> Callable | None:

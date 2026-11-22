@@ -28,13 +28,42 @@ def as_plugin(name):
 
 # --- the registry -----------------------------------------------------------------
 
-def test_every_syscall_is_registered_with_a_rule():
+def test_every_syscall_is_registered_with_its_policy():
     d = Dispatcher()
-    for method, (fn, rule) in d.syscalls.items():
-        assert callable(rule) and callable(fn), method
+    for method, (fn, policy_fn) in d.syscalls.items():
+        assert callable(fn) and (policy_fn is None or callable(policy_fn)), method
     assert set(syscalls.NAMES) == set(syscalls.names(d.syscall_objects))
+    assert {m for m, (_, p) in d.syscalls.items() if p} == {
+        "fs.write", "fs.write_bytes", "fs.mkdir", "fs.move", "fs.delete", "net.http", "proc.run", "proc.start",
+        "config.write", "secrets.reveal", "app.shutdown", "app.restart", "approvals.set_mode"}
+    assert not [m for m in d.syscalls if m.endswith("_policy") or "._" in m]     # policies and helpers are not SDK methods
     assert {"log.info", "config.read", "config.write", "secrets.reveal", "paths.get", "plugins.list",
             "plugins.describe", "plugins.validate", "scripts.run", "app.shutdown", "app.restart", "plugins.load", "plugins.unload", "plugins.reload", "info.list", "info.describe"} <= set(d.syscalls)
+
+
+def test_a_builtin_written_wrong_fails_at_startup():
+    """A @capability under the wrong name, or a @policy for a method the class
+    doesn't have, is a slip in the floor's own code: methods() says so."""
+    from secondbrain.plugin import capability, policy
+
+    class Odd:
+        name = "odd"
+
+        @capability("other")
+        def go(self, caller):
+            """..."""
+
+    class Stray:
+        name = "stray"
+
+        @policy("stray.gone")
+        def gone_policy(self, caller, request):
+            return None
+
+    with pytest.raises(TypeError, match="@capability"):
+        syscalls.methods([Odd()])
+    with pytest.raises(TypeError, match="stray.gone"):
+        syscalls.methods([Stray()])
 
 
 def test_a_plugin_cannot_provide_a_syscall_capability(data_dir):

@@ -9,20 +9,25 @@ from typing import Any
 
 from floor.handles import Handles
 from floor.syscalls import Caller
+from secondbrain.plugin import capability
 from secondbrain.sdk import Failed
 
 
 class Info:
     name = "info"
 
+    @capability("info")
     def list(self, caller: Caller) -> list[dict]:
         """Every method that can be called now: [{name, provider, summary}], built-ins first."""
         return [{"name": m["name"], "provider": m["provider"], "summary": m["doc"].split("\n", 1)[0]}
                 for m in _methods(caller.dispatcher)]
 
+    @capability("info")
     def describe(self, caller: Caller, name: str) -> list[dict]:
         """One method ('fs.read') or every method of a capability ('fs'), each as
-        {name, provider, doc, parameters: [{name, annotation, default, required}], returns}."""
+        {name, provider, doc, parameters: [{name, annotation, default, required}], returns,
+        policy}: 'policy' is what the provider's own rule for the method says of
+        itself (its docstring, or True if it has none), False if there is none."""
         if not isinstance(name, str) or not name:
             raise Failed("describe needs a method like 'fs.read' or a capability like 'fs'", "invalid_argument")
         found = [m for m in _methods(caller.dispatcher) if m["name"] == name or m["name"].startswith(name + ".")]
@@ -33,8 +38,8 @@ class Info:
 
 def _methods(dispatcher) -> list[dict]:
     out = []
-    for name, (fn, _) in dispatcher.syscalls.items():
-        out.append(_from_function(name, "floor", fn, skip=1))               # the Caller
+    for name, (fn, rule) in dispatcher.syscalls.items():
+        out.append(_from_function(name, "floor", fn, skip=1, policy=rule))  # skip the Caller
     for name in Handles.METHODS:
         fn = dispatcher.handles.next if name == "stream.next" else dispatcher.handles.close
         out.append(_from_function(name, "floor", fn, skip=1))               # the chain
@@ -42,9 +47,10 @@ def _methods(dispatcher) -> list[dict]:
     for box in {id(b): b for b in dispatcher.providers.values() if not b.dead}.values():
         manifest = getattr(box, "manifest", None)
         described = {m.full_name: m for m in manifest.methods} if manifest else {}
+        policies = {p.method: p.doc or True for p in manifest.policies} if manifest else {}
         for name in box.methods:
             m = described.get(name)
-            provided.append({"name": name, "provider": box.name, "doc": m.doc if m else "",
+            provided.append({"name": name, "provider": box.name, "doc": m.doc if m else "", "policy": policies.get(name, False),
                              "parameters": [{"name": p.name, "annotation": p.annotation, "default": _plain(p.default),
                                              "required": not p.has_default and not p.name.startswith("*")}
                                             for p in (m.parameters if m else ())],
@@ -52,10 +58,11 @@ def _methods(dispatcher) -> list[dict]:
     return out + sorted(provided, key=lambda m: m["name"])
 
 
-def _from_function(name: str, provider: str, fn, skip: int) -> dict:
+def _from_function(name: str, provider: str, fn, skip: int, policy=None) -> dict:
     sig = inspect.signature(fn)
     params = list(sig.parameters.values())[skip:]
     return {"name": name, "provider": provider, "doc": inspect.getdoc(fn) or "",
+            "policy": (inspect.getdoc(policy) or True) if policy else False,    # what the floor's own rule says of itself
             "parameters": [{"name": ("*" if p.kind is p.VAR_POSITIONAL else "**" if p.kind is p.VAR_KEYWORD else "") + p.name,
                             "annotation": p.annotation if isinstance(p.annotation, str) else
                             ("" if p.annotation is p.empty else getattr(p.annotation, "__name__", str(p.annotation))),

@@ -71,6 +71,7 @@ def run(tour: Tour) -> None:
                                                        for got, want in zip(actual[label], EXPECTED[label])]]
                                     for label in EXPECTED])
     _four_answers(tour)
+    _own_policy(tour)
     _mode_as_minimum(tour)
     _impostor(tour)
     _restart(tour)
@@ -127,7 +128,7 @@ def _four_answers(tour: Tour) -> None:
         tour.action("helper.save into a new folder — answered \"Always allow <folder>\"",
                     s.call("helper.save", str(folder / "a.txt")), YQ)
         tour.action("the same folder again", s.call("helper.save", str(folder / "b.txt")), Y)
-        tour.check("the folder is on your list", [str(folder)], s.settings().get("floor.writable_folders"))
+        tour.check("the folder is on your list", [str(folder)], s.settings().get("floor.standing", {}).get("fs"))
 
         s.answers("never")
         tour.action("helper.run: mkdir — answered \"Always deny 'helper' using proc\"",
@@ -158,6 +159,30 @@ def _four_answers(tour: Tour) -> None:
                    (False, ["once", "no", "never"]), (out.value, [o["answer"] for o in out.dialogs[0]["options"]]))
         out = tour.action("helper.check again", s.call("helper.check", "And now?"))
         tour.check("no again, and nobody was asked", (False, 0), (out.value, len(out.dialogs)))
+
+
+def _own_policy(tour: Tour) -> None:
+    tour.scene("A plugin's own policy", "The plugin **notes** pairs notes.delete with `@policy(\"notes.delete\")`: drafts "
+               "go freely, other notes ask (and can be always-allowed folder by folder), .keep files never. The floor "
+               "runs the policy in the plugin, read-only, before the method, and treats its answer like a built-in's. "
+               "**agent** calls notes.delete on your behalf; you call it directly too.")
+    with Stage(tour, plugins=[*PLUGINS, "notes", "agent"]) as s:
+        tour.action("agent deletes a draft: the policy says free", s.call("agent.tidy", "drafts/a.md"), Y)
+        s.answers("always")
+        out = tour.action("agent deletes archive/b.md: the policy asks — answered \"Always allow archive\"",
+                          s.call("agent.tidy", "archive/b.md"), YQ)
+        tour.check("the buttons", ["once", "always", "no", "never"], [o["answer"] for o in out.dialogs[0]["options"]])
+        tour.check("the grant is kept under the plugin's own key", {"notes@notes": ["archive"]},
+                   s.settings().get("floor.standing"))
+        tour.action("agent deletes archive/c.md: covered by the standing grant", s.call("agent.tidy", "archive/c.md"), Y)
+        tour.action("agent deletes old/d.md: another folder, asked again", s.call("agent.tidy", "old/d.md"), YQ)
+        out = tour.action("agent deletes keep/e.keep: the policy says never", s.call("agent.tidy", "keep/e.keep"), N)
+        tour.check("the refusal's code", "never", out.code)
+        tour.action("you delete keep/f.keep yourself: your own call is not judged",
+                    s.call("notes.delete", "keep/f.keep"), Y)
+        tour.action("switch to lockdown", s.call("helper.switch", "lockdown"), Y)
+        tour.action("agent deletes a draft under lockdown: still free", s.call("agent.tidy", "drafts/g.md"), Y)
+        tour.action("agent deletes old/h.md under lockdown: refused without asking", s.call("agent.tidy", "old/h.md"), N)
 
 
 def _mode_as_minimum(tour: Tour) -> None:

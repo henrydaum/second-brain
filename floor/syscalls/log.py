@@ -10,23 +10,28 @@ import logging
 from typing import Any
 
 from floor.syscalls import Caller
+from secondbrain.plugin import capability
 
 
 class Log:
     name = "log"
 
+    @capability("log")
     def debug(self, caller: Caller, message: Any) -> None:
         """Log a detail only worth reading when hunting a problem."""
         self._write(caller, logging.DEBUG, message)
 
+    @capability("log")
     def info(self, caller: Caller, message: Any) -> None:
         """Log what happened, for the record."""
         self._write(caller, logging.INFO, message)
 
+    @capability("log")
     def warning(self, caller: Caller, message: Any) -> None:
         """Log something that went wrong but was handled."""
         self._write(caller, logging.WARNING, message)
 
+    @capability("log")
     def error(self, caller: Caller, message: Any) -> None:
         """Log a failure."""
         self._write(caller, logging.ERROR, message)

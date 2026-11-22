@@ -20,6 +20,7 @@ from floor import paths
 from floor.syscalls import Caller, resolve_path
 from secondbrain import wire
 from secondbrain.manifest import ManifestError, read_script
+from secondbrain.plugin import capability
 from secondbrain.sdk import Failed
 
 MAX_RUNNING = 16                # background scripts one caller may have running at once
@@ -34,6 +35,7 @@ class Scripts:
         self._runs: dict[str, dict[str, Any]] = {}          # background runs nobody has collected yet
         self._lock = threading.Lock()
 
+    @capability("scripts")
     def run(self, caller: Caller, path: str, /, entry: str = "main", wait: bool = True, **kwargs: Any) -> Any:
         """Run entry(sdk, **kwargs) from the .py script at 'path' (relative paths
         are in the workspace's scripts folder) and return what it returns.
@@ -70,6 +72,7 @@ class Scripts:
         run["thread"].start()
         return {"id": run["id"], "script": run["script"], "started": True}
 
+    @capability("scripts")
     def collect(self, caller: Caller, ids: list[str] | str | None = None, timeout: float | None = None) -> list[dict]:
         """Wait for scripts started with run(wait=False) and return one report
         each: {id, script, state, ok, value, error}. 'state' is "running", "done",
@@ -99,6 +102,7 @@ class Scripts:
             run["ended"].wait(None if deadline is None else max(0.0, deadline - time.monotonic()))
         return [self._hand_over(run) for run in runs]
 
+    @capability("scripts")
     def stop(self, caller: Caller, id: str) -> dict:
         """Cancel a background script: its process is killed and its report,
         with state "cancelled", is returned (and forgotten). One that had
@@ -107,6 +111,7 @@ class Scripts:
         self._cancel(run)
         return self._hand_over(run)
 
+    @capability("scripts")
     def list(self, caller: Caller) -> list[dict]:
         """Every script there is to run: {name, tree, path, functions, doc, error}
         for each .py file in the scripts folders, the workspace's first.

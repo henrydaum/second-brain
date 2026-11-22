@@ -1,62 +1,58 @@
-"""The rules beside each syscall: may this call happen, judged from its arguments.
+"""The rules beside the built-in syscalls: may this call happen, judged from its arguments.
 
-A rule is a function (caller, args) -> verdict, where args are the call's
-arguments by parameter name, defaults filled in. Each syscall class names its
-rules: 'rule' for every method, 'rules' per method overriding it. A syscall
-with no rule is free.
+A built-in's rule is a @policy method of its class (floor/syscalls/fs.py, ...),
+written like a plugin's: (self, caller, request) -> verdict, where request is
+{"args": the call's arguments by parameter name, defaults filled in;
+"caller": who asks; "standing": what the person always allowed for this
+capability}. The bodies live here, one function per rule, taking the same
+(caller, request), so the policy methods stay one line and the logic that
+several share (where a file may be written) is in one place:
 
     class Fs:
-        rule = free
-        rules = {"write": writes("path"), "delete": writes("path")}
+        name = "fs"
 
-The verdicts are floor.policy's: FREE (None), Ask(...), Never(...).
+        @policy("fs.delete")
+        def delete_policy(self, caller, request):
+            return rules.writes(caller, request, link=True)
+
+A rule reads the standing grants from request["standing"] — never a list of
+its own — and says what its entries mean (a folder covers what is under it, a
+site its subdomains, a command its arguments). The verdicts are floor.policy's:
+FREE (None), Ask(...), Never(...).
 """
 from __future__ import annotations
 
 import shlex
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from floor import commands, paths, policy
 from floor.policy import FREE, Ask, Never, Verdict, strictest
 
-Rule = Callable[[Any, dict], Verdict]
-
-
-def free(caller, args: dict) -> Verdict:
-    return FREE
-
-
-def asks(title: str, detail: str = "", person: bool = False) -> Rule:
-    """Always asks (person=True: only the person may answer, never a mode)."""
-    return lambda caller, args: Ask(title, detail, person=person)
-
-
-def never(reason: str) -> Rule:
-    return lambda caller, args: Never(reason)
-
 
 # --- files ---------------------------------------------------------------------------
 
-def writes(*params: str, link: bool = False) -> Rule:
-    """Free inside the workspace, the temp folder and the allowed folders; never
-    the floor's own files or the app's code; otherwise ask."""
-    def rule(caller, args: dict) -> Verdict:
-        return strictest(*(write_verdict(args[p], link) for p in params if args.get(p) is not None))
-    return rule
+def writes(caller, request: dict, link: bool = False) -> Verdict:
+    """fs.write, write_bytes, mkdir, delete: the path is written. Free inside the
+    workspace, the temp folder and the folders you always allowed; never the
+    floor's own files or the app's code; otherwise ask."""
+    path = request["args"].get("path")
+    return write_verdict(path, request["standing"], link) if path is not None else FREE
 
 
-def write_verdict(path: Any, link: bool = False) -> Verdict:
+def write_verdict(path: Any, standing: list[str], link: bool = False) -> Verdict:
+    """The verdict on writing one path, 'standing' being the folders the person
+    always allowed (fs's standing grants)."""
     from floor.syscalls import resolve_path
     target = resolve_path(path, link=link)
     if _protected(target):
         return Never(f"{target} belongs to Second Brain itself")
-    free_places = [paths.WORKSPACE.path, paths.TEMP, *map(_folder, policy.standing("writable_folders"))]
+    free_places = [paths.WORKSPACE.path, paths.TEMP, *map(_folder, standing)]
     if any(_within(target, place) for place in free_places if place is not None):
         return FREE
     folder = target if target.is_dir() else target.parent
-    offer = ("writable_folders", (str(folder),)) if folder != Path(folder.anchor) else None
-    return Ask("Change files outside the workspace", f"{target} is not in a folder you allowed", offer)
+    offer = (str(folder),) if folder != Path(folder.anchor) else None
+    return Ask("Change files outside the workspace", f"{target} is not in a folder you allowed", offer, always=False)
 
 
 def _protected(target: Path) -> bool:
@@ -82,27 +78,30 @@ def _folder(entry: str) -> Path | None:
         return None
 
 
-def move(caller, args: dict) -> Verdict:
+def move(caller, request: dict) -> Verdict:
     """fs.move: the destination is written; the source too, unless copying."""
-    src = FREE if args.get("copy") else write_verdict(args["src"], link=True)
-    return strictest(src, write_verdict(args["dst"]))
+    args, standing = request["args"], request["standing"]
+    src = FREE if args.get("copy") else write_verdict(args["src"], standing, link=True)
+    return strictest(src, write_verdict(args["dst"], standing))
 
 
 # --- the network ---------------------------------------------------------------------
 
-def reaches(param: str = "url") -> Rule:
-    """Free for a host on the allowed list (a site covers its subdomains); otherwise ask.
-    A download (to_file) must also be a free write."""
-    def rule(caller, args: dict) -> Verdict:
-        from floor.syscalls.net import host_of
-        host = host_of(args[param])
-        allowed = [h.lower().lstrip(".") for h in policy.standing("allowed_hosts")]
-        reach = FREE if host and any(host == h or host.endswith("." + h) for h in allowed) else \
-            Ask("Reach a site on the internet", f"{host or args[param]!r} is not on your allowed sites",
-                ("allowed_hosts", (host,)) if host else None)
-        to_file = args.get("to_file")
-        return strictest(_own_secrets(caller, args), reach, write_verdict(to_file) if to_file is not None else FREE)
-    return rule
+def reaches(caller, request: dict) -> Verdict:
+    """net.http: free for a host on your allowed sites (a site covers its subdomains);
+    otherwise ask. A download (to_file) must also be a free write."""
+    from floor.syscalls.net import host_of
+    args = request["args"]
+    host = host_of(args["url"])
+    allowed = [h.lower().lstrip(".") for h in request["standing"]]
+    reach = FREE if host and any(host == h or host.endswith("." + h) for h in allowed) else \
+        Ask("Reach a site on the internet", f"{host or args['url']!r} is not on your allowed sites",
+            (host,) if host else None, always=False)
+    to_file = args.get("to_file")
+    # A download is a write too: fs's rule judges it, with fs's own standing grants
+    # (the request carries net's), so a folder always allowed for fs counts here as well.
+    download = write_verdict(to_file, policy.standing("fs")) if to_file is not None else FREE
+    return strictest(_own_secrets(caller, args), reach, download)
 
 
 def _own_secrets(caller, args: dict) -> Verdict:
@@ -118,34 +117,35 @@ def _own_secrets(caller, args: dict) -> Verdict:
 
 # --- commands ------------------------------------------------------------------------
 
-def runs(param: str = "argv") -> Rule:
-    """Free when every command on the line only reads ('git status', 'ls') or is
-    on the allowed list; otherwise ask, offering to always allow the ones that
-    aren't. floor/commands.py splits the line ('a && b | c' is three commands),
-    names each one and knows the read-only ones.
+def runs(caller, request: dict) -> Verdict:
+    """proc.run, proc.start: free when every command on the line only reads
+    ('git status', 'ls') or is among the commands you always allowed; otherwise
+    ask, offering to always allow the ones that aren't. floor/commands.py splits
+    the line ('a && b | c' is three commands), names each one and knows the
+    read-only ones.
 
     No "always" is offered when any part has no name: a line with a
     redirection or $(...), a program given by path, a shell or an interpreter.
     Remembering the rest would leave the question coming back anyway."""
-    def rule(caller, args: dict) -> Verdict:
-        argv, shell, cwd = args[param], args.get("shell"), args.get("cwd")
-        line = argv if isinstance(argv, str) else shlex.join(map(str, argv)) if isinstance(argv, list) else repr(argv)
-        parts = commands.segments(argv, shell)
-        if not parts:
-            return Ask("Run a command", line)
-        if _names_own_file(parts, cwd):
-            return Ask("Run a command", f"{line} (asked every time: it names one of Second Brain's own files)")
-        allowed = [" ".join(a.lower().split()) for a in policy.standing("allowed_commands")]
-        missing = []                                     # the names of the commands nothing covers; "" for one without a name
-        for part in parts:
-            prefix = commands.command_prefix(part)
-            listed = prefix and any(prefix == a or prefix.startswith(a + " ") for a in allowed)
-            if not listed and not commands.read_only(part, shell, cwd):
-                missing.append(prefix)
-        if not missing:
-            return FREE
-        return Ask("Run a command", line, ("allowed_commands", tuple(dict.fromkeys(missing))) if all(missing) else None)
-    return rule
+    args = request["args"]
+    argv, shell, cwd = args["argv"], args.get("shell"), args.get("cwd")
+    line = argv if isinstance(argv, str) else shlex.join(map(str, argv)) if isinstance(argv, list) else repr(argv)
+    parts = commands.segments(argv, shell)
+    if not parts:
+        return Ask("Run a command", line, always=False)
+    if _names_own_file(parts, cwd):
+        return Ask("Run a command", f"{line} (asked every time: it names one of Second Brain's own files)",
+                   always=False)
+    allowed = [" ".join(a.lower().split()) for a in request["standing"]]
+    missing = []                                     # the names of the commands nothing covers; "" for one without a name
+    for part in parts:
+        prefix = commands.command_prefix(part)
+        listed = prefix and any(prefix == a or prefix.startswith(a + " ") for a in allowed)
+        if not listed and not commands.read_only(part, shell, cwd):
+            missing.append(prefix)
+    if not missing:
+        return FREE
+    return Ask("Run a command", line, tuple(dict.fromkeys(missing)) if all(missing) else None, always=False)
 
 
 command_prefix = commands.command_prefix                 # 'git push' for ['git', 'push', '--force']
@@ -184,43 +184,41 @@ def _names_own_file(parts: list[list[str]], cwd: Any) -> bool:
 
 # --- settings ------------------------------------------------------------------------
 
-def writes_setting(param: str = "key") -> Rule:
-    """Your own settings are free; another's ask; the standing lists, never."""
-    def rule(caller, args: dict) -> Verdict:
-        from floor.syscalls.config import FLOOR, resolve
-        owner, short = resolve(caller, args[param])
-        if owner == FLOOR and (short in policy.STANDING or short in policy.ALWAYS):
-            return Never("the standing permissions change only by your own 'always' answers")
-        if owner == FLOOR and f"{FLOOR}.{short}" in (policy.MODE_SETTING, policy.MODE_FROM):
-            return Never("the approval mode changes only through approvals.set_mode")
-        if owner == FLOOR and short == "workspace":
-            return Ask(f"Move the workspace to {args.get('value')!r}", "everything in that folder could then be "
-                       "changed without asking; only you may decide this", person=True)
-        if owner == caller.name:
-            return FREE
-        return Ask("Change another plugin's setting", f"{owner}.{short}")
-    return rule
+def writes_setting(caller, request: dict) -> Verdict:
+    """config.write: your own settings are free; another's ask; the standing
+    permissions, never."""
+    from floor.syscalls.config import FLOOR, resolve
+    args = request["args"]
+    owner, short = resolve(caller, args["key"])
+    if owner == FLOOR and (short == "standing" or short in policy.OLD_LISTS or short in policy.ALWAYS):
+        return Never("the standing permissions change only by your own 'always' answers")
+    if owner == FLOOR and f"{FLOOR}.{short}" in (policy.MODE_SETTING, policy.MODE_FROM):
+        return Never("the approval mode changes only through approvals.set_mode")
+    if owner == FLOOR and short == "workspace":
+        return Ask(f"Move the workspace to {args.get('value')!r}", "everything in that folder could then be "
+                   "changed without asking; only you may decide this", person=True)
+    if owner == caller.name:
+        return FREE
+    return Ask("Change another plugin's setting", f"{owner}.{short}")
 
 
-def reveals_secret(param: str = "key") -> Rule:
-    """A secret's plaintext goes only to the plugin that declared it: not to a plugin
-    it calls, which would then hold the credential itself."""
-    def rule(caller, args: dict) -> Verdict:
-        from floor.syscalls.config import resolve
-        owner, short = resolve(caller, args[param])
-        if owner == caller.name:
-            return FREE
-        return Never(f"the secret {owner}.{short} belongs to '{owner}'")
-    return rule
+def reveals_secret(caller, request: dict) -> Verdict:
+    """secrets.reveal: a secret's plaintext goes only to the plugin that declared
+    it — not to a plugin it calls, which would then hold the credential itself."""
+    from floor.syscalls.config import resolve
+    owner, short = resolve(caller, request["args"]["key"])
+    if owner == caller.name:
+        return FREE
+    return Never(f"the secret {owner}.{short} belongs to '{owner}'")
 
 
 # --- approval modes ------------------------------------------------------------------
 
-def switches_mode(caller, args: dict) -> Verdict:
-    """Tightening (to lockdown, or to ask from yolo or a plugin's mode) is free;
-    loosening — to ask from lockdown, to yolo, to a mode a plugin offers —
-    only the person may allow: the mode in force never answers this."""
-    name = args.get("name")
+def switches_mode(caller, request: dict) -> Verdict:
+    """approvals.set_mode: tightening (to lockdown, or to ask from yolo or a
+    plugin's mode) is free; loosening — to ask from lockdown, to yolo, to a mode
+    a plugin offers — only the person may allow: the mode in force never answers this."""
+    name = request["args"].get("name")
     chosen = caller.dispatcher.policy.mode if caller.dispatcher else "ask"
     if name == "lockdown" or (name == "ask" and chosen != "lockdown"):
         return FREE                                      # tightening, or no change

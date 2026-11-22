@@ -323,10 +323,10 @@ URLs asks ten times. "Always" adds what the button names to the user's list —
 the folder; the host (not host:port; loopback addresses are hosts like any
 other); the library; or, for a command, the program and its first word if
 that is not an option or a path (`git status`, `uname`) — and from then on
-such calls are free, in this run and the next. The lists live
-in `<data>/settings.json` under `floor.allowed_hosts`,
-`floor.writable_folders`, `floor.allowed_commands` and
-`floor.allowed_imports`; only the user's "always" adds to them (a plugin
+such calls are free, in this run and the next. These standing grants live
+in `<data>/settings.json` under `floor.standing`, one table keyed by
+capability (`fs`, `net`, `proc`, `code` for libraries, and a plugin's own
+key such as `notes@notes`); only the user's "always" adds to it (a plugin
 cannot), and to start clean you edit or delete that file while the floor is
 stopped. The same file holds `floor.approval_mode` (the user's choice) and
 the per-plugin answers, `floor.always_allow` and `floor.always_deny`.
@@ -400,6 +400,10 @@ can read the handle's text, but sending it or revealing it is refused
   `subprocess = True` (always its own process), `memory_mb = 1024`.
 - **Answering dialogs:** a plugin that shows questions to the person marks
   one method `@dialog` (docs/SDK.md, "Answering dialogs").
+- **Your own rule for a method:** `@policy("notes.delete")` on a method
+  `(self, sdk, request)` that answers `None`, `sdk.ask(...)` or
+  `sdk.never(...)`; the floor runs it, read-only, before the method
+  (docs/SDK.md, "Judging your own methods").
 
 ## 10. Not there yet
 

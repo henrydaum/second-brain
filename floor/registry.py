@@ -179,6 +179,7 @@ class Registry:
                 "tree": record.tree, "trusted": record.trusted, "path": str(record.path), "provides": list(record.provides),
                 "requires": list(record.requires), "running": record.state is State.ACTIVE,
                 "modes": [mode.name for mode in m.modes] if m else [],
+                "policies": [p.method for p in m.policies] if m else [],       # the methods it has its own rules for
                 "answers_dialogs": bool(m and m.dialog), "autoload": m.autoload if m else True,
                 "min_approval_mode": m.min_approval_mode if m else "", "always_allow": policy.always("always_allow", record.name),
                 "always_deny": policy.always("always_deny", record.name),

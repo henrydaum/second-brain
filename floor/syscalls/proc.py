@@ -27,7 +27,9 @@ from typing import Any
 
 from floor import paths
 from floor import rules
+from floor.policy import Verdict
 from floor.syscalls import Caller, resolve_path
+from secondbrain.plugin import capability, policy
 from secondbrain.sdk import Failed
 
 WINDOWS = os.name == "nt"
@@ -42,13 +44,13 @@ GROUP = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if WINDOWS else {
 
 
 class Proc:
-    name = "proc"
-    rules = {"run": rules.runs("argv"), "start": rules.runs("argv")}          # status and stop are free
+    name = "proc"                # status and stop are free
 
     def __init__(self) -> None:
         self._procs: dict[str, dict[str, Any]] = {}
         self._lock = threading.Lock()
 
+    @capability("proc")
     def run(self, caller: Caller, argv: list[str] | str, timeout: float = 120.0,
             cwd: str | None = None, shell: str | None = None) -> dict:
         """Run a command to completion: {code, stdout, stderr, command, truncated}."""
@@ -77,6 +79,13 @@ class Proc:
         return {"code": popen.returncode, "stdout": out.text(), "stderr": err.text(), "command": command,
                 "truncated": out.truncated or err.truncated}
 
+    @policy("proc.run")
+    def run_policy(self, caller: Caller, request: dict) -> Verdict:
+        """Free when every command on the line only reads or is one you always
+        allowed; otherwise ask (floor/rules.py, floor/commands.py)."""
+        return rules.runs(caller, request)
+
+    @capability("proc")
     def start(self, caller: Caller, argv: list[str] | str, cwd: str | None = None,
               shell: str | None = None, label: str = "") -> dict:
         """Start a command and leave it running; its output goes to a log file."""
@@ -101,6 +110,12 @@ class Proc:
             self._forget_oldest()
         return _described(entry)
 
+    @policy("proc.start")
+    def start_policy(self, caller: Caller, request: dict) -> Verdict:
+        """As proc.run."""
+        return rules.runs(caller, request)
+
+    @capability("proc")
     def status(self, caller: Caller, id: str | None = None, tail: int = 4000) -> dict | list[dict]:
         """One process with the last 'tail' characters of its output, or (no id) all of yours."""
         if id is None:
@@ -112,6 +127,7 @@ class Proc:
         entry = self._mine(caller, id)
         return _described(entry) | {"output": _tail(entry["log"], tail)}
 
+    @capability("proc")
     def stop(self, caller: Caller, id: str) -> dict:
         """End a started process and everything it spawned: SIGTERM, then SIGKILL."""
         entry = self._mine(caller, id)

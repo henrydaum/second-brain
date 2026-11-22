@@ -233,8 +233,8 @@ def test_a_download_never_leaves_http(http, server, tmp_path):
 # --- secrets ------------------------------------------------------------------------------------
 
 def test_secret_handles_are_revealed_on_the_way_out(d, http, server):
-    d.boxes["svc"] = SimpleNamespace(name="svc", key="bundled:svc", tree="bundled",
-                                     declared={"secret_k": {"default": ""}}, stop=lambda: None)
+    d.boxes["svc"] = SimpleNamespace(name="svc", key="bundled:svc", tree="bundled", report=None, provides=(),
+                                     declared={"secret_k": {"default": ""}}, stop=lambda: None)   # what net's policy is told of it
     store.write("settings", {"svc.secret_k": "hunter2"})
     with pytest.raises(Denied) as err:                        # a stranger's request may not carry svc's secret
         http(f"{server}/headers", headers={"Authorization": "Bearer <secret:svc.secret_k>"})

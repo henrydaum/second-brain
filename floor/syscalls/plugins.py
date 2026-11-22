@@ -6,17 +6,18 @@ from __future__ import annotations
 from typing import Any
 
 from floor import discovery, paths, validator
-from floor import rules
 from floor.syscalls import Caller, resolve_path
 from floor.syscalls.fs import _protected
 from secondbrain import manifest
 from secondbrain.manifest import ManifestError
+from secondbrain.plugin import capability
 from secondbrain.sdk import Failed
 
 
 class Plugins:
     name = "plugins"
 
+    @capability("plugins")
     def list(self, caller: Caller) -> list[dict]:
         """Every plugin found in the three trees, with its state (pending, loading,
         active, unloading, failed) and, if it is not running, why."""
@@ -35,6 +36,7 @@ class Plugins:
                         "where": box.where if box and not box.dead else None, "error": ""})
         return out
 
+    @capability("plugins")
     def describe(self, caller: Caller, name: str) -> dict:
         """One plugin's declarations and the methods it provides, with their parameters."""
         found = discovery.discover(paths.dirs("plugins"))
@@ -43,6 +45,7 @@ class Plugins:
             raise Failed(f"no plugin named '{name}'", "not_found")
         return _describe(m)
 
+    @capability("plugins")
     def validate(self, caller: Caller, path: str) -> dict:
         """Check a plugin file or folder the way the floor will before loading it.
         Changes nothing. Relative paths are in the workspace's plugins folder."""
@@ -58,15 +61,18 @@ class Plugins:
                 "errors": [str(f) for f in report.errors], "warnings": [str(f) for f in report.warnings],
                 "needs_process": report.needs_process, **_describe(m)}
 
+    @capability("plugins")
     def load(self, caller: Caller, name: str) -> dict:
         """Load a plugin that is pending or failed. Answers its entry from list()."""
         return self._order(caller, "load", name)
 
+    @capability("plugins")
     def unload(self, caller: Caller, name: str) -> dict:
         """Unload a plugin (the plugins that need it unload first). It stays
         unloaded until load() or until its file changes."""
         return self._order(caller, "unload", name)
 
+    @capability("plugins")
     def reload(self, caller: Caller, name: str) -> dict:
         """Unload and load a plugin again, with whatever depends on it."""
         return self._order(caller, "reload", name)
@@ -86,12 +92,19 @@ class Plugins:
         return done or {**life.registry.describe(life.get(name)), "scheduled": what}
 
 
+def _policy_doc(m: manifest.Manifest, method: str) -> Any:
+    """What the plugin's @policy for a method says of itself: its docstring, True if
+    it has none, False if the method has no policy."""
+    return next((p.doc or True for p in m.policies if p.method == method), False)
+
+
 def _describe(m: manifest.Manifest) -> dict[str, Any]:
     return {
         "name": m.name, "description": m.description, "requires": list(m.requires),
         "provides": list(m.provides), "grants": list(m.grants), "pip": list(m.pip),
         "settings": m.settings, "files": list(m.files),
-        "methods": [{"name": x.full_name, "doc": x.doc, "returns": x.returns,
+        "policies": [{"method": p.method, "doc": p.doc} for p in m.policies],    # its own rules for its methods
+        "methods": [{"name": x.full_name, "doc": x.doc, "returns": x.returns, "policy": _policy_doc(m, x.full_name),
                      "parameters": [{"name": p.name, "annotation": p.annotation, "default": p.default,
                                      "required": not p.has_default and not p.name.startswith("**")}
                                     for p in x.parameters]} for x in m.methods],

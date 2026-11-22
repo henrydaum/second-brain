@@ -21,8 +21,10 @@ import re
 from typing import Any
 
 from floor import store
-from floor import policy, rules
+from floor import rules
+from floor.policy import ALWAYS, STANDING_DOC, Verdict
 from floor.syscalls import Caller
+from secondbrain.plugin import capability, policy
 from secondbrain.sdk import Failed
 
 FLOOR = "floor"
@@ -36,8 +38,8 @@ FLOOR_SETTINGS: dict[str, dict[str, Any]] = {
                       "ask, yolo, or a mode a plugin offers. Change it with approvals.set_mode."},
     "approval_mode_from": {"default": "", "description": "The plugin the approval mode was chosen from (empty for "
                            "the floor's own modes). The floor's own note, written by approvals.set_mode."},
-    **{name: {"default": [], "description": text} for name, text in policy.STANDING.items()},
-    **{name: {"default": {}, "description": text} for name, text in policy.ALWAYS.items()},
+    "standing": {"default": {}, "description": STANDING_DOC},
+    **{name: {"default": {}, "description": text} for name, text in ALWAYS.items()},
 }
 
 HANDLE_RE = re.compile(r"<secret:([a-z][a-z0-9_]*)\.(secret_[a-z0-9_]+)>")
@@ -45,8 +47,8 @@ HANDLE_RE = re.compile(r"<secret:([a-z][a-z0-9_]*)\.(secret_[a-z0-9_]+)>")
 
 class Config:
     name = "config"
-    rules = {"write": rules.writes_setting("key")}
 
+    @capability("config")
     def read(self, caller: Caller, key: str | None = None) -> Any:
         """One setting's value (secrets as handles), or all of the caller's own settings."""
         if key is None:
@@ -58,6 +60,7 @@ class Config:
             raise Failed(f"no setting '{owner}.{short}'", "not_found")
         return self._visible(owner, short, values[short])
 
+    @capability("config")
     def write(self, caller: Caller, key: str, value: Any) -> None:
         """Store a setting's value: your own freely ('max_results'), another
         plugin's ('notes.max_results') with approval."""
@@ -77,6 +80,12 @@ class Config:
             raise Failed(f"floor.{short} must be at least {spec['min']}", "invalid_argument")
         store.update("settings", lambda s: s.__setitem__(f"{owner}.{short}", value))
 
+    @policy("config.write")
+    def write_policy(self, caller: Caller, request: dict) -> Verdict:
+        """Your own settings are free; another plugin's ask; the floor's standing
+        permissions and approval mode, never (floor/rules.py)."""
+        return rules.writes_setting(caller, request)
+
     @staticmethod
     def _visible(owner: str, short: str, value: Any) -> Any:
         return f"<secret:{owner}.{short}>" if short.startswith("secret_") else value
@@ -84,8 +93,8 @@ class Config:
 
 class Secrets:
     name = "secrets"
-    rule = rules.reveals_secret("key")
 
+    @capability("secrets")
     def reveal(self, caller: Caller, key: str) -> Any:
         """The plaintext of a secret_ setting."""
         owner, short = resolve(caller, key)
@@ -95,6 +104,11 @@ class Secrets:
         if short not in values:
             raise Failed(f"no setting '{owner}.{short}'", "not_found")
         return values[short]
+
+    @policy("secrets.reveal")
+    def reveal_policy(self, caller: Caller, request: dict) -> Verdict:
+        """Only the plugin that declared the secret may read it; any other is refused."""
+        return rules.reveals_secret(caller, request)
 
 
 # --- shared with the rest of the floor -------------------------------------------

@@ -15,8 +15,9 @@ from __future__ import annotations
 import logging
 
 from floor import rules
+from floor.policy import Verdict
 from floor.syscalls import Caller
-from secondbrain.plugin import BUILTIN_MODES
+from secondbrain.plugin import BUILTIN_MODES, capability, policy
 from secondbrain.sdk import Failed
 
 logger = logging.getLogger("floor.approvals")
@@ -30,8 +31,8 @@ DESCRIPTIONS = {
 
 class Approvals:
     name = "approvals"
-    rules = {"set_mode": rules.switches_mode}
 
+    @capability("approvals")
     def modes(self, caller: Caller) -> list[dict]:
         """Every approval mode that can be chosen now: [{name, provider, description, current}]."""
         current = self.mode(caller)
@@ -46,18 +47,21 @@ class Approvals:
                             "current": mode.name == current})
         return out
 
+    @capability("approvals")
     def mode(self, caller: Caller) -> str:
         """The approval mode the person chose. A plugin's mode counts as 'ask' while
         the plugin it was chosen from is not offering it, and comes back when it
         is again. (The modes governing the caller's own work: in_force.)"""
         return caller.dispatcher.policy.chosen()
 
+    @capability("approvals")
     def in_force(self, caller: Caller) -> list[dict]:
         """The approval modes governing the caller's work right now, and where
         each comes from: [{mode, why}] — the person's choice first, then what
         plugins in the chain ask for. A request must satisfy all of them."""
         return [{"mode": m.mode, "why": m.why} for m in caller.dispatcher.policy.in_force(caller.chain)]
 
+    @capability("approvals")
     def set_mode(self, caller: Caller, name: str) -> str:
         """Choose the approval mode. Tightening is free (to lockdown; to ask, unless
         leaving lockdown); anything looser asks the person."""
@@ -67,3 +71,8 @@ class Approvals:
         caller.dispatcher.policy.choose(name, owner.name if owner else "")
         logger.info("approval mode set to %s%s by %s", name, f" (from '{owner.name}')" if owner else "", caller.key)
         return name
+
+    @policy("approvals.set_mode")
+    def set_mode_policy(self, caller: Caller, request: dict) -> Verdict:
+        """Tightening is free; loosening only the person may allow (floor/rules.py)."""
+        return rules.switches_mode(caller, request)

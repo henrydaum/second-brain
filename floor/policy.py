@@ -56,14 +56,18 @@ MAX_DEPTH = 8                  # longest chain of plugins calling plugins
 MODE_SETTING = "floor.approval_mode"     # where the chosen approval mode is kept
 MODE_FROM = "floor.approval_mode_from"   # the plugin it was chosen from ("" for the floor's own modes); the floor's own note
 
-# The standing permissions: the only consent that outlasts a call. Kept in the
-# floor's settings (floor.<name>); a plugin can read them but never write them.
-STANDING = {
-    "allowed_hosts": "Sites plugins may reach without asking (a site covers its subdomains).",
-    "writable_folders": "Folders plugins may write in without asking, besides the workspace.",
-    "allowed_commands": "Commands plugins may run without asking: a program ('make') or a program and sub-command ('git push').",
-    "allowed_imports": "Libraries Second Brain can't see inside that plugins and scripts may use without asking ('PIL', 'sqlite3').",
-}
+# The standing grants: the person's "Always allow …" answers, the only consent
+# that outlasts a call. One table in the floor's settings, keyed by what each
+# grant is about — a capability ("fs", "net", "proc"; "code" for libraries a
+# plugin may use; "notes@notes" for a plugin's own capability, named with the
+# plugin that gave the grants their meaning). The floor stores the entries as
+# opaque strings; the capability's policy alone says what they mean and
+# whether a request is covered. A plugin can read them but never write them.
+STANDING_SETTING = "floor.standing"
+STANDING_DOC = ("What the person always allows, by capability: folders for fs, sites for net, commands for proc, "
+                "libraries for code, and what each plugin's own policies offered. Written by 'always allow' answers.")
+# The lists the floor kept before the one table; read once and moved over.
+OLD_LISTS = {"allowed_hosts": "net", "writable_folders": "fs", "allowed_commands": "proc", "allowed_imports": "code"}
 
 # The person's "always" answers about one plugin using one capability:
 # {plugin: [capability, ...]}, in the floor's settings like the lists above.
@@ -73,21 +77,22 @@ ALWAYS = {
     "always_deny": "What each plugin is refused without asking, whenever it would need approval, by capability: "
                    "{'backup': ['net']}. Written by an 'always deny' answer.",
 }
-# Never allowed always as a whole: fs, net and proc only by folder, site or
-# command; dialog because each question a plugin asks is a different one.
-NOT_ALWAYS_ALLOWED = ("fs", "net", "proc", "dialog")
 
 
 # --- verdicts -----------------------------------------------------------------------
 
 @dataclass(frozen=True)
 class Ask:
-    """The user decides. 'always' is what an "always allow" answer would add:
-    (standing list, entries); None when no list applies. 'person': only the
-    person may answer — never the approval mode (switching modes is one)."""
+    """The user decides. 'grant' is what an "Always allow …" answer would add to
+    the standing grants for this capability ("example.com", "git push"); with no
+    grant, 'always' says whether to offer "Always allow <plugin> using <capability>"
+    instead (False: nothing can stand for this request — a command with no
+    name, a plugin's own yes-or-no question). 'person': only the person may
+    answer — never an approval mode (switching modes is one)."""
     title: str                                           # "Change files outside the workspace"
     detail: str = ""                                     # "/home/me/notes.md is not in a folder you allowed"
-    always: tuple[str, tuple[str, ...]] | None = None
+    grant: tuple[str, ...] | None = None
+    always: bool = True
     person: bool = False
 
 
@@ -98,6 +103,30 @@ class Never:
 
 FREE = None
 Verdict = Ask | Never | None
+INVALID = object()            # from_data's answer for something that is not a verdict
+
+
+def from_data(answer: Any) -> Any:
+    """A verdict from the plain data a plugin's policy returns: None (free),
+    {"verdict": "ask", "title", "detail", "grant", "always"}, or
+    {"verdict": "never", "reason"} — as sdk.ask() and sdk.never() build them.
+    Anything else: INVALID."""
+    if answer is None:
+        return FREE
+    if not isinstance(answer, dict):
+        return INVALID
+    kind = answer.get("verdict")
+    if kind == "never" and isinstance(answer.get("reason"), str) and answer["reason"].strip():
+        return Never(answer["reason"])
+    if kind == "ask" and isinstance(answer.get("title"), str) and answer["title"].strip():
+        grant = answer.get("grant")
+        if grant is not None and not (isinstance(grant, list) and grant and all(isinstance(g, str) and g for g in grant)):
+            return INVALID
+        detail, always = answer.get("detail", ""), answer.get("always", True)
+        if not isinstance(detail, str) or not isinstance(always, bool):
+            return INVALID
+        return Ask(answer["title"], detail, tuple(grant) if grant else None, always)
+    return INVALID
 
 
 def strictest(*verdicts: Verdict) -> Verdict:
@@ -119,6 +148,7 @@ class Chain:
     root: str = "floor"                    # "user" | "floor" | "plugin" (a plugin's own thread or timer)
     links: tuple[str, ...] = ()
     clocks: tuple = field(default=(), compare=False, repr=False)
+    read_only: bool = False                # a policy's chain: only the reading built-ins answer on it
 
     @property
     def caller(self) -> str:
@@ -130,10 +160,10 @@ class Chain:
         return self.root != "floor"
 
     def push(self, name: str) -> "Chain":
-        return Chain(self.root, self.links + (name,), self.clocks)
+        return Chain(self.root, self.links + (name,), self.clocks, self.read_only)
 
     def timed(self, clock) -> "Chain":
-        return Chain(self.root, self.links, self.clocks + (clock,))
+        return Chain(self.root, self.links, self.clocks + (clock,), self.read_only)
 
     def __str__(self) -> str:
         return " → ".join((self.root, *self.links))
@@ -144,10 +174,19 @@ class Chain:
 _lists_lock = threading.Lock()
 
 
-def standing(name: str) -> list[str]:
-    """One standing list, as stored (read live: a change applies to the next call)."""
-    value = store.read("settings").get(f"floor.{name}", [])
-    return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
+def standing(key: str) -> list[str]:
+    """The standing grants for one key ("fs", "net", "proc", "code", "notes@notes"),
+    as stored (read live: a change applies to the next call)."""
+    return _standing_table(store.read("settings")).get(key, [])
+
+
+def _standing_table(settings: dict) -> dict[str, list[str]]:
+    """The one table of standing grants — built from the old four lists when a
+    settings file still has those and not yet the table."""
+    table = settings.get(STANDING_SETTING)
+    if not isinstance(table, dict):
+        table = {key: settings.get(f"floor.{old}") for old, key in OLD_LISTS.items()}
+    return {k: [e for e in v if isinstance(e, str)] for k, v in table.items() if isinstance(k, str) and isinstance(v, list)}
 
 
 def always(name: str, plugin: str) -> list[str]:
@@ -180,15 +219,16 @@ def remember_always(name: str, plugin: str, capability: str) -> None:
         store.update("settings", change)
 
 
-def remember(name: str, entries: Iterable[str]) -> None:
-    """Add to a standing list — only ever on a user's "always allow" answer."""
-    if name not in STANDING:
-        raise KeyError(name)
+def remember(key: str, entries: Iterable[str]) -> None:
+    """Add standing grants under a key — only ever on a person's "always allow" answer."""
     with _lists_lock:
         def add(settings: dict) -> None:
-            now = settings.get(f"floor.{name}")
-            now = now if isinstance(now, list) else []
-            settings[f"floor.{name}"] = now + [e for e in entries if e not in now]
+            table = _standing_table(settings)
+            now = table.get(key, [])
+            table[key] = now + [e for e in entries if e not in now]
+            settings[STANDING_SETTING] = table
+            for old in OLD_LISTS:                    # the old lists are in the table now
+                settings.pop(f"floor.{old}", None)
         store.update("settings", add)
 
 
@@ -204,7 +244,7 @@ class Question:
     chain: Chain
     options: tuple[tuple[str, str], ...]     # (answer, label), in the order to show them
     person: bool = False           # only the person may answer it, never an approval mode
-    always: tuple[str, tuple[str, ...]] | None = None    # what "always" would add: (standing list, entries)
+    grant: tuple[str, tuple[str, ...]] | None = None     # what "always" would add: (standing key, entries)
     caller: dict = field(default_factory=dict)           # facts about the plugin asking (see data())
     mode: str = "ask"              # the approval mode(s) in force for this request: "ask", "auto+careful"
     subject: tuple[str, str] | None = None   # (plugin, capability) the "always" answers would be about, if any
@@ -225,7 +265,7 @@ class Question:
                       ("user", "floor", "plugin"), the plugins it passed through,
                       whether a person started it
           options     the answers on offer, [{answer, label}]
-          always      what "always" would add: {list, entries}, or None
+          grant       what "Always allow" would add to the standing grants: {key, entries}, or None
           person      True if only a person may answer (never an approval mode)
           mode        the approval mode in force for this request; several joined
                       with "+" when more than one applies ("auto+careful")
@@ -239,7 +279,7 @@ class Question:
                 "chain": {"root": self.chain.root, "links": list(self.chain.links),
                           "attended": self.chain.attended, "text": str(self.chain)},
                 "options": [{"answer": a, "label": l} for a, l in self.options],
-                "always": {"list": self.always[0], "entries": list(self.always[1])} if self.always else None,
+                "grant": {"key": self.grant[0], "entries": list(self.grant[1])} if self.grant else None,
                 "person": self.person, "mode": self.mode,
                 "subject": {"plugin": self.subject[0], "capability": self.subject[1]} if self.subject else None}
 
@@ -333,14 +373,16 @@ class Policy:
         return mode if mode in BUILTIN_MODES or (self.offered and self.offered(mode)) else "ask"
 
     def check(self, chain: Chain, who: str, call: str, verdict: Verdict, args: dict | None = None,
-              caller: dict | None = None) -> None:
+              caller: dict | None = None, key: str | None = None) -> None:
         """Return if the call may go ahead; raise Denied if not. 'caller' is what
-        the floor knows about the plugin asking (Question.data).
+        the floor knows about the plugin asking (Question.data); 'key' is where
+        this call's standing grants live (default: its capability; "code" for
+        running code; "notes@notes" for a plugin's own policy).
 
         In order: free and never; the person's "always deny" for this plugin
         and capability; a lockdown a plugin in the chain asked for; the
         person's "always allow"; the person's own lockdown; then every other
-        approval mode in force is asked, and the strictest answer wins — no,
+        approval mode in force answers, and the strictest answer wins — no,
         then ask the person, then yes."""
         if verdict is FREE:
             return
@@ -349,12 +391,22 @@ class Policy:
         plugin = chain.links[-1] if chain.links else ""
         capability = call.partition(".")[0] if " " not in call else ""
         subject = (plugin, capability) if plugin and capability and not verdict.person else None
+        key = key or capability or "code"
         if subject and capability in always("always_deny", plugin):
             raise Denied(f"'{who}' may not {call}: you chose to always deny '{plugin}' using {capability}", "refused")
         modes = self.in_force(chain)
-        summary = "+".join(m.mode for m in modes)
-        allowed = bool(subject and capability in always("always_allow", plugin)
-                       and capability not in NOT_ALWAYS_ALLOWED)
+        allowed = bool(subject and capability in always("always_allow", plugin) and verdict.always)
+        self._lockdown(modes, allowed, verdict, who, call)
+        if allowed:
+            return                                    # the person's own "always" outranks every other mode
+        question = self._question(who, call, verdict, args, caller, chain, modes, subject, key)
+        if not verdict.person and self._modes_decide(modes, question, who, call):
+            return
+        answer = self._ask_person(chain, question, who, call, verdict)
+        self._record(answer, question, verdict, who, call)
+
+    @staticmethod
+    def _lockdown(modes: list[InForce], allowed: bool, verdict: Ask, who: str, call: str) -> None:
         for m in modes:
             if m.mode != "lockdown":
                 continue
@@ -365,25 +417,34 @@ class Policy:
             if m.by_chain or not (allowed or verdict.person):
                 raise Denied(f"'{who}' needs approval for {call} ({_what(verdict)}), and the approval mode is "
                              f"lockdown ({m.why}): refused without asking", "lockdown")
-        if allowed:
-            return                                    # the person's own "always" outranks every other mode
+
+    @staticmethod
+    def _question(who, call, verdict: Ask, args, caller, chain, modes, subject, key) -> "Question":
+        """The question as the person (or a mode) sees it, with its four answers:
+        Allow once; Always allow (the grant the policy offered, else this plugin
+        using this capability, else nothing); Deny once; Always deny."""
         options = [("once", "Allow once")]
-        if verdict.always:
-            options.append(("always", f"Always allow {', '.join(verdict.always[1])}"))
-        elif subject and capability not in NOT_ALWAYS_ALLOWED:
-            options.append(("always", f"Always allow '{plugin}' using {capability}"))
+        grant = (key, tuple(verdict.grant)) if verdict.grant else None
+        if grant:
+            options.append(("always", f"Always allow {', '.join(verdict.grant)}"))
+        elif subject and verdict.always:
+            options.append(("always", f"Always allow '{subject[0]}' using {subject[1]}"))
         options.append(("no", "Deny once"))
         if subject:
-            options.append(("never", f"Always deny '{plugin}' using {capability}"))
-        question = Question(who, call, verdict.title, verdict.detail, dict(args or {}), chain, tuple(options),
-                            verdict.person, verdict.always, dict(caller or {}), summary, subject)
-        if not verdict.person:                        # only the person answers a person's question
-            answers = [self._answer(m.mode, question) for m in modes if m.mode != "lockdown"]
-            if any(mode for mode, answer in answers if answer is False):
-                refuser = next(mode for mode, answer in answers if answer is False)
-                raise Denied(f"approval mode '{refuser}' did not allow '{who}' {call}", "refused")
-            if all(answer is True for _, answer in answers):
-                return
+            options.append(("never", f"Always deny '{subject[0]}' using {subject[1]}"))
+        return Question(who, call, verdict.title, verdict.detail, dict(args or {}), chain, tuple(options),
+                        verdict.person, grant, dict(caller or {}), "+".join(m.mode for m in modes), subject)
+
+    def _modes_decide(self, modes: list[InForce], question: "Question", who: str, call: str) -> bool:
+        """Every mode in force answers; a no refuses, all yes allows (True), any
+        'ask' leaves it to the person (False)."""
+        answers = [self._answer(m.mode, question) for m in modes if m.mode != "lockdown"]
+        for mode, answer in answers:
+            if answer is False:
+                raise Denied(f"approval mode '{mode}' did not allow '{who}' {call}", "refused")
+        return all(answer is True for _, answer in answers)
+
+    def _ask_person(self, chain: Chain, question: "Question", who: str, call: str, verdict: Ask) -> str:
         if not chain.attended or self.approver is None or (self.can_ask and not self.can_ask(chain)):
             raise Denied(f"'{who}' needs your approval for {call} ({_what(verdict)}), "
                          f"and nobody was there to give it", "unattended")
@@ -397,11 +458,17 @@ class Policy:
         if answer is None:
             raise Denied(f"'{who}' needs your approval for {call} ({_what(verdict)}), "
                          f"and nobody answered", "unattended")
-        if answer == "always" and verdict.always:
-            remember(*verdict.always)
-        elif answer == "always" and subject and capability not in NOT_ALWAYS_ALLOWED:
+        return answer
+
+    @staticmethod
+    def _record(answer: str, question: "Question", verdict: Ask, who: str, call: str) -> None:
+        """Act on the person's answer: remember an "always", refuse a no."""
+        plugin, capability = question.subject or ("", "")
+        if answer == "always" and question.grant:
+            remember(*question.grant)
+        elif answer == "always" and question.subject and verdict.always:
             remember_always("always_allow", plugin, capability)
-        elif answer == "never" and subject:
+        elif answer == "never" and question.subject:
             remember_always("always_deny", plugin, capability)
             raise Denied(f"you chose to always deny '{plugin}' using {capability}, so '{who}' may not {call}", "refused")
         elif answer not in ("once", "always"):
@@ -430,10 +497,10 @@ def code(name: str, tree: str, report) -> Verdict:
     on the allowed-imports list; otherwise ask."""
     if tree == "bundled" or report is None or report.trusted:
         return FREE
-    unseen = sorted((report.foreign | report.unmediated) - set(standing("allowed_imports")))
+    unseen = sorted((report.foreign | report.unmediated) - set(standing("code")))
     if not unseen and not report.opaque:
         return FREE
     what = ", ".join(unseen) if unseen else "code the validator can't follow"
     return Ask(f"Run code Second Brain can't see inside",
                f"'{name}' uses {what}; what that does is not checked",
-               ("allowed_imports", tuple(unseen)) if unseen and not report.opaque else None)
+               tuple(unseen) if unseen and not report.opaque else None, always=False)

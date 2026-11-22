@@ -219,7 +219,7 @@ class Runner(Plugin):
 
 @pytest.mark.parametrize("where", WHERE)
 def test_a_plugin_runs_and_stops_a_command(d, where):
-    policy.remember("allowed_commands", ["echo", "sleep", "no-such-program-here"])   # else each would ask
+    policy.remember("proc", ["echo", "sleep", "no-such-program-here"])   # else each would ask
     box = open_plugin(plugin("runner", RUNNER), d, where=where)
     assert box.call("runner.shout", ["over the wire"]) == "over the wire\n"
     started, listed, stopped = box.call("runner.serve")

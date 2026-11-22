@@ -18,6 +18,7 @@ from typing import Any
 from floor.dialogs import TYPES, Dialog
 from floor.policy import Ask, always
 from floor.syscalls import Caller
+from secondbrain.plugin import capability
 from secondbrain.sdk import Denied, Failed
 
 MAX_TITLE = 200
@@ -28,6 +29,7 @@ MAX_OPTIONS = 50
 class DialogSyscall:
     name = "dialog"
 
+    @capability("dialog")
     def ask(self, caller: Caller, title: str, body: str = "", type: str = "text",
             options: list | None = None, default: Any = None) -> Any:
         """Ask the person a question and return the answer, or None if nobody
@@ -37,6 +39,7 @@ class DialogSyscall:
         dialog = self._dialog(caller, title, body, type, options, default)
         return self._ask(caller, dialog)
 
+    @capability("dialog")
     def approve(self, caller: Caller, reason: str) -> bool:
         """Ask for a yes or no, as an approval: the approval modes in force
         decide how (lockdown: False without asking; ask: the person answers;
@@ -49,7 +52,8 @@ class DialogSyscall:
         box = caller.dispatcher.boxes.get(caller.name)
         try:
             caller.dispatcher.policy.check(caller.chain, caller.key, "dialog.approve",
-                                           Ask(reason, f"'{caller.name}' asks this itself; a yes grants nothing else"),
+                                           Ask(reason, f"'{caller.name}' asks this itself; a yes grants nothing else",
+                                               always=False),
                                            {"reason": reason}, facts(box) if box else {})
         except Denied:
             return False

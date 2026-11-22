@@ -1,23 +1,34 @@
 """app — the application itself."""
 from __future__ import annotations
 
-from floor import rules
+from floor.policy import Ask, Verdict
 from floor.syscalls import Caller
+from secondbrain.plugin import capability, policy
 from secondbrain.sdk import Failed
 
 
 class App:
     name = "app"
-    rules = {"shutdown": rules.asks("Shut down Second Brain", person=True),
-             "restart": rules.asks("Restart Second Brain", person=True)}
 
+    @capability("app")
     def shutdown(self, caller: Caller) -> str:
         """Unload every plugin and end Second Brain. Always asks."""
         return self._stop(caller, False)
 
+    @policy("app.shutdown")
+    def shutdown_policy(self, caller: Caller, request: dict) -> Verdict:
+        """Always asks, and only the person may answer — never an approval mode."""
+        return Ask("Shut down Second Brain", person=True)
+
+    @capability("app")
     def restart(self, caller: Caller) -> str:
         """Unload every plugin and start Second Brain again. Always asks."""
         return self._stop(caller, True)
+
+    @policy("app.restart")
+    def restart_policy(self, caller: Caller, request: dict) -> Verdict:
+        """Always asks, and only the person may answer — never an approval mode."""
+        return Ask("Restart Second Brain", person=True)
 
     @staticmethod
     def _stop(caller: Caller, restart: bool) -> str:

@@ -326,6 +326,57 @@ person, yes) and the strictest answer wins, so this can only tighten, and a
 plugin further down the chain cannot loosen it. `sdk.approvals.in_force()`
 lists what governs your work right now, and where each comes from.
 
+## Judging your own methods
+
+A method can come with a rule the floor runs before it — your plugin's own
+policy, written the way the built-ins' are:
+
+```python
+from secondbrain import Plugin, capability, policy
+
+class Notes(Plugin):
+    name = "notes"
+
+    @capability("notes")
+    def delete(self, sdk, path: str) -> bool:
+        """Delete a note."""
+        ...
+
+    @policy("notes.delete")
+    def delete_policy(self, sdk, request):
+        """Drafts go freely; other notes ask, folder by folder; .keep files never."""
+        path = request["args"]["path"]
+        if path.endswith(".keep"):
+            return sdk.never("notes ending in .keep are never deleted")
+        folder = path.rsplit("/", 1)[0] if "/" in path else "."
+        if folder == "drafts" or folder in request["standing"]:
+            return None                                          # free
+        return sdk.ask("Delete a note", f"{path} is not a draft", grant=[folder])
+```
+
+`request` is plain data: `args`, the call's arguments by name; `caller`,
+who is asking (`name`, `tree`, `trusted`, `description`, and `chain` such as
+`"user → agent → notes"`); and `standing`, what the user has already
+answered "Always allow" to for this capability, in your policy's own words.
+Answer `None` for free, `sdk.ask(title, detail, grant=[...])` when the user
+should decide — `grant` names what an "Always allow …" would cover from now
+on; leave it out to offer "Always allow '<caller>' using notes"; pass
+`always=False` to offer no "always" at all — or `sdk.never(reason)`.
+
+The floor runs the policy in your plugin, **read-only**: it may call the
+reading built-ins (`fs.read`, `fs.list`, `fs.exists`, `config.read`,
+`paths.get`, `info`, `plugins.list`, `log`) and nothing else — a write, a
+command, a request, a dialog or another plugin's method is refused with
+`read_only`. It has 10 seconds. If it raises, is late or returns something
+that is not an answer, the user is asked instead. A policy can only add
+questions or refusals on top of the floor's own judgement; it can't loosen
+anything. Calls the user makes directly are not judged by it. One policy per
+method, named by the full method name, written `(self, sdk, request)`, with
+no other decorator; a policy method is not itself callable through the SDK.
+The floor's own fs, net, proc, config, secrets, app and approvals are
+written with the same decorators and receive the same request, so
+floor/syscalls/fs.py shows the contract you are writing to.
+
 ## Asking the person
 
 ```python

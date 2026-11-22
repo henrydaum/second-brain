@@ -16,8 +16,10 @@ from floor import paths
 from floor.syscalls.log import Log
 from floor.boxes import InlineBox, ProcessBox, open_plugin, run_script
 from floor.dispatch import Dispatcher
-from floor import policy, rules
-from floor.policy import Chain, Question
+from floor import policy
+from floor.policy import Ask, Chain, Question
+from secondbrain.plugin import capability
+from secondbrain.plugin import policy as policy_for
 from secondbrain import Denied, Failed, manifest
 
 WHERE = ["process", "inline"]
@@ -26,14 +28,18 @@ WHERE = ["process", "inline"]
 class Danger:
     """A floor capability that always asks, to exercise the policy."""
     name = "danger"
-    rule = rules.asks("Delete something")
 
     def __init__(self):
         self.deleted = []
 
+    @capability("danger")
     def delete(self, caller, path):
         self.deleted.append((caller.name, path))
         return f"deleted {path}"
+
+    @policy_for("danger.delete")
+    def delete_policy(self, caller, request):
+        return Ask("Delete something")
 
 
 class Asker:
@@ -452,7 +458,7 @@ def test_code_the_validator_cannot_see_into_asks_to_run(guarded):
     load, run = guarded.ask.asked
     assert load.call == "load lite" and run.call == "run lite.version" and str(run.chain) == "user → user"
     assert "sqlite3" in run.detail and ("always", "Always allow sqlite3") in run.options
-    assert policy.standing("allowed_imports") == ["sqlite3"]
+    assert policy.standing("code") == ["sqlite3"]
     assert user.call("user.go") == 3                                  # on the list now: free, even unattended
     assert len(guarded.ask.asked) == 2
 
@@ -536,7 +542,7 @@ def test_a_script_runs_in_a_fresh_process(dispatcher, logfile):
     script = paths.WORKSPACE.path / "scripts" / "double.py"
     script.parent.mkdir(parents=True, exist_ok=True)
     script.write_text("from platform import os\n\ndef main(sdk, n=1):\n    sdk.log.info(f'doubling {n}')\n    return {'pid': os.getpid(), 'n': n * 2}\n")
-    policy.remember("allowed_imports", ["platform"])                           # the test's stand-in for a foreign library
+    policy.remember("code", ["platform"])                           # the test's stand-in for a foreign library
     first = run_script(script, dispatcher, kwargs={"n": 21})
     second = run_script(script, dispatcher, kwargs={"n": 1})
     assert first["n"] == 42 and second["n"] == 2 and first["pid"] != second["pid"] != os.getpid()

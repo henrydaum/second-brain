@@ -40,9 +40,10 @@ BASE_NAMES = ("Plugin", "secondbrain.Plugin", "secondbrain.plugin.Plugin")
 CAPABILITY_NAMES = ("capability", "secondbrain.capability", "secondbrain.plugin.capability")
 MODE_NAMES = ("approval_mode", "secondbrain.approval_mode", "secondbrain.plugin.approval_mode")
 DIALOG_NAMES = ("dialog", "secondbrain.dialog", "secondbrain.plugin.dialog")
+POLICY_NAMES = ("policy", "secondbrain.policy", "secondbrain.plugin.policy")
 HOOKS = ("on_load", "on_unload")
-CONTRACT_NAMES = ("Plugin", "capability", "approval_mode", "dialog")
-SDK_NAMES = ("Failed", "Denied", "available")   # sdk attributes that are not capabilities
+CONTRACT_NAMES = ("Plugin", "capability", "approval_mode", "dialog", "policy")
+SDK_NAMES = ("Failed", "Denied", "available", "ask", "never")   # sdk attributes that are not capabilities
 
 # A method may not be named like anything on the Plugin base class, and a
 # capability may not be named like an SDK attribute or a Python keyword
@@ -52,6 +53,7 @@ RESERVED_CAPABILITIES = frozenset(a for a in dir(SDK) if not a.startswith("_")) 
 
 PIP_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*(\[[A-Za-z0-9_.,-]+\])?\s*([<>=!~]=?\s*[A-Za-z0-9_.*+!-]+(\s*,\s*[<>=!~]=?\s*[A-Za-z0-9_.*+!-]+)*)?$")
 _PART = re.compile(r"^[a-z][a-z0-9_]*$")
+_METHOD_RE = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")     # "notes.delete"
 
 
 class ManifestError(ValueError):
@@ -88,6 +90,15 @@ class Mode:
 
 
 @dataclass(frozen=True)
+class Policy:
+    """A plugin's own rule for one of its methods: @policy("notes.delete") on
+    def method(self, sdk, request)."""
+    method: str                     # the method it judges, by full name: "notes.delete"
+    name: str                       # the Python method implementing it
+    doc: str = ""                   # its docstring: what it allows, asks about and refuses
+
+
+@dataclass(frozen=True)
 class Manifest:
     path: Path                            # the file, or the folder
     name: str
@@ -107,6 +118,7 @@ class Manifest:
     digest: str = ""                      # one sha256 over all files: changes if any file changes
     modes: tuple[Mode, ...] = ()          # the approval modes it offers (@approval_mode)
     dialog: str = ""                      # its @dialog method: it can put dialogs to a person
+    policies: tuple[Policy, ...] = ()     # its own rules for its methods (@policy)
     autoload: bool = True                 # False: loaded only on request
     subprocess: bool = False              # True: always its own process
     timeout: float = 300.0                # seconds one call into it may run
@@ -187,7 +199,7 @@ def read(path: str | Path) -> Manifest:
         if "default" not in spec or not _is_json(spec["default"]):
             raise ManifestError(f"{where}: setting '{key}' needs a JSON-shaped 'default'")
 
-    methods, hooks, modes, dialog = _methods(where, cls)
+    methods, hooks, modes, dialog, policies = _methods(where, cls)
     autoload, subprocess = decl.get("autoload", True), decl.get("subprocess", False)
     if not isinstance(autoload, bool) or not isinstance(subprocess, bool):
         raise ManifestError(f"{where}: 'autoload' and 'subprocess' must be True or False")
@@ -215,7 +227,7 @@ def read(path: str | Path) -> Manifest:
         path=path, name=name, class_name=cls.name, root=root, entry=entry, files=files,
         description=description, requires=tuple(requires), provides=tuple(provides),
         methods=tuple(methods), grants=tuple(sorted(grants)), pip=tuple(pip), settings=settings,
-        hooks=tuple(hooks), digest=_digest(files), modes=tuple(modes), dialog=dialog,
+        hooks=tuple(hooks), digest=_digest(files), modes=tuple(modes), dialog=dialog, policies=tuple(policies),
         autoload=autoload, subprocess=subprocess, timeout=float(timeout), memory_mb=memory_mb,
         min_approval_mode=minimum,
     )
@@ -376,8 +388,8 @@ def _names(path: Path, key: str, value: Any) -> list[str]:
 
 # --- provided methods and hooks ---------------------------------------------
 
-def _methods(path: Path, cls: ast.ClassDef) -> tuple[list[Method], list[str], list[Mode], str]:
-    methods, hooks, modes, seen = [], [], [], set()
+def _methods(path: Path, cls: ast.ClassDef) -> tuple[list[Method], list[str], list[Mode], str, list[Policy]]:
+    methods, hooks, modes, policies, seen = [], [], [], [], set()
     dialog = ""
     for node in cls.body:
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -400,6 +412,10 @@ def _methods(path: Path, cls: ast.ClassDef) -> tuple[list[Method], list[str], li
         if mode_marks:
             modes.append(_mode(at, node, mode_marks, modes))
             continue
+        policy_marks = [d for d in node.decorator_list if _dotted(d) in POLICY_NAMES]
+        if policy_marks:
+            policies.append(_policy(at, node, policy_marks, policies))
+            continue
         marks = [d for d in node.decorator_list if _dotted(d) in CAPABILITY_NAMES]
         if not marks:
             continue
@@ -418,7 +434,14 @@ def _methods(path: Path, cls: ast.ClassDef) -> tuple[list[Method], list[str], li
     for mode in modes:
         if mode.method in seen:
             raise ManifestError(f"{path}: method '{mode.method}' is defined twice")
-    return methods, hooks, modes, dialog
+    provided = {m.full_name for m in methods}
+    for p in policies:
+        if p.name in seen:
+            raise ManifestError(f"{path}: method '{p.name}' is defined twice")
+        if p.method not in provided:       # a policy judges one of its own plugin's methods, not another's
+            raise ManifestError(f"{path}: @policy(\"{p.method}\") on '{p.name}' names no @capability method of this class; "
+                                f"a policy judges a method of its own plugin, e.g. @policy(\"{next(iter(provided), 'notes.delete')}\")")
+    return methods, hooks, modes, dialog, policies
 
 
 def _not_async(at: str, node: ast.FunctionDef | ast.AsyncFunctionDef, shape: str) -> None:
@@ -466,6 +489,29 @@ def _mode(at: str, node: ast.FunctionDef | ast.AsyncFunctionDef, marks: list, ea
             or a.kwonlyargs or a.posonlyargs or a.defaults:
         raise ManifestError(f"{at}: an approval mode must be written 'def {node.name}(self, sdk, question):'")
     return Mode(name, node.name, ast.get_docstring(node) or "")
+
+
+def _policy(at: str, node: ast.FunctionDef | ast.AsyncFunctionDef, marks: list, earlier: list[Policy]) -> Policy:
+    """@policy("cap.method") on def method(self, sdk, request)."""
+    _not_async(at, node, f"def {node.name}(self, sdk, request):")
+    if len(node.decorator_list) != 1:
+        raise ManifestError(f"{at}: '{node.name}' may carry @policy and no other decorator")
+    mark = marks[0]
+    if not (isinstance(mark, ast.Call) and not mark.keywords and len(mark.args) == 1
+            and isinstance(mark.args[0], ast.Constant) and isinstance(mark.args[0].value, str)):
+        raise ManifestError(f"{at}: @policy takes only the method it judges, e.g. @policy(\"notes.delete\")")
+    method = mark.args[0].value
+    if not _METHOD_RE.match(method):
+        raise ManifestError(f"{at}: @policy must name a method by its full name, like \"notes.delete\", not {method!r}")
+    if any(p.method == method for p in earlier):
+        raise ManifestError(f"{at}: '{method}' already has a policy; a method has one policy")
+    if node.name in RESERVED_METHODS or node.name in HOOKS:
+        raise ManifestError(f"{at}: '{node.name}' is reserved on Plugin; rename the method")
+    a = node.args
+    if [x.arg for x in a.args] != ["self", "sdk", "request"] or a.vararg or a.kwarg \
+            or a.kwonlyargs or a.posonlyargs or a.defaults:
+        raise ManifestError(f"{at}: a policy must be written 'def {node.name}(self, sdk, request):'")
+    return Policy(method, node.name, ast.get_docstring(node) or "")
 
 
 def _capability_of(at: str, mark: ast.AST, method: str) -> str:

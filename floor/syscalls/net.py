@@ -20,8 +20,10 @@ from pathlib import Path
 from typing import Any
 
 from floor import rules
+from floor.policy import Verdict
 from floor.syscalls import Caller, resolve_path
 from floor.syscalls.config import FLOOR, FLOOR_SETTINGS, HANDLE_RE, reveal_handles, values
+from secondbrain.plugin import capability, policy
 from secondbrain.sdk import Denied, Failed
 
 TIMEOUT = 30.0                      # seconds, for connecting and for each read
@@ -66,8 +68,8 @@ FORBIDDEN_HEADERS = ("host", "content-length", "transfer-encoding")      # the f
 
 class Net:
     name = "net"
-    rules = {"http": rules.reaches("url")}
 
+    @capability("net")
     def http(self, caller: Caller, url: str, method: str = "GET", headers: dict | None = None,
              body: str | bytes | None = None, params: dict | list | None = None, json: Any = None,
              parse: str | None = None, to_file: str | None = None, max_bytes: int | None = None) -> dict:
@@ -141,6 +143,12 @@ class Net:
         if parse == "json":
             answer["body"] = _parsed(answer)
         return answer
+
+    @policy("net.http")
+    def http_policy(self, caller: Caller, request: dict) -> Verdict:
+        """Free for a site you always allowed (and its subdomains); otherwise ask. A
+        download must also be a free write; a secret in the request must be the caller's own."""
+        return rules.reaches(caller, request)
 
 
 def _with_params(url: str, params: Any) -> str:
