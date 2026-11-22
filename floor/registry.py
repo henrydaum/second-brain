@@ -172,7 +172,8 @@ class Registry:
                 "requires": list(record.requires), "running": record.state is State.ACTIVE,
                 "modes": [mode.name for mode in m.modes] if m else [],
                 "answers_dialogs": bool(m and m.dialog), "autoload": m.autoload if m else True,
-                "min_approval_mode": m.min_approval_mode if m else "", "silenced": record.name in policy.standing(policy.SILENCED),
+                "min_approval_mode": m.min_approval_mode if m else "", "always_allow": policy.always("always_allow", record.name),
+                "always_deny": policy.always("always_deny", record.name),
                 "where": box.where if box else None,
                 "error": self.waiting(record) if record.state is State.PENDING else record.error}
 

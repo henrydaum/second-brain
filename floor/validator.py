@@ -47,6 +47,12 @@ PURE_MODULES = frozenset({
     "urllib.parse", "uuid", "warnings", "weakref", "zlib", "zoneinfo",
 })
 
+# Pure names inside modules that are not: what guards shared state, since a plugin's methods run on
+# several threads at once. Trusted only as 'from threading import Lock'; the module itself starts
+# threads the floor can't see.
+PURE_NAMES = frozenset({("threading", n) for n in ("Lock", "RLock", "Event", "Condition", "Semaphore",
+                                                   "BoundedSemaphore")})
+
 # What plugins import from the app itself. secondbrain.box and .loader run the
 # plugin machinery and are not for plugins.
 PLUGIN_API = frozenset({"secondbrain", "secondbrain.sdk", "secondbrain.plugin",
@@ -453,6 +459,9 @@ class _Checker(ast.NodeVisitor):
             return                                   # the plugin's own files, checked themselves
         for alias in node.names:
             full = f"{node.module}.{alias.name}"
+            if (node.module, alias.name) in PURE_NAMES:
+                self.aliases[alias.asname or alias.name] = full
+                continue
             # 'from urllib import parse' imports the pure module urllib.parse
             if alias.name != "*" and _classify(node.module)[0] not in ("pure", "api") and _classify(full)[0] in ("pure", "api"):
                 self.aliases[alias.asname or alias.name] = full
@@ -470,7 +479,10 @@ class _Checker(ast.NodeVisitor):
                 self.aliases[alias.asname or alias.name] = full
 
     def _star(self, node: ast.AST, module: str) -> None:
-        mod = importlib.import_module(module)
+        try:
+            mod = importlib.import_module(module)
+        except ImportError:
+            return                                   # no such module: it fails at run time
         for name in getattr(mod, "__all__", [n for n in vars(mod) if not n.startswith("_")]):
             bad = _resolve([*module.split("."), name])
             if bad:

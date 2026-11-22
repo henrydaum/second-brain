@@ -275,7 +275,7 @@ The full reference, with every parameter, is **docs/SDK.md**. In short:
 | `sdk.log` | debug, info, warning, error | |
 | `sdk.paths` | get | `workspace`, `plugins`, `scripts`, `temp`, `python`… |
 | `sdk.info` | list, describe | every method you can call now, built in or from a plugin; `describe("fs.read")` gives its parameters and docs |
-| `sdk.approvals` | modes, mode, set_mode, in_force | the approval mode; `in_force()` is what governs your own work right now; a plugin can offer a mode with `@approval_mode("name")` (docs/SDK.md) |
+| `sdk.approvals` | modes, mode, set_mode, in_force | the approval mode; `in_force()` lists the modes governing your own work right now; a plugin can offer a mode with `@approval_mode("name")` (docs/SDK.md) |
 | `sdk.dialog` | ask, approve | ask the person something: `ask(title, body, type="text"\|"choice"\|"boolean"\|"number"\|"integer", options=, default=)` → the answer or None; `approve(reason)` → True/False, answered as the approval mode says |
 | `sdk.app` | shutdown, restart | always asks |
 | any plugin's capability | `sdk.<capability>.<method>(...)` | `sdk.available()` lists what can be called right now |
@@ -305,10 +305,12 @@ The floor judges every call your plugin makes, from its real arguments:
   (reading them is free); shutting down. The approval mode decides how:
   **ask** (the default) puts it to the user, **lockdown** refuses without
   asking, **yolo** allows without asking, and a plugin's own mode decides for
-  itself. The mode can only get stricter along a chain of calls: a plugin
-  with `min_approval_mode = "lockdown"` in its class runs everything it starts
-  under lockdown, and a plugin the user has *silenced* (an answer on any
-  approval dialog) runs under lockdown too.
+  itself. Modes only get stricter along a chain of calls: a plugin with
+  `min_approval_mode = "lockdown"` in its class runs everything it starts
+  under lockdown as well. The user's answers are Allow once, Deny once,
+  Always allow (a folder, site, command or library; otherwise *your plugin
+  using that capability*) and Always deny (your plugin using that
+  capability: refused from then on without asking).
 - **Never:** Second Brain's own files; the permission lists; another
   plugin's secrets.
 
@@ -323,7 +325,7 @@ in `<data>/settings.json` under `floor.allowed_hosts`,
 `floor.allowed_imports`; only the user's "always" adds to them (a plugin
 cannot), and to start clean you edit or delete that file while the floor is
 stopped. The same file holds `floor.approval_mode` (the user's choice) and
-`floor.silenced_plugins`.
+the per-plugin answers, `floor.always_allow` and `floor.always_deny`.
 
 **Libraries outside the pure standard library** (`numpy`, `PIL`, and also
 `sqlite3`, `zipfile`, `threading`, `asyncio`) are allowed, but the

@@ -53,7 +53,8 @@ def test_ask_shows_the_floors_question_and_a_yes_covers_one_call():
     q = ask.asked[0]
     assert (q.who, q.call, q.title, q.args, str(q.chain)) == ("workspace:cleaner", "files.delete", "Delete something",
                                                                {"path": "a.txt"}, "user → cleaner")
-    assert [a for a, _ in q.options] == ["once", "silence", "no"]  # no list applies; 'cleaner' could be silenced
+    assert q.options == (("once", "Allow once"), ("always", "Always allow 'cleaner' using files"),
+                         ("no", "Deny once"), ("never", "Always deny 'cleaner' using files"))
     assert "user → cleaner" in q.describe() and "[Allow once]" in q.describe()
 
 
@@ -218,7 +219,7 @@ def test_a_plugins_syscalls_are_judged_on_their_arguments(writer, tmp_path):
                                                               "description": "", "provides": ["writer"], "requires": []}
     assert data["chain"] == {"root": "user", "links": ["writer"], "attended": True, "text": "user → writer"}
     assert data["always"] == {"list": "writable_folders", "entries": [str(tmp_path)]} and data["person"] is False
-    assert [o["answer"] for o in data["options"]] == ["once", "always", "silence", "no"] and data["args"]["data"] == "hi"
+    assert [o["answer"] for o in data["options"]] == ["once", "always", "no", "never"] and data["args"]["data"] == "hi"
     writer.call("writer.write", [str(tmp_path / "again.md")])                       # the folder is allowed now
     assert policy.standing("writable_folders") == [str(tmp_path)]
 

@@ -35,7 +35,7 @@ from secondbrain.sdk import SDK
 ENTRY = "plugin.py"                        # the entry file of a folder plugin
 DECLARATIONS = ("name", "description", "requires", "pip", "settings", "autoload", "subprocess", "timeout", "memory_mb",
                 "min_approval_mode")
-MINIMUM_MODES = ("", "ask", "lockdown")    # what 'min_approval_mode' may say: no minimum, or one of these
+
 BASE_NAMES = ("Plugin", "secondbrain.Plugin", "secondbrain.plugin.Plugin")
 CAPABILITY_NAMES = ("capability", "secondbrain.capability", "secondbrain.plugin.capability")
 MODE_NAMES = ("approval_mode", "secondbrain.approval_mode", "secondbrain.plugin.approval_mode")
@@ -111,7 +111,7 @@ class Manifest:
     subprocess: bool = False              # True: always its own process
     timeout: float = 300.0                # seconds one call into it may run
     memory_mb: int = 4096                 # its memory ceiling in its own process
-    min_approval_mode: str = ""           # the strictest mode it asks for its own work: "", "ask" or "lockdown"
+    min_approval_mode: str = ""           # a mode its work also runs under: "", "lockdown", "ask" or a plugin's mode
 
     @property
     def optional(self) -> tuple[str, ...]:
@@ -193,9 +193,9 @@ def read(path: str | Path) -> Manifest:
     if isinstance(memory_mb, bool) or not isinstance(memory_mb, int) or not 64 <= memory_mb <= MAX_MEMORY_MB:
         raise ManifestError(f"{where}: 'memory_mb' must be a whole number of megabytes from 64 to {MAX_MEMORY_MB}")
     minimum = decl.get("min_approval_mode", "")
-    if minimum not in MINIMUM_MODES:
-        raise ManifestError(f"{where}: 'min_approval_mode' must be \"ask\" or \"lockdown\" (the strictest mode its "
-                            "work may run under); leave it out for no minimum")
+    if not isinstance(minimum, str) or (minimum and not NAME_RE.match(minimum)) or minimum == "yolo":
+        raise ManifestError(f"{where}: 'min_approval_mode' must name an approval mode its work also runs under — "
+                            "\"lockdown\", \"ask\" or a plugin's mode (yolo would add nothing); leave it out for none")
     provides = list(dict.fromkeys(m.capability for m in methods))
     for cap in provides:
         if cap in RESERVED_CAPABILITIES:

@@ -120,12 +120,13 @@ fresh — free, ask or never — by the rule beside the syscall (argument-aware:
 paths, hosts, commands) or, for a plugin's method, by whether its code may run
 (trusted or bundled code runs freely; otherwise its unseen libraries must be
 on the allowed-imports list, or the user is asked). Nothing is remembered but
-five standing lists (sites, writable folders, commands, imports; silenced
-plugins), written only by the user's answers. An "ask" is answered as the
-approval mode in force says — lockdown refuses, ask puts it to the person
-as a dialog (any plugin may raise one; only the floor's own work may not),
-yolo allows, a plugin's mode decides — and the mode in force is the
-strictest of the user's setting and of every plugin in the chain.
+the user's standing answers: four lists (sites, writable folders, commands,
+imports) and what each plugin is always allowed or denied, by capability. An
+"ask" is answered by the approval modes in force — lockdown says no, ask
+puts it to the person as a dialog (any plugin may raise one; only the
+floor's own work may not), yolo says yes, a plugin's mode decides — and
+when several apply (the user's setting, and the `min_approval_mode` of each
+plugin in the chain) the strictest answer wins.
 
 ## 5. Loading and unloading plugins (floor/registry.py, watcher.py, lifecycle.py)
 

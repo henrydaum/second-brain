@@ -133,10 +133,9 @@ class Dispatcher:
         return [m.name for m in manifest.modes] if manifest else []
 
     def mode_owner(self, mode: str) -> "Box | None":
-        """The running plugin offering this approval mode, if any (a silenced one doesn't count)."""
-        silenced = policy.standing(policy.SILENCED)
+        """The running plugin offering this approval mode, if any."""
         for box in list(self.offering):
-            if not box.dead and mode in self.modes_of(box) and box.name not in silenced:
+            if not box.dead and mode in self.modes_of(box):
                 return box
         return None
 

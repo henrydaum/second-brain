@@ -113,10 +113,11 @@ class Plugin:
       subprocess   True: always run in its own process, even if it ships with the app
       timeout      seconds one call into it may run (default 300, at most 3600)
       memory_mb    its memory ceiling when it runs in its own process (default 4096, at most 16384)
-      min_approval_mode  the strictest approval mode its work may run under: "lockdown"
-                   (never ask the person; refuse what needs approval) or "ask" (never allow
-                   without asking). It can only tighten: the mode in force is the strictest of
-                   the person's setting and of every plugin in the chain of calls. "" = none
+      min_approval_mode  an approval mode its work also runs under, besides the person's
+                   choice: "lockdown" (never ask the person; refuse what needs approval),
+                   "ask" (never allow without asking) or a mode a plugin offers. It can only
+                   tighten: every mode in force answers a request and the strictest answer
+                   wins. "" = none
 
     Worked out by the floor from the code, never written:
       provides     the capabilities named in this class's @capability marks

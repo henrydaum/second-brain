@@ -160,8 +160,8 @@ def writes_setting(param: str = "key") -> Rule:
     def rule(caller, args: dict) -> Verdict:
         from floor.syscalls.config import FLOOR, resolve
         owner, short = resolve(caller, args[param])
-        if owner == FLOOR and short in policy.STANDING:
-            return Never("the standing permissions change only by your own 'always allow' answers")
+        if owner == FLOOR and (short in policy.STANDING or short in policy.ALWAYS):
+            return Never("the standing permissions change only by your own 'always' answers")
         if owner == FLOOR and f"{FLOOR}.{short}" == policy.MODE_SETTING:
             return Never("the approval mode changes only through approvals.set_mode")
         if owner == FLOOR and short == "workspace":
@@ -192,7 +192,7 @@ def switches_mode(caller, args: dict) -> Verdict:
     only the person may allow: the mode in force never answers this."""
     name = args.get("name")
     chosen = caller.dispatcher.policy.mode if caller.dispatcher else "ask"
-    if name in ("ask", "lockdown") and policy.RANK.get(name, 0) >= policy.RANK.get(chosen, 0):
+    if name == "lockdown" or (name == "ask" and chosen != "lockdown"):
         return FREE                                      # tightening, or no change
     if name == "ask":
         return Ask(f"Switch the approval mode from {chosen} to ask",

@@ -69,10 +69,10 @@ at the end.)
 
 ## The settings, for comparison
 
-Eight, all the floor's own, kept in settings.json: `floor.workspace`,
-`floor.approval_mode`, `floor.max_download_mb`, the four standing
-permissions `floor.allowed_hosts`, `floor.writable_folders`,
-`floor.allowed_commands`, `floor.allowed_imports` (written only by the
-person's "always allow" answers), and `floor.silenced_plugins` (written only
-by a "silence" answer). The approval mode changes only through
+Nine, all the floor's own, kept in settings.json: `floor.workspace`,
+`floor.approval_mode`, `floor.max_download_mb`, the four lists
+`floor.allowed_hosts`, `floor.writable_folders`, `floor.allowed_commands`,
+`floor.allowed_imports`, and the two per-plugin tables `floor.always_allow`
+and `floor.always_deny`. The lists and tables are written only by the
+person's "always" answers; the approval mode changes only through
 `approvals.set_mode`.

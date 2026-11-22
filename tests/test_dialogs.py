@@ -299,7 +299,7 @@ def test_an_approval_names_the_request(stop, tmp_path):
     assert err.value.code == "refused"
     (d,) = person.seen
     assert d.kind == "approval" and d.type == "choice" and d.question.call == "fs.write"
-    assert d.detail["call"] == "fs.write" and [o["answer"] for o in d.options] == ["once", "always", "silence", "no"]
+    assert d.detail["call"] == "fs.write" and [o["answer"] for o in d.options] == ["once", "always", "no", "never"]
     assert "asker" in d.body and "fs.write" in d.body
 
 

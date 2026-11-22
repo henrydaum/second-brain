@@ -2,18 +2,17 @@
 
 The floor has three modes of its own — lockdown (refuse), ask (ask the person;
 the default) and yolo (allow) — and plugins may offer more with
-@approval_mode("name"). Offering a mode is free; choosing one is not: ask and
-lockdown may be chosen by anyone, yolo and every plugin's mode only with the
-person's permission. The choice is kept in the floor's settings
+@approval_mode("name"). Offering a mode is free; choosing one is not:
+tightening is free, loosening only with the person's permission. The choice is kept in the floor's settings
 (floor.approval_mode), so it outlasts a restart.
 
-The mode governing one request may be stricter than the choice: a plugin in
-the chain of calls may set its own 'min_approval_mode' ("ask" or "lockdown"), and
-a plugin the person silenced runs under lockdown (floor/policy.py, in_force).
+More than one mode may govern a request: the person's choice, and the
+'min_approval_mode' of every plugin in the chain of calls. Each answers — no,
+ask the person, or yes — and the strictest answer wins (floor/policy.py).
 """
 from __future__ import annotations
 
-from floor import policy, rules
+from floor import rules
 from floor.syscalls import Caller
 from secondbrain.plugin import BUILTIN_MODES
 from secondbrain.sdk import Failed
@@ -35,9 +34,8 @@ class Approvals:
         out = [{"name": m, "provider": "floor", "description": DESCRIPTIONS[m], "current": m == current}
                for m in BUILTIN_MODES]
         d = caller.dispatcher
-        silenced = policy.standing(policy.SILENCED)
         for box in sorted(d.offering, key=lambda b: b.name):
-            if box.dead or box.name in silenced:                  # a silenced plugin's modes are off the table
+            if box.dead:
                 continue
             for mode in box.manifest.modes if box.manifest else ():
                 out.append({"name": mode.name, "provider": box.name, "description": mode.doc,
@@ -53,15 +51,15 @@ class Approvals:
             return "ask"
         return chosen
 
-    def in_force(self, caller: Caller) -> dict:
-        """The approval mode governing the caller's work right now, and why:
-        {mode, why}. The strictest of the chosen mode and what every plugin in
-        the chain asks for (its min_approval_mode, or having been silenced)."""
-        mode, why, _ = caller.dispatcher.policy.in_force(caller.chain)
-        return {"mode": mode, "why": why}
+    def in_force(self, caller: Caller) -> list[dict]:
+        """The approval modes governing the caller's work right now, and where
+        each comes from: [{mode, why}] — the person's choice first, then what
+        plugins in the chain ask for. A request must satisfy all of them."""
+        return [{"mode": m.mode, "why": m.why} for m in caller.dispatcher.policy.in_force(caller.chain)]
 
     def set_mode(self, caller: Caller, name: str) -> str:
-        """Choose the approval mode. ask and lockdown: free; yolo or a plugin's mode: asks the person."""
+        """Choose the approval mode. Tightening is free (to lockdown; to ask, unless
+        leaving lockdown); anything looser asks the person."""
         if name not in BUILTIN_MODES and caller.dispatcher.mode_owner(name) is None:
             raise Failed(f"no approval mode '{name}'; approvals.modes() lists them", "not_found")
         caller.dispatcher.policy.mode = name

@@ -228,7 +228,7 @@ sdk.app.restart()                            # ...and start it again; always ask
 sdk.approvals.modes()                        # the approval modes: lockdown, ask, yolo, and any a plugin offers
 sdk.approvals.mode()                         # the person's choice; it outlasts a restart
 sdk.approvals.set_mode(name)                 # ask and lockdown: free; yolo or a plugin's mode: asks the person
-sdk.approvals.in_force()                     # {mode, why}: what governs your own work now (can only be stricter)
+sdk.approvals.in_force()                     # [{mode, why}]: every mode governing your own work now
 sdk.dialog.ask(title, body="", type="text")  # ask the person; the answer, or None. See "Asking the person"
 sdk.dialog.approve(reason)                   # yes or no from the person: True / False; grants nothing
 sdk.info.list()                              # every method you can call now: [{name, provider, summary}]
@@ -264,21 +264,22 @@ may ask the person.
 
 ## Asking for a stricter mode
 
-A plugin can ask that its own work, and everything it calls, run under a
-stricter mode than the person chose:
+A plugin can ask that its own work, and everything it calls, also run under
+a mode of its choosing, besides the one the person chose:
 
 ```python
 class Subagents(Plugin):
     name = "subagents"
-    min_approval_mode = "lockdown"    # or "ask"
+    min_approval_mode = "lockdown"    # or "ask", or a mode a plugin offers ("careful")
 ```
 
 `"lockdown"`: nothing started by this plugin ever asks the person; whatever
 needs approval is refused. `"ask"`: nothing it starts is allowed without the
-person, whatever the mode. The mode in force for any call is the strictest of
-the person's setting and of every plugin in the chain, so a plugin further
-down the chain cannot loosen it. `sdk.approvals.in_force()` tells you what
-governs your work right now, and why.
+person. A plugin's mode: that mode must agree too. Every mode in force — the
+person's and each plugin's in the chain — answers a request (no, ask the
+person, yes) and the strictest answer wins, so this can only tighten, and a
+plugin further down the chain cannot loosen it. `sdk.approvals.in_force()`
+lists what governs your work right now, and where each comes from.
 
 ## Asking the person
 
@@ -400,8 +401,9 @@ allowed is decided per call by the security policy.
 
 **Your methods run concurrently.** Each call into your plugin runs on its own
 thread, so two callers can be inside your methods at once. Guard shared
-state (a dict you update, a file you rewrite) with a `threading.Lock` (today
-importing `threading` makes the plugin untrusted; see "What gets refused"). At most
+state (a dict you update, a file you rewrite) with a lock, written
+`from threading import Lock` (also RLock, Event, Condition, Semaphore,
+BoundedSemaphore — the rest of `threading` makes a plugin untrusted). At most
 128 calls run at once per plugin; more are refused with `sdk.Failed` code
 `busy` (retryable). Threads share one Python interpreter, so CPU-heavy work
 in one plugin uses one core at a time; waiting (network, files, sleeps)
@@ -470,9 +472,9 @@ writes the question itself — you can't change what asks:
   plugin's secrets.
 
 When the answer is no, the call raises `sdk.Denied` with a code: `refused`
-(the user, or the mode, said no), `lockdown` (the mode in force refuses
-without asking — the user's choice, a plugin's `min_approval_mode`, or the user
-silenced the plugin that started the work), `unattended` (nobody was there
+(the user, or a mode, said no — or the user chose "always deny" for your
+plugin and this capability), `lockdown` (a mode in force refuses without
+asking — the user's choice, or a plugin's `min_approval_mode`), `unattended` (nobody was there
 to answer — during startup, or with no front end; it never waits), `never`,
 or `undeclared` (a call your code doesn't show). Catch it like any `sdk.Failed` and carry on without. A yes
 covers that one call only. The rules in full: docs/POLICY.md.

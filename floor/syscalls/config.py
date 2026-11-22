@@ -35,6 +35,7 @@ FLOOR_SETTINGS: dict[str, dict[str, Any]] = {
     "approval_mode": {"default": "ask", "description": "How requests that need approval are answered: lockdown, "
                       "ask, yolo, or a mode a plugin offers. Change it with approvals.set_mode."},
     **{name: {"default": [], "description": text} for name, text in policy.STANDING.items()},
+    **{name: {"default": {}, "description": text} for name, text in policy.ALWAYS.items()},
 }
 
 HANDLE_RE = re.compile(r"<secret:([a-z][a-z0-9_]*)\.(secret_[a-z0-9_]+)>")

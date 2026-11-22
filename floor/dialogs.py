@@ -36,7 +36,6 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, TYPE_CHECKING
 
-from floor import policy
 from floor.policy import Chain
 
 if TYPE_CHECKING:
@@ -114,10 +113,9 @@ class Dialogs:
         self.native.append(answerer)
 
     def plugins(self) -> list:
-        """The running plugin boxes with a @dialog method, the silenced ones left out."""
-        silenced = policy.standing(policy.SILENCED)
+        """The running plugin boxes with a @dialog method."""
         return sorted((b for b in list(self.dispatcher.offering)
-                       if not b.dead and b.manifest is not None and b.manifest.dialog and b.name not in silenced),
+                       if not b.dead and b.manifest is not None and b.manifest.dialog),
                       key=lambda b: b.name)
 
     def can_answer(self, chain: Chain | None = None) -> bool:

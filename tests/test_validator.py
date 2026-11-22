@@ -350,3 +350,33 @@ def test_finding_str_and_frozen():
 def test_empty_input():
     r = validate({})
     assert isinstance(r, Report) and r.ok and r.trusted and not r.needs_process
+
+
+def test_locks_from_threading_are_trusted_the_rest_is_not(tmp_path):
+    source = '''
+from threading import Lock, RLock, Event, Condition, Semaphore, BoundedSemaphore
+from secondbrain import Plugin, capability
+
+class Counter(Plugin):
+    name = "counter"
+
+    def on_load(self, sdk):
+        self.lock, self.n = Lock(), 0
+
+    @capability("counter")
+    def bump(self, sdk) -> int:
+        with self.lock:
+            self.n += 1
+            return self.n
+'''
+    assert check(tmp_path, source).trusted
+    for other in ("from threading import Lock, Thread", "from threading import settrace", "import threading",
+                  "import threading.Lock", "import threading.Lock as t"):
+        r = check(tmp_path, source.replace("from threading import Lock, RLock, Event, Condition, Semaphore, BoundedSemaphore",
+                                           other).replace("Lock()", "None"))
+        assert r.ok and not r.trusted and r.unmediated == {"threading"}
+
+
+def test_a_star_import_from_a_missing_module_does_not_crash(tmp_path):
+    assert check(tmp_path, "from json.nothere import *\n") is not None
+    assert not check(tmp_path, "from threading.Lock import *\n").trusted

@@ -1,6 +1,9 @@
 # Custom modes as minimums, and the new approval choices — the plan
 
-2026-11-21, for Henry. Not built. Two parts: (1) how custom modes fit the
+2026-11-21, for Henry. **Parts 1 and 2 are built** (docs/POLICY.md §4–6
+describes what runs; "silence" is gone). Two differences from the text
+below: lockdown is checked before "always allow", and `dialog` is never
+allowed whole. Part 3 is not built. Two parts: (1) how custom modes fit the
 "only tighten" rule, (2) the four answers on an approval dialog.
 
 ## 1. Custom modes can be minimums, with no ranking and no extra dialogs
