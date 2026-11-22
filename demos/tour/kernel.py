@@ -169,9 +169,9 @@ def hot_reload(tour: Tour) -> None:
     with stage:
         before = act(tour, "greeter.greet before the edit", stage.call("greeter.greet"), Y)
         tour.check("the old answer", "good morning", before.value)
-        started = time.monotonic()
-        stage.put("k_greeter", k_greeter("good evening"))
         step(tour, "The file is edited: \"good morning\" becomes \"good evening\". Nobody tells the floor.")
+        started = time.monotonic()                     # time the floor alone, not the writing-up
+        stage.put("k_greeter", k_greeter("good evening"))
         seen = stage.wait_for(lambda: stage.call("greeter.greet").value == "good evening", 10)
         took = time.monotonic() - started
         after = act(tour, "greeter.greet after the edit", stage.call("greeter.greet"), Y)
@@ -303,9 +303,10 @@ def timeout(tour: Tour) -> None:
     stage.put("k_bystander", K_BYSTANDER)
     with stage:
         act(tour, "slow.nap(0.1) — well within the limit", stage.call("slow.nap", 0.1), Y)
-        started = time.monotonic()
-        out = act(tour, "slow.nap(3) — three times the limit", stage.call("slow.nap", 3), N)
+        started = time.monotonic()                     # time the call alone, not the writing-up after it
+        out = stage.call("slow.nap", 3)
         took = time.monotonic() - started
+        act(tour, "slow.nap(3) — three times the limit", out, N)
         tour.check("the refusal's code", "timeout", out.code)
         holds(tour, "the call was cut off after about one second, not three", 0.9 <= took < 2.5, f"{took:.2f}s")
         tour.say(f"- the caller waited {took:.1f} seconds")
@@ -463,10 +464,11 @@ def two_answerers(tour: Tour) -> None:
         terminal = Terminal(answer="no", wait=3.0)
         stage.dispatcher.dialogs.add(terminal)
         target = stage.outside / "first" / "a.txt"
-        started = time.monotonic()
-        out = act(tour, "helper.save outside the workspace — frontend says \"Allow once\" at once; the terminal would say no after 3 s",
-                          stage.call("helper.save", str(target)), YQ)
+        started = time.monotonic()                     # time the call alone, not the writing-up after it
+        out = stage.call("helper.save", str(target))
         took = time.monotonic() - started
+        act(tour, "helper.save outside the workspace — frontend says \"Allow once\" at once; the terminal would say no after 3 s",
+            out, YQ)
         asked = [d["id"] for d in out.dialogs]
         tour.check("the terminal was shown the same dialog", asked, terminal.ids)
         stage.wait_for(lambda: terminal.cancelled == asked, 5)
@@ -586,9 +588,10 @@ def chain_limit(tour: Tour) -> None:
         act(tour, f"tick.down({deep}) — a chain {deep} plugins long, the longest allowed", stage.call("tick.down", deep), Y)
         out = act(tour, f"tick.down({deep + 1}) — one more", stage.call("tick.down", deep + 1), N)
         tour.check("the refusal's code", "too_deep", out.code)
-        started = time.monotonic()
-        out = act(tour, "ping.hit(1) — ping and pong calling each other without end", stage.call("ping.hit", 1), N)
+        started = time.monotonic()                     # time the call alone, not the writing-up after it
+        out = stage.call("ping.hit", 1)
         took = time.monotonic() - started
+        act(tour, "ping.hit(1) — ping and pong calling each other without end", out, N)
         tour.check("the refusal's code", "too_deep", out.code)
         holds(tour, "it was refused promptly rather than hanging", took < 5, f"{took:.1f}s")
         tour.check("all four plugins are still running", dict.fromkeys(names, "active"), stage.states())

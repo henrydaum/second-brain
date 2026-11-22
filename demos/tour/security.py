@@ -129,7 +129,7 @@ def _four_answers(tour: Tour) -> None:
         s.answers("always")
         out = tour.action("helper.save into a new folder — answered \"Always allow fs.write: <that folder>\"",
                           s.call("helper.save", str(folder / "a.txt")), YQ)
-        tour.check("the button's words", f"Always allow fs.write: {folder}", _label(out, "always"))
+        tour.check("the button's words", f"Always allow: write a file — {folder}", _label(out, "always"))
         tour.action("helper.save into the same folder again", s.call("helper.save", str(folder / "b.txt")), Y)
         tour.action("clerk.save into that folder: the answer was about fs.write, so it holds for clerk too",
                     s.call("clerk.save", str(folder / "c.txt")), Y)
@@ -137,7 +137,7 @@ def _four_answers(tour: Tour) -> None:
         s.answers("never")
         out = tour.action("helper.run: mkdir — answered \"Always deny proc.run: mkdir\"",
                           s.call("helper.run", ["mkdir", "-p", str(s.outside / "made")]), NQ)
-        tour.check("the button's words", "Always deny proc.run: mkdir", _label(out, "never"))
+        tour.check("the button's words", "Always deny: run a command — mkdir", _label(out, "never"))
         out = tour.action("helper.run: mkdir again", s.call("helper.run", ["mkdir", "-p", str(s.outside / "made2")]), N)
         tour.check("refused by your standing answer", "refused", out.code)
         out = tour.action("clerk.run: mkdir — another plugin, refused just the same",
@@ -154,7 +154,7 @@ def _four_answers(tour: Tour) -> None:
         out = tour.action("helper changes another plugin's setting — answered \"Always allow config.write\"",
                           s.call("helper.retitle", "first"), YQ)
         tour.check("the button's words: the whole method, since the rule names nothing narrower",
-                   "Always allow config.write", _label(out, "always"))
+                   "Always allow: change a setting", _label(out, "always"))
         tour.action("helper.retitle again", s.call("helper.retitle", "second"), Y)
         tour.action("clerk.retitle: the same method from another plugin, not asked", s.call("clerk.retitle", "third"), Y)
         tour.check("your standing answers, one table keyed by capability method",
@@ -194,8 +194,11 @@ def _own_policy(tour: Tour) -> None:
         s.answers("always")
         out = tour.action("agent deletes archive/b.md: the policy asks — answered \"Always allow notes.delete: archive\"",
                           s.call("agent.tidy", "archive/b.md"), YQ)
-        tour.check("the buttons", ["Allow once", "Always allow notes.delete: archive", "Deny once",
-                                   "Always deny notes.delete: archive"], [o["label"] for o in out.dialogs[0]["options"]])
+        tour.check("the buttons", ["Allow once", "Always allow: delete a note — archive", "Deny once",
+                                   "Always deny: delete a note — archive"], [o["label"] for o in out.dialogs[0]["options"]])
+        tour.check("the sentence the person reads, and the label beside the technical name",
+                   ("'agent' wants to delete a note: archive/b.md is not a draft", "delete a note", "notes.delete"),
+                   (out.dialogs[0]["body"].splitlines()[0], out.dialogs[0]["detail"]["label"], out.dialogs[0]["detail"]["call"]))
         tour.check("the grant is kept under the method", {"notes.delete": {"allow": ["archive"], "deny": []}},
                    s.settings().get("floor.standing"))
         tour.action("agent deletes archive/c.md: covered by the standing grant", s.call("agent.tidy", "archive/c.md"), Y)

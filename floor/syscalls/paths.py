@@ -12,7 +12,7 @@ from secondbrain.sdk import Failed
 class Paths:
     name = "paths"
 
-    @capability("paths")
+    @capability("paths", label="look up a folder")
     def get(self, caller: Caller, name: str) -> str:
         """workspace, scripts, plugins (the agent's), temp, data, installed,
         bundled, python (the interpreter running Second Brain — use it for pip),

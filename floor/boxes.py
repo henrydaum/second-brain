@@ -480,7 +480,7 @@ def open_plugin(manifest: Manifest, dispatcher: Dispatcher, where: str | None = 
         raise Failed(f"'{manifest.name}' must run in a process: {reasons}", "invalid")
     chain = chain or Chain("floor")
     dispatcher.policy.check(chain, dispatcher.caller(chain).key, f"load {manifest.name}",
-                            policy.code(manifest.name, tree, report))
+                            policy.code(manifest.name, tree, report), label=f"load the plugin '{manifest.name}'")
     process = (where or needed) == "process" or (manifest.subprocess and where != "inline")
     extra = {"memory_mb": manifest.memory_mb} if process else {}
     box = (ProcessBox if process else InlineBox)(manifest.name, dispatcher, tree=tree, root=manifest.root, files=manifest.files,
@@ -523,7 +523,7 @@ def run_script(path: str | Path, dispatcher: Dispatcher, entry: str = "main", ch
     tree, _, report = _where(name, sm.root, sm.files)
     chain = chain or Chain("floor")
     dispatcher.policy.check(chain, dispatcher.caller(chain).key, f"run {Path(path).name}",
-                            policy.code(name, tree, report))
+                            policy.code(name, tree, report), label=f"run the script {Path(path).name}")
     if name in dispatcher.boxes:                       # the same script already running: number this run
         name = f"{name}_{next(_numbers)}"
     box = ProcessBox(name, dispatcher, mode="script", tree=tree, root=sm.root,

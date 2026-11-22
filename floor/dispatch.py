@@ -26,6 +26,7 @@ from floor.handles import Handles
 from floor import policy
 from floor.dialogs import Answerer, Dialog, Dialogs
 from floor.policy import MAX_DEPTH, Chain, Policy, Question, Verdict
+from secondbrain.plugin import LABEL_MARK
 from secondbrain.sdk import Denied, Failed
 
 if TYPE_CHECKING:
@@ -102,7 +103,7 @@ class Dispatcher:
     def _approve(self, question: Question) -> "str | None":
         """Put an approval to the person as a dialog: the answer is one of the
         question's options, or None if nobody answered."""
-        body = "\n".join(question.describe().splitlines()[:-1])      # without the line of buttons
+        body = f"{question.text}\n(started by {_who_started(question.chain)})"
         dialog = Dialog(question.title, body, "choice",
                         [{"answer": a, "label": l} for a, l in question.options],
                         kind="approval", detail=question.data(), question=question)
@@ -178,7 +179,7 @@ class Dispatcher:
             named = _named(fn, caller, args, kwargs, method)
             if chain.links:                            # the floor itself is not judged
                 verdict = policy_fn(caller, self._request(chain, method, named)) if policy_fn else policy.FREE
-                self._check(chain, method, verdict, named)
+                self._check(chain, method, verdict, named, label=getattr(fn, LABEL_MARK, ""))
             try:
                 return fn(caller, *args, **kwargs)
             except Failed:
@@ -193,9 +194,11 @@ class Dispatcher:
             raise Failed(f"calls nested more than {MAX_DEPTH} plugins deep: {chain} → {box.name}", "too_deep")
         if chain.links:
             named = _by_name(box, method, args, kwargs)
-            self._check(chain, method, policy.code(box.name, box.tree, box.report), named, call=f"run {method}")
+            self._check(chain, method, policy.code(box.name, box.tree, box.report), named, call=f"run {method}",
+                        label=f"use the plugin '{box.name}'")
             if _policy_of(box, method):               # the plugin's own rule for this method
-                self._check(chain, method, self._judge_policy(box, method, named, chain), named)
+                self._check(chain, method, self._judge_policy(box, method, named, chain), named,
+                            label=_label_of(box, method))
         return box.call(method, args, kwargs, chain, timeout=box.timeout or CALL_TIMEOUT)
 
     def _request(self, chain: Chain, method: str, named: dict) -> dict:
@@ -270,7 +273,7 @@ class Dispatcher:
         return syscalls.Caller(box.name, box.key, box.tree, chain, self)
 
     def _check(self, chain: Chain, method: str, verdict: Verdict, named: dict, call: str | None = None,
-               key: str | None = None) -> None:
+               key: str | None = None, label: str = "") -> None:
         """A call that isn't free must be written out in the caller's code (its
         grants: what the user is shown of it); then the policy decides."""
         if verdict is None:
@@ -279,7 +282,23 @@ class Dispatcher:
         if caller is None or method not in caller.grants:
             raise Denied(f"'{chain.caller}' calls {method}, which its code does not show; calls must be written "
                          f"out as sdk.<capability>.<method>(...)", "undeclared")
-        self.policy.check(chain, caller.key, call or method, verdict, named, facts(caller), key)
+        self.policy.check(chain, caller.key, call or method, verdict, named, facts(caller), key, label)
+
+
+def _who_started(chain: Chain) -> str:
+    """The chain in plain words: "you, through agent and notes"."""
+    root = {"user": "you", "plugin": "a plugin on its own", "floor": "Second Brain"}.get(chain.root, chain.root)
+    links = list(chain.links)
+    if not links:
+        return root
+    through = links[0] if len(links) == 1 else ", ".join(links[:-1]) + " and " + links[-1]
+    return f"{root}, through {through}"
+
+
+def _label_of(box: "Box", method: str) -> str:
+    """A plugin method's label from its manifest ("delete a note"), or ""."""
+    manifest = getattr(box, "manifest", None)
+    return next((m.label for m in getattr(manifest, "methods", ()) if m.full_name == method), "")
 
 
 def _policy_of(box: "Box", method: str):

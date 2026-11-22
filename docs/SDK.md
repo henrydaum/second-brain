@@ -83,6 +83,11 @@ class Notes(Plugin):
 - **`@capability("notes")`** puts the method into the capability `notes`;
   other plugins call it as `sdk.notes.search("tax", limit=5)`. One plugin may
   provide several capabilities. The capability name is not the plugin name.
+- **`label="search the notes"`** (optional, on `@capability`) says what the
+  method does in a few plain words. The user sees it in approval questions
+  instead of `notes.search` ("'agent' wants to search the notes: …"), and
+  approval modes and front ends receive it too. One line, at most 80
+  characters.
 - Every method that may use the SDK receives it as its **`sdk`** argument:
   hooks are `(self, sdk)`, provided methods `(self, sdk, ...)`. There is no
   `self.sdk`. Hand it to helper functions as an argument: `save(sdk, row)`.
@@ -302,7 +307,14 @@ class Careful(Plugin):
 ```
 
 The method is written `(self, sdk, question)` and answers True, False or
-None; its docstring is what the person sees when choosing. Offering a mode is
+None; its docstring is what the person sees when choosing. `question` is
+plain data with everything needed to decide, in two forms: `text`, one plain
+sentence for a person or a language model ("'helper' wants to run a
+command: git push origin main"), and `label` ("run a command"); and for a
+deterministic rule `call` ("proc.run"), `capability`, `args` (the
+arguments by name), `caller` (name, tree, trusted, description), `chain`,
+`title`, `detail`, `options`, `grant` (what an "always" would cover),
+`person` and `mode`. Offering a mode is
 free; choosing it with `sdk.approvals.set_mode("careful")` always needs the
 person's permission. One plugin per mode name. Nothing the method does itself
 may ask the person.
@@ -423,9 +435,13 @@ class Window(Plugin):
 ```
 
 `d` holds `kind` ("approval" or "input"), `id`, `title`, `body`, `type`,
-`options`, `default` and `detail` (for an approval, the whole request:
-the call, its arguments, who asked and the chain). Return None to leave the
-dialog to the others. An answer that does not fit the type is ignored. One
+`options`, `default` and `detail`. **Show the person `title`, `body` and
+the options' `label`s** — they are written to be read as they are (the body
+of an approval is the plain sentence, "'helper' wants to run a command: git
+push origin main", and who started it). `detail` is for your code, not for
+the screen: for an approval, the whole request as an approval mode receives
+it (`text`, `label`, `call`, `args`, `caller`, `chain`, `grant`, …); for a
+question, who asks. Return None to leave the dialog to the others. An answer that does not fit the type is ignored. One
 `@dialog` method per plugin.
 
 ## Objects: handles and streams

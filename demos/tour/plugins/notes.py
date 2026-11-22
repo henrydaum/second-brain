@@ -7,7 +7,7 @@ class Notes(Plugin):
     name = "notes"
     description = "Keeps notes; deleting one is judged by the plugin's own policy."
 
-    @capability("notes")
+    @capability("notes", label="delete a note")
     def delete(self, sdk, path: str) -> str:
         """Delete a note (pretend)."""
         return f"deleted {path}"

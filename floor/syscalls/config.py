@@ -47,7 +47,7 @@ HANDLE_RE = re.compile(r"<secret:([a-z][a-z0-9_]*)\.(secret_[a-z0-9_]+)>")
 class Config:
     name = "config"
 
-    @capability("config")
+    @capability("config", label="read a setting")
     def read(self, caller: Caller, key: str | None = None) -> Any:
         """One setting's value (secrets as handles), or all of the caller's own settings."""
         if key is None:
@@ -59,7 +59,7 @@ class Config:
             raise Failed(f"no setting '{owner}.{short}'", "not_found")
         return self._visible(owner, short, values[short])
 
-    @capability("config")
+    @capability("config", label="change a setting")
     def write(self, caller: Caller, key: str, value: Any) -> None:
         """Store a setting's value: your own freely ('max_results'), another
         plugin's ('notes.max_results') with approval."""
@@ -93,7 +93,7 @@ class Config:
 class Secrets:
     name = "secrets"
 
-    @capability("secrets")
+    @capability("secrets", label="read a secret in plain text")
     def reveal(self, caller: Caller, key: str) -> Any:
         """The plaintext of a secret_ setting."""
         owner, short = resolve(caller, key)

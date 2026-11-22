@@ -158,8 +158,13 @@ the person makes directly are not judged, as with built-ins.
 
 ## 5. The question
 
-The floor writes it (`Question`: who, call, title, detail, args, chain,
-options) and puts it to the person as an approval dialog (floor/dialogs.py):
+The floor writes it (`Question`: who, call, label, title, detail, args,
+chain, options; `Question.data()` is the same as plain data, with `text`, one
+plain sentence built from the caller, the method's label and the detail:
+"'helper' wants to run a command: git push origin main"). Approval modes get
+that object; a person sees the sentence and buttons named by the label
+("Always allow: run a command — git push") — never a technical name unless
+the method has no label. It is put to the person as an approval dialog (floor/dialogs.py):
 a choice, sent at once to every answerer — the front end's own
 (`Floor(answerer=...)`) and every running plugin with a `@dialog` method —
 and the first valid answer wins; the others are told to take it down. Every

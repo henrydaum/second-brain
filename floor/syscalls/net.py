@@ -69,7 +69,7 @@ FORBIDDEN_HEADERS = ("host", "content-length", "transfer-encoding")      # the f
 class Net:
     name = "net"
 
-    @capability("net")
+    @capability("net", label="reach a website")
     def http(self, caller: Caller, url: str, method: str = "GET", headers: dict | None = None,
              body: str | bytes | None = None, params: dict | list | None = None, json: Any = None,
              parse: str | None = None, to_file: str | None = None, max_bytes: int | None = None) -> dict:

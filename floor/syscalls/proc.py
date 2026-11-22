@@ -50,7 +50,7 @@ class Proc:
         self._procs: dict[str, dict[str, Any]] = {}
         self._lock = threading.Lock()
 
-    @capability("proc")
+    @capability("proc", label="run a command")
     def run(self, caller: Caller, argv: list[str] | str, timeout: float = 120.0,
             cwd: str | None = None, shell: str | None = None) -> dict:
         """Run a command to completion: {code, stdout, stderr, command, truncated}."""
@@ -85,7 +85,7 @@ class Proc:
         allowed; otherwise ask (floor/rules.py, floor/commands.py)."""
         return rules.runs(caller, request)
 
-    @capability("proc")
+    @capability("proc", label="start a program in the background")
     def start(self, caller: Caller, argv: list[str] | str, cwd: str | None = None,
               shell: str | None = None, label: str = "") -> dict:
         """Start a command and leave it running; its output goes to a log file."""
@@ -115,7 +115,7 @@ class Proc:
         """As proc.run."""
         return rules.runs(caller, request)
 
-    @capability("proc")
+    @capability("proc", label="check on a program")
     def status(self, caller: Caller, id: str | None = None, tail: int = 4000) -> dict | list[dict]:
         """One process with the last 'tail' characters of its output, or (no id) all of yours."""
         if id is None:
@@ -127,7 +127,7 @@ class Proc:
         entry = self._mine(caller, id)
         return _described(entry) | {"output": _tail(entry["log"], tail)}
 
-    @capability("proc")
+    @capability("proc", label="stop a program")
     def stop(self, caller: Caller, id: str) -> dict:
         """End a started process and everything it spawned: SIGTERM, then SIGKILL."""
         entry = self._mine(caller, id)

@@ -464,7 +464,7 @@ def test_allowing_writes_into_a_folder_does_not_allow_deleting_there(writer, tmp
     writer.call("writer.delete", [str(tmp_path / "out.md")], chain=Chain("user"))
     q = writer.ask.asked[-1]
     assert q.call == "fs.delete" and q.grant == ("fs.delete", (str(tmp_path),))
-    assert ("always", f"Always allow fs.delete: {tmp_path}") in q.options
+    assert ("always", f"Always allow: delete a file — {tmp_path}") in q.options
     assert not (tmp_path / "out.md").exists()
     assert policy.standing("fs.delete") == policy.standing("fs.write") == {"allow": [str(tmp_path)], "deny": []}
     assert policy.standing("fs.mkdir") == {"allow": [], "deny": []}

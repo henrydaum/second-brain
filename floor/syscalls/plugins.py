@@ -17,7 +17,7 @@ from secondbrain.sdk import Failed
 class Plugins:
     name = "plugins"
 
-    @capability("plugins")
+    @capability("plugins", label="list the plugins")
     def list(self, caller: Caller) -> list[dict]:
         """Every plugin found in the three trees, with its state (pending, loading,
         active, unloading, failed) and, if it is not running, why."""
@@ -36,7 +36,7 @@ class Plugins:
                         "where": box.where if box and not box.dead else None, "error": ""})
         return out
 
-    @capability("plugins")
+    @capability("plugins", label="describe a plugin")
     def describe(self, caller: Caller, name: str) -> dict:
         """One plugin's declarations and the methods it provides, with their parameters."""
         found = discovery.discover(paths.dirs("plugins"))
@@ -45,7 +45,7 @@ class Plugins:
             raise Failed(f"no plugin named '{name}'", "not_found")
         return _describe(m)
 
-    @capability("plugins")
+    @capability("plugins", label="check a plugin's code")
     def validate(self, caller: Caller, path: str) -> dict:
         """Check a plugin file or folder the way the floor will before loading it.
         Changes nothing. Relative paths are in the workspace's plugins folder."""
@@ -61,18 +61,18 @@ class Plugins:
                 "errors": [str(f) for f in report.errors], "warnings": [str(f) for f in report.warnings],
                 "needs_process": report.needs_process, **_describe(m)}
 
-    @capability("plugins")
+    @capability("plugins", label="load a plugin")
     def load(self, caller: Caller, name: str) -> dict:
         """Load a plugin that is pending or failed. Answers its entry from list()."""
         return self._order(caller, "load", name)
 
-    @capability("plugins")
+    @capability("plugins", label="unload a plugin")
     def unload(self, caller: Caller, name: str) -> dict:
         """Unload a plugin (the plugins that need it unload first). It stays
         unloaded until load() or until its file changes."""
         return self._order(caller, "unload", name)
 
-    @capability("plugins")
+    @capability("plugins", label="reload a plugin")
     def reload(self, caller: Caller, name: str) -> dict:
         """Unload and load a plugin again, with whatever depends on it."""
         return self._order(caller, "reload", name)
@@ -104,7 +104,8 @@ def _describe(m: manifest.Manifest) -> dict[str, Any]:
         "provides": list(m.provides), "grants": list(m.grants), "pip": list(m.pip),
         "settings": m.settings, "files": list(m.files),
         "policies": [{"method": p.method, "doc": p.doc} for p in m.policies],    # its own rules for its methods
-        "methods": [{"name": x.full_name, "doc": x.doc, "returns": x.returns, "policy": _policy_doc(m, x.full_name),
+        "methods": [{"name": x.full_name, "label": x.label, "doc": x.doc, "returns": x.returns,
+                     "policy": _policy_doc(m, x.full_name),
                      "parameters": [{"name": p.name, "annotation": p.annotation, "default": p.default,
                                      "required": not p.has_default and not p.name.startswith("**")}
                                     for p in x.parameters]} for x in m.methods],

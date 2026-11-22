@@ -270,11 +270,24 @@ class Question:
     grant: tuple[str, tuple[str, ...]] | None = None     # what "always" would add: (standing key, entries)
     caller: dict = field(default_factory=dict)           # facts about the plugin asking (see data())
     mode: str = "ask"              # the approval mode(s) in force for this request: "ask", "auto+careful"
+    label: str = ""                # what the call does, in plain words ("run a command"); "" -> the call's name
+
+    @property
+    def text(self) -> str:
+        """The request in one plain sentence, for a person (or a model) to read:
+        "'helper' wants to run a command: git push origin main"."""
+        asker = self.caller.get("name") or self.who.rpartition(":")[2] or self.who
+        what = self.label or self.call
+        return f"'{asker}' wants to {what}" + (f": {self.detail}" if self.detail else "")
 
     def data(self) -> dict:
         """The whole question as plain data — everything an approval mode, a front
         end or a log could want to know:
 
+          text        the request in one plain sentence, for a person or a model:
+                      "'helper' wants to run a command: git push origin main"
+          label       what the call does in plain words ("run a command"; the
+                      method's @capability label, else its name)
           call        the method asked for ("fs.write"), or "run notes.search" /
                       "load notes" / "run tidy.py" for running a plugin's or script's code
           capability  its capability ("fs"); "" for code
@@ -294,7 +307,8 @@ class Question:
           mode        the approval mode in force for this request; several joined
                       with "+" when more than one applies ("auto+careful")
         """
-        return {"call": self.call, "capability": self.call.partition(".")[0] if " " not in self.call else "",
+        return {"text": self.text, "label": self.label or self.call,
+                "call": self.call, "capability": self.call.partition(".")[0] if " " not in self.call else "",
                 "title": self.title, "detail": self.detail,
                 "args": {k: v if len(repr(v)) <= 1000 else _short(v, 1000) for k, v in self.args.items()},
                 "who": self.who, "caller": dict(self.caller),
@@ -305,10 +319,10 @@ class Question:
                 "person": self.person, "mode": self.mode}
 
     def describe(self) -> str:
-        lines = [str(self.chain), f"{self.title}: '{self.who}' wants {self.call}"]
+        """The question for a terminal: the chain, the plain sentence, the
+        technical call and its arguments, the buttons."""
+        lines = [str(self.chain), self.text, f"  ({self.who} → {self.call})"]
         lines += [f"  {k}: {_short(v)}" for k, v in self.args.items() if v is not None]
-        if self.detail:
-            lines.append(f"  {self.detail}")
         lines.append("  " + "  ".join(f"[{label}]" for _, label in self.options))
         return "\n".join(lines)
 
@@ -394,8 +408,9 @@ class Policy:
         return mode if mode in BUILTIN_MODES or (self.offered and self.offered(mode)) else "ask"
 
     def check(self, chain: Chain, who: str, call: str, verdict: Verdict, args: dict | None = None,
-              caller: dict | None = None, key: str | None = None) -> None:
-        """Return if the call may go ahead; raise Denied if not. 'caller' is what
+              caller: dict | None = None, key: str | None = None, label: str = "") -> None:
+        """Return if the call may go ahead; raise Denied if not. 'label' is what
+        the call does in plain words, shown to the person instead of its name. 'caller' is what
         the floor knows about the plugin asking (Question.data); 'key' is where
         this call's standing answers live (default: the method itself,
         "proc.run"; "code" for running code).
@@ -427,7 +442,7 @@ class Policy:
         self._lockdown(modes, allowed, verdict, who, call)
         if allowed:
             return                                    # the person's own "always" outranks every other mode
-        question = self._question(who, call, verdict, args, caller, chain, modes, key, covers)
+        question = self._question(who, call, verdict, args, caller, chain, modes, key, covers, label)
         if not verdict.person and self._modes_decide(modes, question, who, call):
             return
         answer = self._ask_person(chain, question, who, call, verdict)
@@ -447,20 +462,22 @@ class Policy:
                              f"lockdown ({m.why}): refused without asking", "lockdown")
 
     @staticmethod
-    def _question(who, call, verdict: Ask, args, caller, chain, modes, key, covers) -> "Question":
+    def _question(who, call, verdict: Ask, args, caller, chain, modes, key, covers, label="") -> "Question":
         """The question as the person (or a mode) sees it, with its four answers:
         Allow once; Always allow (the grants the policy offered, else the whole
         method); Deny once; Always deny (the same). A question only the person
         may answer, or one nothing can stand for, offers no "always"."""
         grant = (key, tuple(covers)) if covers and not verdict.person else None
         options = [("once", "Allow once")]
+        shown = _shown_grant(label, *grant) if grant else ""
+        shown = shown if shown.startswith(":") else f" {shown}"
         if grant:
-            options.append(("always", f"Always allow {_named_grant(*grant)}"))
+            options.append(("always", f"Always allow{shown}"))
         options.append(("no", "Deny once"))
         if grant:
-            options.append(("never", f"Always deny {_named_grant(*grant)}"))
+            options.append(("never", f"Always deny{shown}"))
         return Question(who, call, verdict.title, verdict.detail, dict(args or {}), chain, tuple(options),
-                        verdict.person, grant, dict(caller or {}), "+".join(m.mode for m in modes))
+                        verdict.person, grant, dict(caller or {}), "+".join(m.mode for m in modes), label)
 
     def _modes_decide(self, modes: list[InForce], question: "Question", who: str, call: str) -> bool:
         """Every mode in force answers; a no refuses, all yes allows (True), any
@@ -515,6 +532,16 @@ def _named_grant(key: str, entries) -> str:
     if key == "code":
         return ", ".join(entries)
     return key if entries == (WHOLE,) else f"{key}: {', '.join(entries)}"
+
+
+def _shown_grant(label: str, key: str, entries) -> str:
+    """An "always" button's words after "Always allow" / "Always deny", for the
+    person: the method's label instead of its name — ": run a command — git
+    push", ": add two numbers" (the whole method)."""
+    entries = tuple(entries)
+    if key == "code" or not label:
+        return _named_grant(key, entries)
+    return f": {label}" if entries == (WHOLE,) else f": {label} — {', '.join(entries)}"
 
 
 def _what(verdict: Ask) -> str:

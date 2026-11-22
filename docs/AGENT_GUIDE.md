@@ -399,6 +399,8 @@ can read the handle's text, but sending it or revealing it is refused
   `subprocess = True` (always its own process), `memory_mb = 1024`.
 - **Answering dialogs:** a plugin that shows questions to the person marks
   one method `@dialog` (docs/SDK.md, "Answering dialogs").
+- **A plain name for a method:** `@capability("notes", label="delete a note")`
+  — what the user sees in approval questions instead of `notes.delete`.
 - **Your own rule for a method:** `@policy("notes.delete")` on a method
   `(self, sdk, request)` that answers `None`, `sdk.ask(...)` or
   `sdk.never(...)`; the floor runs it, read-only, before the method

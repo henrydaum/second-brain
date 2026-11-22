@@ -25,11 +25,12 @@ import hashlib
 import json
 import keyword
 import re
+import dataclasses
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from secondbrain.plugin import BUILTIN_MODES, MAX_MEMORY_MB, MAX_TIMEOUT, NAME_RE, Plugin
+from secondbrain.plugin import BUILTIN_MODES, MAX_LABEL, MAX_MEMORY_MB, MAX_TIMEOUT, NAME_RE, Plugin
 from secondbrain.sdk import SDK
 
 ENTRY = "plugin.py"                        # the entry file of a folder plugin
@@ -75,6 +76,7 @@ class Method:
     parameters: tuple[Parameter, ...] = ()   # not counting self and sdk
     returns: str = ""               # source text of the return annotation
     doc: str = ""
+    label: str = ""                 # what it does in plain words ("add a row to a table"); "" if not given
 
     @property
     def full_name(self) -> str:     # "db.insert"
@@ -422,7 +424,7 @@ def _methods(path: Path, cls: ast.ClassDef) -> tuple[list[Method], list[str], li
         _not_async(at, node, f"def {node.name}(self, sdk, ...):")
         if len(node.decorator_list) != 1:
             raise ManifestError(f"{at}: method '{node.name}' may carry no decorator other than @capability")
-        cap = _capability_of(at, marks[0], node.name)
+        cap, label = _capability_of(at, marks[0], node.name)
         if not NAME_RE.match(node.name):
             raise ManifestError(f"{at}: method '{node.name}' must match {NAME_RE.pattern!r}")
         if node.name in RESERVED_METHODS or node.name in HOOKS:
@@ -430,7 +432,7 @@ def _methods(path: Path, cls: ast.ClassDef) -> tuple[list[Method], list[str], li
         if node.name in seen:
             raise ManifestError(f"{at}: method '{node.name}' is defined twice")
         seen.add(node.name)
-        methods.append(_method(at, cap, node))
+        methods.append(dataclasses.replace(_method(at, cap, node), label=label))
     for mode in modes:
         if mode.method in seen:
             raise ManifestError(f"{path}: method '{mode.method}' is defined twice")
@@ -514,16 +516,27 @@ def _policy(at: str, node: ast.FunctionDef | ast.AsyncFunctionDef, marks: list, 
     return Policy(method, node.name, ast.get_docstring(node) or "")
 
 
-def _capability_of(at: str, mark: ast.AST, method: str) -> str:
+def _capability_of(at: str, mark: ast.AST, method: str) -> tuple[str, str]:
+    """The capability name and the optional label: @capability("db", label="add a row")."""
     if not isinstance(mark, ast.Call):
         raise ManifestError(f"{at}: say which capability '{method}' belongs to, e.g. @capability(\"db\")")
-    if mark.keywords or len(mark.args) != 1 or not isinstance(mark.args[0], ast.Constant) or not isinstance(mark.args[0].value, str):
-        raise ManifestError(f"{at}: @capability takes only the capability name, e.g. @capability(\"db\") "
-                            "(safety is decided by the floor, not the plugin)")
+    extra = [k for k in mark.keywords if k.arg != "label"]
+    if extra or len(mark.args) != 1 or not isinstance(mark.args[0], ast.Constant) or not isinstance(mark.args[0].value, str):
+        raise ManifestError(f"{at}: @capability takes the capability name and, if you like, a label: "
+                            f"@capability(\"db\", label=\"add a row to a table\") (safety is decided by the floor, "
+                            "not the plugin)")
     cap = mark.args[0].value
     if not NAME_RE.match(cap):
         raise ManifestError(f"{at}: capability name {cap!r} must match {NAME_RE.pattern!r} (e.g. 'db')")
-    return cap
+    label = ""
+    for k in mark.keywords:
+        if not (isinstance(k.value, ast.Constant) and isinstance(k.value.value, str)):
+            raise ManifestError(f"{at}: the label of '{method}' must be plain text, e.g. label=\"add a row to a table\"")
+        label = k.value.value.strip()
+        if "\n" in label or len(label) > MAX_LABEL:
+            raise ManifestError(f"{at}: the label of '{method}' must be a few words on one line, at most {MAX_LABEL} "
+                                "characters")
+    return cap, label
 
 
 def _method(at: str, cap: str, node: ast.FunctionDef) -> Method:

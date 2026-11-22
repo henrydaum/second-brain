@@ -300,7 +300,8 @@ def test_an_approval_names_the_request(stop, tmp_path):
     (d,) = person.seen
     assert d.kind == "approval" and d.type == "choice" and d.question.call == "fs.write"
     assert d.detail["call"] == "fs.write" and [o["answer"] for o in d.options] == ["once", "always", "no", "never"]
-    assert "asker" in d.body and "fs.write" in d.body
+    assert d.body.startswith("'asker' wants to write a file:") and "started by you, through asker" in d.body
+    assert d.detail["text"] == d.body.splitlines()[0] and d.detail["label"] == "write a file" and d.detail["call"] == "fs.write"
 
 
 def test_a_dialog_plugin_from_outside_the_app_answers_as_soon_as_it_runs(stop):

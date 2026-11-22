@@ -42,7 +42,7 @@ class Fs:
     name = "fs"
 
     # --- reading ----------------------------------------------------------------------
-    @capability("fs")
+    @capability("fs", label="read a file")
     def read(self, caller: Caller, path: str) -> str:
         """A text file's contents (UTF-8). For big or binary files use read_bytes."""
         p = _regular(path)
@@ -55,7 +55,7 @@ class Fs:
             raise Failed(f"{path} is over {MAX_READ // (1024 * 1024)} MB; read it with read_bytes(offset=, length=)", "too_large")
         return data.decode("utf-8", errors="replace")
 
-    @capability("fs")
+    @capability("fs", label="read a file's bytes")
     def read_bytes(self, caller: Caller, path: str, offset: int = 0, length: int = 0) -> bytes:
         """Raw bytes; offset/length read one window of a big file."""
         p = _regular(path)
@@ -74,7 +74,7 @@ class Fs:
             raise Failed(f"{path} grew past {MAX_READ_BYTES} bytes while being read", "too_large")
         return data
 
-    @capability("fs")
+    @capability("fs", label="look at a file's details")
     def stat(self, caller: Caller, path: str) -> dict:
         """{path, name, is_file, is_dir, is_symlink, size, mtime (ns)} of one path."""
         p = _readable(path)
@@ -88,12 +88,12 @@ class Fs:
                 "is_dir": stat_module.S_ISDIR(info.st_mode), "is_symlink": p.is_symlink(),
                 "size": info.st_size, "mtime": info.st_mtime_ns}
 
-    @capability("fs")
+    @capability("fs", label="check whether a file exists")
     def exists(self, caller: Caller, path: str) -> bool:
         """Whether a file or folder is there."""
         return resolve_path(path).exists()
 
-    @capability("fs")
+    @capability("fs", label="list a folder")
     def list(self, caller: Caller, path: str = ".", glob: str = "*", recursive: bool = False,
              files_only: bool = False, details: bool = False, sort: str = "name", limit: int = 1000) -> dict:
         """Entries of a folder: {root, entries, truncated, scan_truncated}. 'glob' filters
@@ -117,7 +117,7 @@ class Fs:
         return {"root": str(root), "entries": [_entry(e) if details else str(e) for e in entries[:limit]],
                 "truncated": len(entries) > limit, "scan_truncated": not scanned_all}
 
-    @capability("fs")
+    @capability("fs", label="search files")
     def search(self, caller: Caller, pattern: str, path: str = ".", glob: str = "", regex: bool = False,
                mode: str = "content", case_insensitive: bool = False, multiline: bool = False,
                context_lines: int = 0, limit: int = 100) -> dict:
@@ -186,7 +186,7 @@ class Fs:
                 "scan_truncated": not scanned_all, "skipped_binary": skipped_binary, "skipped_large": skipped_large}
 
     # --- writing: each judged by where it lands (floor/rules.py); reading is free ------
-    @capability("fs")
+    @capability("fs", label="write a file")
     def write(self, caller: Caller, path: str, data: str, mode: str = "overwrite") -> dict:
         """Create, overwrite (mode='overwrite') or add to (mode='append') a text file."""
         if not isinstance(data, str):
@@ -198,7 +198,7 @@ class Fs:
         """Free in the workspace, the temp folder and your allowed folders; otherwise ask."""
         return rules.writes(caller, request)
 
-    @capability("fs")
+    @capability("fs", label="write a file")
     def write_bytes(self, caller: Caller, path: str, data: bytes, mode: str = "overwrite") -> dict:
         """Create, overwrite or add to (mode='append') a file of raw bytes."""
         if not isinstance(data, (bytes, bytearray)):
@@ -210,7 +210,7 @@ class Fs:
         """As fs.write."""
         return rules.writes(caller, request)
 
-    @capability("fs")
+    @capability("fs", label="make a folder")
     def mkdir(self, caller: Caller, path: str, exist_ok: bool = True) -> dict:
         """Make a folder (and the ones above it). Only needed for a folder that must
         exist while empty — write makes folders on its own."""
@@ -232,7 +232,7 @@ class Fs:
         """As fs.write."""
         return rules.writes(caller, request)
 
-    @capability("fs")
+    @capability("fs", label="move or copy a file")
     def move(self, caller: Caller, src: str, dst: str, copy: bool = False) -> dict:
         """Move (or with copy=True, copy) a file or folder to exactly 'dst'. A file
         already at 'dst' is replaced; a folder already at 'dst' is refused."""
@@ -258,7 +258,7 @@ class Fs:
         """The destination is written; the source too, unless copying."""
         return rules.move(caller, request)
 
-    @capability("fs")
+    @capability("fs", label="delete a file")
     def delete(self, caller: Caller, path: str) -> dict:
         """Delete a file, or a folder and everything in it. A link is deleted, not what it points at."""
         p = _writable(path, link=True)
@@ -272,7 +272,7 @@ class Fs:
         """As fs.write, judging a link itself rather than what it points at."""
         return rules.writes(caller, request, link=True)
 
-    @capability("fs")
+    @capability("fs", label="make a scratch folder")
     def temp(self, caller: Caller, directory: bool = False, suffix: str = "") -> str:
         """A new empty scratch file (or folder) of the caller's own, in the data
         folder's temp space. Always allowed."""

@@ -10,7 +10,7 @@ from secondbrain.sdk import Failed
 class App:
     name = "app"
 
-    @capability("app")
+    @capability("app", label="shut down Second Brain")
     def shutdown(self, caller: Caller) -> str:
         """Unload every plugin and end Second Brain. Always asks."""
         return self._stop(caller, False)
@@ -20,7 +20,7 @@ class App:
         """Always asks, and only the person may answer — never an approval mode."""
         return Ask("Shut down Second Brain", person=True)
 
-    @capability("app")
+    @capability("app", label="restart Second Brain")
     def restart(self, caller: Caller) -> str:
         """Unload every plugin and start Second Brain again. Always asks."""
         return self._stop(caller, True)

@@ -36,25 +36,33 @@ CAPABILITY_MARK = "__capability__"
 APPROVAL_MODE_MARK = "__approval_mode__"
 DIALOG_MARK = "__dialog__"
 POLICY_MARK = "__policy__"
+LABEL_MARK = "__label__"
+MAX_LABEL = 80                 # characters in a capability method's human-readable label
 MAX_TIMEOUT = 3600.0           # the longest 'timeout' a plugin may declare, in seconds
 MAX_MEMORY_MB = 16384          # the most 'memory_mb' a plugin may declare
 BUILTIN_MODES = ("lockdown", "ask", "yolo")     # the floor's own approval modes
 
 
-def capability(name: str) -> Callable[[Callable], Callable]:
+def capability(name: str, label: str = "") -> Callable[[Callable], Callable]:
     """Mark a method as part of a capability this plugin provides.
 
-        @capability("db")
+        @capability("db", label="add a row to a table")
         def insert(self, sdk, table: str, row: dict) -> int: ...
 
-    makes db.insert available to other plugins. The capability name is the only
-    thing that can be passed — safety is decided by the floor, never by the plugin.
+    makes db.insert available to other plugins. 'label' is optional: what the
+    method does in a few plain words, as a person should read it — the floor
+    shows it in approval questions instead of "db.insert" ("'agent' wants to
+    add a row to a table"). Safety is decided by the method's @policy and the
+    floor, never by the label.
     """
     if not isinstance(name, str) or not NAME_RE.match(name):
         raise TypeError(f'@capability needs the capability name, e.g. @capability("db"), got {name!r}')
+    if not isinstance(label, str) or "\n" in label or len(label) > MAX_LABEL:
+        raise TypeError(f"@capability's label is a few words on one line, at most {MAX_LABEL} characters")
 
     def mark(method: Callable) -> Callable:
         setattr(method, CAPABILITY_MARK, name)
+        setattr(method, LABEL_MARK, label)
         return method
     return mark
 

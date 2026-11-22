@@ -32,7 +32,7 @@ DESCRIPTIONS = {
 class Approvals:
     name = "approvals"
 
-    @capability("approvals")
+    @capability("approvals", label="list the approval modes")
     def modes(self, caller: Caller) -> list[dict]:
         """Every approval mode that can be chosen now: [{name, provider, description, current}]."""
         current = self.mode(caller)
@@ -47,21 +47,21 @@ class Approvals:
                             "current": mode.name == current})
         return out
 
-    @capability("approvals")
+    @capability("approvals", label="read the approval mode")
     def mode(self, caller: Caller) -> str:
         """The approval mode the person chose. A plugin's mode counts as 'ask' while
         the plugin it was chosen from is not offering it, and comes back when it
         is again. (The modes governing the caller's own work: in_force.)"""
         return caller.dispatcher.policy.chosen()
 
-    @capability("approvals")
+    @capability("approvals", label="read the approval modes in force")
     def in_force(self, caller: Caller) -> list[dict]:
         """The approval modes governing the caller's work right now, and where
         each comes from: [{mode, why}] — the person's choice first, then what
         plugins in the chain ask for. A request must satisfy all of them."""
         return [{"mode": m.mode, "why": m.why} for m in caller.dispatcher.policy.in_force(caller.chain)]
 
-    @capability("approvals")
+    @capability("approvals", label="change the approval mode")
     def set_mode(self, caller: Caller, name: str) -> str:
         """Choose the approval mode. Tightening is free (to lockdown; to ask, unless
         leaving lockdown); anything looser asks the person."""

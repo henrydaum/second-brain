@@ -29,7 +29,7 @@ MAX_OPTIONS = 50
 class DialogSyscall:
     name = "dialog"
 
-    @capability("dialog")
+    @capability("dialog", label="ask you a question")
     def ask(self, caller: Caller, title: str, body: str = "", type: str = "text",
             options: list | None = None, default: Any = None) -> Any:
         """Ask the person a question and return the answer, or None if nobody
@@ -39,7 +39,7 @@ class DialogSyscall:
         dialog = self._dialog(caller, title, body, type, options, default)
         return self._ask(caller, dialog)
 
-    @capability("dialog")
+    @capability("dialog", label="ask for your yes or no")
     def approve(self, caller: Caller, reason: str) -> bool:
         """Ask for a yes or no, as an approval: the approval modes in force
         decide how (lockdown: False without asking; ask: the person answers;

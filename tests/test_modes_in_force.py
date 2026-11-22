@@ -315,8 +315,8 @@ def test_always_allow_and_deny_are_per_method_for_every_plugin(life, out):
     life.person.answers = ["always"]
     call(life, "setter.change", "a")                                 # config.write to another plugin's setting: asked
     q = life.person.asked[-1]
-    assert q.options == (("once", "Allow once"), ("always", "Always allow config.write"),   # no grant: the whole method
-                         ("no", "Deny once"), ("never", "Always deny config.write"))
+    assert q.options == (("once", "Allow once"), ("always", "Always allow: change a setting"),   # no grant: the whole method, by its label
+                         ("no", "Deny once"), ("never", "Always deny: change a setting"))
     assert q.grant == ("config.write", ("*",)) and q.data()["grant"] == {"key": "config.write", "entries": ["*"]}
     assert "subject" not in q.data()
     assert store.read("settings")["floor.standing"] == {"config.write": {"allow": ["*"], "deny": []}}
@@ -343,8 +343,8 @@ def test_always_allow_and_deny_are_per_method_for_every_plugin(life, out):
         call(life, "writer.write", outside(out))
     assert len(life.person.asked) == asked_so_far + 1
     q = life.person.asked[-1]
-    assert q.options == (("once", "Allow once"), ("always", f"Always allow fs.write: {folder}"),
-                         ("no", "Deny once"), ("never", f"Always deny fs.write: {folder}"))
+    assert q.options == (("once", "Allow once"), ("always", f"Always allow: write a file — {folder}"),
+                         ("no", "Deny once"), ("never", f"Always deny: write a file — {folder}"))
     assert err.value.code == "refused"
     assert store.read("settings")["floor.standing"]["fs.write"] == {"allow": [], "deny": [folder]}
     asked = len(life.person.asked)

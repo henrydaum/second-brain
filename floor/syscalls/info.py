@@ -16,13 +16,13 @@ from secondbrain.sdk import Failed
 class Info:
     name = "info"
 
-    @capability("info")
+    @capability("info", label="list what can be called")
     def list(self, caller: Caller) -> list[dict]:
         """Every method that can be called now: [{name, provider, summary}], built-ins first."""
         return [{"name": m["name"], "provider": m["provider"], "summary": m["doc"].split("\n", 1)[0]}
                 for m in _methods(caller.dispatcher)]
 
-    @capability("info")
+    @capability("info", label="describe a method")
     def describe(self, caller: Caller, name: str) -> list[dict]:
         """One method ('fs.read') or every method of a capability ('fs'), each as
         {name, provider, doc, parameters: [{name, annotation, default, required}], returns,
@@ -50,7 +50,8 @@ def _methods(dispatcher) -> list[dict]:
         policies = {p.method: p.doc or True for p in manifest.policies} if manifest else {}
         for name in box.methods:
             m = described.get(name)
-            provided.append({"name": name, "provider": box.name, "doc": m.doc if m else "", "policy": policies.get(name, False),
+            provided.append({"name": name, "provider": box.name, "label": m.label if m else "",
+                             "doc": m.doc if m else "", "policy": policies.get(name, False),
                              "parameters": [{"name": p.name, "annotation": p.annotation, "default": _plain(p.default),
                                              "required": not p.has_default and not p.name.startswith("*")}
                                             for p in (m.parameters if m else ())],
@@ -61,7 +62,7 @@ def _methods(dispatcher) -> list[dict]:
 def _from_function(name: str, provider: str, fn, skip: int, policy=None) -> dict:
     sig = inspect.signature(fn)
     params = list(sig.parameters.values())[skip:]
-    return {"name": name, "provider": provider, "doc": inspect.getdoc(fn) or "",
+    return {"name": name, "provider": provider, "label": getattr(fn, "__label__", ""), "doc": inspect.getdoc(fn) or "",
             "policy": (inspect.getdoc(policy) or True) if policy else False,    # what the floor's own rule says of itself
             "parameters": [{"name": ("*" if p.kind is p.VAR_POSITIONAL else "**" if p.kind is p.VAR_KEYWORD else "") + p.name,
                             "annotation": p.annotation if isinstance(p.annotation, str) else
