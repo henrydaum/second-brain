@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from floor import paths, policy
+from floor import dialogs, paths, policy
 from floor.dialogs import Dialog, Dialogs
 from floor.dispatch import Dispatcher
 from floor.lifecycle import Lifecycle
@@ -309,3 +309,29 @@ def test_a_dialog_plugin_from_outside_the_app_answers_as_soon_as_it_runs(stop):
     stop(life)
     assert {p["name"]: p["state"] for p in life.list()}["screen"] == "active"
     assert call(life, "asker.ask", "Name?") == "from screen"
+
+
+STUCK = '''
+import time
+from secondbrain import Plugin, dialog
+
+class Stuck(Plugin):
+    name = "stuck"
+    subprocess = True
+
+    @dialog
+    def show(self, sdk, d: dict):
+        time.sleep(60)                                   # never answers, and ignores the cancel too
+'''
+
+
+def test_a_dialog_plugin_that_never_returns_is_stopped(stop, monkeypatch):
+    monkeypatch.setattr(dialogs, "DIALOG_GRACE", 0.5)
+    life = floor(plugins=[("bundled", "stuck", STUCK), ("workspace", "asker", ASKER)])
+    stop(life)
+    life.dispatcher.dialogs.timeout = 0.3
+    box = life.registry.records["stuck"].box
+    assert box.where == "process"
+    assert call(life, "asker.ask", "Name?") is None                   # nobody answered in time
+    assert waits_for(lambda: box.dead)                                 # and the plugin's call did not hang for ever
+    assert "ran longer than" in box.why

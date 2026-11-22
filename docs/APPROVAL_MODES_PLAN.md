@@ -1,3 +1,5 @@
+*Historical: a plan or research note from when this was decided. Where it and the code disagree, the code and SDK.md / POLICY.md / BOXES.md / LIMITS.md are right.*
+
 # Approval modes — the plan (2026-11-21)
 
 *Status: built, including the wiring into each approval (docs/POLICY.md §6

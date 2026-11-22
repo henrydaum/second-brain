@@ -233,12 +233,13 @@ def test_a_download_never_leaves_http(http, server, tmp_path):
 # --- secrets ------------------------------------------------------------------------------------
 
 def test_secret_handles_are_revealed_on_the_way_out(d, http, server):
-    d.boxes["svc"] = SimpleNamespace(declared={"secret_k": {"default": ""}}, stop=lambda: None)
+    d.boxes["svc"] = SimpleNamespace(name="svc", key="bundled:svc", tree="bundled",
+                                     declared={"secret_k": {"default": ""}}, stop=lambda: None)
     store.write("settings", {"svc.secret_k": "hunter2"})
     with pytest.raises(Denied) as err:                        # a stranger's request may not carry svc's secret
         http(f"{server}/headers", headers={"Authorization": "Bearer <secret:svc.secret_k>"})
     assert err.value.code == "never" and "belongs to 'svc'" in str(err.value)
-    http = lambda url, **kw: d.dispatch(Chain("floor", ("svc", "tester")), "net.http", [url], kw)   # called by svc: fine
+    http = lambda url, **kw: d.dispatch(Chain("floor", ("svc",)), "net.http", [url], kw)   # svc's own request: fine
     a = http(f"{server}/headers", headers={"Authorization": "Bearer <secret:svc.secret_k>"}, parse="json")
     assert a["body"]["authorization"] == "Bearer hunter2"
     a = http(f"{server}/query?u=<secret:svc.secret_k>", params={"k": ["<secret:svc.secret_k>"]}, parse="json")
@@ -259,6 +260,15 @@ def test_secret_handles_are_revealed_on_the_way_out(d, http, server):
     assert err.code == "invalid_argument" and "s3cr3t" not in str(err)
     a = http(f"{server}/echo-hop?k=<secret:svc.secret_k>", to_file="dl/e.bin")
     assert a["bytes"] == 3 and "s3cr3t" not in a["final_url"] and "?" not in a["final_url"]
+
+
+def test_a_secret_handle_works_only_for_its_owner_not_for_a_plugin_it_calls(d, server):
+    d.boxes["svc"] = SimpleNamespace(declared={"secret_k": {"default": ""}}, stop=lambda: None)
+    store.write("settings", {"svc.secret_k": "hunter2"})
+    with pytest.raises(Denied) as err:                        # svc called tester; tester sends svc's handle
+        d.dispatch(Chain("floor", ("svc", "tester")), "net.http", [f"{server}/headers"],
+                   {"headers": {"Authorization": "Bearer <secret:svc.secret_k>"}})
+    assert err.value.code == "never" and "belongs to 'svc'" in str(err.value)
 
 
 # --- downloads ------------------------------------------------------------------------------------

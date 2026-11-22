@@ -210,6 +210,32 @@ def test_a_workspace_draft_shadows_a_bundled_plugin_and_deleting_it_reveals_it(l
     assert call(life, "db.get") == "bundled" and life.get("db").tree == "bundled"
 
 
+def test_a_broken_workspace_draft_still_shadows_the_bundled_plugin_and_says_so(life):
+    write("db", source("db", ["db"], body="'bundled'"), tree="bundled")
+    life.start()
+    assert call(life, "db.get") == "bundled"
+    draft = write("db", "import os\n" + source("db", ["db"], body="'draft'"))
+    life.sync()
+    listed = {p["name"]: p for p in life.list()}
+    assert listed["db"]["state"] == "failed" and listed["db"]["tree"] == "workspace"
+    assert "sdk.fs" in listed["db"]["error"] and "bundled" in listed["db"]["error"] and "not loaded" in listed["db"]["error"]
+    with pytest.raises(Failed):
+        call(life, "db.get")
+    draft.write_text(source("db", ["db"], body="'draft'"))
+    life.sync()
+    assert call(life, "db.get") == "draft"
+    draft.unlink()
+    life.sync()
+    assert call(life, "db.get") == "bundled" and life.get("db").tree == "bundled"
+
+
+def test_a_broken_bundled_copy_does_not_hide_a_good_workspace_plugin(life):
+    write("db", "def (:\n", tree="bundled")
+    write("db", source("db", ["db"], body="'draft'"))
+    life.start()
+    assert call(life, "db.get") == "draft" and life.get("db").tree == "workspace"
+
+
 # --- on request ----------------------------------------------------------------------------
 
 def test_unload_on_request_holds_until_load(life):

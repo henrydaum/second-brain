@@ -5,7 +5,9 @@ its own ("cmd /c ..." mangles the quotes subprocess produces): None runs the
 argv as given, with no shell; "default" is /bin/sh (cmd.exe on Windows);
 "powershell" is pwsh (powershell.exe on Windows); "cmd" is Windows only.
 Commands get the floor's own environment, as in the user's terminal, minus
-variables that look like credentials (…KEY, …TOKEN, …SECRET, …PASSWORD).
+variables that look like credentials (…KEY, …TOKEN, …SECRET, …PASSWORD). The
+desktop's own variables (DISPLAY, XAUTHORITY, DBUS_SESSION_BUS_ADDRESS, XDG_…)
+are kept, so desktop tools work.
 
 Started processes live in their own process group, so stop reaches what they
 spawn. The registry is in memory: a restart forgets them, the log files stay.
@@ -177,12 +179,24 @@ def _invocation(argv: Any, shell: Any) -> tuple[list[str] | str, str]:
 # Best effort: names that usually hold credentials. The approval of a command is the real control.
 CREDENTIAL_RE = re.compile(r"(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|_PAT$|DSN|AUTH|DATABASE_URL|COOKIE|SESSION)",
                            re.IGNORECASE)
-KEEP_ENV = ("SSH_AUTH_SOCK",)                  # a socket, not a secret; git over ssh needs it
+# Kept before that filter is applied: the ordinary variables of a login, a terminal and a
+# desktop session. They hold names, paths and socket addresses, not credentials, yet some
+# look like them (XAUTHORITY has AUTH, DBUS_SESSION_BUS_ADDRESS has SESSION), and without
+# them desktop tools — notify-send, xdg-open, clipboard tools, git over ssh, gpg — fail.
+KEEP_ENV = frozenset({
+    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "TERM", "COLORTERM", "TZ", "TMPDIR",
+    "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "ICEAUTHORITY", "DBUS_SESSION_BUS_ADDRESS",
+    "DESKTOP_SESSION", "GDMSESSION", "SESSION_MANAGER", "KDE_FULL_SESSION", "KDE_SESSION_VERSION",
+    "KDE_SESSION_UID", "SSH_AUTH_SOCK", "GPG_AGENT_INFO",
+    "SESSIONNAME",                                 # Windows: 'Console', or the remote desktop session's name
+})
+KEEP_PREFIXES = ("LC_", "XDG_")                # the locale; the freedesktop session and base folders
 
 
 def _env() -> dict[str, str]:
     """The floor's environment without anything that looks like a credential."""
-    return {k: v for k, v in os.environ.items() if k in KEEP_ENV or not CREDENTIAL_RE.search(k)}
+    return {k: v for k, v in os.environ.items()
+            if k in KEEP_ENV or k.startswith(KEEP_PREFIXES) or not CREDENTIAL_RE.search(k)}
 
 
 def _folder(cwd: Any) -> Path:

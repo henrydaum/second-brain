@@ -1,3 +1,5 @@
+*Historical: a plan or research note from when this was decided. Where it and the code disagree, the code and SDK.md / POLICY.md / BOXES.md / LIMITS.md are right.*
+
 # The kernel, reviewed (2026-11-21)
 
 Where things stand after the architecture phase, before bug-hunting. I

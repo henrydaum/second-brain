@@ -39,7 +39,7 @@ method; none means free.
 | net.http | host on the allowed list (covers subdomains) | any other host (offer: always allow it); to_file judged as a write | |
 | proc.run / start | every command on the line only reads (git status, git log, ls, cat of a file fs.read would return, wc, head, …) or is on the allowed list ("git push", or "git" for all of git) | anything else (offer: always allow the commands not yet covered — all of them together, or no offer if one has no name); always asks, with no offer, when the command names one of Second Brain's own files | |
 | config.write | your own settings | anyone else's; floor.workspace only the person | the standing answers (§4), floor.approval_mode |
-| secrets.reveal | a secret of a plugin in the chain | | anyone else's |
+| secrets.reveal | its own secrets | | anyone else's, including a plugin it calls (a secret handle in net.http likewise: only its owner's requests carry the real value) |
 | app.shutdown, app.restart | | always, only the person | |
 
 A command line is split into its commands (floor/commands.py, ported from
@@ -63,7 +63,7 @@ judged in `run_script` (§3).
 
 ## 3. Running code: judged like a script (`policy.code`)
 
-- the validator trusts the code (pure standard library, the plugin API, its
+- the validator trusts the code (pure standard library, the names `secondbrain` exports, its
   own files) → **free**: everything it does goes through the SDK and is judged
   there;
 - it ships with the app (bundled) → **free**;
@@ -188,9 +188,9 @@ refused (`lockdown`).
 A plugin's mode method runs on the floor's own chain, with a 30-second limit
 and the asker's clocks paused; it is never asked about its own plugin's
 work, and anything it does itself that would need approval is refused
-(`unattended`). Likewise a `@dialog` plugin should answer without needing
-approval itself: such a request would wait behind the very dialog it is
-answering, until that times out.
+(`unattended`). Likewise a `@dialog` plugin answers on the floor's own
+chain: anything it does while answering that would need approval is refused
+at once (`unattended`), never queued behind the dialog it is answering.
 
 Moving the workspace (`floor.workspace`) is a question only the person may
 answer, and it can never be Second Brain's own data or code folder, or a
@@ -200,5 +200,5 @@ folder containing them: the workspace is written freely.
 
 - Installing (the plugin manager, later): ask once, record the imports.
 - A way to list and revoke standing permissions (/permissions).
-- Polish the old app had: never offering "always" for shells and
-  interpreters, merging list entries.
+- Merging list entries (the old app's polish); a plugin monitor before
+  crashed plugins are restarted automatically.

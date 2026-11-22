@@ -10,7 +10,7 @@ from floor import paths, store, syscalls
 from floor.boxes import open_plugin
 from floor.dispatch import Dispatcher
 from floor.policy import Chain
-from secondbrain import Failed, manifest
+from secondbrain import Denied, Failed, manifest
 from test_boxes import WHERE, plugin
 
 
@@ -128,6 +128,40 @@ def test_settings_read_write_and_secrets(d, where):
     with pytest.raises(Failed) as err:
         box.call("notes.reveal", ["max_results"])
     assert err.value.code == "invalid_argument"
+
+
+VAULT = '''
+from secondbrain import Plugin, capability
+
+class Vault(Plugin):
+    name = "vault"
+    settings = {"secret_key": {"default": "", "description": "the key"}}
+
+    @capability("vault")
+    def lend(self, sdk):
+        return sdk.helper.peek("vault.secret_key")
+'''
+
+HELPER = '''
+from secondbrain import Plugin, capability
+
+class Helper(Plugin):
+    name = "helper"
+
+    @capability("helper")
+    def peek(self, sdk, key: str):
+        return sdk.secrets.reveal(key)
+'''
+
+
+@pytest.mark.parametrize("where", WHERE)
+def test_a_secret_is_revealed_to_its_owner_only_not_to_a_plugin_it_calls(d, where):
+    open_plugin(plugin("vault", VAULT), d, where=where)
+    open_plugin(plugin("helper", HELPER), d, where=where)
+    store.write("settings", {"vault.secret_key": "hunter2"})
+    with pytest.raises(Denied) as err:
+        d.dispatch(Chain("user"), "vault.lend", [], {})               # user -> vault -> helper: helper may not see it
+    assert err.value.code == "never" and "belongs to 'vault'" in str(err.value)
 
 
 def test_stored_settings_reach_the_plugin_when_it_loads(d):

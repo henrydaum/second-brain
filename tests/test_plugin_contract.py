@@ -221,7 +221,11 @@ PREFIX = "from secondbrain import Plugin, capability\n"
     ("class X(Plugin):\n    name = 'x'\n    @capability('a')\n    def go(self, s): pass", "must start 'def go(self, sdk, ...)'"),
     ("class X(Plugin):\n    name = 'x'\n    @capability('a')\n    def go(self, sdk=None): pass", "'sdk' cannot have a default"),
     ("class X(Plugin):\n    name = 'x'\n    @capability('a')\n    def go(self, sdk, *a): pass", "cannot take *a"),
-    ("class X(Plugin):\n    name = 'x'\n    @capability('a')\n    async def go(self, sdk): pass", "cannot be async"),
+    ("class X(Plugin):\n    name = 'x'\n    @capability('a')\n    async def go(self, sdk): pass", "'go' is async; write it as a plain def"),
+    ("class X(Plugin):\n    name = 'x'\n    async def on_load(self, sdk): pass", "'on_load' is async; write it as a plain def: 'def on_load(self, sdk):'"),
+    ("class X(Plugin):\n    name = 'x'\n    async def on_unload(self, sdk): pass", "'on_unload' is async; write it as a plain def"),
+    ("class X(Plugin):\n    name = 'x'\n    @dialog\n    async def ask(self, sdk, dialog): pass", "'ask' is async; write it as a plain def"),
+    ("class X(Plugin):\n    name = 'x'\n    @approval_mode('careful')\n    async def careful(self, sdk, question): pass", "'careful' is async; write it as a plain def"),
     ("class X(Plugin):\n    name = 'x'\n    @capability('a')\n    def settings(self, sdk): pass", "reserved on Plugin"),
     ("class X(Plugin):\n    name = 'x'\n    @capability('a')\n    def go(self, sdk): pass\n    @capability('a')\n    def go(self, sdk): pass", "defined twice"),
     ("class X(Plugin):\n    name = 'x'\n    @capability('a')\n    def go(self, sdk, n=len('a')): pass", "must be a literal"),
@@ -306,6 +310,13 @@ def test_read_script(tmp_path):
     p = write(tmp_path, "def main(sdk, n=1):\n    sdk.log.info(n)\n    return n * 2\ndef helper(x):\n    return x\n", "double.py")
     sm = manifest.read_script(p)
     assert sm.functions == ("main",) and sm.grants == ("log.info",) and list(sm.files) == ["double.py"]
+
+
+def test_a_script_entry_function_cannot_be_async(tmp_path):
+    # the floor calls it without awaiting, so an async one would never run
+    p = write(tmp_path, "async def main(sdk):\n    sdk.log.info('hi')\nasync def helper(x):\n    return x\n", "hello.py")
+    with pytest.raises(ManifestError, match="'main' is async; write it as a plain def: 'def main\\(sdk, ...\\):'"):
+        manifest.read_script(p)
 
 
 # --- the plugin class and the SDK -------------------------------------------------

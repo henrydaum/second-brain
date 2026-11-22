@@ -273,15 +273,15 @@ class ProcessBox(Box):
                     if self.requests.acquire(blocking=False):
                         threading.Thread(target=self._serve, args=(message,), daemon=True).start()
                     else:
-                        self._answer(message, {"kind": "failed", "code": "busy", "message":
+                        self._answer(message, {"kind": "failed", "code": "busy", "retryable": True, "message":
                                                f"more than {MAX_REQUESTS} requests are already waiting; try again"})
                 elif kind == "ready":
                     self.ready_answer = message
                     self.ready.set()
                 else:
                     raise wire.ProtocolError(f"unexpected message kind {kind!r}")
-        except (wire.ProtocolError, Failed) as e:
-            self.why = f"it sent something that is not a valid message ({e})"
+        except (wire.ProtocolError, Failed, TypeError, KeyError, AttributeError) as e:
+            self.why = f"it sent something that is not a valid message ({type(e).__name__}: {e})"
             self.log.error("%s; stopping it", self.why)
             self._kill()
         except (OSError, ValueError):
@@ -393,9 +393,10 @@ class InlineBox(Box):
     def _call(self, method, args, kwargs, chain, timeout):
         token = _current.set(chain.push(self.name))
         try:
-            if method in ("on_load", "on_unload") and timeout:   # a hung hook must not hang the floor
+            if timeout:                                  # a hung call must not hang the floor (the thread can't be killed)
                 ctx = contextvars.copy_context()
-                return _with_grace(lambda: ctx.run(invoke, self, method, args, kwargs), timeout)
+                args, kwargs = wire.roundtrip(args), wire.roundtrip(kwargs)
+                return wire.roundtrip(_with_grace(lambda: ctx.run(invoke, self, method, args, kwargs), timeout))
             return wire.roundtrip(invoke(self, method, wire.roundtrip(args), wire.roundtrip(kwargs)))
         except Failed:
             raise
@@ -439,7 +440,7 @@ def _with_grace(fn, timeout: float | None):
     t.start()
     t.join(timeout)
     if t.is_alive():
-        raise Failed(f"did not finish within {timeout:.0f}s; left running", "timeout")
+        raise Failed(f"did not finish within {timeout:.0f}s; left running", "timeout", True)
     if "error" in out:
         raise out["error"]
     return out.get("value")

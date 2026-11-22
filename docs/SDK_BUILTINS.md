@@ -1,3 +1,5 @@
+*Historical: a plan or research note from when this was decided. Where it and the code disagree, the code and SDK.md / POLICY.md / BOXES.md / LIMITS.md are right.*
+
 # The built-in SDK — proposal
 
 > Decided 2026-11-20 (Henry): keep list agreed, except the plugin store becomes

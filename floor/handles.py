@@ -88,7 +88,8 @@ class Handles:
         entry = self._use(handle, chain.caller)
         if not entry.stream:
             raise Failed("that handle is not a stream", "invalid_argument")
-        batch = entry.owner.call(STREAM_NEXT, [Handle(entry.local, True)], {"max_items": max_items}, chain)
+        batch = entry.owner.call(STREAM_NEXT, [Handle(entry.local, True)], {"max_items": max_items}, chain,
+                                 timeout=_limit(entry.owner))
         if batch.get("done"):
             self._forget(handle.token)
         batch["items"] = self.export(entry.owner, batch["items"], chain.caller)
@@ -99,7 +100,7 @@ class Handles:
         entry = self._use(handle, chain.caller)
         self._forget(handle.token)
         if not entry.owner.dead:
-            entry.owner.call(RELEASE, [Handle(entry.local, entry.stream)], {}, chain)
+            entry.owner.call(RELEASE, [Handle(entry.local, entry.stream)], {}, chain, timeout=_limit(entry.owner))
 
     def drop(self, box: "Box") -> None:
         """A box stopped: its own tokens die; streams it was the only holder of are closed."""
@@ -117,7 +118,7 @@ class Handles:
         for _, e in orphaned:
             if not e.owner.dead:
                 try:
-                    e.owner.call(RELEASE, [Handle(e.local, e.stream)])
+                    e.owner.call(RELEASE, [Handle(e.local, e.stream)], timeout=_limit(e.owner))
                 except Failed:
                     pass
 
@@ -137,3 +138,10 @@ class Handles:
     def _forget(self, token: str) -> None:
         with self._lock:
             self._entries.pop(token, None)
+
+
+def _limit(box: "Box") -> float:
+    """How long one batch (or closing) may take: the provider's own per-call
+    limit, as for any call into it — a stream that hangs half way is cut off too."""
+    from floor.dispatch import CALL_TIMEOUT
+    return box.timeout or CALL_TIMEOUT

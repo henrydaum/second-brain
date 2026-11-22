@@ -168,12 +168,12 @@ def _ceiling(max_bytes: int | None) -> int:
 # --- talking to the server -------------------------------------------------------------
 
 def _own_secrets(caller: Caller, values) -> None:
-    """A secret handle may be used only by its owner, or by a plugin the owner called
+    """A secret handle may be used only by its owner, not by a plugin the owner called
     (the same rule as secrets.reveal): the handle's text is no secret, the value is."""
     for v in values:
         for m in HANDLE_RE.finditer(repr(v)):
             owner = m.group(1)
-            if owner != caller.name and owner not in caller.chain.links:
+            if owner != caller.name:
                 raise Denied(f"the secret {owner}.{m.group(2)} belongs to '{owner}'; '{caller.name}' may not send it", "never")
 
 

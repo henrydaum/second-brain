@@ -107,11 +107,11 @@ def reaches(param: str = "url") -> Rule:
 
 def _own_secrets(caller, args: dict) -> Verdict:
     """A secret handle in a request may be used only by the plugin that declared the
-    secret, or by one it called — the same rule as secrets.reveal."""
+    secret — not by a plugin it called — the same rule as secrets.reveal."""
     from floor.syscalls.config import HANDLE_RE
     for m in HANDLE_RE.finditer(repr(args)):
         owner = m.group(1)
-        if owner != caller.name and owner not in caller.chain.links:
+        if owner != caller.name:
             return Never(f"the secret {owner}.{m.group(2)} belongs to '{owner}'; '{caller.name}' may not send it")
     return FREE
 
@@ -191,7 +191,7 @@ def writes_setting(param: str = "key") -> Rule:
         owner, short = resolve(caller, args[param])
         if owner == FLOOR and (short in policy.STANDING or short in policy.ALWAYS):
             return Never("the standing permissions change only by your own 'always' answers")
-        if owner == FLOOR and f"{FLOOR}.{short}" == policy.MODE_SETTING:
+        if owner == FLOOR and f"{FLOOR}.{short}" in (policy.MODE_SETTING, policy.MODE_FROM):
             return Never("the approval mode changes only through approvals.set_mode")
         if owner == FLOOR and short == "workspace":
             return Ask(f"Move the workspace to {args.get('value')!r}", "everything in that folder could then be "
@@ -203,11 +203,12 @@ def writes_setting(param: str = "key") -> Rule:
 
 
 def reveals_secret(param: str = "key") -> Rule:
-    """A secret's plaintext goes only to a plugin in the chain that declared it."""
+    """A secret's plaintext goes only to the plugin that declared it: not to a plugin
+    it calls, which would then hold the credential itself."""
     def rule(caller, args: dict) -> Verdict:
         from floor.syscalls.config import resolve
         owner, short = resolve(caller, args[param])
-        if owner in caller.chain.links or owner == caller.name:
+        if owner == caller.name:
             return FREE
         return Never(f"the secret {owner}.{short} belongs to '{owner}'")
     return rule

@@ -2,7 +2,9 @@
 
 A plugin is a *.py file directly inside <tree>/plugins/, or a folder there
 holding plugin.py (its helpers live beside it in the folder). Trees are searched most specific first and
-the first plugin with a given name wins; a shadowed one is reported, not loaded.
+the first plugin with a given name wins; a shadowed one is reported, not loaded. That holds for a broken
+file too: a broken draft named like a plugin in a less specific tree (workspace/plugins/notes.py over the
+bundled notes) hides that plugin, so the breakage shows instead of the shipped copy quietly taking over.
 """
 from __future__ import annotations
 
@@ -22,6 +24,7 @@ class Discovery:
     broken: dict[Path, str] = field(default_factory=dict)          # file or folder -> why it is not a loadable plugin
     warnings: dict[str, list[str]] = field(default_factory=dict)   # plugin name -> validator warnings
     trusted: dict[str, bool] = field(default_factory=dict)         # plugin name -> the validator trusts its code
+    hidden: dict[str, Manifest] = field(default_factory=dict)      # plugin name -> a good plugin a broken file of that name hides
 
     def providers(self) -> dict[str, list[str]]:
         """capability -> names of the plugins that provide it (more than one = a conflict
@@ -35,7 +38,8 @@ class Discovery:
 
 def discover(plugin_dirs: list[Path]) -> Discovery:
     found = Discovery()
-    for folder in plugin_dirs:
+    broken_in: dict[str, int] = {}                     # a broken file's name -> the first tree it is in (0 = most specific)
+    for rank, folder in enumerate(plugin_dirs):
         if not folder.is_dir():
             continue
         candidates = [p for p in folder.glob("*.py")] + [d for d in folder.iterdir() if d.is_dir() and (d / manifest.ENTRY).is_file()]
@@ -53,16 +57,19 @@ def discover(plugin_dirs: list[Path]) -> Discovery:
             except ManifestError as e:
                 found.errors.append(e)
                 found.broken[path] = str(e)
+                broken_in.setdefault(path.stem, rank)
                 continue
             except OSError as e:                       # the file went away or changed while being read
                 found.broken[path] = f"{path}: could not be read ({e})"
+                broken_in.setdefault(path.stem, rank)
                 continue
-            if m.name not in found.plugins:
+            if m.name in found.plugins:
+                found.shadowed.append((m, found.plugins[m.name]))
+            elif broken_in.get(m.name, rank) < rank:   # a broken file of that name in a more specific tree
+                found.hidden.setdefault(m.name, m)
+            else:
+                found.plugins[m.name] = m
                 found.trusted[m.name] = report.trusted
                 if report.warnings:
                     found.warnings[m.name] = [str(w) for w in report.warnings]
-            if m.name in found.plugins:
-                found.shadowed.append((m, found.plugins[m.name]))
-            else:
-                found.plugins[m.name] = m
     return found

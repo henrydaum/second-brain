@@ -33,6 +33,8 @@ import types
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import secondbrain
+
 # Pure standard library: computation only, no way to reach files, network,
 # processes or the interpreter except through the few names in IMPURE_NAMES.
 # A dotted entry covers that module and everything under it.
@@ -53,10 +55,13 @@ PURE_MODULES = frozenset({
 PURE_NAMES = frozenset({("threading", n) for n in ("Lock", "RLock", "Event", "Condition", "Semaphore",
                                                    "BoundedSemaphore")})
 
-# What plugins import from the app itself. secondbrain.box and .loader run the
-# plugin machinery and are not for plugins.
-PLUGIN_API = frozenset({"secondbrain", "secondbrain.sdk", "secondbrain.plugin",
-                        "secondbrain.manifest", "secondbrain.wire"})
+# What plugins import from the app itself: these names, from 'secondbrain' or from the
+# module that defines them. The plugin API is the names, not the modules — anything
+# else in those modules (the 're' that sdk imports for itself) is not for plugins, and
+# the rest of the package (manifest, wire, box, loader) is the floor's machinery.
+PLUGIN_API = frozenset({"secondbrain", "secondbrain.sdk", "secondbrain.plugin"})
+PLUGIN_API_NAMES = tuple(secondbrain.__all__)
+USE_THE_API = f"plugins use: {', '.join(PLUGIN_API_NAMES)} (import from 'secondbrain')"
 
 FS = "sdk.fs (read, write, list, move, delete ...)"
 NET = "sdk.net.http"
@@ -270,10 +275,10 @@ def _classify(dotted: str) -> tuple[str, str]:
     top = dotted.partition(".")[0]
     if _within(dotted, PURE_MODULES):
         return "pure", ""
-    if dotted in PLUGIN_API or (top == "secondbrain" and dotted.count(".") == 0):
+    if dotted in PLUGIN_API:
         return "api", ""
     if top == "secondbrain":
-        return "error", "runs the plugin machinery; import from 'secondbrain' instead"
+        return "error", f"is the floor's machinery, not for plugins; {USE_THE_API}"
     fix = USE_SDK.get(dotted) or USE_SDK.get(top)
     if fix:
         return "error", f"reaches the outside world without the SDK; use {fix} instead"
@@ -358,6 +363,10 @@ def _resolve(dotted: list[str]) -> tuple[str, str] | None:
         return None
     for i in range(1, len(dotted)):
         here = ".".join(dotted[:i + 1])
+        # in the plugin API's modules, only its names (and its modules on the way to them)
+        if isinstance(obj, types.ModuleType) and obj.__name__ in PLUGIN_API \
+                and dotted[i] not in PLUGIN_API_NAMES and here not in PLUGIN_API and not dotted[i].startswith("__"):
+            return here, f"is not part of the plugin API; {USE_THE_API}"
         obj = getattr(obj, dotted[i], _MISSING)
         if obj is _MISSING:                      # maybe a submodule not imported yet
             if _classify(here)[0] in ("pure", "api"):

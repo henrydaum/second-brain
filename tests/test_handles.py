@@ -164,3 +164,39 @@ def test_a_stopped_holders_streams_are_closed(d, logfile, where):
     assert reader.call("reader.start_stream", ["one two three"]) == "one"
     reader.stop()
     assert "plugin.docs: words stream closed" in log_lines(logfile, "plugin.docs")
+
+
+STALLS = '''
+import time
+from secondbrain import Plugin, capability
+
+class Stalls(Plugin):
+    name = "stalls"
+    timeout = 1
+
+    @capability("stalls")
+    def ticks(self, sdk):
+        yield 1
+        time.sleep(10)                                   # hangs half way through the stream
+        yield 2
+'''
+
+TICKS = '''
+from secondbrain import Plugin, capability
+
+class Counter(Plugin):
+    name = "counter"
+
+    @capability("counter")
+    def read_all(self, sdk) -> list:
+        return list(sdk.stalls.ticks())
+'''
+
+
+@pytest.mark.parametrize("where", WHERE)
+def test_a_stream_that_hangs_is_cut_off_at_its_providers_timeout(d, where):
+    open_plugin(plugin("stalls", STALLS), d, where=where)
+    counter = open_plugin(plugin("counter", TICKS), d, where=where)
+    with pytest.raises(Failed) as err:
+        counter.call("counter.read_all")
+    assert err.value.code == "timeout"

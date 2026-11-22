@@ -297,3 +297,24 @@ def test_too_many_calls_at_once_are_refused_as_busy_not_fatal(d, monkeypatch):
         t.join()
     assert sorted(map(str, results)) == ["0.5", "0.5", "busy"]
     assert box.call("sleeper.nap", [0]) == 0
+
+
+def test_an_inline_plugin_is_held_to_its_timeout_too(d):
+    box = open_plugin(plugin("dawdler", '''
+import time
+from secondbrain import Plugin, capability
+
+class Dawdler(Plugin):
+    name = "dawdler"
+    timeout = 1
+
+    @capability("dawdler")
+    def nap(self, sdk, seconds: float) -> float:
+        time.sleep(seconds)
+        return seconds
+''', tree="bundled"), d)
+    assert box.where == "inline"
+    assert d.dispatch(Chain("user"), "dawdler.nap", [0.1], {}) == 0.1
+    with pytest.raises(Failed) as err:
+        d.dispatch(Chain("user"), "dawdler.nap", [3], {})
+    assert err.value.code == "timeout"

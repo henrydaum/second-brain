@@ -1,3 +1,5 @@
+*Historical: a plan or research note from when this was decided. Where it and the code disagree, the code and SDK.md / POLICY.md / BOXES.md / LIMITS.md are right.*
+
 # Frontends and dialogs — the plan (2026-11-21)
 
 **Status, 2026-11-21:** built — `@dialog` (named so, not `@frontend`),

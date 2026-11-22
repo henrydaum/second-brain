@@ -45,6 +45,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger("floor.dialogs")
 
 DIALOG_TIMEOUT = 300.0     # seconds to wait for an answer before taking None
+DIALOG_GRACE = 10.0        # seconds past the dialog's timeout before a dialog plugin that has not returned is stopped
+CANCEL_TIMEOUT = 10.0      # seconds a dialog plugin may take to hear a dialog was cancelled
 MAX_TEXT = 100_000         # longest text answer
 KINDS = ("approval", "input")
 TYPES = ("choice", "boolean", "text", "number", "integer")
@@ -172,7 +174,10 @@ class Dialogs:
             if fn is not None:
                 value = fn(dialog)
             else:
-                value = box.call("dialog:", [dialog.data()], chain=Chain("floor"))
+                # The person may take the whole DIALOG_TIMEOUT to answer; a plugin that has
+                # not returned a little after that (it ignored the cancel) is cut off.
+                value = box.call("dialog:", [dialog.data()], chain=Chain("floor"),
+                                 timeout=self.timeout + DIALOG_GRACE)
             if value is not None and not dialog.fits(value):
                 logger.warning("dialog %s: %s answered %r, which does not fit a %s question; ignored",
                                dialog.id, label, value, dialog.type)
@@ -190,7 +195,8 @@ class Dialogs:
                     if callable(cancel):
                         cancel(dialog.id)
                 elif not box.dead:
-                    box.call("dialog:", [{"kind": "cancel", "id": dialog.id}], chain=Chain("floor"))
+                    box.call("dialog:", [{"kind": "cancel", "id": dialog.id}], chain=Chain("floor"),
+                             timeout=CANCEL_TIMEOUT)
             except Exception as e:  # noqa: BLE001
                 logger.debug("dialog %s: cancelling at %s: %s", dialog.id, label, e)
         threading.Thread(target=run, name=f"dialog-{dialog.id}-cancel", daemon=True).start()

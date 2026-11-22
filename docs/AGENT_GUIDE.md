@@ -161,14 +161,17 @@ from floor.policy import Chain
 from floor.run import Floor
 
 
-def ask(question):                       # stands in for the user
-    print(question.describe())
-    return "once"                        # or "always" (adds to the user's allow-list), or "no"
+def ask(dialog):                         # stands in for the user: every question reaches this
+    if dialog.kind == "approval":        # an approval: dialog.question has the details
+        print(dialog.question.describe())
+        return "once"                    # or "always" (adds to the user's allow-list), "never", or "no"
+    print(dialog.title)                  # a plugin's own question (sdk.dialog.ask): answer in its type
+    return dialog.default
 
 
 paths.ensure_layout()
 log.setup(console=False)                 # the log goes to <data folder>/logs/second-brain.log
-floor = Floor(approver=ask)
+floor = Floor(answerer=ask)
 floor.start()                            # loads every plugin; watches the folders
 
 
@@ -209,10 +212,11 @@ Things to know about this harness:
 
 - `call(...)` is you acting **as the floor**: those calls are not judged.
   Calls your *plugins* make are judged, every time.
-- `ask` plays the user. It gets a question with the fields `who` (the
-  plugin asking, e.g. `workspace:todo`), `call` (`fs.write`), `title`,
-  `detail`, `args` (the call's arguments by name), `chain`, `options`
-  and returns `"once"`, `"always"` or `"no"`. Without an approver
+- `ask` plays the user. It gets a dialog; for an approval, `dialog.question`
+  has the fields `who` (the plugin asking, e.g. `workspace:todo`), `call`
+  (`fs.write`), `title`, `detail`, `args` (the call's arguments by name),
+  `chain`, `options`, and `ask` returns `"once"`, `"always"`, `"never"` or
+  `"no"`. Without an answerer
   (`Floor()`), every call that would ask is refused with `sdk.Denied`,
   code `unattended`.
 - Outside a plugin the two error classes are
@@ -336,7 +340,7 @@ its code needs a yes unless its libraries are on the allowed list**:
   or a plugin it requires did), nobody is asked: it stays `pending` with
   "needs your approval".
 - `floor.lifecycle.load("name", chain=Chain("user"))` from the harness asks
-  the approver. It returns the plugin's entry (read its `state` and
+  the answerer. It returns the plugin's entry (read its `state` and
   `error`; a "no" does not raise).
 - A "once" is for that one load. The next reload needs a yes again, and so
   does every call *another plugin* makes into it. So in practice answer

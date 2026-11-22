@@ -30,6 +30,8 @@ at the end.)
 |---|---|---|
 | waiting for an answer | 300 s, then "no answer" | `DIALOG_TIMEOUT`, floor/dialogs.py |
 | a text answer | 100,000 characters | `MAX_TEXT`, floor/dialogs.py |
+| a @dialog plugin still inside its dialog method | 300 s + 10 s, then a process box is stopped (an inline one is abandoned) | `DIALOG_GRACE`, floor/dialogs.py |
+| a @dialog plugin hearing a cancel | 10 s | `CANCEL_TIMEOUT`, floor/dialogs.py |
 | `sdk.dialog.ask`: title / body / options | 200 characters / 10,000 characters / 50 | floor/syscalls/dialog.py |
 
 ## Files (`sdk.fs`)
@@ -70,8 +72,9 @@ at the end.)
 
 ## The settings, for comparison
 
-Nine, all the floor's own, kept in settings.json: `floor.workspace`,
-`floor.approval_mode`, `floor.max_download_mb`, the four lists
+Ten, all the floor's own, kept in settings.json: `floor.workspace`,
+`floor.approval_mode` (and `floor.approval_mode_from`, the floor's note of
+the plugin it was chosen from), `floor.max_download_mb`, the four lists
 `floor.allowed_hosts`, `floor.writable_folders`, `floor.allowed_commands`,
 `floor.allowed_imports`, and the two per-plugin tables `floor.always_allow`
 and `floor.always_deny`. The lists and tables are written only by the

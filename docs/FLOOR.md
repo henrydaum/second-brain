@@ -107,9 +107,9 @@ ones to plugin code. They are always there and no plugin may provide one of
 the same name. Each receives a **Caller** from the floor (who is asking, and
 through which chain), so a plugin can't act under another's name. They are
 the only doors to the outside world: `log`, `fs`, `net.http`, `proc`,
-`scripts.run`, `config` / `secrets`, `paths.get`, `plugins`, `app.shutdown` / `restart`, `security` —
-plus `stream.next / close`, which the SDK calls itself. What's in and why:
-[SDK_BUILTINS.md](SDK_BUILTINS.md); how: [SYSCALLS_PLAN.md](SYSCALLS_PLAN.md).
+`scripts`, `config` / `secrets`, `paths.get`, `plugins`, `app.shutdown` / `restart`, `info`,
+`approvals`, `dialog` — plus `stream.next / close`, which the SDK calls itself. The reference:
+[SDK.md](SDK.md) (SDK_BUILTINS.md and SYSCALLS_PLAN.md are the historical plans).
 Everything else (the database, the Timekeeper, conversations) is a plugin,
 most of them bundled with the app.
 

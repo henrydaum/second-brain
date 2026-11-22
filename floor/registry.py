@@ -95,13 +95,21 @@ class Registry:
     def scan(self) -> dict[str, Record]:
         """What the plugin folders hold right now: one fresh record per plugin name,
         the most specific tree winning; a file that is not a loadable plugin gets a
-        FAILED record under its file name, unless a good plugin has that name."""
+        FAILED record under its file name, unless a good plugin in the same or a more
+        specific tree has that name. A broken draft that hides a good plugin in a less
+        specific tree says so: the good one is not loaded until the draft is fixed or removed."""
         found = discovery.discover(paths.dirs("plugins"))
         fresh = {name: Record(name, m.path, _tree(m.path), m, trusted=found.trusted.get(name, False),
                               held="" if m.autoload else NOT_AUTOLOADED)
                  for name, m in found.plugins.items()}
         for path, why in found.broken.items():
-            fresh.setdefault(path.stem, Record(path.stem, path, _tree(path), None, state=State.FAILED, error=why))
+            if path.stem in fresh:             # a good plugin of that name wins, or a broken file found first
+                continue
+            hidden = found.hidden.get(path.stem)
+            if hidden:
+                why += (f"\nThis broken copy hides the {_tree(hidden.path)} plugin '{path.stem}' ({hidden.path}), "
+                        "which is not loaded until this copy is fixed or removed.")
+            fresh[path.stem] = Record(path.stem, path, _tree(path), None, state=State.FAILED, error=why)
         return fresh
 
     def diff(self, fresh: dict[str, Record]) -> Changes:

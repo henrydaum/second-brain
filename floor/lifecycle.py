@@ -120,7 +120,7 @@ class Lifecycle:
             raise Failed("the plugin lifecycle is not running", "unavailable")
         if threading.current_thread() is self._thread:
             return fn()                                # an order given while carrying one out
-        slot: dict = {"done": threading.Event()}
+        slot: dict = {"done": threading.Event(), "waited": wait}
         self._orders.put((fn, slot))
         if not wait:
             return None
@@ -140,6 +140,8 @@ class Lifecycle:
             except BaseException as e:  # noqa: BLE001 — the worker must outlive any one order
                 if not isinstance(e, Failed):
                     logger.exception("a lifecycle order failed")
+                elif not slot["waited"]:                 # nobody is reading the answer (the watcher's syncs): say it here
+                    logger.error("a lifecycle order failed: %s", e)
                 slot["error"] = e
             finally:
                 slot["done"].set()

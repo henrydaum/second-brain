@@ -106,6 +106,43 @@ def test_plugin_machinery_is_not_for_plugins(tmp_path, source):
     assert not r.ok and "import from 'secondbrain'" in r.errors[0].message
 
 
+# The plugin API is a list of names, not of modules: what the API's own modules import
+# (pathlib in manifest, json in wire, re in sdk) must not come along with them.
+@pytest.mark.parametrize("source", [
+    "from secondbrain import manifest\nmanifest.Path('/etc/passwd').open()",
+    "import secondbrain.manifest as m\nm.Path('/etc/passwd').open()",
+    "import secondbrain\nsecondbrain.manifest.Path('/etc/passwd').open()",
+    "from secondbrain.manifest import Path",
+    "from secondbrain import wire\nwire.json.loads('1')",
+    "import secondbrain.wire",
+    "import secondbrain.sdk\nsecondbrain.sdk.re.compile('x')",
+    "from secondbrain import sdk\nsdk.re.compile('x')",
+    "import secondbrain.plugin as p\np.re.compile('x')",
+    "from secondbrain.sdk import re",
+    "from secondbrain.sdk import Stream",
+    "import secondbrain\nx = secondbrain.sdk.Kept",
+])
+def test_only_the_plugin_api_names_are_reachable_through_secondbrain(tmp_path, source):
+    r = check(tmp_path, source)
+    assert not r.ok, r.render()
+    assert "plugins use" in r.errors[0].message and "Plugin, capability" in r.errors[0].message
+
+
+def test_the_plugin_api_names_pass_by_every_route(tmp_path):
+    r = check(tmp_path, '''
+import secondbrain
+import secondbrain.sdk
+import secondbrain.plugin as sp
+from secondbrain import Plugin, capability, approval_mode, dialog, SDK, Denied, Failed, Handle, handle
+from secondbrain.sdk import SDK, Denied, Failed, Handle, handle
+from secondbrain.plugin import Plugin, capability, approval_mode, dialog
+from secondbrain import *
+
+x = (secondbrain.Plugin, secondbrain.sdk.Failed, sp.capability, SDK.Failed, secondbrain.__name__)
+''')
+    assert r.trusted, r.render()
+
+
 @pytest.mark.parametrize("call,fix", [
     ("open", "sdk.fs.read"), ("exec", "ordinary code"), ("eval", "json.loads"), ("compile", "ordinary code"),
     ("__import__", "import statement"), ("breakpoint", "sdk.log"), ("globals", ""), ("locals", ""),

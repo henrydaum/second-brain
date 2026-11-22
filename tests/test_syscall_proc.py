@@ -236,6 +236,19 @@ def test_commands_do_not_see_credentials(proc, monkeypatch):
     assert "sk-123" not in out and "ghp-123" not in out and "SB_PLAIN_SETTING=visible" in out
 
 
+def test_commands_keep_the_desktops_own_variables(proc, monkeypatch):
+    desktop = {"DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0", "XAUTHORITY": "/run/user/1000/gdm/Xauthority",
+               "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus", "XDG_RUNTIME_DIR": "/run/user/1000",
+               "XDG_SESSION_TYPE": "wayland", "DESKTOP_SESSION": "ubuntu", "SSH_AUTH_SOCK": "/run/user/1000/ssh",
+               "GPG_AGENT_INFO": "/run/user/1000/gnupg/S.gpg-agent:0:1", "LC_TIME": "en_GB.UTF-8"}
+    for name, value in desktop.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("MY_SESSION_TOKEN", "tok-123")                # still a credential
+    out = proc("run", ["env"])["stdout"].splitlines()
+    assert [f"{k}={v}" for k, v in desktop.items() if f"{k}={v}" not in out] == []
+    assert not any("tok-123" in line for line in out)
+
+
 def test_a_list_is_only_quoted_for_sh(proc):
     assert code(lambda: proc("run", ["echo", "$(id)"], shell="powershell")) == "invalid_argument"
 

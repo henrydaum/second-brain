@@ -207,7 +207,7 @@ program given by its path, and a line using redirection (`>`), `$VAR`,
 `$(...)`, backticks or a backslash — write files with `sdk.fs.write` instead
 of `>`, and prefer plain commands joined by `&&` or `|`. A command that
 names one of Second Brain's own files always asks. Commands get Second
-Brain's environment minus variables that look like credentials. A started
+Brain's environment minus variables that look like credentials (the desktop's own — DISPLAY, WAYLAND_DISPLAY, XAUTHORITY, DBUS_SESSION_BUS_ADDRESS, XDG_*, LC_*, SSH_AUTH_SOCK, GPG_AGENT_INFO — are kept). A started
 process's output goes to its `log` file, which begins with a header the floor
 writes (`$ command`, `# cwd: ...`); once stopped with `proc.stop` a process
 is forgotten, so `proc.status(id)` then says `not_found`. Reach for a script before a command:
@@ -253,7 +253,9 @@ sdk.secrets.reveal("secret_api_key")         # plaintext, for libraries that ope
 A setting whose name starts with `secret_` is a credential: `config.read`
 returns a handle (`"<secret:notes.secret_api_key>"`), never the value. Pass the
 handle to `sdk.net.http` and the floor substitutes the value. Use
-`secrets.reveal` only when a library does its own networking.
+`secrets.reveal` only when a library does its own networking. Only the plugin
+that declared a secret may send its handle or reveal it — not even a plugin it
+calls.
 
 ### Everything else
 ```python
@@ -464,6 +466,8 @@ every edit:
 |---|---|
 | `self.sdk`, `x = sdk`, `db = sdk.db` | use `sdk` from the method's argument, and write calls out in full |
 | `sdk.call(name)` with a computed name | write `sdk.cap.method(...)` |
+| `async def` for `on_load` / `on_unload`, a `@capability`, `@approval_mode` or `@dialog` method, or a script's `main(sdk, ...)` | a plain `def` (the floor calls it without awaiting) |
+| importing `secondbrain.manifest`, `.wire`, `.box`, `.loader`, or anything from `secondbrain` besides its exported names | `from secondbrain import Plugin, capability, ...` |
 | `@capability` with no name, or with extra arguments | `@capability("notes")` |
 | `def on_load(self)` | `def on_load(self, sdk)` |
 | a method `def go(self, x)` marked `@capability` | `def go(self, sdk, x)` |
@@ -493,7 +497,7 @@ be approved; what a library does by itself can't be seen.
 
 A plugin that uses only the pure standard library (`json`, `re`,
 `datetime`, `collections`, `dataclasses`, `urllib.parse`… — the list is
-`PURE_MODULES` in `floor/validator.py`), `secondbrain` and its own files
+`PURE_MODULES` in `floor/validator.py`), the names `secondbrain` exports (`Plugin`, `capability`, `approval_mode`, `dialog`, `SDK`, `Denied`, `Failed`, `Handle`, `handle`) and its own files
 is **trusted**: everything it does to the outside world goes through the SDK.
 `sdk.plugins.validate(path)` returns `ok`, `trusted` and a `verdict` in words.
 

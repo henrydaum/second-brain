@@ -1,3 +1,5 @@
+*Historical: a plan or research note from when this was decided. Where it and the code disagree, the code and SDK.md / POLICY.md / BOXES.md / LIMITS.md are right.*
+
 # Syscalls — implementation plan
 
 The built-in SDK methods every plugin gets, provided by the floor itself

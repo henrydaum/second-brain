@@ -1,3 +1,5 @@
+*Historical: a plan or research note from when this was decided. Where it and the code disagree, the code and SDK.md / POLICY.md / BOXES.md / LIMITS.md are right.*
+
 # Custom modes as minimums, and the new approval choices — the plan
 
 2026-11-21, for Henry. **Parts 1 and 2 are built** (docs/POLICY.md §4–6

@@ -1,3 +1,5 @@
+*Historical: a plan or research note from when this was decided. Where it and the code disagree, the code and SDK.md / POLICY.md / BOXES.md / LIMITS.md are right.*
+
 # What is a frontend? (research, 2026-11-21)
 
 For the question: how does the floor show a person an approval dialog, and

@@ -227,8 +227,11 @@ def read_script(path: str | Path) -> ScriptManifest:
     trees = _collect(path.parent, path.name, folder=False)
     tree = trees[path.name]
     _refuse_aliases(path, tree)
-    functions = tuple(n.name for n in tree.body if isinstance(n, ast.FunctionDef)
-                      and n.args.args and n.args.args[0].arg == "sdk")
+    entries = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+               and n.args.args and n.args.args[0].arg == "sdk"]
+    for n in entries:
+        _not_async(f"{path}:{n.lineno}", n, f"def {n.name}(sdk, ...):")
+    functions = tuple(n.name for n in entries)
     # Its limits are module-level assignments of plain literals (timeout = 300),
     # read here without running the code — the way a plugin's class attributes are.
     limits: dict[str, Any] = {}
@@ -245,7 +248,7 @@ def read_script(path: str | Path) -> ScriptManifest:
             raise ManifestError(f"{path}:{node.lineno}: '{key}' is declared twice")
         try:
             limits[key] = ast.literal_eval(value)
-        except ValueError:
+        except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
             raise ManifestError(f"{path}:{node.lineno}: '{key}' must be a plain number, e.g. {key} = 300") from None
     timeout, memory_mb = limits.get("timeout", 60.0), limits.get("memory_mb", 4096)
     if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0 < timeout <= MAX_TIMEOUT:
@@ -354,7 +357,7 @@ def _declarations(path: Path, cls: ast.ClassDef) -> dict[str, Any]:
             raise ManifestError(f"{path}:{node.lineno}: '{key}' is declared twice")
         try:
             decl[key] = ast.literal_eval(value)
-        except ValueError:
+        except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
             raise ManifestError(f"{path}:{node.lineno}: '{key}' must be a literal") from None
     return decl
 
@@ -383,6 +386,7 @@ def _methods(path: Path, cls: ast.ClassDef) -> tuple[list[Method], list[str], li
         if node.name == "__init__":
             raise ManifestError(f"{at}: plugins may not override __init__; do setup in on_load(self, sdk)")
         if node.name in HOOKS:
+            _not_async(at, node, f"def {node.name}(self, sdk):")
             a = node.args
             if [x.arg for x in a.args] != ["self", "sdk"] or a.vararg or a.kwarg or a.kwonlyargs or a.posonlyargs:
                 raise ManifestError(f"{at}: {node.name} must be written 'def {node.name}(self, sdk):'")
@@ -399,8 +403,7 @@ def _methods(path: Path, cls: ast.ClassDef) -> tuple[list[Method], list[str], li
         marks = [d for d in node.decorator_list if _dotted(d) in CAPABILITY_NAMES]
         if not marks:
             continue
-        if isinstance(node, ast.AsyncFunctionDef):
-            raise ManifestError(f"{at}: method '{node.name}' cannot be async (yet)")
+        _not_async(at, node, f"def {node.name}(self, sdk, ...):")
         if len(node.decorator_list) != 1:
             raise ManifestError(f"{at}: method '{node.name}' may carry no decorator other than @capability")
         cap = _capability_of(at, marks[0], node.name)
@@ -418,10 +421,17 @@ def _methods(path: Path, cls: ast.ClassDef) -> tuple[list[Method], list[str], li
     return methods, hooks, modes, dialog
 
 
+def _not_async(at: str, node: ast.FunctionDef | ast.AsyncFunctionDef, shape: str) -> None:
+    """The floor calls hooks, methods and script functions without awaiting them: an
+    async one would hand back a coroutine that never runs."""
+    if isinstance(node, ast.AsyncFunctionDef):
+        raise ManifestError(f"{at}: '{node.name}' is async; write it as a plain def: '{shape}' "
+                            "(the floor does not await it, so an async one would never run)")
+
+
 def _dialog(at: str, node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
     """@dialog on def method(self, sdk, dialog)."""
-    if isinstance(node, ast.AsyncFunctionDef):
-        raise ManifestError(f"{at}: the @dialog method '{node.name}' cannot be async")
+    _not_async(at, node, f"def {node.name}(self, sdk, dialog):")
     if len(node.decorator_list) != 1 or isinstance(node.decorator_list[0], ast.Call):
         raise ManifestError(f"{at}: write @dialog alone, with no arguments and no other decorator")
     if node.name in RESERVED_METHODS or node.name in HOOKS:
@@ -435,8 +445,7 @@ def _dialog(at: str, node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
 
 def _mode(at: str, node: ast.FunctionDef | ast.AsyncFunctionDef, marks: list, earlier: list[Mode]) -> Mode:
     """@approval_mode("name") on def method(self, sdk, question)."""
-    if isinstance(node, ast.AsyncFunctionDef):
-        raise ManifestError(f"{at}: approval mode '{node.name}' cannot be async")
+    _not_async(at, node, f"def {node.name}(self, sdk, question):")
     if len(node.decorator_list) != 1:
         raise ManifestError(f"{at}: '{node.name}' may carry @approval_mode and no other decorator")
     mark = marks[0]
@@ -488,7 +497,7 @@ def _method(at: str, cap: str, node: ast.FunctionDef) -> Method:
         if has_default:
             try:
                 value = ast.literal_eval(default)
-            except ValueError:
+            except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
                 raise ManifestError(f"{at}: default for '{arg.arg}' in '{node.name}' must be a literal") from None
             if not _is_json(value):
                 raise ManifestError(f"{at}: default for '{arg.arg}' in '{node.name}' must be JSON-shaped")

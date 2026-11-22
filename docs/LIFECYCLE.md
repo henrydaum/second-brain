@@ -91,7 +91,7 @@ loads, the second is FAILED and says who has it.
 ## 5. The API
 
 ```python
-floor = Floor(approver=ask)      # floor/run.py: dispatcher + lifecycle + watcher
+floor = Floor(answerer=ask)      # floor/run.py: dispatcher + lifecycle + watcher; ask(dialog) answers the person's dialogs
 floor.start()
 floor.lifecycle.list()           # every plugin: name, state, tree, provides, requires, error
 floor.lifecycle.load(name) / unload(name) / reload(name)

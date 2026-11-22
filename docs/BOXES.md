@@ -19,7 +19,7 @@ from floor.dispatch import Dispatcher
 from floor.policy import Chain
 from secondbrain import manifest
 
-d = Dispatcher(approver=ask_the_user)                # approver(Question) -> "once" | "always" | "no"
+d = Dispatcher(answerer=ask_the_user)                # answerer(Dialog) -> "once" | "always" | "never" | "no" (dialog.question has the details)
 box = open_plugin(manifest.read(path), d)            # start, on_load, then its capabilities are callable
 box.call("hello.greet", ["Henry"], chain=Chain("user"))
 box.stop()                                           # hide, let calls finish, on_unload, end
@@ -101,7 +101,8 @@ plugins inline too.
   default) count everything a call does, including the plugins it calls, except
   time spent waiting for the user to answer an approval prompt. A process box
   that runs over is killed; an inline call can only be abandoned (it keeps its
-  thread).
+  thread). Reading a stream is held to the provider's per-call limit for each
+  batch, and closing one to the same limit.
 - Errors cross unchanged: `Denied` stays `Denied`, with its code, through any
   number of boxes. A plugin exception becomes `Failed` (code `error`) and the
   box stays up. A crashed box answers everything in flight with `box_exited`

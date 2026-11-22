@@ -34,6 +34,8 @@ FLOOR_SETTINGS: dict[str, dict[str, Any]] = {
                   "watched and that can be written freely. Empty means the default, inside the data folder."},
     "approval_mode": {"default": "ask", "description": "How requests that need approval are answered: lockdown, "
                       "ask, yolo, or a mode a plugin offers. Change it with approvals.set_mode."},
+    "approval_mode_from": {"default": "", "description": "The plugin the approval mode was chosen from (empty for "
+                           "the floor's own modes). The floor's own note, written by approvals.set_mode."},
     **{name: {"default": [], "description": text} for name, text in policy.STANDING.items()},
     **{name: {"default": {}, "description": text} for name, text in policy.ALWAYS.items()},
 }
