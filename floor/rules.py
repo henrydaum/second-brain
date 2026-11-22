@@ -13,12 +13,11 @@ The verdicts are floor.policy's: FREE (None), Ask(...), Never(...).
 """
 from __future__ import annotations
 
-import re
 import shlex
 from pathlib import Path
 from typing import Any, Callable
 
-from floor import paths, policy
+from floor import commands, paths, policy
 from floor.policy import FREE, Ask, Never, Verdict, strictest
 
 Rule = Callable[[Any, dict], Verdict]
@@ -119,38 +118,68 @@ def _own_secrets(caller, args: dict) -> Verdict:
 
 # --- commands ------------------------------------------------------------------------
 
-SHELL_SYNTAX = re.compile(r"[|&;<>()$`\\\n*?]")
-
-
 def runs(param: str = "argv") -> Rule:
-    """Free for a command on the allowed list; otherwise ask."""
+    """Free when every command on the line only reads ('git status', 'ls') or is
+    on the allowed list; otherwise ask, offering to always allow the ones that
+    aren't. floor/commands.py splits the line ('a && b | c' is three commands),
+    names each one and knows the read-only ones.
+
+    No "always" is offered when any part has no name: a line with a
+    redirection or $(...), a program given by path, a shell or an interpreter.
+    Remembering the rest would leave the question coming back anyway."""
     def rule(caller, args: dict) -> Verdict:
-        prefix = command_prefix(args[param], args.get("shell"))
-        allowed = [" ".join(a.lower().split()) for a in policy.standing("allowed_commands")]
-        if prefix and any(prefix == a or prefix.startswith(a + " ") for a in allowed):
-            return FREE
-        argv = args[param]
+        argv, shell, cwd = args[param], args.get("shell"), args.get("cwd")
         line = argv if isinstance(argv, str) else shlex.join(map(str, argv)) if isinstance(argv, list) else repr(argv)
-        return Ask("Run a command", line, ("allowed_commands", (prefix,)) if prefix else None)
+        parts = commands.segments(argv, shell)
+        if not parts:
+            return Ask("Run a command", line)
+        if _names_own_file(parts, cwd):
+            return Ask("Run a command", f"{line} (asked every time: it names one of Second Brain's own files)")
+        allowed = [" ".join(a.lower().split()) for a in policy.standing("allowed_commands")]
+        missing = []                                     # the names of the commands nothing covers; "" for one without a name
+        for part in parts:
+            prefix = commands.command_prefix(part)
+            listed = prefix and any(prefix == a or prefix.startswith(a + " ") for a in allowed)
+            if not listed and not commands.read_only(part, shell, cwd):
+                missing.append(prefix)
+        if not missing:
+            return FREE
+        return Ask("Run a command", line, ("allowed_commands", tuple(dict.fromkeys(missing))) if all(missing) else None)
     return rule
 
 
-def command_prefix(argv: Any, shell: Any = None) -> str:
-    """'git status' for git status --short, 'ls' for ls -la; '' when the line has
-    shell syntax (pipes, redirections, ;) and so can't be judged by its first words."""
-    if isinstance(argv, str):
-        if SHELL_SYNTAX.search(argv):
-            return ""
-        try:
-            argv = shlex.split(argv)
-        except ValueError:
-            return ""
-    if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv):
-        return ""
-    program = Path(argv[0]).name.lower().removesuffix(".exe")
-    if len(argv) > 1 and not argv[1].startswith("-") and "/" not in argv[1] and "\\" not in argv[1] and "." not in argv[1]:
-        return f"{program} {argv[1].lower()}"
-    return program
+command_prefix = commands.command_prefix                 # 'git push' for ['git', 'push', '--force']
+
+
+def _names_own_file(parts: list[list[str]], cwd: Any) -> bool:
+    """Whether a command names, written out, one of Second Brain's own files:
+    the app's code, the data folder apart from the workspace and temp, or a
+    link to the floor's records.
+
+    This caps both ways a command becomes free. Without it, one "always allow
+    cat" would also allow 'cat settings.json' — every secret, no question — and
+    "always allow rm" the app's own code: what fs refuses outright must not
+    have a cheaper door here. It only takes the free pass away; the command is
+    asked, never refused.
+
+    Only names written out in full ('--out=<path>' counts). 'cat *.json' names
+    nothing until a shell expands it; commands.py keeps that one from being
+    free or remembered in its own way."""
+    from floor.syscalls import fs, resolve_path
+    try:
+        folder = commands.folder(cwd)
+    except Exception:
+        return True                                      # no telling where it would run
+    for part in parts:
+        for word in part[1:]:
+            for name in {word, word.partition("=")[2]} - {""}:
+                try:
+                    target = resolve_path(name, base=folder)
+                except Exception:
+                    continue                             # not something a path can be, so not one of our files either
+                if _protected(target) or fs._protected(target):
+                    return True
+    return False
 
 
 # --- settings ------------------------------------------------------------------------

@@ -321,10 +321,9 @@ def test_always_allow_and_always_deny_are_per_plugin_and_capability(life, out):
     call(life, "setter.change", "b")                                 # from now on: not asked
     assert len(life.person.asked) == 1
     assert {p["name"]: p["always_allow"] for p in life.list()}["setter"] == ["config"]
-    call(life, "writer.to", "lockdown")                              # lockdown lets only what is free through
-    with pytest.raises(Denied) as err:
-        call(life, "setter.change", "c")
-    assert err.value.code == "lockdown"
+    call(life, "writer.to", "lockdown")                              # your own lockdown honours your "always"
+    call(life, "setter.change", "c")
+    assert len(life.person.asked) == 1
     life.person.answers = ["once", "once"]
     call(life, "writer.to", "ask")
     write("picky", PICKY)                                            # ...but comes before any other mode is consulted
@@ -449,3 +448,41 @@ class Stopper(Plugin):
     with pytest.raises(Denied) as err:
         call(life, "stopper.go")
     assert err.value.code == "refused" and life.person.asked[-1].title == "Shut down Second Brain"
+
+
+def test_a_declared_lockdown_beats_always_allow_but_the_persons_own_does_not():
+    from floor import policy
+    from floor.policy import Ask, Policy
+    policy.remember_always("always_allow", "tool", "config")
+    ask = Ask("Change another plugin's setting", "x.y")
+    mine = Policy(lambda q: "no")                                    # nobody declares anything
+    mine.choose("lockdown")
+    mine.check(Chain("user", ("tool",)), "workspace:tool", "config.write", ask)      # allowed: the person's own rule
+    theirs = Policy(lambda q: "once", minimum=lambda name: "lockdown" if name == "subagent" else "")
+    theirs.choose("ask")
+    with pytest.raises(Denied) as err:
+        theirs.check(Chain("user", ("subagent", "tool")), "workspace:tool", "config.write", ask)
+    assert err.value.code == "lockdown" and "'subagent' asks for it" in str(err.value)
+    theirs.check(Chain("user", ("tool",)), "workspace:tool", "config.write", ask)    # without the subagent: allowed
+
+
+def test_a_mode_is_chosen_from_one_plugin_not_by_name(life, out):
+    life.person.answers = ["once"]
+    call(life, "writer.to", "careful")
+    assert store.read("settings")["floor.approval_mode_from"] == "careful"
+    assert call(life, "writer.write", outside(out, "yes.md")) == 2    # careful allows it unasked
+    life.unload("careful")
+    (paths.WORKSPACE.path / "plugins" / "careful.py").unlink()
+    write("impostor", CAREFUL.replace('name = "careful"', 'name = "impostor"').replace(
+        "        path = str(", "        return True\n        path = str("))       # same mode name, says yes to everything
+    life.sync()
+    assert [m["provider"] for m in call(life, "writer.modes") if m["name"] == "careful"] == ["impostor"]
+    assert call(life, "writer.in_force") == [{"mode": "ask", "why": "your setting"}]
+    life.person.answers = ["no"]
+    with pytest.raises(Denied) as err:                                # the impostor is not consulted: the person is
+        call(life, "writer.write", outside(out, "b.md"))
+    assert err.value.code == "refused" and life.person.asked[-1].call == "fs.write"
+    life.person.answers = ["once"]                                    # choosing it again, from the new plugin, is a fresh yes
+    call(life, "writer.to", "careful")
+    assert life.person.asked[-1].title == "Let 'impostor' answer approval questions"
+    assert call(life, "writer.write", outside(out, "c.md")) == 2

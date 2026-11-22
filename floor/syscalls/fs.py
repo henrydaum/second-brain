@@ -43,6 +43,7 @@ class Fs:
 
     # --- reading ----------------------------------------------------------------------
     def read(self, caller: Caller, path: str) -> str:
+        """A text file's contents (UTF-8). For big or binary files use read_bytes."""
         p = _regular(path)
 
         def go():
@@ -85,6 +86,7 @@ class Fs:
                 "size": info.st_size, "mtime": info.st_mtime_ns}
 
     def exists(self, caller: Caller, path: str) -> bool:
+        """Whether a file or folder is there."""
         return resolve_path(path).exists()
 
     def list(self, caller: Caller, path: str = ".", glob: str = "*", recursive: bool = False,
@@ -185,6 +187,7 @@ class Fs:
         return _put(path, data.encode("utf-8"), mode)
 
     def write_bytes(self, caller: Caller, path: str, data: bytes, mode: str = "overwrite") -> dict:
+        """Create, overwrite or add to (mode='append') a file of raw bytes."""
         if not isinstance(data, (bytes, bytearray)):
             raise Failed("write_bytes takes bytes; use write for text", "invalid_argument")
         return _put(path, bytes(data), mode)

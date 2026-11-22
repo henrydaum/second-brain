@@ -54,13 +54,14 @@ from secondbrain.sdk import Denied
 
 MAX_DEPTH = 8                  # longest chain of plugins calling plugins
 MODE_SETTING = "floor.approval_mode"     # where the chosen approval mode is kept
+MODE_FROM = "floor.approval_mode_from"   # the plugin it was chosen from ("" for the floor's own modes); the floor's own note
 
 # The standing permissions: the only consent that outlasts a call. Kept in the
 # floor's settings (floor.<name>); a plugin can read them but never write them.
 STANDING = {
     "allowed_hosts": "Sites plugins may reach without asking (a site covers its subdomains).",
     "writable_folders": "Folders plugins may write in without asking, besides the workspace.",
-    "allowed_commands": "Commands plugins may run without asking: a program ('ls') or a program and sub-command ('git status').",
+    "allowed_commands": "Commands plugins may run without asking: a program ('make') or a program and sub-command ('git push').",
     "allowed_imports": "Libraries Second Brain can't see inside that plugins and scripts may use without asking ('PIL', 'sqlite3').",
 }
 
@@ -277,12 +278,12 @@ class InForce:
 class Policy:
     def __init__(self, approver: Approver | None = None, can_ask: Callable[[Chain], bool] | None = None,
                  judge: Judge | None = None, minimum: Callable[[str], str] | None = None,
-                 offered: Callable[[str], bool] | None = None) -> None:
+                 offered: Callable[[str], str] | None = None) -> None:
         self.approver = approver
         self.can_ask = can_ask                        # is anyone there to answer a question from this chain?
         self.judge = judge                            # runs a plugin's approval mode
         self.minimum = minimum                        # a plugin's own 'min_approval_mode' ("" if none), by name
-        self.offered = offered                        # is this plugin mode on offer just now?
+        self.offered = offered                        # the plugin offering this mode just now, or ""
 
     @property
     def mode(self) -> str:
@@ -291,9 +292,23 @@ class Policy:
         value = store.read("settings").get(MODE_SETTING, "ask")
         return value if isinstance(value, str) and value else "ask"
 
-    @mode.setter
-    def mode(self, name: str) -> None:
-        store.update("settings", lambda s: s.__setitem__(MODE_SETTING, name))
+    def choose(self, name: str, provider: str = "") -> None:
+        """Record the person's choice of mode, and the plugin offering it — a
+        plugin's mode is chosen from that plugin, not by name alone: if another
+        plugin later offers a mode of the same name, it is not the one chosen."""
+        store.update("settings", lambda s: s.update({MODE_SETTING: name, MODE_FROM: provider}))
+
+    def chosen(self) -> str:
+        """The chosen mode if it can answer now, else "ask": a plugin's mode
+        counts only while the plugin it was chosen from is offering it."""
+        settings = store.read("settings")
+        name = settings.get(MODE_SETTING, "ask")
+        if not isinstance(name, str) or not name:
+            return "ask"
+        if name in BUILTIN_MODES:
+            return name
+        owner = self.offered(name) if self.offered else ""
+        return name if owner and owner == settings.get(MODE_FROM) else "ask"
 
     def in_force(self, chain: Chain) -> list[InForce]:
         """Every approval mode governing work on this chain: the person's
@@ -301,7 +316,7 @@ class Policy:
         'min_approval_mode'. A request must satisfy all of them (check()), so a
         plugin's own mode can only tighten. A plugin's mode that is not on
         offer just now counts as ask."""
-        found = [InForce(self._on_offer(self.mode), "your setting")]
+        found = [InForce(self.chosen(), "your setting")]
         for name in chain.links:
             wanted = self.minimum(name) if self.minimum else ""
             if not wanted:
@@ -323,9 +338,10 @@ class Policy:
         the floor knows about the plugin asking (Question.data).
 
         In order: free and never; the person's "always deny" for this plugin
-        and capability; lockdown; the person's "always allow"; then every
-        other approval mode in force is asked, and the strictest answer wins —
-        no, then ask the person, then yes."""
+        and capability; a lockdown a plugin in the chain asked for; the
+        person's "always allow"; the person's own lockdown; then every other
+        approval mode in force is asked, and the strictest answer wins — no,
+        then ask the person, then yes."""
         if verdict is FREE:
             return
         if isinstance(verdict, Never):
@@ -337,15 +353,20 @@ class Policy:
             raise Denied(f"'{who}' may not {call}: you chose to always deny '{plugin}' using {capability}", "refused")
         modes = self.in_force(chain)
         summary = "+".join(m.mode for m in modes)
+        allowed = bool(subject and capability in always("always_allow", plugin)
+                       and capability not in NOT_ALWAYS_ALLOWED)
         for m in modes:
-            # The one thing lockdown lets through: a question only the person may
-            # answer, when the lockdown is the person's own setting — so the
-            # person can always switch it off, whatever front end they use.
-            if m.mode == "lockdown" and not (verdict.person and not m.by_chain):
+            if m.mode != "lockdown":
+                continue
+            # A lockdown a plugin in the chain asked for lets nothing through.
+            # The person's own lockdown still honours the person's own answers:
+            # an "always allow", and a question only the person may answer — so
+            # they can always switch it off, whatever front end they use.
+            if m.by_chain or not (allowed or verdict.person):
                 raise Denied(f"'{who}' needs approval for {call} ({_what(verdict)}), and the approval mode is "
                              f"lockdown ({m.why}): refused without asking", "lockdown")
-        if subject and capability in always("always_allow", plugin) and capability not in NOT_ALWAYS_ALLOWED:
-            return                                    # the person's own "always" outranks any mode but lockdown
+        if allowed:
+            return                                    # the person's own "always" outranks every other mode
         options = [("once", "Allow once")]
         if verdict.always:
             options.append(("always", f"Always allow {', '.join(verdict.always[1])}"))

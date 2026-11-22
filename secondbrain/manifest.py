@@ -126,7 +126,8 @@ class Manifest:
 
 @dataclass(frozen=True)
 class ScriptManifest:
-    """A script: one .py file with a module-level entry function, main(sdk, **kwargs)."""
+    """A script: one .py file with a module-level entry function, main(sdk, **kwargs).
+    It may declare its own limits at module level: timeout = 300, memory_mb = 512."""
     path: Path
     root: Path
     entry: str
@@ -134,6 +135,9 @@ class ScriptManifest:
     grants: tuple[str, ...]
     functions: tuple[str, ...]            # module-level functions taking sdk first: possible entry points
     digest: str
+    doc: str = ""                         # the module docstring: what the script is for
+    timeout: float = 60.0                 # seconds one run may take
+    memory_mb: int = 4096                 # its memory ceiling (the same default as a plugin's)
 
 
 def read(path: str | Path) -> Manifest:
@@ -225,9 +229,33 @@ def read_script(path: str | Path) -> ScriptManifest:
     _refuse_aliases(path, tree)
     functions = tuple(n.name for n in tree.body if isinstance(n, ast.FunctionDef)
                       and n.args.args and n.args.args[0].arg == "sdk")
+    # Its limits are module-level assignments of plain literals (timeout = 300),
+    # read here without running the code — the way a plugin's class attributes are.
+    limits: dict[str, Any] = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            key, value = node.targets[0].id, node.value
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
+            key, value = node.target.id, node.value
+        else:
+            continue
+        if key not in ("timeout", "memory_mb"):
+            continue
+        if key in limits:
+            raise ManifestError(f"{path}:{node.lineno}: '{key}' is declared twice")
+        try:
+            limits[key] = ast.literal_eval(value)
+        except ValueError:
+            raise ManifestError(f"{path}:{node.lineno}: '{key}' must be a plain number, e.g. {key} = 300") from None
+    timeout, memory_mb = limits.get("timeout", 60.0), limits.get("memory_mb", 4096)
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0 < timeout <= MAX_TIMEOUT:
+        raise ManifestError(f"{path}: 'timeout' must be a number of seconds above 0 and at most {MAX_TIMEOUT:g}")
+    if isinstance(memory_mb, bool) or not isinstance(memory_mb, int) or not 64 <= memory_mb <= MAX_MEMORY_MB:
+        raise ManifestError(f"{path}: 'memory_mb' must be a whole number of megabytes from 64 to {MAX_MEMORY_MB}")
     files = {path.name: _sha(path)}
     return ScriptManifest(path=path, root=path.parent, entry=path.name, files=files,
-                          grants=tuple(sorted(_grants(path, tree))), functions=functions, digest=_digest(files))
+                          grants=tuple(sorted(_grants(path, tree))), functions=functions, digest=_digest(files),
+                          doc=ast.get_docstring(tree) or "", timeout=float(timeout), memory_mb=memory_mb)
 
 
 # --- files -------------------------------------------------------------------

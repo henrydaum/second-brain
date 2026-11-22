@@ -97,7 +97,7 @@ plugins inline too.
   who started it and which plugins it passed through; the floor sets it,
   never the box.
 - Calls carry ids, so one box serves several at once and A → B → A works.
-- Timeouts (plugin-to-plugin calls: 300 s; `on_load`: 60 s; scripts: 60 s by
+- Timeouts (plugin-to-plugin calls: 300 s; `on_load`: 60 s; scripts: their own `timeout`, 60 s by
   default) count everything a call does, including the plugins it calls, except
   time spent waiting for the user to answer an approval prompt. A process box
   that runs over is killed; an inline call can only be abandoned (it keeps its

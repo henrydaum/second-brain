@@ -19,7 +19,8 @@ at the end.)
 | stack reserved per call thread in a process box | 2 MB | `THREAD_STACK`, secondbrain/box.py |
 | plugins calling plugins, deepest | 8 | `MAX_DEPTH`, floor/policy.py |
 | one message between a box and the floor | 16 MB | `MAX_MESSAGE`, secondbrain/wire.py |
-| a script run | 60 s by default | `run_script`, floor/boxes.py |
+| a script run | 60 s and 4096 MB by default; the script's own `timeout` (at most 3600 s) and `memory_mb` (64 to 16384) | `read_script`, secondbrain/manifest.py |
+| background scripts | 16 running per caller (more: `busy`); 64 finished results kept until collected | `MAX_RUNNING`, `KEEP`, floor/syscalls/scripts.py |
 | a plugin's approval mode judging one question | 30 s, then the person is asked | `JUDGE_TIMEOUT`, floor/dispatch.py |
 | items a stream sends per read | 64 | `Handles.next`, floor/handles.py |
 

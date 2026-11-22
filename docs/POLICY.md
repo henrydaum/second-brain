@@ -34,13 +34,28 @@ method; none means free.
 
 | syscall | free | ask | never |
 |---|---|---|---|
-| fs.read / read_bytes / stat / exists / list / search / temp, log.\*, paths.get, plugins.\* (list, describe, validate, load, unload, reload), info.\*, config.read, proc.status / stop, scripts.run | always | | |
+| fs.read / read_bytes / stat / exists / list / search / temp, log.\*, paths.get, plugins.\* (list, describe, validate, load, unload, reload), info.\*, config.read, proc.status / stop, scripts.run / collect / stop / list | always | | |
 | fs.write / write_bytes / mkdir / delete / move | in the workspace, the temp folder, or a writable folder | elsewhere (offer: always allow this folder) | the data folder's own files (settings, logs, installed tree) and the app's code |
 | net.http | host on the allowed list (covers subdomains) | any other host (offer: always allow it); to_file judged as a write | |
-| proc.run / start | command on the allowed list ("git status", or "git" for all of git) | anything else (offer: always allow the command, unless it has shell syntax) | |
+| proc.run / start | every command on the line only reads (git status, git log, ls, cat of a file fs.read would return, wc, head, …) or is on the allowed list ("git push", or "git" for all of git) | anything else (offer: always allow the commands not yet covered — all of them together, or no offer if one has no name); always asks, with no offer, when the command names one of Second Brain's own files | |
 | config.write | your own settings | anyone else's; floor.workspace only the person | the standing answers (§4), floor.approval_mode |
 | secrets.reveal | a secret of a plugin in the chain | | anyone else's |
 | app.shutdown, app.restart | | always, only the person | |
+
+A command line is split into its commands (floor/commands.py, ported from
+the old Second Brain's parser): `a && b | c` is three, and each must be
+covered by itself, so allowing `git push` does not allow
+`git push && rm -rf x`. A command is named by its program and sub-command
+(`git push`, `rm`). Some have no name and so can never be always-allowed or
+matched by the list: a program given by path (`/tmp/x/git`), shells,
+interpreters and launchers (sh, bash, python, node, env, xargs, sudo, ssh,
+…), and any line with a redirection, `$VAR`, `$(...)`, backticks, a
+subshell, a `VAR=1` prefix, a backslash, a comment or an unbalanced quote.
+For cmd and PowerShell only a line of plain words is read at all; anything
+else asks. The read-only list is deliberately short and by (program,
+sub-command, flags): an unknown flag asks, and nothing that runs other code
+(pytest, make, npm install, find) is on it. It guards against carelessness,
+not against a hostile checkout.
 
 Paths are resolved first (symlinks followed), so the rule judges what the act
 really touches. scripts.run is free as a call; running the script's code is
@@ -100,9 +115,10 @@ and the first valid answer wins; the others are told to take it down. Every
 
 "This plugin" is the one making the request. Both tables only touch
 requests that need approval — what is free stays free. The order in
-`Policy.check`: "always deny" first; then lockdown, which lets nothing
-through that is not already free; then "always allow", which outranks every
-other mode. fs, net and proc are never allowed whole, only by folder, site
+`Policy.check`: "always deny" first; then a lockdown that a plugin in the
+chain declared, which lets nothing through; then "always allow", which
+outranks every other mode — your own lockdown included, since it is your own
+rule (as your allowed folders and sites stay free under it). fs, net and proc are never allowed whole, only by folder, site
 or command (when no list entry applies there is no "always allow"), and
 neither is `dialog`, since each question a plugin asks is a new one.
 Questions only the person may answer (switching the mode, stopping the app,
@@ -156,7 +172,10 @@ plugin's own — and declaring one can never loosen anything:
 | auto | careful | both are asked; alone only if both say yes |
 
 A mode that is not on offer just now (its plugin is not running) counts as
-ask. Because the whole chain counts, a plugin later in the chain cannot
+ask. Your chosen mode is remembered together with the plugin you chose it
+from (`floor.approval_mode_from`, the floor's own note): if that plugin goes
+and another offers a mode of the same name, the newcomer is not consulted —
+requests are asked — until you choose it yourself. Because the whole chain counts, a plugin later in the chain cannot
 loosen what an earlier one set; and because it is the chain, work handed off
 through a queue or a timer starts afresh without it (accepted: the policy
 guards against mistakes, not attacks). `sdk.approvals.in_force()` tells a

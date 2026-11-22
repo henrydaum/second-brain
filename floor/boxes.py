@@ -35,7 +35,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from floor import paths, policy, validator
 from floor.syscalls import config
@@ -506,9 +506,13 @@ def open_plugin(manifest: Manifest, dispatcher: Dispatcher, where: str | None = 
 
 
 def run_script(path: str | Path, dispatcher: Dispatcher, entry: str = "main", chain: Chain | None = None,
-               timeout: float | None = 60.0, args: list | None = None, kwargs: dict | None = None) -> Any:
+               timeout: float | None = None, args: list | None = None, kwargs: dict | None = None,
+               on_start: Callable[[Callable[[], None]], None] | None = None) -> Any:
     """Run a script's entry function — entry(sdk, *args, **kwargs), main by
-    default — in a fresh process box, and return what it returns."""
+    default — in a fresh process box, and return what it returns. The script's
+    own declarations set its time and memory limits ('timeout' here overrides
+    the first). 'on_start' is handed a function that kills the run, once its
+    box is up: how a background run is stopped early (floor/syscalls/scripts.py)."""
     args, kwargs = list(args or []), dict(kwargs or {})
     sm = read_script(path)
     if entry not in sm.functions:
@@ -521,10 +525,12 @@ def run_script(path: str | Path, dispatcher: Dispatcher, entry: str = "main", ch
     if name in dispatcher.boxes:                       # the same script already running: number this run
         name = f"{name}_{next(_numbers)}"
     box = ProcessBox(name, dispatcher, mode="script", tree=tree, root=sm.root,
-                     files=sm.files, entry=sm.entry, grants=sm.grants, report=report)
+                     files=sm.files, entry=sm.entry, grants=sm.grants, report=report, memory_mb=sm.memory_mb)
     dispatcher.enlist(box)
     try:
         box.start()
-        return box.call(entry, list(args), kwargs, chain=chain, timeout=timeout)
+        if on_start:
+            on_start(box._kill)
+        return box.call(entry, list(args), kwargs, chain=chain, timeout=sm.timeout if timeout is None else timeout)
     finally:
         box.stop(unload=False)

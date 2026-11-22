@@ -57,6 +57,8 @@ class Config:
         return self._visible(owner, short, values[short])
 
     def write(self, caller: Caller, key: str, value: Any) -> None:
+        """Store a setting's value: your own freely ('max_results'), another
+        plugin's ('notes.max_results') with approval."""
         owner, short = resolve(caller, key)
         spec = declared(caller.dispatcher, owner).get(short)
         if spec is None:

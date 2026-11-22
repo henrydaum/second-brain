@@ -39,6 +39,14 @@ Any module-level function whose first parameter is `sdk` can be an entry;
 Every script runs in a fresh process. Prefer a script to a shell command:
 everything a script does is an SDK call the floor can judge one by one.
 
+A run may take 60 seconds and 4096 MB of memory. A script that needs something
+else says so at module level, as plain numbers:
+
+```python
+timeout = 300        # seconds one run may take (at most 3600)
+memory_mb = 512      # its memory ceiling (64 to 16384)
+```
+
 ### A plugin
 
 ```python
@@ -189,15 +197,50 @@ sdk.proc.status(id=None, tail=4000)          # one process (+ output tail), or a
 sdk.proc.stop(id) -> {id, code, stopped, log}
 ```
 `argv` is a list run directly, with no shell. For pipes or `&&`, pass a
-string and `shell="default"`. Commands get Second Brain's environment minus
-variables that look like credentials. A started process's output goes to its `log`
-file. Reach for a script before a command: a command is a program the floor
-can't see into.
+string and `shell="default"`. Commands that only look — `git status`,
+`git log`, `git diff`, `ls`, `cat notes.txt`, `wc`, `head` — run without
+asking. Anything else asks the user, who can answer "always" for that command
+(`git push`, `make`); on a line with several commands every one of them must
+be read-only or allowed. Three things always ask and can't be always-allowed:
+a shell or interpreter (`sh -c`, `python x.py`, `env`, `xargs`, `sudo`), a
+program given by its path, and a line using redirection (`>`), `$VAR`,
+`$(...)`, backticks or a backslash — write files with `sdk.fs.write` instead
+of `>`, and prefer plain commands joined by `&&` or `|`. A command that
+names one of Second Brain's own files always asks. Commands get Second
+Brain's environment minus variables that look like credentials. A started
+process's output goes to its `log` file, which begins with a header the floor
+writes (`$ command`, `# cwd: ...`); once stopped with `proc.stop` a process
+is forgotten, so `proc.status(id)` then says `not_found`. Reach for a script before a command:
+a command is a program the floor can't see into.
 
 ### Scripts — `sdk.scripts`
 ```python
-sdk.scripts.run(path, entry="main", **kwargs)   # runs entry(sdk, **kwargs) in a fresh process
+sdk.scripts.run(path, entry="main", **kwargs)   # runs entry(sdk, **kwargs) in a fresh process, returns its value
+sdk.scripts.run(path, wait=False, **kwargs)     # starts it in the background: {id, script, started}
+sdk.scripts.collect(ids=None, timeout=None)     # [{id, script, state, ok, value, error}] for background runs
+sdk.scripts.stop(id)                            # cancels one; returns its report, state "cancelled"
+sdk.scripts.list()                              # [{name, tree, path, functions, doc, error}]
 ```
+Background runs are how several scripts work side by side:
+
+```python
+ids = [sdk.scripts.run("analyse.py", wait=False, doc=d)["id"] for d in documents]
+for report in sdk.scripts.collect(ids):         # waits for all of them
+    if report["ok"]:
+        sdk.log.info(report["value"])
+```
+`state` is `"running"`, `"done"`, `"failed"` or `"cancelled"`; `value` is what a
+done script returned; `error` is `{kind, message, code}` otherwise.
+`collect()` with no ids takes every background script you started.
+`timeout=None` waits until each has ended (its own `timeout` bounds that),
+`timeout=0` only looks: one still running comes back as `"running"` and can be
+collected again. A finished result is handed over once, then forgotten — asking
+for its id again is `not_found`. You can only collect or stop scripts you
+started, at most 16 of yours run in the background at once (more: `busy`, try
+again), and a restart forgets them. A background script is judged exactly like
+one you wait for: it asks the same questions and is refused the same things.
+`entry` and `wait` belong to `run`, so a script can't take keyword arguments
+with those names.
 
 ### Settings and secrets — `sdk.config`, `sdk.secrets`
 ```python
@@ -469,7 +512,8 @@ writes the question itself — you can't change what asks:
   ask (the default) puts it to the user, lockdown refuses without asking, yolo
   allows without asking, a plugin's mode decides for itself.
 - **never:** Second Brain's own files, the user's lists, another
-  plugin's secrets.
+  plugin's secrets. (Reading or copying Second Brain's own records —
+  settings.json and the like — fails with `sdk.Failed`, code `protected`.)
 
 When the answer is no, the call raises `sdk.Denied` with a code: `refused`
 (the user, or a mode, said no — or the user chose "always deny" for your

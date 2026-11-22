@@ -269,7 +269,7 @@ The full reference, with every parameter, is **docs/SDK.md**. In short:
 | `sdk.fs` | read, read_bytes, write, write_bytes, list, search, stat, exists, move, delete, mkdir, temp | reading is free anywhere except Second Brain's own records; writing is free in the workspace and the temp folder |
 | `sdk.net` | http | one call for everything: `sdk.net.http(url, method="GET", headers=, params=, json=, parse="json", to_file=)` → `{status, body, headers}`; a 404 is an answer, not an error |
 | `sdk.proc` | run, start, status, stop | `sdk.proc.run(["git", "status"])` → `{code, stdout, stderr}` |
-| `sdk.scripts` | run | `sdk.scripts.run("summary.py", title="Today")` |
+| `sdk.scripts` | run, collect, stop, list | `sdk.scripts.run("summary.py", title="Today")`; `run(..., wait=False)` then `collect()` runs several at once |
 | `sdk.config`, `sdk.secrets` | read, write; reveal | your settings; names starting `secret_` are credentials (§8) |
 | `sdk.plugins` | list, describe, validate, load, unload, reload | `describe(name)` lists a plugin's methods and parameters |
 | `sdk.log` | debug, info, warning, error | |

@@ -12,10 +12,14 @@ ask the person, or yes — and the strictest answer wins (floor/policy.py).
 """
 from __future__ import annotations
 
+import logging
+
 from floor import rules
 from floor.syscalls import Caller
 from secondbrain.plugin import BUILTIN_MODES
 from secondbrain.sdk import Failed
+
+logger = logging.getLogger("floor.approvals")
 
 DESCRIPTIONS = {
     "lockdown": "Refuse every request that needs approval, without asking.",
@@ -44,12 +48,9 @@ class Approvals:
 
     def mode(self, caller: Caller) -> str:
         """The approval mode the person chose. A plugin's mode counts as 'ask' while
-        its plugin is not running, and comes back when it runs again. (The mode
-        governing the caller's own work may be stricter: in_force.)"""
-        chosen = caller.dispatcher.policy.mode
-        if chosen not in BUILTIN_MODES and caller.dispatcher.mode_owner(chosen) is None:
-            return "ask"
-        return chosen
+        the plugin it was chosen from is not offering it, and comes back when it
+        is again. (The modes governing the caller's own work: in_force.)"""
+        return caller.dispatcher.policy.chosen()
 
     def in_force(self, caller: Caller) -> list[dict]:
         """The approval modes governing the caller's work right now, and where
@@ -60,7 +61,9 @@ class Approvals:
     def set_mode(self, caller: Caller, name: str) -> str:
         """Choose the approval mode. Tightening is free (to lockdown; to ask, unless
         leaving lockdown); anything looser asks the person."""
-        if name not in BUILTIN_MODES and caller.dispatcher.mode_owner(name) is None:
+        owner = None if name in BUILTIN_MODES else caller.dispatcher.mode_owner(name)
+        if name not in BUILTIN_MODES and owner is None:
             raise Failed(f"no approval mode '{name}'; approvals.modes() lists them", "not_found")
-        caller.dispatcher.policy.mode = name
+        caller.dispatcher.policy.choose(name, owner.name if owner else "")
+        logger.info("approval mode set to %s%s by %s", name, f" (from '{owner.name}')" if owner else "", caller.key)
         return name

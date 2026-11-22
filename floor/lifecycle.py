@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import logging
 import queue
+import re
 import threading
 from pathlib import Path
 from typing import Any, Callable
@@ -242,7 +243,9 @@ class Lifecycle:
         except Denied as e:
             record.against = {}
             if e.code in ASKABLE:
-                record.state, record.held = State.PENDING, f"needs your approval: {e}"
+                # "'floor' needs your approval for load x (...)" reads oddly after our own words: keep what and why
+                what = re.sub(r"^'[^']+' needs (your )?approval for ", "", str(e))
+                record.state, record.held = State.PENDING, f"needs your approval: {what}"
                 logger.warning("%s: not loaded, %s", record.name, record.held)
             else:
                 record.state, record.error = State.FAILED, str(e)

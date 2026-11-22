@@ -48,7 +48,7 @@ class Dispatcher:
         if answerer is not None:
             self.dialogs.add(answerer)
         self.policy = Policy(self._approve, self.dialogs.can_answer, self._judge, self._minimum,
-                             lambda mode: self.mode_owner(mode) is not None)
+                             lambda mode: getattr(self.mode_owner(mode), "name", ""))
         self.reserved = set(syscalls.names(self.syscall_objects))
         self.on_stop = None                        # set by whoever runs the app: on_stop(restart: bool)
         self.lifecycle = None                      # set by floor.lifecycle.Lifecycle, when plugins are managed
@@ -178,9 +178,11 @@ class Dispatcher:
         box = self.providers.get(method.partition(".")[0])
         if box is None or box.dead or method not in box.methods:
             raise Failed(f"'{method}' is not available to '{chain.caller}'{self._why_not(method)}", "unavailable")
+        if len(chain.links) >= MAX_DEPTH:              # this call would make the chain one plugin longer
+            raise Failed(f"calls nested more than {MAX_DEPTH} plugins deep: {chain} → {box.name}", "too_deep")
         if chain.links:
             self._check(chain, method, policy.code(box.name, box.tree, box.report),
-                        dict(enumerate(args)) | kwargs, call=f"run {method}")
+                        _by_name(box, method, args, kwargs), call=f"run {method}")
         return box.call(method, args, kwargs, chain, timeout=box.timeout or CALL_TIMEOUT)
 
     def _why_not(self, method: str) -> str:
@@ -194,7 +196,13 @@ class Dispatcher:
         return ""
 
     def close(self) -> None:
-        """Stop every box, then let each syscall release what it holds (running processes)."""
+        """Stop what syscalls started that would hold a box open (background
+        scripts), stop every box, then let each syscall release what it holds
+        (running processes)."""
+        for obj in self.syscall_objects:
+            first = getattr(obj, "_before_close", None)
+            if first:
+                first()
         for box in list(self.boxes.values()):
             try:
                 box.stop()
@@ -221,6 +229,16 @@ class Dispatcher:
             raise Denied(f"'{chain.caller}' calls {method}, which its code does not show; calls must be written "
                          f"out as sdk.<capability>.<method>(...)", "undeclared")
         self.policy.check(chain, caller.key, call or method, verdict, named, facts(caller))
+
+
+def _by_name(box: "Box", method: str, args: list, kwargs: dict) -> dict:
+    """A plugin method's arguments by parameter name, as a question shows them
+    (positional ones the manifest can't name become 'arg1', 'arg2', ...)."""
+    manifest = getattr(box, "manifest", None)
+    known = next((m.parameters for m in manifest.methods if m.full_name == method), ()) if manifest else ()
+    names = [p.name for p in known]
+    named = {(names[i] if i < len(names) else f"arg{i + 1}"): value for i, value in enumerate(args)}
+    return named | kwargs
 
 
 def facts(box: "Box") -> dict:

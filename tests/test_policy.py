@@ -132,16 +132,16 @@ def test_reaches(caller):
 
 def test_runs(caller):
     rule = rules.runs("argv")
-    asked = rule(caller, {"argv": ["git", "status", "--short"], "shell": None})
-    assert isinstance(asked, Ask) and asked.always == ("allowed_commands", ("git status",))
-    policy.remember("allowed_commands", ["git status", "ls"])
-    assert rule(caller, {"argv": ["git", "status"], "shell": None}) is FREE
-    assert rule(caller, {"argv": "ls -la", "shell": "default"}) is FREE
-    assert isinstance(rule(caller, {"argv": ["git", "push"], "shell": None}), Ask)
-    piped = rule(caller, {"argv": "ls | sh", "shell": "default"})                  # shell syntax: judged as a whole
+    asked = rule(caller, {"argv": ["git", "push", "--force"], "shell": None})
+    assert isinstance(asked, Ask) and asked.always == ("allowed_commands", ("git push",))
+    policy.remember("allowed_commands", ["git push", "rm"])
+    assert rule(caller, {"argv": ["git", "push"], "shell": None}) is FREE
+    assert rule(caller, {"argv": "rm -rf build", "shell": "default"}) is FREE
+    assert isinstance(rule(caller, {"argv": ["git", "pull"], "shell": None}), Ask)
+    piped = rule(caller, {"argv": "ls | sh", "shell": "default"})                  # every part is judged; sh has no name
     assert isinstance(piped, Ask) and piped.always is None
-    assert rules.command_prefix(["python", "train.py"]) == "python"
-    assert rules.command_prefix(["/usr/bin/Git.exe", "log"]) == "git log"
+    assert rules.command_prefix(["pytest", "test_x.py"]) == "pytest"
+    assert rules.command_prefix(["/usr/bin/Git.exe", "log"]) == ""                 # a path is not the bare program
 
 
 def test_settings_and_secrets(caller):

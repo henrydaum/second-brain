@@ -1,0 +1,374 @@
+"""Commands: what a command line will run, how each part is named, and which parts only read.
+
+Ported from the old Second Brain's sandbox/shell.py. Nothing here decides
+whether a command is *safe* — no program can decide that about another — so
+everything is asked by default, and this module only finds reasons not to ask:
+
+  segments(argv, shell)    the separate commands a line runs ("a && b | c" is
+                           three), or None when that can't be known for sure
+  command_prefix(argv)     the name one command is remembered by ("git push"),
+                           or "" when no honest name exists
+  read_only(argv, ...)     whether one command is a known look-don't-touch one
+
+The rule for sdk.proc (floor/rules.py, runs) puts them together: a line is free
+when every one of its commands is read-only or named on the person's allowed
+list; otherwise it asks, offering to remember the names that are missing.
+
+Every function here can only say "I recognise this" or stay silent. A mistake
+in the silent direction costs the person a question; that is the direction all
+the doubtful cases below are pushed in.
+"""
+from __future__ import annotations
+
+import os
+import re
+import shlex
+import stat
+from pathlib import Path
+from typing import Any
+
+from floor import paths
+
+WINDOWS = os.name == "nt"
+
+
+# --- what will run -------------------------------------------------------------------
+
+def segments(argv: Any, shell: Any) -> list[list[str]] | None:
+    """Every command this call would run, each as its list of words, or None if
+    that can't be known. Mirrors proc._invocation: a rule that reasons about a
+    different command than the one that runs is worse than no rule."""
+    listed = isinstance(argv, list) and bool(argv) and all(isinstance(a, str) for a in argv)
+    if shell is None:
+        return [list(argv)] if listed else None          # run exactly as given, no shell involved
+    if shell == "default" and not WINDOWS:
+        # /bin/sh. proc hands it a list as shlex.join(list), so a list is read
+        # back the way sh will read it: ['X=1', 'rm'] runs rm, whatever it looks like.
+        line = shlex.join(argv) if listed else argv
+        return _sh_segments(line) if isinstance(line, str) else None
+    # cmd.exe and PowerShell quote and expand by rules of their own, which
+    # nothing here implements. Only a line with nothing in it for them to
+    # interpret is read — plain words, which any shell splits at the spaces.
+    if isinstance(argv, str) and argv.strip() and set(argv) <= INERT:
+        return [argv.split()]
+    return None
+
+
+# Characters no shell has anything to say about: letters, digits, space, and
+# the punctuation of program names, flags, versions and paths. A list of what
+# is provably harmless, because a list of what is dangerous is never finished.
+INERT = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -_./:@+,=")
+
+# What separates one command from the next. Every other run of these
+# characters — > >> < 2>&1 <( ( ) ;; — is a redirection, a subshell or a
+# grouping, and is refused without keeping a list of them.
+OPERATORS = frozenset({"&&", "||", ";", "|", "&"})
+PUNCTUATION = frozenset("();<>|&")
+QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"")
+
+
+def _sh_segments(line: str) -> list[list[str]] | None:
+    """Split a /bin/sh line at && || ; | & into its commands, or None.
+
+    Refused outright, because in each case what happens is not in any command's
+    name, so no "always allow" could honestly describe it:
+      * redirection — "echo x > file" writes a file; allowing "echo" would
+        allow writing anywhere. fs.write is the door for that: it asks about the path.
+      * $VAR, $(...), backticks — the line that runs is not the line that was read.
+      * subshells and grouping, and a VAR=1 prefix (the first word is not the program).
+      * anything the lexer can't read, such as an unbalanced quote.
+
+    shlex does the splitting, since it knows the && in 'git commit -m "fix && ship"'
+    is inside a quote. It differs from sh in four places, and each is refused
+    up front rather than worked around:
+      * a backslash — shlex and sh agree on quotes only when nothing is escaped
+      * a newline — to sh it ends a command; to shlex it is a space
+      * a # outside quotes — shlex and sh disagree on where a comment starts
+      * a quoted operator on its own ("|", ';') — shlex hands it back looking
+        exactly like a real one
+    """
+    if not line.strip() or set(line) & set("\\\n\r$`"):
+        return None
+    if "#" in QUOTED.sub("", line) or any(set(q[1:-1]) and set(q[1:-1]) <= PUNCTUATION for q in QUOTED.findall(line)):
+        return None
+    lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    try:
+        tokens = list(lexer)
+    except ValueError:
+        return None
+    found: list[list[str]] = []
+    current: list[str] = []
+    for token in tokens:
+        if token and set(token) <= PUNCTUATION:
+            if token not in OPERATORS or not current:
+                return None                      # a redirection or a subshell; or an operator with nothing before it
+            found.append(current)
+            current = []
+        else:
+            current.append(token)
+    if current:
+        found.append(current)
+    if any("=" in command[0] for command in found):
+        return None                              # VAR=1 program: the first word is not what runs
+    return found or None
+
+
+# --- what a command is called --------------------------------------------------------
+
+# A word holding any of these abstains, in every function below. Run without a
+# shell they do nothing — but a list carrying one was written by somebody
+# expecting a shell, and asking settles it.
+METACHARACTERS = frozenset("|&;<>$`()\n\r")
+
+# Programs whose whole job is to run something named in their arguments: the
+# shells, the interpreters, and the launchers that wrap another command. They
+# are never named — so "Always allow python" is never offered, and writing
+# 'python' into the allowed list by hand allows nothing — because such an
+# entry would not be a permission with a shape; it would be every command
+# there is, under another name. (Versioned names count: python3.12 is python.)
+# Shell keywords are here too: in 'if true; then rm x; fi' the first words are
+# not programs at all.
+RUNS_ANYTHING = frozenset({
+    "sh", "bash", "zsh", "dash", "fish", "ksh", "csh", "tcsh", "cmd", "powershell", "pwsh",
+    "python", "pypy", "node", "nodejs", "deno", "bun", "ruby", "perl", "php", "lua", "osascript",
+    "env", "xargs", "sudo", "doas", "su", "nohup", "time", "timeout", "nice", "watch", "ssh", "busybox",
+    "eval", "exec", "command", "builtin", "source", ".",
+    "if", "then", "elif", "else", "fi", "for", "while", "until", "do", "done", "case", "esac", "function", "!", "{", "}",
+})
+
+
+def command_prefix(argv: list[str]) -> str:
+    """The name one command is allowed by: 'git push' for git push --force, 'rm'
+    for rm -rf x; '' when it has no honest name.
+
+    The same function names what an "always allow" answer stores and what a
+    later command is matched by, so the two can't drift apart. The unit is
+    (program, sub-command) and never a piece of the raw line: "git push" is
+    also how "git push && rm -rf /" starts.
+
+    No name for: a program given by path (/tmp/x/git is not the git the person
+    meant, and telling which it is means trusting PATH), a program the shell
+    would pick by pattern ("*", "~/tool"), a program that runs anything
+    (RUNS_ANYTHING), or a word with a shell character in it.
+
+    A second word that names a file is not a sub-command: 'pytest test_x.py'
+    is 'pytest', because 'pytest test_x.py' would read like permission for one
+    known file while allowing whatever that file says tomorrow.
+    """
+    if not argv or any(METACHARACTERS & set(word) for word in argv):
+        return ""
+    program = _program(argv[0])
+    if not program or _runs_anything(program):
+        return ""
+    rest = argv[1:]
+    # The one place an argument votes. The rule for sdk.proc never lets a
+    # remembered name cover a command that names one of Second Brain's own
+    # files, but it can only see names that are written out. cat and ls exist
+    # to show what they are pointed at, so 'cat *.json' gets no name at all.
+    if program in ("cat", "ls") and any(_expands(word) for word in rest):
+        return ""
+    if rest and not rest[0].startswith("-") and not set(rest[0]) & set("/\\."):
+        return f"{program} {rest[0].lower()}"
+    return program
+
+
+def _program(word: str) -> str:
+    """A program's bare name, lower-cased, without '.exe'; '' if it is a path or a pattern."""
+    if "/" in word or "\\" in word or _expands(word):
+        return ""
+    return word.lower().removesuffix(".exe")
+
+
+def _runs_anything(program: str) -> bool:
+    return program in RUNS_ANYTHING or program.rstrip("0123456789.") in RUNS_ANYTHING
+
+
+def _expands(word: str) -> bool:
+    """Whether a shell would replace this word with file names: a glob, braces, or a leading ~."""
+    return bool(set(word) & set("*?[]{}")) or word.startswith("~")
+
+
+# --- commands that only read ---------------------------------------------------------
+#
+# What this buys is the questions that carry no information: a person clicking
+# through 'git status' forty times a day is being trained not to read the one
+# question that matters. Three rules keep it sound:
+#
+#   1. Abstain, never deny. The answer is "this only reads" or nothing; a
+#      mistake costs a question.
+#   2. The unit is (program, sub-command) and its flags. git is not read-only;
+#      'git status' is. An unknown flag abstains, which is what keeps this a
+#      list of what is allowed rather than a list of what is not.
+#   3. No parsing. A shell character anywhere abstains without looking further.
+#
+# It never covers anything that runs other code by design — npm install,
+# pytest, make, python script.py. Those are few by count and most of the
+# consequence, and they stay asked. It is sound against carelessness, not
+# against a hostile repository: even 'git diff' can be configured by a
+# checkout to run a program.
+
+# (program, sub-command) -> (flags allowed, whether bare words are allowed too).
+# A sub-command of "" means the program takes none.
+#
+# Bare words mean opposite things to neighbouring verbs: to 'git log' one is a
+# branch or a file to read; to 'git branch' it is a branch to create.
+#
+# Left out on purpose:
+#   find                   read-only until -exec, and -exec is a flag
+#   git config             sets as readily as it gets
+#   pytest --collect-only  collecting imports every test file, which runs code
+#   tail -f                never returns
+#   sort -o                writes its output to a file
+READ_ONLY = {
+    ("git", ""): (frozenset({"--version"}), False),
+    ("git", "status"): (frozenset({"-s", "--short", "-b", "--branch", "--porcelain", "--long"}), False),
+    ("git", "log"): (frozenset({"--oneline", "--graph", "--decorate", "--stat", "--pretty", "--format", "--author",
+                                "--since", "--until", "--max-count", "-n", "--no-merges", "--name-only",
+                                "--name-status", "--reverse"}), True),
+    ("git", "diff"): (frozenset({"--stat", "--cached", "--staged", "--numstat", "--shortstat", "--name-only",
+                                 "--name-status"}), True),
+    ("git", "show"): (frozenset({"--stat", "--oneline", "--pretty", "--format", "--name-only"}), True),
+    ("git", "branch"): (frozenset({"-a", "--all", "-v", "-vv", "--list", "--show-current"}), False),
+    ("git", "remote"): (frozenset({"-v", "--verbose"}), False),
+    ("git", "rev-parse"): (frozenset({"--abbrev-ref", "--short", "--show-toplevel", "--git-dir",
+                                      "--is-inside-work-tree"}), True),
+    ("git", "blame"): (frozenset({"-L", "--line-porcelain", "--porcelain", "-s", "-e", "-w", "--show-name"}), True),
+    ("git", "ls-files"): (frozenset({"--cached", "--others", "--modified", "--deleted", "--stage", "-s", "-m", "-d",
+                                     "-o", "-c", "--exclude-standard"}), True),
+    ("git", "cat-file"): (frozenset({"-p", "-t", "-s", "-e", "--batch-check"}), True),
+    ("git", "describe"): (frozenset({"--tags", "--always", "--dirty", "--abbrev", "--long"}), True),
+    ("git", "rev-list"): (frozenset({"--count", "--max-count", "-n", "--all", "--oneline", "--no-merges",
+                                     "--reverse"}), True),
+    ("git", "grep"): (frozenset({"-n", "-i", "-l", "-w", "-E", "-F", "-c", "--name-only", "--line-number",
+                                 "--untracked"}), True),
+    # 'git tag <name>' creates one, so only the listing flags, and no bare words.
+    ("git", "tag"): (frozenset({"-l", "--list", "-n"}), False),
+
+    # Reading files, sizes and shapes: each is the shell spelling of something fs.read or fs.list already gives.
+    ("wc", ""): (frozenset({"-l", "-w", "-c", "-m", "-L"}), True),
+    ("head", ""): (frozenset({"-n", "-c", "-q", "-v"}), True),
+    ("tail", ""): (frozenset({"-n", "-c", "-q", "-v"}), True),
+    ("nl", ""): (frozenset({"-b", "-n", "-w", "-s"}), True),
+    ("cut", ""): (frozenset({"-d", "-f", "-c", "-b", "--delimiter", "--fields", "--characters"}), True),
+    ("sort", ""): (frozenset({"-n", "-r", "-u", "-k", "-t", "-f", "-h", "-b", "--numeric-sort", "--reverse",
+                              "--unique"}), True),
+    ("uniq", ""): (frozenset({"-c", "-d", "-u", "-i"}), True),
+    ("diff", ""): (frozenset({"-u", "-r", "-q", "-w", "-b", "-i", "-N", "-c", "--unified", "--brief",
+                              "--recursive"}), True),
+    ("file", ""): (frozenset({"-b", "-i", "--brief", "--mime", "--mime-type"}), True),
+    ("stat", ""): (frozenset({"-c", "-t", "-L", "--format"}), True),
+    ("du", ""): (frozenset({"-h", "-s", "-a", "-c", "-b", "--max-depth"}), True),
+    ("basename", ""): (frozenset({"-s", "-a"}), True),
+    ("dirname", ""): (frozenset(), True),
+    ("which", ""): (frozenset({"-a"}), True),
+    ("md5sum", ""): (frozenset({"-b", "-c"}), True),
+    ("sha256sum", ""): (frozenset({"-b", "-c"}), True),
+
+    # Version and identity questions: nothing to configure, nothing to write.
+    ("python", ""): (frozenset({"--version", "-V"}), False),
+    ("python3", ""): (frozenset({"--version", "-V"}), False),
+    ("node", ""): (frozenset({"--version", "-v"}), False),
+    ("npm", ""): (frozenset({"--version", "-v"}), False),
+    ("pip", ""): (frozenset({"--version", "-V"}), False),
+    ("pwd", ""): (frozenset(), False),
+    ("whoami", ""): (frozenset(), False),
+    ("hostname", ""): (frozenset(), False),
+}
+
+# Programs whose first bare word is a file, never a verb. Listed rather than
+# worked out, because for everything else the mistake is the protection:
+# 'python script.py' is looked up as ("python", "script.py"), finds nothing,
+# and is asked — which is all that stands between this table and running a file.
+NO_SUBCOMMAND = frozenset({"wc", "head", "tail", "nl", "cut", "sort", "uniq", "diff", "file", "stat", "du",
+                           "basename", "dirname", "which", "md5sum", "sha256sum"})
+
+# ls and cat are judged by what they are pointed at, not by a row in the table.
+LS_SHORT = frozenset("aACdFghHiklLmnopqQrRsStuUvwxXZ1")
+LS_LONG = frozenset({"--all", "--almost-all", "--author", "--classify", "--color", "--directory", "--file-type",
+                     "--format", "--full-time", "--group-directories-first", "--hide-control-chars",
+                     "--human-readable", "--inode", "--literal", "--no-group", "--numeric-uid-gid", "--quote-name",
+                     "--recursive", "--reverse", "--size", "--sort", "--time", "--time-style", "--width", "--zero",
+                     "--help", "--version"})
+CAT_SHORT = frozenset("AbeEnstTuv")
+CAT_LONG = frozenset({"--show-all", "--number-nonblank", "--show-ends", "--number", "--squeeze-blank", "--show-tabs",
+                      "--show-nonprinting"})
+
+
+def read_only(argv: list[str], shell: Any = None, cwd: Any = None) -> bool:
+    """Whether one command (a segment) is a known one that only reads. 'shell'
+    and 'cwd' are the call's own: what will read the line, and where it runs."""
+    if not argv or any(METACHARACTERS & set(word) for word in argv):
+        return False
+    if shell is not None and any(_expands(word) for word in argv):
+        return False                             # the shell would swap in file names nobody here has seen
+    program, rest = _program(argv[0]), argv[1:]
+    if program in ("ls", "cat"):
+        if shell is not None and (WINDOWS or shell != "default"):
+            return False                         # in PowerShell these are aliases for other commands
+        return _ls(rest) if program == "ls" else _cat(rest, cwd)
+    subcommand = ""
+    if rest and not rest[0].startswith("-") and program not in NO_SUBCOMMAND:
+        subcommand, rest = rest[0].lower(), rest[1:]
+    if (program, subcommand) not in READ_ONLY:
+        return False
+    flags, bare_words = READ_ONLY[(program, subcommand)]
+    for word in rest:
+        if word == "--" and bare_words:
+            continue                             # ends the flags; changes nothing
+        if word.startswith("-"):
+            if word.split("=", 1)[0] not in flags:       # --flag=value: the value can't turn a read into a write
+                return False
+        elif not bare_words:
+            return False
+    return True
+
+
+def _operands(words: list[str], short: frozenset, long: frozenset) -> list[str] | None:
+    """The paths among ls's or cat's arguments, or None if a flag is not a display-only one."""
+    found, flags = [], True
+    for word in words:
+        if flags and word == "--":
+            flags = False
+        elif flags and word.startswith("--"):
+            if word.split("=", 1)[0] not in long:
+                return None
+        elif flags and word.startswith("-") and word != "-":
+            if not set(word[1:]) <= short:
+                return None
+        else:
+            found.append(word)
+    return found
+
+
+def _ls(words: list[str]) -> bool:
+    operands = _operands(words, LS_SHORT, LS_LONG)
+    return operands is not None and not any(_expands(word) for word in operands)
+
+
+def _cat(words: list[str], cwd: Any) -> bool:
+    """cat of files fs.read would hand over anyway — regular files, none of the
+    floor's own records, within fs.read's size limit — so allowing it removes
+    a question, not a boundary."""
+    from floor.syscalls import fs, resolve_path
+    operands = _operands(words, CAT_SHORT, CAT_LONG)
+    if not operands or any(word == "-" or _expands(word) for word in operands):
+        return False
+    try:
+        base, total = folder(cwd), 0
+        for word in operands:
+            target = resolve_path(word, base=base)
+            info = os.stat(target)
+            if fs._protected(target) or not stat.S_ISREG(info.st_mode):
+                return False
+            total += info.st_size
+        return total <= fs.MAX_READ
+    except Exception:                            # a missing file, a path that is not one: can't tell, so don't vouch
+        return False
+
+
+def folder(cwd: Any) -> Path:
+    """Where proc runs a command given this 'cwd' (as proc does: the workspace by default)."""
+    from floor.syscalls import resolve_path
+    return paths.WORKSPACE.path if cwd is None else resolve_path(cwd)
