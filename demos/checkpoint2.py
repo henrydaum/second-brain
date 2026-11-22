@@ -53,8 +53,9 @@ def step(title: str) -> None:
     time.sleep(PAUSE / 2)
 
 
-def approver(question) -> str:
+def approver(dialog) -> str:
     """The user's side of an approval: shows the floor's question, returns the answer."""
+    question = dialog.question
     print("\n\033[1;33m┌ APPROVAL NEEDED ───────────────────────────────\033[0m")
     for line in question.describe().splitlines():
         print(f"\033[1;33m│\033[0m {line}")
@@ -85,7 +86,7 @@ def main() -> int:
     print(f"provides {list(m.provides)}; calls through the SDK: {list(m.grants)}")
 
     step("3. Loaded into its own process box, with the SDK")
-    dispatcher = Dispatcher(approver=approver)
+    dispatcher = Dispatcher(answerer=approver)
     box = open_plugin(m, dispatcher)
     print(f"box: {box.where}; plugin process id {box.proc.pid}, Second Brain's process id {os.getpid()}")
 

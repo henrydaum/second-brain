@@ -27,6 +27,8 @@ from secondbrain.sdk import SDK, Failed, Handle, Kept, Terminated
 STREAM_NEXT = "__stream_next__"
 RELEASE = "__release__"
 MODE = "mode:"                 # "mode:careful" runs the plugin's approval mode 'careful'
+DIALOG = "dialog:"             # runs the plugin's @dialog method with one dialog
+THREAD_STACK = 2 * 1024 * 1024    # bytes of stack reserved for each call's thread
 
 
 class Owned:
@@ -94,7 +96,7 @@ def prepare(box, module, msg: dict) -> None:
     """After loading: find the plugin class, check it provides exactly what its
     manifest says, and create it. Sets box.functions and box.instance."""
     if msg.get("mode", "plugin") == "script":
-        box.functions, box.instance, box.modes = {}, None, {}
+        box.functions, box.instance, box.modes, box.dialog = {}, None, {}, None
         return
     cls = getattr(module, msg["class_name"], None)
     if not (isinstance(cls, type) and issubclass(cls, Plugin)):
@@ -107,6 +109,9 @@ def prepare(box, module, msg: dict) -> None:
     if sorted(box.modes) != sorted(msg.get("modes", [])):
         raise Failed(f"the code offers approval modes {sorted(box.modes)} but its manifest says "
                      f"{sorted(msg.get('modes', []))}; it was not loaded", "mismatch")
+    box.dialog = cls.dialog_method()
+    if (box.dialog.__name__ if box.dialog else "") != msg.get("dialog", ""):
+        raise Failed("the code's @dialog method is not the one its manifest says; it was not loaded", "mismatch")
     box.instance = cls(msg.get("settings") or {})
 
 
@@ -127,6 +132,10 @@ def invoke(box, method: str, args: list, kwargs: dict) -> Any:
         return box.owned.export(fn(box.sdk, *args, **kwargs))
     if method in ("on_load", "on_unload"):
         return getattr(box.instance, method)(box.sdk)
+    if method == DIALOG:
+        if box.dialog is None:
+            raise Failed("this plugin cannot put dialogs to a person", "unavailable")
+        return box.dialog(box.instance, box.sdk, *args)
     if method.startswith(MODE):
         fn = box.modes.get(method[len(MODE):])
         if fn is None:
@@ -166,6 +175,7 @@ class Child:
         self.instance: Plugin | None = None
         self.functions: dict[str, Any] = {}
         self.modes: dict[str, Any] = {}
+        self.dialog = None
         self.sdk: SDK | None = None
         self.owned = Owned()
 
@@ -220,7 +230,12 @@ class Child:
                     break
                 kind = message["k"]
                 if kind == "call":
-                    threading.Thread(target=self.serve, args=(message,), daemon=True).start()
+                    try:
+                        threading.Thread(target=self.serve, args=(message,), daemon=True).start()
+                    except RuntimeError:                     # out of threads (memory_mb): refuse this call, keep the rest
+                        self.send({"k": "return", "id": message["id"], "ok": False, "error": {
+                            "kind": "failed", "code": "busy", "retryable": True,
+                            "message": "the plugin is running too many calls at once; try again"}})
                 elif kind == "result":
                     slot = self.pending.get(message.get("id"))
                     if slot:
@@ -254,7 +269,13 @@ class Child:
 
 
 def _apply_limits(memory_mb: int | None) -> None:
-    """Ask the OS for a memory ceiling (Linux); never fail to start over it."""
+    """Ask the OS for a memory ceiling (Linux); never fail to start over it.
+    Each call runs on its own thread, so keep a thread's reserved stack small
+    (2 MB, not the usual 8): the ceiling counts reserved memory, not used."""
+    try:
+        threading.stack_size(THREAD_STACK)
+    except (ValueError, RuntimeError) as e:
+        print(f"[box] thread stack size not set: {e}", file=sys.stderr)
     if not memory_mb:
         return
     try:

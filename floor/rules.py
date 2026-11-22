@@ -28,9 +28,9 @@ def free(caller, args: dict) -> Verdict:
     return FREE
 
 
-def asks(title: str, detail: str = "") -> Rule:
-    """Always asks."""
-    return lambda caller, args: Ask(title, detail)
+def asks(title: str, detail: str = "", person: bool = False) -> Rule:
+    """Always asks (person=True: only the person may answer, never a mode)."""
+    return lambda caller, args: Ask(title, detail, person=person)
 
 
 def never(reason: str) -> Rule:
@@ -162,6 +162,11 @@ def writes_setting(param: str = "key") -> Rule:
         owner, short = resolve(caller, args[param])
         if owner == FLOOR and short in policy.STANDING:
             return Never("the standing permissions change only by your own 'always allow' answers")
+        if owner == FLOOR and f"{FLOOR}.{short}" == policy.MODE_SETTING:
+            return Never("the approval mode changes only through approvals.set_mode")
+        if owner == FLOOR and short == "workspace":
+            return Ask(f"Move the workspace to {args.get('value')!r}", "everything in that folder could then be "
+                       "changed without asking; only you may decide this", person=True)
         if owner == caller.name:
             return FREE
         return Ask("Change another plugin's setting", f"{owner}.{short}")
@@ -182,11 +187,16 @@ def reveals_secret(param: str = "key") -> Rule:
 # --- approval modes ------------------------------------------------------------------
 
 def switches_mode(caller, args: dict) -> Verdict:
-    """Switching to ask or lockdown is free; to yolo, or to a mode a plugin offers,
-    only the person may allow — the mode in force never answers this."""
+    """Tightening (to lockdown, or to ask from yolo or a plugin's mode) is free;
+    loosening — to ask from lockdown, to yolo, to a mode a plugin offers —
+    only the person may allow: the mode in force never answers this."""
     name = args.get("name")
-    if name in ("ask", "lockdown"):
-        return FREE
+    chosen = caller.dispatcher.policy.mode if caller.dispatcher else "ask"
+    if name in ("ask", "lockdown") and policy.RANK.get(name, 0) >= policy.RANK.get(chosen, 0):
+        return FREE                                      # tightening, or no change
+    if name == "ask":
+        return Ask(f"Switch the approval mode from {chosen} to ask",
+                   "requests that need approval would be put to you again", person=True)
     if name == "yolo":
         return Ask("Switch the approval mode to yolo",
                    "every request that needs approval would be allowed without asking you", person=True)

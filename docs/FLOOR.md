@@ -5,8 +5,8 @@ contract, the SDK, the boxes code runs in, the security policy, and the
 loading and unloading of plugins. Everything else — conversations, the agent loop, the REPL, the
 LLM backends, tools — is a plugin that stands on it.
 
-This is the map. Boxes have their own document, [BOXES.md](BOXES.md); the tests
-pin the details. Anything not yet decided is marked **open**.
+This is the map. Boxes have their own document, [BOXES.md](BOXES.md); every
+fixed number (timeouts, sizes) is in [LIMITS.md](LIMITS.md); the tests pin the details. Anything not yet decided is marked **open**.
 
 Sources: Henry's spec and messages; the old Second Brain code; Cordis, the
 DeepSeek Harness, and the paper Cordis is based on (notes in `~/research/`).
@@ -120,10 +120,12 @@ fresh — free, ask or never — by the rule beside the syscall (argument-aware:
 paths, hosts, commands) or, for a plugin's method, by whether its code may run
 (trusted or bundled code runs freely; otherwise its unseen libraries must be
 on the allowed-imports list, or the user is asked). Nothing is remembered but
-four standing lists (sites, writable folders, commands, imports), written only
-by the user's "always allow". An "ask" goes to the person, which needs the
-user at the root of the chain; otherwise the call is refused, never left
-waiting. Approval modes are being redesigned (APPROVAL_MODES_PLAN.md).
+five standing lists (sites, writable folders, commands, imports; silenced
+plugins), written only by the user's answers. An "ask" is answered as the
+approval mode in force says — lockdown refuses, ask puts it to the person
+as a dialog (any plugin may raise one; only the floor's own work may not),
+yolo allows, a plugin's mode decides — and the mode in force is the
+strictest of the user's setting and of every plugin in the chain.
 
 ## 5. Loading and unloading plugins (floor/registry.py, watcher.py, lifecycle.py)
 
@@ -158,9 +160,11 @@ second-brain/        the checkout — code only, never written at run time
     registry.py      every plugin and its state    watcher.py    notices folder changes
     lifecycle.py     the only thing that loads and unloads    run.py    the three started together
     validator.py     the bouncer
-    syscalls/        the built-in SDK: log, fs, net, proc, scripts, config, paths, plugins, app, security
+    syscalls/        the built-in SDK: log, fs, net, proc, scripts, config, secrets, paths, plugins, app,
+                     info, approvals, dialog
     boxes.py         process and inline boxes; open_plugin, run_script
     dispatch.py      the one call path    policy.py     verdicts, modes, the chain
+    dialogs.py       questions to the person: every answerer at once, first answer wins
     rules.py         the rule beside each syscall
     handles.py       handles and streams
   secondbrain/       what plugins import (stdlib only; the only code inside a process box)

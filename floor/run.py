@@ -1,7 +1,7 @@
 """The running floor: the dispatcher, the plugin lifecycle and the watcher,
 started and stopped together.
 
-    floor = Floor(approver=ask_the_user)
+    floor = Floor(answerer=ask_the_user)
     floor.start()            # load every plugin found; start watching the folders
     restart = floor.wait()   # until sdk.app.shutdown() / restart(), or floor.request_stop()
     floor.stop()             # stop watching; unload every plugin, dependents first
@@ -14,15 +14,15 @@ import threading
 from floor import paths
 from floor.dispatch import Dispatcher
 from floor.lifecycle import Lifecycle
-from floor.policy import Approver
+from floor.dialogs import Answerer
 from floor.watcher import INTERVAL, Watcher
 
 logger = logging.getLogger("floor.run")
 
 
 class Floor:
-    def __init__(self, approver: Approver | None = None, watch_interval: float = INTERVAL) -> None:
-        self.dispatcher = Dispatcher(approver=approver)
+    def __init__(self, answerer: Answerer | None = None, watch_interval: float = INTERVAL) -> None:
+        self.dispatcher = Dispatcher(answerer=answerer)
         self.lifecycle = Lifecycle(self.dispatcher)
         self.registry = self.lifecycle.registry
         self.watcher = Watcher(lambda found: self.lifecycle.sync(wait=False, hold=tuple(found["changing"])),

@@ -91,6 +91,9 @@ def use_workspace(folder: str | Path | None) -> bool:
     path = Path(folder).expanduser().resolve() if folder else DATA_DIR / "workspace"
     if path == WORKSPACE.path:
         return False
+    for own in (DATA_DIR, ROOT_DIR):                 # the workspace is written freely: keep Second Brain's own out of it
+        if path != DATA_DIR / "workspace" and (path == own or own in path.parents or path in own.parents):
+            raise OSError(f"{path} would put Second Brain's own files ({own}) inside the workspace")
     WORKSPACE = Tree("workspace", path, "agent")
     TREES = (WORKSPACE, INSTALLED, BUNDLED)
     for r in ROOTS:

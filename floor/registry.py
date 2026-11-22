@@ -13,7 +13,8 @@ lifecycle (floor/lifecycle.py) changes a record's state.
 States, after Cordis:
 
   PENDING    known, not running: waiting for a requirement, for the user's
-             approval to run its code, or held back on request
+             approval to run its code, or held back (on request, or because
+             it says autoload = False)
   LOADING    its box is starting and on_load is running
   ACTIVE     callable; its capabilities are in the SDK
   UNLOADING  withdrawn; calls in flight finish, on_unload runs, the box stops
@@ -28,11 +29,13 @@ from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from floor import discovery, paths, syscalls
+from floor import discovery, paths, policy, syscalls
 from secondbrain.manifest import Manifest
 
 if TYPE_CHECKING:
     from floor.boxes import Box
+
+NOT_AUTOLOADED = "not loaded at startup (it says autoload = False); load it with plugins.load"
 
 
 class State(str, Enum):
@@ -94,7 +97,8 @@ class Registry:
         the most specific tree winning; a file that is not a loadable plugin gets a
         FAILED record under its file name, unless a good plugin has that name."""
         found = discovery.discover(paths.dirs("plugins"))
-        fresh = {name: Record(name, m.path, _tree(m.path), m, trusted=found.trusted.get(name, False))
+        fresh = {name: Record(name, m.path, _tree(m.path), m, trusted=found.trusted.get(name, False),
+                              held="" if m.autoload else NOT_AUTOLOADED)
                  for name, m in found.plugins.items()}
         for path, why in found.broken.items():
             fresh.setdefault(path.stem, Record(path.stem, path, _tree(path), None, state=State.FAILED, error=why))
@@ -167,7 +171,8 @@ class Registry:
                 "tree": record.tree, "trusted": record.trusted, "path": str(record.path), "provides": list(record.provides),
                 "requires": list(record.requires), "running": record.state is State.ACTIVE,
                 "modes": [mode.name for mode in m.modes] if m else [],
-                "modes": [mode.name for mode in m.modes] if m else [],
+                "answers_dialogs": bool(m and m.dialog), "autoload": m.autoload if m else True,
+                "min_approval_mode": m.min_approval_mode if m else "", "silenced": record.name in policy.standing(policy.SILENCED),
                 "where": box.where if box else None,
                 "error": self.waiting(record) if record.state is State.PENDING else record.error}
 

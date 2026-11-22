@@ -20,8 +20,8 @@ class Asker:
     def __init__(self, *answers):
         self.answers, self.asked = list(answers), []
 
-    def __call__(self, q: Question) -> str:
-        self.asked.append(q)
+    def __call__(self, q) -> str:
+        self.asked.append(getattr(q, "question", None) or q)    # a Question, or an approval Dialog carrying one
         return self.answers.pop(0)
 
 
@@ -53,7 +53,7 @@ def test_ask_shows_the_floors_question_and_a_yes_covers_one_call():
     q = ask.asked[0]
     assert (q.who, q.call, q.title, q.args, str(q.chain)) == ("workspace:cleaner", "files.delete", "Delete something",
                                                                {"path": "a.txt"}, "user → cleaner")
-    assert [a for a, _ in q.options] == ["once", "no"]             # no list applies
+    assert [a for a, _ in q.options] == ["once", "silence", "no"]  # no list applies; 'cleaner' could be silenced
     assert "user → cleaner" in q.describe() and "[Allow once]" in q.describe()
 
 
@@ -68,10 +68,12 @@ def test_no_refuses_this_call_and_nothing_more():
 def test_nobody_there_means_refuse_never_wait():
     ask = Asker()
     p = Policy(ask)
-    for chain in (Chain("floor", ("cleaner",)), Chain("plugin", ("cleaner",))):
-        assert code(lambda: check(p, chain)) == "unattended"
+    assert code(lambda: check(p, Chain("floor", ("cleaner",)))) == "unattended"   # the floor's own work never asks
     assert code(lambda: check(Policy(), USER)) == "unattended"     # no approver at all
     assert ask.asked == []
+    ask.answers = ["once"]
+    check(p, Chain("plugin", ("cleaner",)))                        # a plugin's own thread or timer may ask
+    assert str(ask.asked[0].chain) == "plugin → cleaner"
 
 
 def test_always_adds_to_the_standing_list(data_dir):
@@ -194,7 +196,7 @@ def writer(data_dir):
     folder = paths.WORKSPACE.path / "plugins"
     (folder / "writer.py").write_text(textwrap.dedent(WRITER))
     ask = Asker()
-    d = Dispatcher(approver=ask)
+    d = Dispatcher(answerer=ask)
     box = open_plugin(manifest.read(folder / "writer.py"), d)
     box.ask = ask
     yield box
@@ -216,7 +218,7 @@ def test_a_plugins_syscalls_are_judged_on_their_arguments(writer, tmp_path):
                                                               "description": "", "provides": ["writer"], "requires": []}
     assert data["chain"] == {"root": "user", "links": ["writer"], "attended": True, "text": "user → writer"}
     assert data["always"] == {"list": "writable_folders", "entries": [str(tmp_path)]} and data["person"] is False
-    assert [o["answer"] for o in data["options"]] == ["once", "always", "no"] and data["args"]["data"] == "hi"
+    assert [o["answer"] for o in data["options"]] == ["once", "always", "silence", "no"] and data["args"]["data"] == "hi"
     writer.call("writer.write", [str(tmp_path / "again.md")])                       # the folder is allowed now
     assert policy.standing("writable_folders") == [str(tmp_path)]
 

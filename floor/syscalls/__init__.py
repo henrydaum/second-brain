@@ -70,7 +70,9 @@ def standard() -> tuple:
     from floor.syscalls.scripts import Scripts
     from floor.syscalls.approvals import Approvals
     from floor.syscalls.info import Info
-    return (Log(), Fs(), Net(), Proc(), Scripts(), Config(), Secrets(), Paths(), Plugins(), App(), Info(), Approvals())
+    from floor.syscalls.dialog import DialogSyscall
+    return (Log(), Fs(), Net(), Proc(), Scripts(), Config(), Secrets(), Paths(), Plugins(), App(), Info(), Approvals(),
+            DialogSyscall())
 
 
 def methods(objects) -> dict[str, tuple[Callable[..., Any], Callable]]:
@@ -93,4 +95,4 @@ def names(objects) -> tuple[str, ...]:
 
 
 # Every name a standard floor provides — what discovery refuses in plugins.
-NAMES = ("log", "fs", "net", "proc", "scripts", "config", "secrets", "paths", "plugins", "app", "info", "approvals") + RESERVED
+NAMES = ("log", "fs", "net", "proc", "scripts", "config", "secrets", "paths", "plugins", "app", "info", "approvals", "dialog") + RESERVED

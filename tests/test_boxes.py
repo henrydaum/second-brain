@@ -40,8 +40,8 @@ class Asker:
     def __init__(self, *answers, delay=0.0):
         self.answers, self.asked, self.delay = list(answers), [], delay
 
-    def __call__(self, approval: Question) -> str:
-        self.asked.append(approval)
+    def __call__(self, dialog) -> str:
+        self.asked.append(dialog.question)
         time.sleep(self.delay)
         return self.answers.pop(0)
 
@@ -380,7 +380,7 @@ class Cleaner(Plugin):
 def guarded(logfile):
     danger = Danger()
     ask = Asker()
-    d = Dispatcher(approver=ask, syscall_objects=(Log(), danger))
+    d = Dispatcher(answerer=ask, syscall_objects=(Log(), danger))
     d.danger, d.ask = danger, ask
     yield d
     for box in list(d.boxes.values()):

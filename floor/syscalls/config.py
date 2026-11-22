@@ -32,6 +32,8 @@ FLOOR_SETTINGS: dict[str, dict[str, Any]] = {
     "max_download_mb": {"default": 200, "min": 1, "description": "Largest file net.http(to_file=...) may download, in MB."},
     "workspace": {"default": "", "description": "The active workspace: the folder whose plugins and scripts are "
                   "watched and that can be written freely. Empty means the default, inside the data folder."},
+    "approval_mode": {"default": "ask", "description": "How requests that need approval are answered: lockdown, "
+                      "ask, yolo, or a mode a plugin offers. Change it with approvals.set_mode."},
     **{name: {"default": [], "description": text} for name, text in policy.STANDING.items()},
 }
 

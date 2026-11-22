@@ -29,16 +29,19 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from secondbrain.plugin import BUILTIN_MODES, NAME_RE, Plugin
+from secondbrain.plugin import BUILTIN_MODES, MAX_MEMORY_MB, MAX_TIMEOUT, NAME_RE, Plugin
 from secondbrain.sdk import SDK
 
 ENTRY = "plugin.py"                        # the entry file of a folder plugin
-DECLARATIONS = ("name", "description", "requires", "pip", "settings")
+DECLARATIONS = ("name", "description", "requires", "pip", "settings", "autoload", "subprocess", "timeout", "memory_mb",
+                "min_approval_mode")
+MINIMUM_MODES = ("", "ask", "lockdown")    # what 'min_approval_mode' may say: no minimum, or one of these
 BASE_NAMES = ("Plugin", "secondbrain.Plugin", "secondbrain.plugin.Plugin")
 CAPABILITY_NAMES = ("capability", "secondbrain.capability", "secondbrain.plugin.capability")
 MODE_NAMES = ("approval_mode", "secondbrain.approval_mode", "secondbrain.plugin.approval_mode")
+DIALOG_NAMES = ("dialog", "secondbrain.dialog", "secondbrain.plugin.dialog")
 HOOKS = ("on_load", "on_unload")
-CONTRACT_NAMES = ("Plugin", "capability", "approval_mode")
+CONTRACT_NAMES = ("Plugin", "capability", "approval_mode", "dialog")
 SDK_NAMES = ("Failed", "Denied", "available")   # sdk attributes that are not capabilities
 
 # A method may not be named like anything on the Plugin base class, and a
@@ -103,6 +106,12 @@ class Manifest:
     hooks: tuple[str, ...] = ()           # which lifecycle hooks the class defines
     digest: str = ""                      # one sha256 over all files: changes if any file changes
     modes: tuple[Mode, ...] = ()          # the approval modes it offers (@approval_mode)
+    dialog: str = ""                      # its @dialog method: it can put dialogs to a person
+    autoload: bool = True                 # False: loaded only on request
+    subprocess: bool = False              # True: always its own process
+    timeout: float = 300.0                # seconds one call into it may run
+    memory_mb: int = 4096                 # its memory ceiling in its own process
+    min_approval_mode: str = ""           # the strictest mode it asks for its own work: "", "ask" or "lockdown"
 
     @property
     def optional(self) -> tuple[str, ...]:
@@ -174,7 +183,19 @@ def read(path: str | Path) -> Manifest:
         if "default" not in spec or not _is_json(spec["default"]):
             raise ManifestError(f"{where}: setting '{key}' needs a JSON-shaped 'default'")
 
-    methods, hooks, modes = _methods(where, cls)
+    methods, hooks, modes, dialog = _methods(where, cls)
+    autoload, subprocess = decl.get("autoload", True), decl.get("subprocess", False)
+    if not isinstance(autoload, bool) or not isinstance(subprocess, bool):
+        raise ManifestError(f"{where}: 'autoload' and 'subprocess' must be True or False")
+    timeout, memory_mb = decl.get("timeout", 300.0), decl.get("memory_mb", 4096)
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0 < timeout <= MAX_TIMEOUT:
+        raise ManifestError(f"{where}: 'timeout' must be a number of seconds above 0 and at most {MAX_TIMEOUT:g}")
+    if isinstance(memory_mb, bool) or not isinstance(memory_mb, int) or not 64 <= memory_mb <= MAX_MEMORY_MB:
+        raise ManifestError(f"{where}: 'memory_mb' must be a whole number of megabytes from 64 to {MAX_MEMORY_MB}")
+    minimum = decl.get("min_approval_mode", "")
+    if minimum not in MINIMUM_MODES:
+        raise ManifestError(f"{where}: 'min_approval_mode' must be \"ask\" or \"lockdown\" (the strictest mode its "
+                            "work may run under); leave it out for no minimum")
     provides = list(dict.fromkeys(m.capability for m in methods))
     for cap in provides:
         if cap in RESERVED_CAPABILITIES:
@@ -190,7 +211,9 @@ def read(path: str | Path) -> Manifest:
         path=path, name=name, class_name=cls.name, root=root, entry=entry, files=files,
         description=description, requires=tuple(requires), provides=tuple(provides),
         methods=tuple(methods), grants=tuple(sorted(grants)), pip=tuple(pip), settings=settings,
-        hooks=tuple(hooks), digest=_digest(files), modes=tuple(modes),
+        hooks=tuple(hooks), digest=_digest(files), modes=tuple(modes), dialog=dialog,
+        autoload=autoload, subprocess=subprocess, timeout=float(timeout), memory_mb=memory_mb,
+        min_approval_mode=minimum,
     )
 
 
@@ -322,8 +345,9 @@ def _names(path: Path, key: str, value: Any) -> list[str]:
 
 # --- provided methods and hooks ---------------------------------------------
 
-def _methods(path: Path, cls: ast.ClassDef) -> tuple[list[Method], list[str], list[Mode]]:
+def _methods(path: Path, cls: ast.ClassDef) -> tuple[list[Method], list[str], list[Mode], str]:
     methods, hooks, modes, seen = [], [], [], set()
+    dialog = ""
     for node in cls.body:
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
@@ -335,6 +359,11 @@ def _methods(path: Path, cls: ast.ClassDef) -> tuple[list[Method], list[str], li
             if [x.arg for x in a.args] != ["self", "sdk"] or a.vararg or a.kwarg or a.kwonlyargs or a.posonlyargs:
                 raise ManifestError(f"{at}: {node.name} must be written 'def {node.name}(self, sdk):'")
             hooks.append(node.name)
+        if any(_dotted(d) in DIALOG_NAMES for d in node.decorator_list):
+            if dialog:
+                raise ManifestError(f"{at}: a plugin has one @dialog method; '{dialog}' is already it")
+            dialog = _dialog(at, node)
+            continue
         mode_marks = [d for d in node.decorator_list if _dotted(d) in MODE_NAMES]
         if mode_marks:
             modes.append(_mode(at, node, mode_marks, modes))
@@ -358,7 +387,22 @@ def _methods(path: Path, cls: ast.ClassDef) -> tuple[list[Method], list[str], li
     for mode in modes:
         if mode.method in seen:
             raise ManifestError(f"{path}: method '{mode.method}' is defined twice")
-    return methods, hooks, modes
+    return methods, hooks, modes, dialog
+
+
+def _dialog(at: str, node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
+    """@dialog on def method(self, sdk, dialog)."""
+    if isinstance(node, ast.AsyncFunctionDef):
+        raise ManifestError(f"{at}: the @dialog method '{node.name}' cannot be async")
+    if len(node.decorator_list) != 1 or isinstance(node.decorator_list[0], ast.Call):
+        raise ManifestError(f"{at}: write @dialog alone, with no arguments and no other decorator")
+    if node.name in RESERVED_METHODS or node.name in HOOKS:
+        raise ManifestError(f"{at}: '{node.name}' is reserved on Plugin; rename the method")
+    a = node.args
+    if [x.arg for x in a.args][:2] != ["self", "sdk"] or len(a.args) != 3 or a.vararg or a.kwarg \
+            or a.kwonlyargs or a.posonlyargs or a.defaults:
+        raise ManifestError(f"{at}: the @dialog method must be written 'def {node.name}(self, sdk, dialog):'")
+    return node.name
 
 
 def _mode(at: str, node: ast.FunctionDef | ast.AsyncFunctionDef, marks: list, earlier: list[Mode]) -> Mode:

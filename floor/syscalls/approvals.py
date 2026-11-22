@@ -4,14 +4,16 @@ The floor has three modes of its own — lockdown (refuse), ask (ask the person;
 the default) and yolo (allow) — and plugins may offer more with
 @approval_mode("name"). Offering a mode is free; choosing one is not: ask and
 lockdown may be chosen by anyone, yolo and every plugin's mode only with the
-person's permission. The mode lives in memory: every start is 'ask'.
+person's permission. The choice is kept in the floor's settings
+(floor.approval_mode), so it outlasts a restart.
 
-(Which answer each mode gives is the next step; today every request that needs
-approval is still put to the person.)
+The mode governing one request may be stricter than the choice: a plugin in
+the chain of calls may set its own 'min_approval_mode' ("ask" or "lockdown"), and
+a plugin the person silenced runs under lockdown (floor/policy.py, in_force).
 """
 from __future__ import annotations
 
-from floor import rules
+from floor import policy, rules
 from floor.syscalls import Caller
 from secondbrain.plugin import BUILTIN_MODES
 from secondbrain.sdk import Failed
@@ -33,8 +35,9 @@ class Approvals:
         out = [{"name": m, "provider": "floor", "description": DESCRIPTIONS[m], "current": m == current}
                for m in BUILTIN_MODES]
         d = caller.dispatcher
+        silenced = policy.standing(policy.SILENCED)
         for box in sorted(d.offering, key=lambda b: b.name):
-            if box.dead:
+            if box.dead or box.name in silenced:                  # a silenced plugin's modes are off the table
                 continue
             for mode in box.manifest.modes if box.manifest else ():
                 out.append({"name": mode.name, "provider": box.name, "description": mode.doc,
@@ -42,11 +45,20 @@ class Approvals:
         return out
 
     def mode(self, caller: Caller) -> str:
-        """The approval mode in force. A plugin's mode whose plugin has stopped falls back to 'ask'."""
-        policy = caller.dispatcher.policy
-        if policy.mode not in BUILTIN_MODES and caller.dispatcher.mode_owner(policy.mode) is None:
-            policy.mode = "ask"
-        return policy.mode
+        """The approval mode the person chose. A plugin's mode counts as 'ask' while
+        its plugin is not running, and comes back when it runs again. (The mode
+        governing the caller's own work may be stricter: in_force.)"""
+        chosen = caller.dispatcher.policy.mode
+        if chosen not in BUILTIN_MODES and caller.dispatcher.mode_owner(chosen) is None:
+            return "ask"
+        return chosen
+
+    def in_force(self, caller: Caller) -> dict:
+        """The approval mode governing the caller's work right now, and why:
+        {mode, why}. The strictest of the chosen mode and what every plugin in
+        the chain asks for (its min_approval_mode, or having been silenced)."""
+        mode, why, _ = caller.dispatcher.policy.in_force(caller.chain)
+        return {"mode": mode, "why": why}
 
     def set_mode(self, caller: Caller, name: str) -> str:
         """Choose the approval mode. ask and lockdown: free; yolo or a plugin's mode: asks the person."""

@@ -45,15 +45,15 @@ class Asker:
     def __init__(self, *answers):
         self.answers, self.asked = list(answers), []
 
-    def __call__(self, q):
-        self.asked.append(q)
+    def __call__(self, dialog):
+        self.asked.append(dialog.question)
         return self.answers.pop(0)
 
 
 @pytest.fixture
 def life(logfile):
     paths.ensure_layout()
-    d = Dispatcher(approver=Asker())
+    d = Dispatcher(answerer=Asker())
     life = Lifecycle(d)
     yield life
     life.stop()
@@ -266,9 +266,10 @@ def test_code_that_needs_a_yes_waits_for_it(life):
     life.start()
     (entry,) = life.list()
     assert entry["state"] == "pending" and entry["error"].startswith("needs your approval") and "sqlite3" in entry["error"]
-    life.dispatcher.policy.approver.answers = ["once"]
+    person = life.dispatcher.dialogs.native[0]
+    person.answers = ["once"]
     assert life.load("lite", chain=Chain("user"))["state"] == "active"
-    assert life.dispatcher.policy.approver.asked[0].call == "load lite"
+    assert person.asked[0].call == "load lite"
 
 
 def test_a_crashed_plugin_fails_and_its_dependents_wait(life):

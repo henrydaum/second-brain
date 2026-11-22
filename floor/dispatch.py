@@ -24,7 +24,8 @@ from typing import Any, TYPE_CHECKING
 from floor import syscalls
 from floor.handles import Handles
 from floor import policy
-from floor.policy import MAX_DEPTH, Approver, Chain, Policy, Verdict
+from floor.dialogs import Answerer, Dialog, Dialogs
+from floor.policy import MAX_DEPTH, Chain, Policy, Question, Verdict
 from secondbrain.sdk import Denied, Failed
 
 if TYPE_CHECKING:
@@ -33,14 +34,21 @@ if TYPE_CHECKING:
 logger = logging.getLogger("floor.dispatch")
 
 CALL_TIMEOUT = 300.0       # seconds a plugin-to-plugin call may run (its own running time)
+JUDGE_TIMEOUT = 30.0       # seconds a plugin's approval mode may take over one question
 
 
 class Dispatcher:
-    def __init__(self, approver: Approver | None = None, syscall_objects=None) -> None:
+    def __init__(self, answerer: Answerer | None = None, syscall_objects=None) -> None:
+        """'answerer' is the front end's: it answers dialogs put to the person
+        (floor/dialogs.py), approvals among them."""
         self.handles = Handles()
         self.syscall_objects = syscall_objects if syscall_objects is not None else syscalls.standard()
         self.syscalls = syscalls.methods(self.syscall_objects)
-        self.policy = Policy(approver)
+        self.dialogs = Dialogs(self)
+        if answerer is not None:
+            self.dialogs.add(answerer)
+        self.policy = Policy(self._approve, self.dialogs.can_answer, self._judge, self._minimum,
+                             lambda mode: self.mode_owner(mode) is not None)
         self.reserved = set(syscalls.names(self.syscall_objects))
         self.on_stop = None                        # set by whoever runs the app: on_stop(restart: bool)
         self.lifecycle = None                      # set by floor.lifecycle.Lifecycle, when plugins are managed
@@ -84,6 +92,40 @@ class Dispatcher:
                 del self.providers[cap]
             self.offering.discard(box)
 
+    def _approve(self, question: Question) -> "str | None":
+        """Put an approval to the person as a dialog: the answer is one of the
+        question's options, or None if nobody answered."""
+        body = "\n".join(question.describe().splitlines()[:-1])      # without the line of buttons
+        dialog = Dialog(question.title, body, "choice",
+                        [{"answer": a, "label": l} for a, l in question.options],
+                        kind="approval", detail=question.data(), question=question)
+        return self.dialogs.ask(dialog, question.chain)
+
+    def _judge(self, mode: str, question: Question) -> "bool | None":
+        """Let the plugin offering this approval mode answer the question: True,
+        False, or None to ask the person (also None if the mode is not on offer
+        or the plugin fails)."""
+        box = self.mode_owner(mode)
+        if box is None or box.name in question.chain.links:      # a mode never judges its own work
+            return None
+        for clock in question.chain.clocks:                     # the judge's time is not the asker's
+            clock.pause()
+        try:
+            answer = box.call(f"mode:{mode}", [question.data()], chain=Chain("floor"), timeout=JUDGE_TIMEOUT)
+        except Failed as e:
+            logger.warning("approval mode '%s' failed on %s: %s", mode, question.call, e)
+            return None
+        finally:
+            for clock in question.chain.clocks:
+                clock.resume()
+        return answer if isinstance(answer, bool) else None
+
+    def _minimum(self, name: str) -> str:
+        """A running plugin's own 'min_approval_mode' (the strictest it runs under), or ''."""
+        box = self.boxes.get(name)
+        manifest = getattr(box, "manifest", None) if box is not None else None
+        return manifest.min_approval_mode if manifest else ""
+
     # --- approval modes offered by plugins (see floor/syscalls/approvals.py) --------
     @staticmethod
     def modes_of(box: "Box") -> list[str]:
@@ -91,9 +133,10 @@ class Dispatcher:
         return [m.name for m in manifest.modes] if manifest else []
 
     def mode_owner(self, mode: str) -> "Box | None":
-        """The running plugin offering this approval mode, if any."""
+        """The running plugin offering this approval mode, if any (a silenced one doesn't count)."""
+        silenced = policy.standing(policy.SILENCED)
         for box in list(self.offering):
-            if not box.dead and mode in self.modes_of(box):
+            if not box.dead and mode in self.modes_of(box) and box.name not in silenced:
                 return box
         return None
 
@@ -139,7 +182,7 @@ class Dispatcher:
         if chain.links:
             self._check(chain, method, policy.code(box.name, box.tree, box.report),
                         dict(enumerate(args)) | kwargs, call=f"run {method}")
-        return box.call(method, args, kwargs, chain, timeout=CALL_TIMEOUT)
+        return box.call(method, args, kwargs, chain, timeout=box.timeout or CALL_TIMEOUT)
 
     def _why_not(self, method: str) -> str:
         """If a known plugin would provide the method but isn't running, say so."""

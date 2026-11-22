@@ -34,7 +34,7 @@ from floor import paths, store
 from floor.boxes import open_plugin
 from floor.dispatch import Dispatcher
 from floor.policy import Chain
-from floor.registry import Changes, Record, Registry, State
+from floor.registry import NOT_AUTOLOADED, Changes, Record, Registry, State
 from secondbrain.sdk import Denied, Failed
 
 logger = logging.getLogger("floor.lifecycle")
@@ -164,7 +164,10 @@ class Lifecycle:
                 del self.registry.records[name]
             logger.info("%s: removed", name)
         for name in changes.changed:
-            self._unload(self.registry.records[name])
+            old = self.registry.records[name]
+            if old.state is State.ACTIVE and fresh[name].held == NOT_AUTOLOADED:
+                fresh[name].held = ""                # loaded on request and edited since: reload it
+            self._unload(old)
             with self._lock:
                 self.registry.records[name] = fresh[name]
             logger.info("%s: changed; %s", name, _verdict(fresh[name]))

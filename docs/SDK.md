@@ -53,6 +53,11 @@ class Notes(Plugin):
     settings = {
         "folder": {"default": "notes", "description": "Where the notes live."},
     }
+    # optional, shown with their defaults:
+    # autoload = True                    # False: not loaded at startup, only by sdk.plugins.load("notes")
+    # subprocess = False                 # True: always its own process, even if it ships with the app
+    # timeout = 300                      # seconds one call into it may run (at most 3600)
+    # memory_mb = 4096                   # its memory ceiling in its own process (64 to 16384)
 
     def on_load(self, sdk):              # optional: runs when everything in requires is available
         sdk.log.info("notes ready")
@@ -221,8 +226,11 @@ sdk.plugins.reload(name)                     # unload, then load
 sdk.app.shutdown()                           # unload everything and stop Second Brain; always asks
 sdk.app.restart()                            # ...and start it again; always asks
 sdk.approvals.modes()                        # the approval modes: lockdown, ask, yolo, and any a plugin offers
-sdk.approvals.mode()                         # the one in force (every start is "ask")
+sdk.approvals.mode()                         # the person's choice; it outlasts a restart
 sdk.approvals.set_mode(name)                 # ask and lockdown: free; yolo or a plugin's mode: asks the person
+sdk.approvals.in_force()                     # {mode, why}: what governs your own work now (can only be stricter)
+sdk.dialog.ask(title, body="", type="text")  # ask the person; the answer, or None. See "Asking the person"
+sdk.dialog.approve(reason)                   # yes or no from the person: True / False; grants nothing
 sdk.info.list()                              # every method you can call now: [{name, provider, summary}]
 sdk.info.describe("fs.read")                 # its parameters, return type and docs; or "fs" for all of fs
 sdk.available()                              # the methods you can call right now
@@ -251,7 +259,73 @@ class Careful(Plugin):
 The method is written `(self, sdk, question)` and answers True, False or
 None; its docstring is what the person sees when choosing. Offering a mode is
 free; choosing it with `sdk.approvals.set_mode("careful")` always needs the
-person's permission. One plugin per mode name.
+person's permission. One plugin per mode name. Nothing the method does itself
+may ask the person.
+
+## Asking for a stricter mode
+
+A plugin can ask that its own work, and everything it calls, run under a
+stricter mode than the person chose:
+
+```python
+class Subagents(Plugin):
+    name = "subagents"
+    min_approval_mode = "lockdown"    # or "ask"
+```
+
+`"lockdown"`: nothing started by this plugin ever asks the person; whatever
+needs approval is refused. `"ask"`: nothing it starts is allowed without the
+person, whatever the mode. The mode in force for any call is the strictest of
+the person's setting and of every plugin in the chain, so a plugin further
+down the chain cannot loosen it. `sdk.approvals.in_force()` tells you what
+governs your work right now, and why.
+
+## Asking the person
+
+```python
+folder = sdk.dialog.ask("Which folder?", "Where the export should go.", default="exports")
+fmt = sdk.dialog.ask("Format", type="choice", options=["md", "txt"])    # or [{"answer": "md", "label": "Markdown"}]
+n = sdk.dialog.ask("How many?", type="integer", default=10)            # also "boolean", "number"
+if sdk.dialog.approve("Email the summary to Ann?"):
+    ...
+```
+
+`dialog.ask` returns the person's answer, or None if nobody answered within
+five minutes. `dialog.approve` is an approval like any other — the approval
+mode in force answers it: ask puts it to the person (True for Allow, False
+for Deny or no answer), lockdown is False without asking, yolo is True — but
+it grants nothing: a call that needs approval still asks for itself. Asking
+is free but needs someone there: with nobody to answer (startup, no front
+end) it raises `sdk.Denied` with code `unattended` at once, and under
+lockdown `dialog.ask` raises `lockdown`.
+
+## Answering dialogs
+
+A plugin that puts questions in front of the person — a chat window, a
+phone app — marks one method `@dialog`. The floor sends it every dialog
+(approvals included) at the same time as every other answerer, and takes the
+first answer:
+
+```python
+from secondbrain import Plugin, dialog
+
+class Window(Plugin):
+    name = "window"
+
+    @dialog
+    def show(self, sdk, d):
+        if d["kind"] == "cancel":         # someone else answered d["id"]: take it down
+            return None
+        ...                               # show d["title"], d["body"]; d["type"] is choice,
+        return answer                     # boolean, text, number or integer; a choice's
+                                          # answer is one of d["options"][i]["answer"]
+```
+
+`d` holds `kind` ("approval" or "input"), `id`, `title`, `body`, `type`,
+`options`, `default` and `detail` (for an approval, the whole request:
+the call, its arguments, who asked and the chain). Return None to leave the
+dialog to the others. An answer that does not fit the type is ignored. One
+`@dialog` method per plugin.
 
 ## Objects: handles and streams
 
@@ -318,9 +392,20 @@ editing a plugin, check `sdk.plugins.list()` before relying on it.
 
 Plugins you write run in a **separate process**. A crash, a memory leak or
 an endless loop stays inside it, and a call that runs too long (5 minutes for
-a call from another plugin, 1 minute for `on_load` and, by default, for a
-script) is stopped. This does not change what your code may do: what is
+a call from another plugin unless the plugin sets `timeout`, 1 minute for
+`on_load` and, by default, for a script) is stopped. Plugins that ship with
+the app may run inside Second Brain itself; `subprocess = True` keeps one in
+its own process. This does not change what your code may do: what is
 allowed is decided per call by the security policy.
+
+**Your methods run concurrently.** Each call into your plugin runs on its own
+thread, so two callers can be inside your methods at once. Guard shared
+state (a dict you update, a file you rewrite) with a `threading.Lock` (today
+importing `threading` makes the plugin untrusted; see "What gets refused"). At most
+128 calls run at once per plugin; more are refused with `sdk.Failed` code
+`busy` (retryable). Threads share one Python interpreter, so CPU-heavy work
+in one plugin uses one core at a time; waiting (network, files, sleeps)
+overlaps freely.
 
 Anything you `print` goes to the Second Brain log, not to the caller. Use
 `sdk.log` for messages and return values for answers.
@@ -375,16 +460,19 @@ writes the question itself — you can't change what asks:
 - **free:** reading files, listing, searching, logging, your own settings,
   writing inside the workspace or the temp folder, and calling another plugin
   whose code the validator trusts.
-- **asks:** writing anywhere else, any site not on the user's allowed list,
+- **needs approval:** writing anywhere else, any site not on the user's allowed list,
   any command not on it, changing another plugin's settings, stopping the app, and
   running code that uses libraries Second Brain can't see inside (unless the
-  user has allowed those libraries).
-- **never:** Second Brain's own files, the user's permission lists, another
+  user has allowed those libraries). The approval mode in force decides how:
+  ask (the default) puts it to the user, lockdown refuses without asking, yolo
+  allows without asking, a plugin's mode decides for itself.
+- **never:** Second Brain's own files, the user's lists, another
   plugin's secrets.
 
 When the answer is no, the call raises `sdk.Denied` with a code: `refused`
-(the user said no), `unattended` (nobody was there to ask — for example in
-`on_load`, or on a thread you started; it never waits), `never`, or
-`undeclared` (a call your code
-doesn't show). Catch it like any `sdk.Failed` and carry on without. A yes
+(the user, or the mode, said no), `lockdown` (the mode in force refuses
+without asking — the user's choice, a plugin's `min_approval_mode`, or the user
+silenced the plugin that started the work), `unattended` (nobody was there
+to answer — during startup, or with no front end; it never waits), `never`,
+or `undeclared` (a call your code doesn't show). Catch it like any `sdk.Failed` and carry on without. A yes
 covers that one call only. The rules in full: docs/POLICY.md.

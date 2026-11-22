@@ -1,5 +1,8 @@
 # Approval modes — the plan (2026-11-21)
 
+*Status: built, including the wiring into each approval (docs/POLICY.md §6
+describes what runs). Kept as the record of the design.*
+
 **Decided (Henry):** a plugin offers a mode with a decorator,
 `@approval_mode("name")`, so modes can be discovered and listed; the manifest
 reads it and the registry keeps it; lockdown, ask and yolo are built into the

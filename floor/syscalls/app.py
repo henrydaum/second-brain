@@ -8,7 +8,8 @@ from secondbrain.sdk import Failed
 
 class App:
     name = "app"
-    rules = {"shutdown": rules.asks("Shut down Second Brain"), "restart": rules.asks("Restart Second Brain")}
+    rules = {"shutdown": rules.asks("Shut down Second Brain", person=True),
+             "restart": rules.asks("Restart Second Brain", person=True)}
 
     def shutdown(self, caller: Caller) -> str:
         """Unload every plugin and end Second Brain. Always asks."""

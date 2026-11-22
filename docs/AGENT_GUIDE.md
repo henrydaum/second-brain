@@ -275,7 +275,8 @@ The full reference, with every parameter, is **docs/SDK.md**. In short:
 | `sdk.log` | debug, info, warning, error | |
 | `sdk.paths` | get | `workspace`, `plugins`, `scripts`, `temp`, `python`… |
 | `sdk.info` | list, describe | every method you can call now, built in or from a plugin; `describe("fs.read")` gives its parameters and docs |
-| `sdk.approvals` | modes, mode, set_mode | the approval mode; a plugin can offer one with `@approval_mode("name")` (docs/SDK.md) |
+| `sdk.approvals` | modes, mode, set_mode, in_force | the approval mode; `in_force()` is what governs your own work right now; a plugin can offer a mode with `@approval_mode("name")` (docs/SDK.md) |
+| `sdk.dialog` | ask, approve | ask the person something: `ask(title, body, type="text"\|"choice"\|"boolean"\|"number"\|"integer", options=, default=)` → the answer or None; `approve(reason)` → True/False, answered as the approval mode says |
 | `sdk.app` | shutdown, restart | always asks |
 | any plugin's capability | `sdk.<capability>.<method>(...)` | `sdk.available()` lists what can be called right now |
 
@@ -299,9 +300,15 @@ The floor judges every call your plugin makes, from its real arguments:
 
 - **Free:** reading; logging; your own settings; writing inside the workspace
   and the temp folder; calling plugins whose code the floor trusts.
-- **Asks the user:** writing anywhere else; any web host not on the user's
+- **Needs approval:** writing anywhere else; any web host not on the user's
   allowed list; any command not on it; *changing* another plugin's settings
-  (reading them is free); shutting down.
+  (reading them is free); shutting down. The approval mode decides how:
+  **ask** (the default) puts it to the user, **lockdown** refuses without
+  asking, **yolo** allows without asking, and a plugin's own mode decides for
+  itself. The mode can only get stricter along a chain of calls: a plugin
+  with `min_approval_mode = "lockdown"` in its class runs everything it starts
+  under lockdown, and a plugin the user has *silenced* (an answer on any
+  approval dialog) runs under lockdown too.
 - **Never:** Second Brain's own files; the permission lists; another
   plugin's secrets.
 
@@ -315,7 +322,8 @@ in `<data>/settings.json` under `floor.allowed_hosts`,
 `floor.writable_folders`, `floor.allowed_commands` and
 `floor.allowed_imports`; only the user's "always" adds to them (a plugin
 cannot), and to start clean you edit or delete that file while the floor is
-stopped.
+stopped. The same file holds `floor.approval_mode` (the user's choice) and
+`floor.silenced_plugins`.
 
 **Libraries outside the pure standard library** (`numpy`, `PIL`, and also
 `sqlite3`, `zipfile`, `threading`, `asyncio`) are allowed, but the
@@ -378,8 +386,14 @@ can read the handle's text, but sending it or revealing it is refused
   arrives as a handle: read it with
   `call("stream.next", h, max_items=64)` → `{"items": [...], "done": bool}`
   and end it early with `call("stream.close", h)`.
-- **Time limits:** a call into a plugin may run five minutes, `on_load` one
+- **Time limits:** a call into a plugin may run five minutes (set
+  `timeout = 60` on the class to change it, up to an hour), `on_load` one
   minute; a plugin that runs over is stopped. A crash stays in its process.
+- **Every fixed limit** (sizes, timeouts) is listed in docs/LIMITS.md.
+- **Other class attributes:** `autoload = False` (loaded only when asked),
+  `subprocess = True` (always its own process), `memory_mb = 1024`.
+- **Answering dialogs:** a plugin that shows questions to the person marks
+  one method `@dialog` (docs/SDK.md, "Answering dialogs").
 
 ## 10. Not there yet
 

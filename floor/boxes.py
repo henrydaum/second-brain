@@ -53,6 +53,7 @@ LOAD_TIMEOUT = 60.0        # seconds on_load may run
 STOP_GRACE = 5.0           # seconds for calls in flight to finish, then for on_unload, then to exit
 MEMORY_MB = 4096           # memory ceiling for a process box (Linux)
 MAX_REQUESTS = 64          # requests one process box may have waiting on the floor at once
+MAX_CALLS = 128            # calls one box may be running at once; more are refused as 'busy'
 ENV_KEEP = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "SYSTEMROOT")   # nothing else is passed on
 
 _numbers = itertools.count(1)
@@ -78,6 +79,7 @@ class Box:
         self.declared = declared or {}            # the settings the plugin declares
         self.package = f"{loader.PREFIX}{re.sub(r'[^a-z0-9_]', '_', name)}_{next(_numbers)}"
         self.dead = False
+        self.timeout: float | None = None            # how long one call may run; a plugin's manifest sets it
         self.log = logging.getLogger(f"box.{name.replace(':', '.')}")
         self._busy = 0
         self._idle = threading.Condition()
@@ -98,6 +100,8 @@ class Box:
             h = self.dispatcher.handles
             args, kwargs = h.localize(self, args, chain.caller), h.localize(self, kwargs, chain.caller)
         with self._idle:
+            if not floor_call and self._busy >= MAX_CALLS:
+                raise Failed(f"'{self.name}' is already running {MAX_CALLS} calls; try again", "busy", True)
             self._busy += 1
         try:
             value = self._call(method, args, kwargs, chain, timeout)
@@ -137,6 +141,7 @@ class Box:
                 "root": str(self.root), "files": self.files, "entry": self.entry,
                 "class_name": self.class_name, "methods": list(self.methods), "settings": self.settings,
                 "modes": [m.name for m in self.manifest.modes] if self.manifest else [],
+                "dialog": self.manifest.dialog if self.manifest else "",
                 "available": self.dispatcher.available()}
 
 
@@ -196,6 +201,7 @@ class ProcessBox(Box):
         self.cwd.mkdir(parents=True, exist_ok=True)
         env = {k: os.environ[k] for k in ENV_KEEP if k in os.environ}
         env["TMPDIR"] = str(self.cwd)
+        env["MALLOC_ARENA_MAX"] = "2"                    # one malloc arena per thread would eat the memory ceiling
         here = str(paths.ROOT_DIR)
         boot = (f"import sys; sys.path.insert(0, {here!r}); import secondbrain.box as b; "
                 f"sys.path.remove({here!r}); b.main()")
@@ -473,13 +479,15 @@ def open_plugin(manifest: Manifest, dispatcher: Dispatcher, where: str | None = 
     chain = chain or Chain("floor")
     dispatcher.policy.check(chain, dispatcher.caller(chain).key, f"load {manifest.name}",
                             policy.code(manifest.name, tree, report))
-    kind = ProcessBox if (where or needed) == "process" else InlineBox
-    box = kind(manifest.name, dispatcher, tree=tree, root=manifest.root, files=manifest.files,
+    process = (where or needed) == "process" or (manifest.subprocess and where != "inline")
+    extra = {"memory_mb": manifest.memory_mb} if process else {}
+    box = (ProcessBox if process else InlineBox)(manifest.name, dispatcher, tree=tree, root=manifest.root, files=manifest.files,
                entry=manifest.entry, class_name=manifest.class_name,
                methods=tuple(m.full_name for m in manifest.methods), provides=manifest.provides,
                grants=manifest.grants, declared=manifest.settings, report=report,
-               settings={**config.values(manifest.name, manifest.settings), **(settings or {})})
+               settings={**config.values(manifest.name, manifest.settings), **(settings or {})}, **extra)
     box.manifest = manifest
+    box.timeout = manifest.timeout
     dispatcher.enlist(box)
     try:
         box.start()

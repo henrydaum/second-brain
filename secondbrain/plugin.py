@@ -34,6 +34,9 @@ NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 
 CAPABILITY_MARK = "__capability__"
 APPROVAL_MODE_MARK = "__approval_mode__"
+DIALOG_MARK = "__dialog__"
+MAX_TIMEOUT = 3600.0           # the longest 'timeout' a plugin may declare, in seconds
+MAX_MEMORY_MB = 16384          # the most 'memory_mb' a plugin may declare
 BUILTIN_MODES = ("lockdown", "ask", "yolo")     # the floor's own approval modes
 
 
@@ -78,6 +81,25 @@ def approval_mode(name: str) -> Callable[[Callable], Callable]:
     return mark
 
 
+def dialog(method: Callable) -> Callable:
+    """Mark the method that puts dialogs to a person — a question with options,
+    a yes or no, some text — and returns the answer:
+
+        @dialog
+        def ask(self, sdk, dialog: dict):
+            '''Show the dialog in this chat and return what the person picked.'''
+            ...
+            return answer            # or None: nobody is here to answer
+
+    The floor sends every dialog to everything that can answer and takes the
+    first answer; the others get {"kind": "cancel", "id": ...} to take theirs
+    down. A plugin outside the app's own tree answers dialogs only once the
+    person has allowed it. One @dialog method per plugin.
+    """
+    setattr(method, DIALOG_MARK, True)
+    return method
+
+
 class Plugin:
     """Base class for every plugin.
 
@@ -87,6 +109,14 @@ class Plugin:
       requires     capabilities this plugin cannot load without, e.g. ["db"]
       pip          pip packages to install before loading
       settings     {"key": {"default": ..., "description": "..."}} owned by this plugin
+      autoload     False: not loaded at startup, only when asked (plugins.load)
+      subprocess   True: always run in its own process, even if it ships with the app
+      timeout      seconds one call into it may run (default 300, at most 3600)
+      memory_mb    its memory ceiling when it runs in its own process (default 4096, at most 16384)
+      min_approval_mode  the strictest approval mode its work may run under: "lockdown"
+                   (never ask the person; refuse what needs approval) or "ask" (never allow
+                   without asking). It can only tighten: the mode in force is the strictest of
+                   the person's setting and of every plugin in the chain of calls. "" = none
 
     Worked out by the floor from the code, never written:
       provides     the capabilities named in this class's @capability marks
@@ -102,6 +132,7 @@ class Plugin:
                               floor can't see (threads, sockets)
       @capability("x") methods: def name(self, sdk, ...)
       @approval_mode("x") methods: def name(self, sdk, question) -> True | False | None
+      @dialog method:               def name(self, sdk, dialog) -> the answer, or None
     """
 
     name: str = ""
@@ -109,6 +140,11 @@ class Plugin:
     requires: list[str] = []
     pip: list[str] = []
     settings: dict[str, dict[str, Any]] = {}
+    autoload: bool = True
+    subprocess: bool = False
+    timeout: float = 300.0
+    memory_mb: int = 4096
+    min_approval_mode: str = ""
 
     def __init__(self, settings: dict[str, Any] | None = None) -> None:
         # Instance-level settings are the *values* (defaults filled in by the floor);
@@ -133,6 +169,11 @@ class Plugin:
         """mode name -> function, for every @approval_mode on this class."""
         return {getattr(fn, APPROVAL_MODE_MARK): fn for fn in vars(cls).values()
                 if callable(fn) and getattr(fn, APPROVAL_MODE_MARK, None)}
+
+    @classmethod
+    def dialog_method(cls) -> Callable | None:
+        """The @dialog method, if this plugin has one."""
+        return next((fn for fn in vars(cls).values() if callable(fn) and getattr(fn, DIALOG_MARK, False)), None)
 
     @classmethod
     def provides(cls) -> list[str]:

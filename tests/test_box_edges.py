@@ -27,7 +27,7 @@ def d(logfile):
 @pytest.fixture
 def guarded(logfile):
     danger, ask = Danger(), Asker()
-    d = Dispatcher(approver=ask, syscall_objects=(Log(), danger))
+    d = Dispatcher(answerer=ask, syscall_objects=(Log(), danger))
     d.danger, d.ask = danger, ask
     yield d
     for box in list(d.boxes.values()):
@@ -252,3 +252,48 @@ def test_discovery_reports_the_validator(data_dir):
     errors = sorted(map(str, found.errors))
     assert "eval()" in errors[0] and "imports 'os'" in errors[1] and "sdk.fs" in errors[1]
     assert "imports 'sqlite3'" in found.warnings["sq"][0]
+
+
+SLEEPER = '''
+import time
+from secondbrain import Plugin, capability
+
+class Sleeper(Plugin):
+    name = "sleeper"
+    memory_mb = 256
+
+    @capability("sleeper")
+    def nap(self, sdk, seconds: float) -> float:
+        time.sleep(seconds)
+        return seconds
+'''
+
+
+def test_too_many_calls_at_once_are_refused_as_busy_not_fatal(d, monkeypatch):
+    import threading
+    import floor.boxes
+    box = open_plugin(plugin("sleeper", SLEEPER, tree="workspace"), d)
+    monkeypatch.setattr(floor.boxes, "MAX_CALLS", 400)             # let the child itself run out of threads
+    results = []
+    def one():
+        try:
+            results.append(box.call("sleeper.nap", [0.5]))
+        except Failed as e:
+            results.append(e.code)
+    threads = [threading.Thread(target=one) for _ in range(150)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    print("first round:", results.count(0.5), "done,", results.count("busy"), "busy")
+    assert "box_exited" not in results and not box.dead                  # the box lives on
+    assert results.count(0.5) > 0 and set(results) <= {0.5, "busy"}
+    monkeypatch.setattr(floor.boxes, "MAX_CALLS", 2)              # the floor's own cap
+    threads = [threading.Thread(target=one) for _ in range(3)]
+    results.clear()
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sorted(map(str, results)) == ["0.5", "0.5", "busy"]
+    assert box.call("sleeper.nap", [0]) == 0
