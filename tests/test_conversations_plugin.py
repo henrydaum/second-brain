@@ -153,6 +153,24 @@ def test_loads_with_its_tables_and_creates(life):
     assert illegal(life, "conversations.read", "c-nothing").code == "not_found"
 
 
+def test_an_untitled_conversation_is_named_by_its_first_words(life):
+    c = call(life, "conversations.create")
+    assert call(life, "conversations.list")[0]["title"] == "New conversation"
+    call(life, "conversations.act", c, "UserSaid", {"text": "  Plan the\nweekend trip to the lake with Ana and the kids please"})
+    title = call(life, "conversations.list")[0]["title"]
+    assert title == "Plan the weekend trip to the lake..." and len(title) <= 40
+    call(life, "conversations.act", c, "UserSaid", {"text": "something else"})         # only the first message names it
+    assert call(life, "conversations.list")[0]["title"] == title
+    named = call(life, "conversations.create", "Kept")                                 # a given title stays
+    call(life, "conversations.act", named, "UserSaid", {"text": "hello there"})
+    short = call(life, "conversations.create")
+    call(life, "conversations.act", short, "UserSaid", {"text": "hi"})
+    titles = {r["conversation"]: r["title"] for r in call(life, "conversations.list")}
+    assert titles[named] == "Kept" and titles[short] == "hi"
+    child = call(life, "conversations.fork", c)
+    assert {r["conversation"]: r["title"] for r in call(life, "conversations.list")}[child] == title + " (fork)"
+
+
 def test_a_turn_from_begin_to_end(life):
     c = call(life, "conversations.create")
     said = call(life, "conversations.act", c, "UserSaid", {"text": "hello"})
@@ -244,7 +262,7 @@ def test_fork_shares_the_prefix_and_is_recorded_on_the_parent(life):
     assert call(life, "conversations.read", c)[-1]["body"] == {"child": child}
     assert call(life, "conversations.read", child) == nodes                             # the same nodes, by reference
     rows = {r["conversation"]: r for r in call(life, "conversations.list")}
-    assert rows[child]["parent_conversation"] == c and rows[child]["title"] == "root" and rows[c]["parent_conversation"] is None
+    assert rows[child]["parent_conversation"] == c and rows[child]["title"] == "root (fork)" and rows[c]["parent_conversation"] is None
     call(life, "conversations.act", child, "UserSaid", {"text": "on the branch"})
     assert kinds(call(life, "conversations.read", c))[-1] == "Forked"                    # the parent did not move
     earlier = call(life, "conversations.fork", c, at=nodes[0]["id"])
@@ -354,7 +372,7 @@ def test_a_turn_nobody_shows_raises_one_notice_and_no_nodes(life):
     notice = shown[0]
     assert notice["type"] == "notice" and notice["conversation"] == c and notice["title"] == "errand"
     assert notice["reason"] == "completed" and notice["origin"] == ended["by"] == "user"
-    assert notice["text"].startswith("done: xxx") and len(notice["text"]) == 500 and notice["text"].endswith("…")
+    assert notice["text"].startswith("done: xxx") and len(notice["text"]) == 500 and notice["text"].endswith("...")
     assert call(life, "conversations.publish", c, {"type": "stop"}) == 1                # the reader still gets events
     reader.join(5)
     assert ended in got["items"] and len(call(life, "front.shown_events")) == 1         # the front end does not

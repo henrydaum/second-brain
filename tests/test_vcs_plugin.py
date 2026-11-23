@@ -1,6 +1,7 @@
 """The bundled vcs plugin (bundled/plugins/vcs): a git checkpoint after every turn, revert, history.
 Loads the real bundled tree on a scratch data folder with a real git."""
 import shutil
+import sqlite3
 import subprocess
 import textwrap
 
@@ -98,8 +99,8 @@ def test_turn_ended_commits_and_records_the_node(life):
     assert ended["kind"] == "TurnEnded"
     rows = call(life, "db.query", "SELECT node, sha, message, conversation FROM vcs_commits")
     assert len(rows) == 1 and rows[0]["node"] == ended["id"] and rows[0]["conversation"] == c
-    assert rows[0]["message"] == f"turn {ended['id']}"
-    assert git("log", "--format=%H %s").strip() == f"{rows[0]['sha']} turn {ended['id']}"
+    assert rows[0]["message"] == "work, turn 1"                         # the title and the turn's number, no ids
+    assert git("log", "--format=%H %s").strip() == f"{rows[0]['sha']} work, turn 1"
     assert "notes.txt" in git("ls-files", "--full-name", ":/")
     assert git("status", "--porcelain").strip() == ""
 
@@ -116,7 +117,7 @@ def test_no_change_means_no_commit(life):
 
 
 def test_revert_checks_out_and_commits_anew(life):
-    c = call(life, "conversations.create")
+    c = call(life, "conversations.create", "Docs")
     write("doc.md", "version one\n")
     first = call(life, "driver.turn", c)
     write("doc.md", "version two\n")
@@ -127,9 +128,10 @@ def test_revert_checks_out_and_commits_anew(life):
     assert (paths.WORKSPACE.path / "extra.md").exists()                  # added since: left alone, never deleted
     assert out["node"] == first["id"] and out["saved"] is None and out["commit"]
     messages = git("log", "--format=%s").split("\n")
-    assert messages[0] == f"revert to {first['id']}" and messages[1] == f"turn {second['id']}"
+    assert second["id"] and messages[0] == "back to Docs, turn 1" and messages[1] == "Docs, turn 2"
+    assert out["message"] == "back to Docs, turn 1"
     history = call(life, "vcs.history")
-    assert [h["message"] for h in history][0] == f"revert to {first['id']}" and history[0]["node"] == first["id"]
+    assert [h["message"] for h in history][0] == "back to Docs, turn 1" and history[0]["node"] == first["id"]
     # a node without a checkpoint of its own (the UserSaid) resolves to the checkpoint just before it
     said = call(life, "driver.say", c, "hello")
     again = call(life, "vcs.revert", said["id"])
@@ -141,6 +143,7 @@ def test_revert_checks_out_and_commits_anew(life):
 
 def test_dirty_tree_is_saved_as_your_edits_before_a_revert(life):
     c = call(life, "conversations.create")
+    call(life, "driver.say", c, "Fix the readme please")              # names the conversation
     write("doc.md", "one\n")
     first = call(life, "driver.turn", c)
     write("doc.md", "two\n")
@@ -150,8 +153,17 @@ def test_dirty_tree_is_saved_as_your_edits_before_a_revert(life):
     assert out["saved"] and git("show", "-s", "--format=%s", out["saved"]).strip() == "your edits"
     assert git("show", f"{out['saved']}:doc.md") == "hand edit\n"      # nothing lost
     assert (paths.WORKSPACE.path / "doc.md").read_text() == "one\n"
-    assert [h["message"] for h in call(life, "vcs.history", 2)] == [f"revert to {first['id']}", "your edits"]
+    assert [h["message"] for h in call(life, "vcs.history", 2)] == ["back to Fix the readme please, turn 1", "your edits"]
     assert call(life, "vcs.history", 1)[0]["sha"] == out["commit"]
+
+
+def test_history_makes_old_id_messages_readable(life):
+    c = call(life, "conversations.create", "Old times")
+    write("a.txt", "a\n")
+    ended = call(life, "driver.turn", c)
+    with sqlite3.connect(paths.DATA_DIR / "database.db") as db:     # as an older version wrote it
+        db.execute("UPDATE vcs_commits SET message = ?", [f"turn {ended['id']}"])
+    assert [h["message"] for h in call(life, "vcs.history")] == ["Old times, turn 1"]
 
 
 def test_status_reports_the_repository_and_dirt(life):

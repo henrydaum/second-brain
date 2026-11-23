@@ -71,7 +71,7 @@ def hand_over(floor: Floor) -> None:
         if not found:
             if not term.holder and time.monotonic() > deadline:
                 log.setup(console=True)
-                print("no REPL plugin is running; Second Brain runs headless — Ctrl-C to stop")
+                print("no REPL plugin is running; Second Brain runs headless - Ctrl-C to stop")
                 return
             floor.wait(timeout=0.2)
             continue
@@ -102,7 +102,7 @@ def run(argv: list[str] = ()) -> int:
     floor.start()
     for p in floor.lifecycle.list():
         print(f"  {p['name']:<20} {p['state']:<8} {p['tree']:<10} {p['error']}")
-    print(f"watching {paths.WORKSPACE.path / 'plugins'} — Ctrl-C to stop")
+    print(f"watching {paths.WORKSPACE.path / 'plugins'} - Ctrl-C to stop")
     for sig in (signal.SIGINT, signal.SIGTERM):        # Ctrl-C and 'kill' both shut down gracefully
         signal.signal(sig, lambda *_: floor.request_stop())
     if repl:

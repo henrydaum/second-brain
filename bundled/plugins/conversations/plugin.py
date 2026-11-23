@@ -27,6 +27,8 @@ AGENT_POINTS = ("before_prompt", "before_model", "before_tool", "turn_ending")
 POINTS = KINDS + AGENT_POINTS
 KEEP = 1000                      # ephemeral items kept per conversation for slow followers
 NOTICE_TEXT = 500                # characters of a turn's final text a notice carries
+UNTITLED = "New conversation"    # the title of a conversation nobody has named and nobody has spoken in yet
+TITLE_WORDS = 40                 # at most this many characters of the first words make an automatic title
 
 
 class Conversations(Plugin):
@@ -85,7 +87,8 @@ class Conversations(Plugin):
         """Start an empty conversation.
 
         Args:
-            title: A name for it; may be empty and set later with title().
+            title: A name for it. Empty: it is called "New conversation" until the person's first
+                message is appended, whose first words (at most 40 characters) become its title.
 
         Returns:
             The new conversation's id.
@@ -164,7 +167,7 @@ class Conversations(Plugin):
             at: The node to fork at; the parent's head by default.
 
         Returns:
-            The child conversation's id.
+            The child conversation's id. Its title is the parent's with " (fork)" after it.
         """
         child = dag.new_id("c")
 
@@ -172,7 +175,8 @@ class Conversations(Plugin):
             head = row["head"] if at is None else at
             if head is not None and head not in phase["path"]:
                 raise sdk.Failed(f"node {at!r} is not on the path of {conversation!r}", "not_found")
-            dag.create(sdk, child, row["title"], head=head, parent_conversation=conversation, forked_at=head)
+            dag.create(sdk, child, f"{_shown(row['title'])} (fork)", head=head, parent_conversation=conversation,
+                       forked_at=head)
 
         self._enact(sdk, conversation, "Forked", {"child": child}, before=start)
         return child
@@ -209,9 +213,10 @@ class Conversations(Plugin):
         """Every conversation, oldest first.
 
         Returns:
-            [{conversation, title, head, created, parent_conversation}].
+            [{conversation, title, head, created, parent_conversation}]; an untitled conversation's
+            title is "New conversation".
         """
-        return dag.list_heads(sdk)
+        return [{**r, "title": _shown(r.get("title"))} for r in dag.list_heads(sdk)]
 
     @capability("conversations", label="name a conversation")
     def title(self, sdk, conversation: str, text: str) -> None:
@@ -222,7 +227,7 @@ class Conversations(Plugin):
             text: The new title.
         """
         self._head_row(sdk, conversation)
-        dag.set_title(sdk, conversation, text)
+        dag.set_title(sdk, conversation, " ".join(str(text).split()))
 
     # --- following ------------------------------------------------------------------------
 
@@ -412,6 +417,11 @@ class Conversations(Plugin):
             turn = node_id if kind == "TurnBegan" else phase["turn"]
             node = dag.append(sdk, node_id, conversation, row["head"], kind, action.body, caller, turn)
             dag.set_head(sdk, conversation, node_id)
+            if kind == "UserSaid" and not (row.get("title") or "").strip() and not action.body.get("hook"):
+                named = first_words(action.body.get("text"))
+                if named:
+                    dag.set_title(sdk, conversation, named)
+                    row = {**row, "title": named}
             after = derive(path + [node])
         self._deliver(conversation, node)
         self.fire(sdk, kind, {"point": kind, "conversation": conversation, "node": node, "phase": after})
@@ -434,8 +444,8 @@ class Conversations(Plugin):
                 text = n["body"]["text"].strip()
                 break
         if len(text) > NOTICE_TEXT:
-            text = text[:NOTICE_TEXT - 1].rstrip() + "…"
-        self._notify(sdk, conversation, {"type": "notice", "conversation": conversation, "title": row.get("title") or "",
+            text = text[:NOTICE_TEXT - 3].rstrip() + "..."
+        self._notify(sdk, conversation, {"type": "notice", "conversation": conversation, "title": _shown(row.get("title")),
                                          "text": text, "reason": node["body"].get("reason"),
                                          "origin": sdk.context.get("by") or node["by"]})
 
@@ -485,6 +495,29 @@ class Conversations(Plugin):
             except Exception as exc:  # noqa: BLE001 — a front end that fails is not the conversation's problem
                 sdk.log.warning(f"front end {m['name']} failed to show an event: {exc}")
         return told
+
+
+def _shown(title):
+    """A stored title as people see it: an empty one is "New conversation"."""
+    return (title or "").strip() or UNTITLED
+
+
+def first_words(text, limit=TITLE_WORDS):
+    """The first words of a message, at most 'limit' characters, cut between words ("..." when cut)."""
+    words = str(text or "").split()
+    if not words:
+        return ""
+    whole = " ".join(words)
+    if len(whole) <= limit:
+        return whole
+    out = ""
+    for w in words:
+        if len(out) + len(w) + (1 if out else 0) > limit - 3:
+            break
+        out += (" " if out else "") + w
+    if not out:                                      # one long first word: cut inside it
+        out = words[0][:limit - 3]
+    return out + "..."
 
 
 def _order(value):

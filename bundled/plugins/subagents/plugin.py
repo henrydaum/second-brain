@@ -26,7 +26,7 @@ class Subagents(Plugin):
 
         Args:
             prompt: The task for the subagent, complete in itself.
-            title: A short name for the subagent's conversation; "" names it after the prompt.
+            title: A short name for the subagent's conversation; "" names it "Subagent: " and the prompt's first words.
         """
         parent = sdk.context.get("conversation")
         if not parent:
@@ -34,7 +34,7 @@ class Subagents(Plugin):
         if not isinstance(prompt, str) or not prompt.strip():
             raise sdk.Failed("the prompt must be a non-empty text", "invalid_argument")
         child = self._fork_before_turn(sdk, parent)
-        sdk.conversations.title(child, title.strip() or ("subagent: " + prompt.strip()[:60]))
+        sdk.conversations.title(child, title.strip() or ("Subagent: " + _first_words(prompt)))
         sdk.conversations.act(parent, "SubagentSpawned", {"child": child, "prompt": prompt})
         report = self._run_child(sdk, child, prompt)
         sdk.conversations.act(parent, "SubagentReturned", {"child": child, "report": report})
@@ -66,5 +66,19 @@ class Subagents(Plugin):
                     reason, detail = event.get("reason"), event.get("detail") or ""
         report = "".join(text).strip()
         if reason != "completed":
-            report = (report + "\n" if report else "") + f"[the subagent's turn ended: {reason}" + (f" — {detail}" if detail else "") + "]"
+            report = (report + "\n" if report else "") + f"[the subagent's turn ended: {reason}" + (f" - {detail}" if detail else "") + "]"
         return report or "[the subagent answered nothing]"
+
+
+def _first_words(text, limit=30):
+    """The first words of a text, at most 'limit' characters, cut between words ("..." when cut)."""
+    words = str(text or "").split()
+    whole = " ".join(words)
+    if len(whole) <= limit:
+        return whole
+    out = ""
+    for w in words:
+        if len(out) + len(w) + (1 if out else 0) > limit - 3:
+            break
+        out += (" " if out else "") + w
+    return (out or words[0][:limit - 3]) + "..."

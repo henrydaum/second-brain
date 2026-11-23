@@ -158,5 +158,5 @@ def too_large(text):
 
 def preview(text, path):
     """What the model sees in place of a spilled result."""
-    return (f"{text[:PREVIEW]}\n... [{len(text)} characters in all; the whole result is in {path} — "
+    return (f"{text[:PREVIEW]}\n... [{len(text)} characters in all; the whole result is in {path} - "
             f"read it with tools__read_file]")

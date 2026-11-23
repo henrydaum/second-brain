@@ -1,10 +1,36 @@
-"""How things look on the terminal. Pure: no SDK, no state."""
+"""How things look on the terminal. Pure: no SDK, no state.
+
+Everything the console writes goes through plain(), so a terminal that only shows ASCII (a plain
+C locale) shows dashes, arrows, dots and quotes as ASCII instead of question marks.
+"""
 
 import json
+import time
 
 DIM, BOLD, RESET = "\x1b[2m", "\x1b[1m", "\x1b[0m"
 SHORT = 100                                    # characters of a tool result or a notice shown on one line
 TITLE = 24                                     # characters of a title shown in the prompt
+LIST_TITLE = 40                                # characters of a title shown by /list
+
+# Common punctuation -> ASCII. Other characters are left alone.
+ASCII = str.maketrans({
+    "\u2014": "-", "\u2013": "-", "\u2012": "-", "\u2015": "-", "\u2010": "-", "\u2011": "-", "\u2212": "-",
+    "\u2026": "...", "\u00b7": "*", "\u2022": "*", "\u2219": "*", "\u25cf": "*",
+    "\u2192": "->", "\u2190": "<-", "\u21d2": "=>", "\u2194": "<->",
+    "\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201b": "'", "\u2032": "'",
+    "\u201c": '"', "\u201d": '"', "\u201e": '"', "\u201f": '"', "\u2033": '"',
+    "\u00ab": "<<", "\u00bb": ">>", "\u2039": "<", "\u203a": ">",
+    "\u2717": "x", "\u2718": "x", "\u2713": "v", "\u2714": "v",
+    "\u2264": "<=", "\u2265": ">=", "\u2260": "!=", "\u00d7": "x",
+    "\u00a0": " ", "\u2002": " ", "\u2003": " ", "\u2009": " ", "\u202f": " ",
+    "\u200b": "", "\ufeff": "",
+})
+
+
+def plain(text):
+    """Text with the common non-ASCII punctuation (dashes, ellipsis, arrows, bullets, curly quotes,
+    odd spaces) replaced by ASCII; every other character is left as it is."""
+    return str(text).translate(ASCII)
 
 
 def dim(text, color=True):
@@ -27,7 +53,7 @@ def one_line(value, limit=SHORT):
     more = len(lines) > 1
     if len(text) > limit:
         text, more = text[:limit - 1], True
-    return text + ("…" if more else "")
+    return text + ("..." if more else "")
 
 
 def tool_name(name):
@@ -36,25 +62,33 @@ def tool_name(name):
 
 
 def tool_call(event):
-    """'· tools.list_files(path='.')' for a tool_call event."""
+    """'* tools.list_files(path='.')' for a tool_call event."""
     args = event.get("args") or {}
     shown = ", ".join(f"{k}={v!r}" for k, v in args.items()) if isinstance(args, dict) else repr(args)
-    return one_line(f"· {tool_name(event.get('name', '?'))}({shown})", 2 * SHORT)
+    return one_line(f"* {tool_name(event.get('name', '?'))}({shown})", 2 * SHORT)
 
 
 def tool_result(event):
-    """'  → first line of the result' or '  ✗ the error' for a tool_result event."""
+    """'  -> first line of the result' or '  x the error' for a tool_result event."""
     if event.get("error") is not None:
-        return "  ✗ " + one_line(event["error"])
-    return "  → " + one_line(event.get("result"))
+        return "  x " + one_line(event["error"])
+    return "  -> " + one_line(event.get("result"))
 
 
-def prompt(conversation, title):
-    """The main prompt: the conversation's short title (or its id), then '> '."""
-    title = (title or "").strip() or conversation
-    if len(title) > TITLE:
-        title = title[:TITLE - 1] + "…"
-    return f"{title} > "
+def short(title, limit=TITLE):
+    """A title cut to 'limit' characters ("..." at the end when cut)."""
+    title = " ".join(str(title or "").split()) or "New conversation"
+    if len(title) <= limit:
+        return title
+    cut = title[:limit - 3]
+    if " " in cut and cut.rindex(" ") >= limit // 2:        # between words when that keeps most of it
+        cut = cut[:cut.rindex(" ")]
+    return cut.rstrip() + "..."
+
+
+def prompt(title):
+    """The main prompt: the conversation's short title, then '> '."""
+    return f"{short(title)} > "
 
 
 def notice(event):
@@ -69,7 +103,7 @@ def notice(event):
         if node.get("kind") == "ModelSaid" and body.get("text") and not body.get("interrupted"):
             return one_line(body["text"])
         if node.get("kind") == "TurnEnded" and body.get("reason") not in (None, "completed"):
-            return f"turn ended: {body.get('reason')}" + (f" — {body['detail']}" if body.get("detail") else "")
+            return f"turn ended: {body.get('reason')}" + (f" - {body['detail']}" if body.get("detail") else "")
         return None
     text = event.get("text")
     if isinstance(text, str) and text.strip():
@@ -79,11 +113,30 @@ def notice(event):
     return None
 
 
-def conversation_line(row, current):
-    """One row of /list."""
-    mark = "*" if row["conversation"] == current else " "
-    fork = f"  (fork of {row['parent_conversation']})" if row.get("parent_conversation") else ""
-    return f"{mark} {row['conversation']}  {row.get('title') or '(untitled)'}{fork}"
+def conversation_lines(rows, current, now=None):
+    """/list: rows newest first, each {conversation, title, messages, last (a time)}; numbered from 1,
+    * on the current one: '* 1. Weekend plans   (12 messages, 2 hours ago)'."""
+    now = time.time() if now is None else now
+    titles = [short(r.get("title"), LIST_TITLE) for r in rows]
+    width = max((len(t) for t in titles), default=0)
+    digits = len(str(len(rows)))
+    out = []
+    for i, (row, title) in enumerate(zip(rows, titles), 1):
+        mark = "*" if row["conversation"] == current else " "
+        n = row.get("messages") or 0
+        count = f"{n} message{'' if n == 1 else 's'}"
+        out.append(f"{mark} {str(i).rjust(digits)}. {title.ljust(width)}  ({count}, {ago(now - (row.get('last') or now))})")
+    return out
+
+
+def ago(seconds):
+    """'just now', '5 minutes ago', '2 hours ago', '3 days ago'."""
+    seconds = max(0, int(seconds))
+    for size, unit in ((86400, "day"), (3600, "hour"), (60, "minute")):
+        if seconds >= size:
+            n = seconds // size
+            return f"{n} {unit}{'' if n == 1 else 's'} ago"
+    return "just now"
 
 
 def dialog_text(dialog):

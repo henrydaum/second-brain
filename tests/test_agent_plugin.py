@@ -264,6 +264,14 @@ def test_spawn_subagent_forks_runs_and_reports(life):
     assert [(n["type"], n["conversation"]) for n in notices] == [("notice", c)]   # the parent's turn; none for the child
 
 
+def test_a_subagent_without_a_title_is_named_after_its_prompt(life):
+    c = call(life, "driver.say", 'use subagents__spawn_subagent args {"prompt": "say child report ready"}')
+    call(life, "driver.run", c)
+    child = next(n["body"]["child"] for n in call(life, "conversations.read", c) if n["kind"] == "Forked")
+    listed = {row["conversation"]: row["title"] for row in call(life, "conversations.list")}
+    assert listed[child] == "Subagent: say child report ready"
+
+
 # --- subagents work under lockdown ---------------------------------------------------------------
 
 class Person:

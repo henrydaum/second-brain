@@ -145,7 +145,7 @@ class Agent(Plugin):
             return sdk.conversations.act(conversation, "TurnBegan", {})
         except sdk.Failed as exc:
             if exc.code == "illegal":
-                raise sdk.Failed(f"a turn is already running on {conversation}: {exc}", "busy",
+                raise sdk.Failed(f"a turn is already running in this conversation: {exc}", "busy",
                                  retryable=True) from None
             raise
 

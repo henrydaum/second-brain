@@ -1,4 +1,4 @@
-"""The console: Second Brain on a terminal — the REPL, the person's answers to dialogs, notices,
+"""The console: Second Brain on a terminal - the REPL, the person's answers to dialogs, notices,
 and the basic commands.
 
 The floor lends the terminal to this plugin and calls run() once, on the person's chain. A plain
@@ -6,8 +6,11 @@ line is appended to the current conversation as UserSaid and a turn is started o
 plugin's own, so the person can keep typing: a line typed mid-turn is appended too and the agent
 reads it at its next step (and if it landed after the model's last word, another turn follows). What
 the turn does is shown by following the current conversation (conversations.follow), so /switch to
-a conversation someone else is driving — a subagent's — shows it as it happens. A line starting
+a conversation someone else is driving - a subagent's - shows it as it happens. A line starting
 with "/" is a command: a member of the kind "command", run at once, recorded as CommandRun.
+
+What the person sees names conversations by their titles (and /list's numbers), never by id, and
+every string written passes through render.plain, so it shows on an ASCII-only terminal.
 
 Kind defined here:
   command   def name(self, sdk, conversation, args): the person types "/name args"; returns the text
@@ -61,12 +64,13 @@ class Console(Plugin):
         self._quit = False
         self.current = None                            # (run again after a reload: start following afresh)
         self.go_to(sdk, self._start_conversation(sdk))
-        self.write(sdk, f"Second Brain — {self.current}. /help lists the commands.")
+        self.write(sdk, f"Second Brain - {render.short(self.title_of(sdk, self.current), render.LIST_TITLE)}. "
+                        "/help lists the commands.")
         while not self._quit:
             self._prompt = self._prompt_for(sdk)
             self._reading = True
             try:
-                line = sdk.terminal.read("" if self._busy() else self._prompt)
+                line = sdk.terminal.read("" if self._busy() else render.plain(self._prompt))
             except sdk.Failed as exc:
                 if exc.code == "closed":
                     break
@@ -114,6 +118,16 @@ class Console(Plugin):
         except sdk.Failed as exc:
             sdk.log.warning(f"console: could not record /{name} in {c}: {exc}")
 
+    def title_of(self, sdk, conversation):
+        """The conversation's title, for showing; "this conversation" when it cannot be read."""
+        try:
+            for r in sdk.conversations.list():
+                if r["conversation"] == conversation:
+                    return r.get("title") or "New conversation"
+        except sdk.Failed:
+            pass
+        return "this conversation"
+
     def _start_conversation(self, sdk):
         """The conversation of the last session, if it is still there; a new one if not."""
         remembered = sdk.config.read("current")
@@ -132,12 +146,7 @@ class Console(Plugin):
                 self._wake(sdk, old)
 
     def _prompt_for(self, sdk):
-        title = ""
-        try:
-            title = next((r.get("title") or "" for r in sdk.conversations.list() if r["conversation"] == self.current), "")
-        except sdk.Failed:
-            pass
-        return render.prompt(self.current, title)
+        return render.prompt(self.title_of(sdk, self.current))
 
     # --- turns, on threads of our own -------------------------------------------------------------
 
@@ -161,7 +170,7 @@ class Console(Plugin):
                         for _event in sdk.agent.turn(c):       # the follower shows it; here we only drive it
                             pass
                     except sdk.Failed as exc:
-                        self.write(sdk, f"[{c}] the turn could not run: {exc}")
+                        self.write(sdk, f"[{render.short(self.title_of(sdk, c))}] the turn could not run: {exc}")
                         with self._lock:
                             self._turning.discard(c)
                         return
@@ -169,7 +178,7 @@ class Console(Plugin):
                         if not self._unanswered(sdk, c):
                             self._turning.discard(c)
                             return
-        except BaseException as exc:  # noqa: BLE001 — a thread of ours must not die loudly (also: the plugin stopped)
+        except BaseException as exc:  # noqa: BLE001 - a thread of ours must not die loudly (also: the plugin stopped)
             try:
                 sdk.log.error(f"console: the turn thread for {c} ended: {exc!r}")
             except BaseException:  # noqa: BLE001
@@ -207,7 +216,7 @@ class Console(Plugin):
                     self.write(sdk, render.dim(render.tool_result(item), self._color()))
                 elif kind == "done":
                     self._done(sdk, item)
-        except BaseException as exc:  # noqa: BLE001 — the follower ends; the console goes on (or has stopped)
+        except BaseException as exc:  # noqa: BLE001 - the follower ends; the console goes on (or has stopped)
             if self._following == c:
                 try:
                     sdk.log.warning(f"console: stopped following {c}: {exc!r}")
@@ -218,7 +227,7 @@ class Console(Plugin):
         if self._midline:
             self.write(sdk, "")
         if item.get("reason") not in (None, "completed"):
-            detail = f" — {item['detail']}" if item.get("detail") else ""
+            detail = f" - {item['detail']}" if item.get("detail") else ""
             self.write(sdk, render.dim(f"(turn ended: {item['reason']}{detail})", self._color()))
         if self._reading:                             # the prompt was left off while the turn ran
             self.write(sdk, self._prompt, end="")
@@ -239,7 +248,7 @@ class Console(Plugin):
         if dialog.get("kind") == "cancel":
             if dialog.get("id") in self._dialogs:
                 self._dialogs.discard(dialog.get("id"))           # its read still waits: the next line ends it
-                self.write(sdk, "(answered elsewhere — press Enter)")
+                self.write(sdk, "(answered elsewhere - press Enter)")
             return None
         self._dialogs.add(dialog.get("id"))
         try:
@@ -248,7 +257,7 @@ class Console(Plugin):
             for line in lines[1:]:
                 self.write(sdk, line)
             while True:
-                line = sdk.terminal.read(render.dialog_prompt(dialog))
+                line = sdk.terminal.read(render.plain(render.dialog_prompt(dialog)))
                 self._midline = False
                 if dialog.get("id") not in self._dialogs:
                     return None
@@ -263,13 +272,14 @@ class Console(Plugin):
 
     @capability("console", kind="frontend")
     def show(self, sdk, event):
-        """A notice for a conversation the console is not showing: one line, [c-xxxx] and what happened."""
+        """A notice for a conversation the console is not showing: one line, [its title] and what happened."""
         c = event.get("conversation")
         if c is None or c == self.current or self.current is None:
             return None
         text = render.notice(event)
         if text:
-            self.write(sdk, ("\n" if self._midline else "") + f"[{c}] {text}")
+            title = render.short(event.get("title") or self.title_of(sdk, c))
+            self.write(sdk, ("\n" if self._midline else "") + f"[{title}] {text}")
             if self._reading and not self._busy():
                 self.write(sdk, self._prompt, end="")
                 self._midline = True
@@ -287,19 +297,19 @@ class Console(Plugin):
         """The conversations, newest first; * marks the current one."""
         return commands.list_(self, sdk, conversation, args)
 
-    @capability("console", kind="command", usage="<id>", show_to_model=False)
+    @capability("console", kind="command", usage="<number or title>", show_to_model=False)
     def switch(self, sdk, conversation, args):
-        """Follow another conversation (a subagent's too)."""
+        """Go to another conversation, by its /list number or its title (a subagent's too)."""
         return commands.switch(self, sdk, conversation, args)
 
-    @capability("console", kind="command", usage="[node]", show_to_model=False)
+    @capability("console", kind="command", show_to_model=False)
     def fork(self, sdk, conversation, args):
-        """Fork the conversation here, or at a node, and switch to the fork."""
+        """Copy this conversation as it is now into a new one, and switch to the copy."""
         return commands.fork(self, sdk, conversation, args)
 
-    @capability("console", kind="command", usage="[node]")
+    @capability("console", kind="command", usage="[n]")
     def undo(self, sdk, conversation, args):
-        """Go back to before your last message, or to a node; with the vcs plugin, revert the files too."""
+        """Go back to before your last message (or your last n); with the vcs plugin, the files too."""
         return commands.undo(self, sdk, conversation, args)
 
     @capability("console", kind="command", usage="<text>", show_to_model=False)
@@ -336,6 +346,8 @@ class Console(Plugin):
     # --- small things ------------------------------------------------------------------------------
 
     def write(self, sdk, text, end="\n"):
+        """Everything the console shows goes through here, made plain ASCII punctuation first."""
+        text = render.plain(text)
         if not text and not end:
             return
         sdk.terminal.write(text, end=end)

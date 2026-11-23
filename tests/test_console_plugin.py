@@ -115,8 +115,8 @@ def test_tool_calls_show_as_one_line_each(life):
     person = Person(life)
     person.sees("/help")
     person.type('use tools__list_files args {"path": "."}')
-    person.sees("· tools.list_files(path='.')")
-    person.sees("  → ")
+    person.sees("* tools.list_files(path='.')")
+    person.sees("  -> ")
     person.type("/quit")
     assert person.done.wait(5)
 
@@ -126,19 +126,29 @@ def test_new_list_switch_and_the_setting(life):
     person.sees("/help")
     first = current(life)
     person.type("/new Shopping")
-    person.sees("started ")
+    person.sees("started Shopping")
     second = current(life)
     assert second != first
     person.sees("Shopping > ")
     person.type("/list")
-    person.sees(f"* {second}  Shopping")
-    assert f"  {first}  (untitled)" in person.screen
-    person.type(f"/switch {first}")
-    person.sees(f"now in {first}")
+    person.sees("* 1. Shopping          (0 messages, just now)")
+    assert "  2. New conversation  (0 messages, just now)" in person.screen
+    person.type("/switch 2")
+    person.sees("now in New conversation")
     assert current(life) == first
+    person.type("/switch shop")                                 # a title's prefix, any case
+    person.sees("now in Shopping")
+    assert current(life) == second
+    person.type("/switch 1")
+    person.sees("now in Shopping")
+    person.type("/switch 2")
+    assert waits_for(lambda: current(life) == first)
+    person.type("/switch 7")
+    person.sees("there is no conversation 7")
     nodes = call(life, "conversations.read", first)
     runs = [n["body"] for n in nodes if n["kind"] == "CommandRun"]
-    assert [r["command"] for r in runs] == ["new"] and runs[0]["args"] == "Shopping" and runs[0]["show_to_model"] is False
+    assert [r["command"] for r in runs][:2] == ["new", "switch"] and runs[0]["args"] == "Shopping"
+    assert runs[0]["show_to_model"] is False
     person.type("/nonsense")
     person.sees("no command /nonsense")
     person.end()                                                # end of input leaves like /quit
@@ -149,7 +159,7 @@ def test_the_console_returns_to_the_current_conversation(life):
     c = call(life, "conversations.create", "Remembered")
     store.update("settings", lambda s: s.__setitem__("console.current", c))
     person = Person(life)
-    person.sees(f"Second Brain — {c}")
+    person.sees("Second Brain - Remembered.")
     person.sees("Remembered > ")
     person.type("/quit")
     assert person.done.wait(5)
@@ -200,13 +210,14 @@ def test_undo_goes_back_before_the_last_words_and_fork_switches(life):
     assert waits_for(lambda: len(call(life, "conversations.read", c)) == 8)
     first_turn_end = call(life, "conversations.read", c)[3]["id"]
     person.type("/undo")
-    person.sees(f"moved {c} back to {first_turn_end}")
+    person.sees("went back to before your last message")
+    assert first_turn_end in call(life, "conversations.phase", c)["path"]
     kinds_now = [n["kind"] for n in call(life, "conversations.read", c)]
     assert kinds_now == ["UserSaid", "TurnBegan", "ModelSaid", "TurnEnded", "CommandRun"]
     undo = call(life, "conversations.read", c)[-1]["body"]
     assert undo["command"] == "undo" and undo["show_to_model"] is True
     person.type("/fork")
-    person.sees("; now in ")
+    person.sees("forked say first; now in say first (fork)")
     child = current(life)
     assert child != c
     assert [n["kind"] for n in call(life, "conversations.read", child)][:4] == ["UserSaid", "TurnBegan", "ModelSaid", "TurnEnded"]
@@ -221,6 +232,56 @@ def test_a_turn_ending_elsewhere_is_a_notice(life):
     person.type("say one two three four five six seven eight nine ten done over there")
     person.sees("one ")
     person.type("/new Meanwhile")                            # the turn goes on where nobody looks
-    person.sees(f"[{other}] one two three", 10)
+    assert other
+    person.sees("[say one two three...] one two three", 10)
     person.type("/quit")
     assert person.done.wait(5)
+
+
+def test_undo_n_goes_back_n_messages(life):
+    person = Person(life)
+    person.sees("/help")
+    c = current(life)
+    for word in ("one", "two", "three"):
+        person.type(f"say {word}")
+        assert waits_for(lambda: sum(n["kind"] == "TurnEnded" for n in call(life, "conversations.read", c))
+                         == ["one", "two", "three"].index(word) + 1)
+    person.type("/undo 2")
+    person.sees("went back to before your last 2 messages")
+    said = [n["body"]["text"] for n in call(life, "conversations.read", c) if n["kind"] == "UserSaid"]
+    assert said == ["say one"]
+    person.type("/undo 5")
+    person.sees("you have said 1 thing here")
+    person.type("/undo x")
+    person.sees("/undo or /undo 2")
+    person.type("/quit")
+    assert person.done.wait(5) and not person.error
+
+
+def test_a_session_shows_titles_not_ids_and_only_ascii(life):
+    person = Person(life)
+    person.sees("/help lists the commands")
+    person.sees("New conversation > ")
+    first = current(life)
+    person.type("say hello \u2014 it\u2019s \u201cnice\u201d \u2026 \u2192 done")   # the model's text: dashes, quotes, arrows
+    person.sees("hello - it's \"nice\" ... -> done")
+    person.sees("say hello - it's... > ")                         # the title from the first words, in the prompt
+    person.type("/new Weekend plans")
+    person.sees("started Weekend plans")
+    person.type("/list")
+    person.sees("2. say hello")
+    person.type("/switch 2")
+    person.sees("now in say hello")
+    assert current(life) == first
+    person.type("/fork")
+    person.sees("; now in say hello")
+    person.type("/help")
+    person.sees("/quit  - Leave Second Brain.")
+    person.type("/switch nothing-like-it")
+    person.sees("no conversation is called")
+    person.type("/quit")
+    assert person.done.wait(5) and not person.error
+    raw = person.term.stdout.getvalue()
+    assert all(ord(ch) < 128 for ch in raw), [ch for ch in raw if ord(ch) >= 128]
+    ids = {r["conversation"] for r in call(life, "conversations.list")}
+    assert not any(i in raw for i in ids) and not re.search(r"\b[cn]-[a-z0-9]{8}\b", raw), raw
