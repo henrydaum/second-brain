@@ -9,7 +9,10 @@ events `publish` sends (model tokens, tool progress), never stored.
 Kinds defined here:
   hook      `def h(self, sdk, event)` with points=[...] (action kinds, or
             before_prompt, before_model, before_tool, turn_ending) and order.
-  frontend  closed; `show(self, sdk, event)`: where a notice goes when nobody follows.
+  frontend  closed; `show(self, sdk, event)`: where a notice goes. A front end that follows a
+            conversation is "showing" it (see showing()); when a turn ends in a conversation no
+            front end is showing, every front end gets one {"type": "notice"} event — never the
+            conversation's nodes or tokens, which only its followers see.
 """
 
 from collections import deque
@@ -23,6 +26,7 @@ from .actions import KINDS, derive, make
 AGENT_POINTS = ("before_prompt", "before_model", "before_tool", "turn_ending")
 POINTS = KINDS + AGENT_POINTS
 KEEP = 1000                      # ephemeral items kept per conversation for slow followers
+NOTICE_TEXT = 500                # characters of a turn's final text a notice carries
 
 
 class Conversations(Plugin):
@@ -43,8 +47,11 @@ class Conversations(Plugin):
             "meta": {"points": [], "order": 100},
         },
         "frontend": {
-            "description": "Shows the person what happened: show(self, sdk, event) gets {type, conversation, ...} "
-                           "when nobody follows the conversation.",
+            "description": "Shows the person what happened: show(self, sdk, event) gets {type, conversation, ...}. "
+                           "When a turn ends in a conversation no front end follows, every member gets one "
+                           "{type: 'notice', conversation, title, text, reason, origin}. A member that follows a "
+                           "conversation (conversations.follow) is showing it: it gets that conversation's nodes "
+                           "and events from the stream, and no notice for it.",
             "methods": {"show": ["event"]},
             "meta": {"display_name": "", "supports_streams": False},
             "closed": True,
@@ -223,6 +230,11 @@ class Conversations(Plugin):
     def follow(self, sdk, conversation: str, after: str | None = None):
         """A stream of what happens to a conversation: nodes as they are appended, and ephemeral events.
 
+        A follow from a front end (a plugin with a member of the kind "frontend" — the console
+        is one — or the person directly) means the conversation is being shown: showing() is
+        True while it lasts, and its turns raise no notice. Anyone else's follow (a tool waiting
+        on a child) is only a reader.
+
         A node is a dict with "kind"; an event is a dict with "type" (what
         publish() sent, {"type": "undo", "head"} when the head moves back, and
         {"type": "heartbeat"} after 'heartbeat' seconds of silence so a reader
@@ -236,10 +248,12 @@ class Conversations(Plugin):
         Returns:
             A stream of dicts; iterate it, break to stop following.
         """
+        front = self._is_frontend(sdk, sdk.caller)
         chan = self._channel(conversation)
         with chan["cond"]:
             cursor = chan["seq"]
             chan["followers"] += 1
+            chan["frontends"] += front
         try:
             seen = set()
             if after is not None:
@@ -266,13 +280,32 @@ class Conversations(Plugin):
         finally:
             with chan["cond"]:
                 chan["followers"] -= 1
+                chan["frontends"] -= front
+
+    @capability("conversations", label="ask whether a front end is showing a conversation")
+    def showing(self, sdk, conversation: str) -> bool:
+        """Whether a front end is following the conversation now (the person can see it).
+
+        Args:
+            conversation: The conversation's id.
+
+        Returns:
+            True while at least one front end follows it; a tool's or another plugin's follow does not count.
+            A front end that stopped reading still counts until its stream next wakes (the next node or
+            event, or the heartbeat), when its follow ends.
+        """
+        return self._showing(conversation)
+
+    def _showing(self, conversation):
+        chan = self._channel(conversation)
+        with chan["cond"]:
+            return chan["frontends"] > 0
 
     @capability("conversations", label="send an ephemeral event to a conversation's followers")
     def publish(self, sdk, conversation: str, event: dict) -> int:
         """Send an event that is never stored: a token delta, tool progress.
 
-        Followers get it from follow(); when nobody follows, front ends with
-        supports_streams get it through show().
+        Followers get it from follow(); when nobody follows, it goes nowhere.
 
         Args:
             conversation: The conversation's id.
@@ -283,15 +316,11 @@ class Conversations(Plugin):
         """
         if not isinstance(event, dict) or not isinstance(event.get("type"), str):
             raise sdk.Failed("an event is a dict with a 'type'", "invalid_argument")
-        item = {**event, "conversation": conversation}
-        followers = self._deliver(conversation, item)
-        if not followers:
-            self._notify(sdk, conversation, item, streams_only=True)
-        return followers
+        return self._deliver(conversation, {**event, "conversation": conversation})
 
     @capability("conversations", label="show an event on every front end")
     def notify(self, sdk, conversation: str, event: dict) -> int:
-        """Call every front end's show with the event (used when nobody follows).
+        """Call every front end's show with the event.
 
         Args:
             conversation: The conversation the event belongs to.
@@ -384,11 +413,38 @@ class Conversations(Plugin):
             node = dag.append(sdk, node_id, conversation, row["head"], kind, action.body, caller, turn)
             dag.set_head(sdk, conversation, node_id)
             after = derive(path + [node])
-        followers = self._deliver(conversation, node)
+        self._deliver(conversation, node)
         self.fire(sdk, kind, {"point": kind, "conversation": conversation, "node": node, "phase": after})
-        if not followers:
-            self._notify(sdk, conversation, {"type": "node", "conversation": conversation, "node": node})
+        if kind == "TurnEnded":
+            self._notice(sdk, conversation, row, path, node)
         return node
+
+    def _notice(self, sdk, conversation, row, path, node):
+        """One notice to every front end for a turn that ended where none is showing it.
+
+        None for a turn run by an agent's tool (a subagent: its parent's tool is waiting
+        for it and reports to the parent)."""
+        if self._showing(conversation) or sdk.context.get("by") == "agent":
+            return
+        text = ""
+        for n in reversed(path):
+            if n["turn"] != node["turn"]:
+                break
+            if n["kind"] == "ModelSaid" and (n["body"].get("text") or "").strip():
+                text = n["body"]["text"].strip()
+                break
+        if len(text) > NOTICE_TEXT:
+            text = text[:NOTICE_TEXT - 1].rstrip() + "…"
+        self._notify(sdk, conversation, {"type": "notice", "conversation": conversation, "title": row.get("title") or "",
+                                         "text": text, "reason": node["body"].get("reason"),
+                                         "origin": sdk.context.get("by") or node["by"]})
+
+    def _is_frontend(self, sdk, caller):
+        """Is this caller a front end: the person, or a plugin with a member of the kind "frontend"?
+
+        (The terminal's holder counts through its frontend member: the floor's kind "repl" is
+        closed, so no plugin can list who holds the terminal.)"""
+        return caller == "user" or caller in self._frontends(sdk)
 
     def _frontends(self, sdk):
         try:
@@ -401,7 +457,7 @@ class Conversations(Plugin):
             chan = self._channels.get(conversation)
             if chan is None:
                 chan = self._channels[conversation] = {"cond": Condition(), "seq": 0, "items": deque(maxlen=KEEP),
-                                                       "followers": 0}
+                                                       "followers": 0, "frontends": 0}
             return chan
 
     def _deliver(self, conversation, item):
@@ -413,14 +469,14 @@ class Conversations(Plugin):
             chan["cond"].notify_all()
             return chan["followers"]
 
-    def _notify(self, sdk, conversation, event, streams_only=False):
+    def _notify(self, sdk, conversation, event):
         told = 0
         try:
             members = sdk.kinds.list("frontend")
         except sdk.Failed:
             return 0
         for m in members:
-            if m["method"] != "show" or (streams_only and not m["meta"].get("supports_streams")):
+            if m["method"] != "show":
                 continue
             try:
                 with sdk.scope(conversation=conversation):

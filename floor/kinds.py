@@ -2,7 +2,7 @@
 
 A method marked @capability("weather", kind="tool") is a member of the kind
 "tool". A kind is defined by one plugin's 'kinds' declaration (secondbrain.plugin
-.Plugin.kinds) or, for "dialog" and "approval_mode", by the floor on its own
+.Plugin.kinds) or, for "dialog", "approval_mode" and "repl", by the floor on its own
 syscall classes. The definition says what shape a member has (its parameter
 names, or the several methods it is made of), which keywords a member may carry,
 and whether the kind is closed — only its definer may list and call members.
@@ -38,8 +38,9 @@ def floor_kinds() -> dict[str, dict]:
     """The floor's own kinds, declared on its syscall classes the way a plugin's are."""
     from floor.syscalls.approvals import Approvals
     from floor.syscalls.dialog import DialogSyscall
+    from floor.syscalls.terminal import Terminal
     out: dict[str, dict] = {}
-    for cls in (DialogSyscall, Approvals):
+    for cls in (DialogSyscall, Approvals, Terminal):
         out.update(cls.kinds)
     return out
 

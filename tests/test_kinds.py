@@ -459,7 +459,7 @@ def test_closed_members_are_hidden_from_info_and_available_but_described(life):
 
 def test_defined_lists_every_kind(life):
     defined = {k["name"]: k for k in call(life, "agent.defined")}
-    assert list(defined) == ["approval_mode", "dialog", "frontend", "tool"]
+    assert list(defined) == ["approval_mode", "dialog", "frontend", "repl", "tool"]
     assert defined["dialog"]["definer"] == "floor" and defined["dialog"]["closed"] is True and defined["dialog"]["params"] == ["dialog"]
     assert defined["tool"] == {"name": "tool", "definer": "agent", "meta": {"safe": False}, "closed": False,
                                "description": "A function the model may call. Any parameters; describe each under Args:."}

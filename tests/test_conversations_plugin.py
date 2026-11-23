@@ -39,6 +39,42 @@ RECORDER = '''
         @capability("recorder")
         def act(self, sdk, conversation, kind, body=None):
             return sdk.conversations.act(conversation, kind, body)
+
+        @capability("recorder")
+        def watch(self, sdk, conversation, until):
+            items = []
+            for item in sdk.conversations.follow(conversation):
+                items.append(item)
+                if item.get("kind") == until or item.get("type") == until:
+                    return items
+'''
+
+# A front end: a member of the kind "frontend" that records what it is shown, and follows.
+FRONT = '''
+    from secondbrain import Plugin, capability
+
+    class Front(Plugin):
+        name = "front"
+        requires = ["conversations"]
+
+        def on_load(self, sdk):
+            self.shown = []
+
+        @capability("front", kind="frontend")
+        def show(self, sdk, event):
+            self.shown.append(event)
+
+        @capability("front")
+        def shown_events(self, sdk):
+            return self.shown
+
+        @capability("front")
+        def watch(self, sdk, conversation, until):
+            items = []
+            for item in sdk.conversations.follow(conversation):
+                items.append(item)
+                if item.get("kind") == until or item.get("type") == until:
+                    return items
 '''
 
 # A hook with a misspelt point: logged once and skipped, never called.
@@ -71,6 +107,7 @@ def life(logfile, monkeypatch, tmp_path):
     store.write("settings", {"floor.approval_mode": "yolo"})
     put("recorder", RECORDER)
     put("badhook", MISSPELT)
+    put("front", FRONT)
     d = Dispatcher()
     life = Lifecycle(d)
     life.start()
@@ -288,3 +325,54 @@ def test_follow_after_replays_the_backlog_then_waits(life):
     call(life, "stream.close", handle)
     handle = call(life, "conversations.follow", c, after="n-nowhere")                 # a stream fails on its first read
     assert illegal(life, "stream.next", handle, max_items=64).code == "not_found"
+
+
+# --- which conversation is the person's: showing and the one notice -----------------------------
+
+def a_turn(life, c, text):
+    open_turn(life, c, "go")
+    call(life, "conversations.act", c, "ModelSaid", {"text": text, "tool_calls": []})
+    return call(life, "conversations.act", c, "TurnEnded", {"reason": "completed"})
+
+
+def watching(life, who, c, until):
+    """Start who.watch(c, until) on a thread: it follows c until a node or event of that kind arrives."""
+    got = {}
+    t = threading.Thread(target=lambda: got.update(items=call(life, f"{who}.watch", c, until)), daemon=True)
+    t.start()
+    time.sleep(0.5)                                                                     # the follow is registered
+    return t, got
+
+
+def test_a_turn_nobody_shows_raises_one_notice_and_no_nodes(life):
+    c = call(life, "conversations.create", "errand")
+    reader, got = watching(life, "recorder", c, "stop")                                 # a reader, not a front end
+    assert call(life, "conversations.showing", c) is False
+    ended = a_turn(life, c, "done: " + "x" * 600)
+    shown = call(life, "front.shown_events")
+    assert len(shown) == 1, shown                                                       # no node events, one notice
+    notice = shown[0]
+    assert notice["type"] == "notice" and notice["conversation"] == c and notice["title"] == "errand"
+    assert notice["reason"] == "completed" and notice["origin"] == ended["by"] == "user"
+    assert notice["text"].startswith("done: xxx") and len(notice["text"]) == 500 and notice["text"].endswith("…")
+    assert call(life, "conversations.publish", c, {"type": "stop"}) == 1                # the reader still gets events
+    reader.join(5)
+    assert ended in got["items"] and len(call(life, "front.shown_events")) == 1         # the front end does not
+
+
+def test_a_conversation_a_front_end_follows_raises_no_notice(life):
+    c = call(life, "conversations.create")
+    reader, got = watching(life, "front", c, "TurnEnded")
+    assert call(life, "conversations.showing", c) is True
+    ended = a_turn(life, c, "answer")
+    reader.join(5)
+    assert got["items"][-1] == ended                                                    # it saw the turn on its stream
+    assert call(life, "front.shown_events") == []                                       # and got no notice
+    call(life, "conversations.publish", c, {"type": "ping"})                            # wakes the follow the reader left
+    for _ in range(50):
+        if not call(life, "conversations.showing", c):
+            break
+        time.sleep(0.1)
+    assert call(life, "conversations.showing", c) is False                              # it stopped following
+    a_turn(life, c, "later")
+    assert [e["type"] for e in call(life, "front.shown_events")] == ["notice"]

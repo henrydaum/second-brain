@@ -1,6 +1,7 @@
 """The bundled agent plugin (bundled/plugins/agent): the turn loop on the mock model, through the
 real conversations, llm, mock and tools plugins on a scratch floor. A workspace plugin drives the
 agent the way a front end will (it reads the turn's stream) and records what the hooks see."""
+import json
 import textwrap
 
 import pytest
@@ -20,6 +21,7 @@ DRIVER = '''
 
         def on_load(self, sdk):
             self.seen = []
+            self.shown = []
             self.sent_back = 0
 
         @capability("driver")
@@ -40,6 +42,15 @@ DRIVER = '''
             return events
 
         @capability("driver")
+        def interject(self, sdk, conversation, text):
+            events = []
+            for event in sdk.agent.turn(conversation):
+                events.append(event)
+                if event["type"] == "text" and len([e for e in events if e["type"] == "text"]) == 1:
+                    sdk.conversations.act(conversation, "UserSaid", {"text": text})   # typed while the answer streams
+            return events
+
+        @capability("driver")
         def busy(self, sdk, conversation):
             first = sdk.agent.turn(conversation)
             it = iter(first)
@@ -56,6 +67,14 @@ DRIVER = '''
         @capability("driver")
         def events(self, sdk):
             return self.seen
+
+        @capability("driver", kind="frontend")
+        def show(self, sdk, event):
+            self.shown.append(event)
+
+        @capability("driver")
+        def notices(self, sdk):
+            return self.shown
 
         @capability("driver", kind="hook", points=["before_prompt", "before_model", "before_tool", "turn_ending"], order=50)
         def on_hook(self, sdk, event):
@@ -112,11 +131,12 @@ def node_kinds(events):
 def test_agent_loads_and_defines_tool(life):
     states = {p["name"]: p["state"] for p in life.list()}
     assert states["agent"] == "active" and states["tools"] == "active" and states["driver"] == "active", states
+    assert states["subagents"] == "active", states
     kind = {k["name"]: k for k in call(life, "kinds.defined")}["tool"]
     assert kind["definer"] == "agent"
     assert kind["meta"] == {"exclusive": False, "prompt": "", "schema": None}
     members = {m["name"]: m for m in call(life, "kinds.list", "tool")}
-    assert "tools.read_file" in members and "agent.spawn_subagent" in members
+    assert "tools.read_file" in members and "subagents.spawn_subagent" in members
     assert members["tools.run_command"]["meta"]["exclusive"] is True
     assert call(life, "agent.status", "c-none") == {"running": False, "step": 0, "turn": None, "stopping": False}
 
@@ -141,12 +161,11 @@ def test_a_text_turn_streams_and_lands_in_the_log(life):
 def test_a_tool_call_runs_through_the_tools_plugin(life):
     c = call(life, "driver.say", 'use tools__list_files args {"pattern": "*.txt"}')
     events = call(life, "driver.run", c)
-    # the mock asks for the tool on every model call, so the 2-step budget ends the turn as blocked
-    assert node_kinds(events) == ["TurnBegan", "ModelSaid", "ToolCalled", "ToolAnswered",
-                                  "ModelSaid", "ToolCalled", "ToolAnswered", "TurnEnded"]
-    assert events[-1]["reason"] == "blocked"
+    # the mock asks for the tool, then says what it returned
+    assert node_kinds(events) == ["TurnBegan", "ModelSaid", "ToolCalled", "ToolAnswered", "ModelSaid", "TurnEnded"]
+    assert events[-1]["reason"] == "completed"
     results = [e for e in events if e["type"] == "tool_result"]
-    assert len(results) == 2 and "hello.txt" in results[0]["result"] and results[0]["tool"] == "tools__list_files"
+    assert len(results) == 1 and "hello.txt" in results[0]["result"] and results[0]["tool"] == "tools__list_files"
     nodes = call(life, "conversations.read", c)
     called, answered = nodes[3], nodes[4]
     assert called["body"]["tool"] == "tools__list_files" and called["body"]["args"] == {"pattern": "*.txt"}
@@ -187,6 +206,15 @@ def test_stop_cuts_the_model_short(life):
     assert call(life, "agent.stop", c) is False                                    # nothing runs now
 
 
+def test_words_typed_while_the_last_answer_streams_are_answered_in_the_same_turn(life):
+    c = call(life, "driver.say", "say one two three four five")
+    events = call(life, "driver.interject", c, "say late answer")
+    assert events[-1]["reason"] == "completed"
+    nodes = call(life, "conversations.read", c)
+    assert kinds(nodes) == ["UserSaid", "TurnBegan", "UserSaid", "ModelSaid", "ModelSaid", "TurnEnded"]
+    assert nodes[3]["body"]["text"] == "one two three four five" and nodes[4]["body"]["text"] == "late answer"
+
+
 def test_a_second_turn_while_one_is_open_is_busy(life):
     c = call(life, "driver.say", "say one two three")
     out = call(life, "driver.busy", c)
@@ -217,7 +245,7 @@ def test_compaction_when_the_context_limit_is_tiny(life):
 
 
 def test_spawn_subagent_forks_runs_and_reports(life):
-    c = call(life, "driver.say", 'use agent__spawn_subagent args {"prompt": "say child report ready", "title": "kid"}')
+    c = call(life, "driver.say", 'use subagents__spawn_subagent args {"prompt": "say child report ready", "title": "kid"}')
     events = call(life, "driver.run", c)
     results = [e for e in events if e["type"] == "tool_result"]
     assert results[0]["result"] == "child report ready"
@@ -232,3 +260,54 @@ def test_spawn_subagent_forks_runs_and_reports(life):
     assert child_nodes[0]["id"] == nodes[0]["id"]                                  # shared by reference, forked before the turn
     listed = {row["conversation"]: row for row in call(life, "conversations.list")}
     assert listed[child]["title"] == "kid" and listed[child]["parent_conversation"] == c
+    notices = call(life, "driver.notices")
+    assert [(n["type"], n["conversation"]) for n in notices] == [("notice", c)]   # the parent's turn; none for the child
+
+
+# --- subagents work under lockdown ---------------------------------------------------------------
+
+class Person:
+    """Answers approval questions from a list; records each one asked."""
+    def __init__(self):
+        self.answers, self.asked = [], []
+
+    def __call__(self, dialog):
+        self.asked.append(dialog.question)
+        return self.answers.pop(0) if self.answers else "no"
+
+
+@pytest.fixture
+def asking(tmp_path, logfile, monkeypatch):
+    paths.relocate(tmp_path / "data")
+    paths.ensure_layout()
+    monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
+    store.write("settings", {"floor.approval_mode": "ask", "agent.max_steps": 1})
+    put("driver", DRIVER)
+    person = Person()
+    d = Dispatcher(answerer=person)
+    life = Lifecycle(d)
+    life.person = person
+    life.start()
+    yield life
+    life.stop()
+    d.close()
+
+
+def test_a_subagent_is_refused_what_its_parent_is_asked(asking):
+    command = '{"command": ["python3", "-c", "print(41 + 1)"]}'
+    asking.person.answers = ["once"]
+    c = call(asking, "driver.say", "use tools__run_command args " + command)
+    events = call(asking, "driver.run", c)
+    result = [e for e in events if e["type"] == "tool_result"][0]
+    assert "42" in result["result"], result                                        # the parent's own tool asked, and ran
+    asked = lambda: [q for q in asking.person.asked if "python3" in q.detail]     # (the vcs hook asks about git too)
+    assert len(asked()) == 1
+    prompt = json.dumps({"prompt": "use tools__run_command args " + command})
+    c = call(asking, "driver.say", "use subagents__spawn_subagent args " + prompt)
+    events = call(asking, "driver.run", c)
+    report = [e for e in events if e["type"] == "tool_result"][0]["result"]
+    child = [n for n in call(asking, "conversations.read", c) if n["kind"] == "SubagentReturned"][0]["body"]["child"]
+    answered = [n for n in call(asking, "conversations.read", child) if n["kind"] == "ToolAnswered"]
+    assert answered and answered[0]["body"]["error"].startswith("refused:"), answered
+    assert "lockdown" in answered[0]["body"]["error"] and "blocked" in report
+    assert len(asked()) == 1                                                       # the child's was never put to the person

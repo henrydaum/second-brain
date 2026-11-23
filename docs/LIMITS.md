@@ -35,6 +35,7 @@ at the end.)
 | a waiting dialog noticing that the floor is stopping, or that a dialog plugin went away | within 0.5 s | `POLL`, floor/dialogs.py |
 | a dialog plugin hearing a cancel | 10 s | `CANCEL_TIMEOUT`, floor/dialogs.py |
 | `sdk.dialog.ask`: title / body / options | 200 characters / 10,000 characters / 50 | floor/syscalls/dialog.py |
+| a plugin with a "repl" member to be running after start, before the app runs headless | 5 s | `REPL_WAIT`, main.py |
 
 ## Files (`sdk.fs`)
 

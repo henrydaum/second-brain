@@ -160,7 +160,7 @@ class Agent(Plugin):
                 state["step"] = step
             if state["stop"]:
                 return "cancelled", "stopped before step %d" % step
-            messages, tools, names = self._assemble(sdk, conversation, step)
+            messages, tools, names, seen = self._assemble(sdk, conversation, step)
             said = yield from self._model(sdk, conversation, messages, tools, profile, state)
             if said["body"]["interrupted"]:
                 return "cancelled", "stopped while the model was answering"
@@ -170,6 +170,8 @@ class Agent(Plugin):
                 if state["stop"]:
                     return "cancelled", "stopped after the tools"
                 continue
+            if self._new_input(sdk, conversation, seen):
+                continue                                 # the person spoke while the model answered: answer that too
             note = self._turn_ending(sdk, conversation, said)
             if note is not None and send_backs < SEND_BACKS:
                 send_backs += 1
@@ -180,18 +182,38 @@ class Agent(Plugin):
         return "blocked", f"{max_steps} model calls without a final answer"
 
     def _assemble(self, sdk, conversation, step):
-        """Step 2: the system prompt, the transcript as messages, the tool list; before_prompt and before_model."""
+        """Step 2: the system prompt, the transcript as messages, the tool list; before_prompt and before_model.
+
+        Also returns the id of the last node read, so the loop can tell what landed after it."""
         members = sdk.kinds.list("tool")
         tools, names = compose.tool_list(members)
         sections = sdk.conversations.fire("before_prompt", {"conversation": conversation, "step": step})
         system = compose.system_prompt(self.settings.get("system_prompt"), members, sections)
-        messages = [{"role": "system", "content": system}] + compose.messages(sdk.conversations.read(conversation))
+        nodes = sdk.conversations.read(conversation)
+        seen = nodes[-1]["id"] if nodes else None
+        messages = [{"role": "system", "content": system}] + compose.messages(nodes)
         replies = sdk.conversations.fire("before_model", {"conversation": conversation, "messages": messages,
                                                            "tools": tools, "step": step})
         for reply in replies:
             if isinstance(reply, dict) and isinstance(reply.get("messages"), list) and reply["messages"]:
                 messages = reply["messages"]                     # the last one wins
-        return messages, tools, names
+        return messages, tools, names, seen
+
+    def _new_input(self, sdk, conversation, seen):
+        """Did the person say something (a UserSaid not from a hook, or a CommandRun shown to the
+        model) after the node the model's messages were read up to? Checked before a text-only
+        reply ends the turn, so words typed while the last answer streamed are not left unanswered."""
+        nodes = sdk.conversations.read(conversation)
+        ids = [n["id"] for n in nodes]
+        if seen not in ids:
+            return False
+        for n in nodes[ids.index(seen) + 1:]:
+            body = n.get("body") or {}
+            if n["kind"] == "UserSaid" and not body.get("hook"):
+                return True
+            if n["kind"] == "CommandRun" and body.get("show_to_model", True):
+                return True
+        return False
 
     def _model(self, sdk, conversation, messages, tools, profile, state):
         """Step 3: stream the model's reply, publish it, and append ModelSaid."""
@@ -415,58 +437,3 @@ class Agent(Plugin):
             if ev.get("type") == "text":
                 text.append(str(ev.get("delta") or ""))
         return "".join(text)
-
-    # --- the subagent tool ---------------------------------------------------------------------------
-
-    @capability("agent", kind="tool", label="spawn a subagent")
-    def spawn_subagent(self, sdk, prompt: str, title: str = "") -> str:
-        """Hand a task to a subagent that shares this conversation's transcript so far, and wait for its report.
-
-        The subagent works in a fork of the current conversation (it sees everything up to
-        this turn, not this turn's own steps), runs one full turn on the prompt, and its final
-        text comes back as the result. It cannot ask the person questions.
-
-        Args:
-            prompt: The task for the subagent, complete in itself.
-            title: A short name for the subagent's conversation; "" names it after the prompt.
-        """
-        parent = sdk.context.get("conversation")
-        if not parent:
-            raise sdk.Failed("spawn_subagent runs inside a conversation's turn; none is in scope", "invalid_argument")
-        if not isinstance(prompt, str) or not prompt.strip():
-            raise sdk.Failed("the prompt must be a non-empty text", "invalid_argument")
-        child = self._fork_before_turn(sdk, parent)
-        sdk.conversations.title(child, title.strip() or ("subagent: " + prompt.strip()[:60]))
-        sdk.conversations.act(parent, "SubagentSpawned", {"child": child, "prompt": prompt})
-        report = self._run_child(sdk, child, prompt)
-        sdk.conversations.act(parent, "SubagentReturned", {"child": child, "report": report})
-        return report
-
-    def _fork_before_turn(self, sdk, parent):
-        """Fork the parent at the last node before its open turn, so the child starts between turns."""
-        phase = sdk.conversations.phase(parent)
-        at = None
-        if phase["turn_open"]:
-            ids = phase["path"]
-            i = ids.index(phase["turn"])
-            at = ids[i - 1] if i > 0 else None
-            if at is None:
-                raise sdk.Failed("cannot fork a conversation whose only node is the open turn", "illegal")
-        return sdk.conversations.fork(parent, at)
-
-    def _run_child(self, sdk, child, prompt):
-        """The child's turn, to completion; its final text (or what went wrong)."""
-        with sdk.scope(conversation=child, turn=None, subagent=True):
-            sdk.conversations.act(child, "UserSaid", {"text": prompt})
-            text, reason, detail = [], "error", "no done event"
-            for event in sdk.agent.turn(child):
-                if event.get("type") == "text":
-                    text.append(str(event.get("delta") or ""))
-                elif event.get("type") == "node" and event["node"].get("kind") == "ModelSaid":
-                    text = [event["node"]["body"]["text"]]
-                elif event.get("type") == "done":
-                    reason, detail = event.get("reason"), event.get("detail") or ""
-        report = "".join(text).strip()
-        if reason != "completed":
-            report = (report + "\n" if report else "") + f"[the subagent's turn ended: {reason}" + (f" — {detail}" if detail else "") + "]"
-        return report or "[the subagent answered nothing]"

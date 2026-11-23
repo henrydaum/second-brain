@@ -46,6 +46,13 @@ def reply(request):
     model = str(request.get("model") or "mock-1")
     text = last_user_text(messages)
     usage = {"input_tokens": words_in(messages), "output_tokens": 0}
+    last = messages[-1] if messages and isinstance(messages[-1], dict) else {}
+    if last.get("role") == "tool":                 # a tool answered: say what came back, and stop
+        full = "mock: the tool said " + str(last.get("content") or "")[:200]
+        yield {"type": "text", "delta": full}
+        usage["output_tokens"] = len(full.split())
+        yield {"type": "done", "text": full, "tool_calls": [], "usage": usage, "model": model}
+        return
     use = USE.search(text)
     if use:
         call = {"id": "call_" + secrets.token_hex(4), "name": use.group(1), "args": parse_args(text)}

@@ -679,10 +679,10 @@ members are ordinary open methods again. A front end
 wants this (only the chat plugin should drive a window), and so does the
 floor.
 
-### The floor's two kinds
+### The floor's kinds
 
-The floor defines two closed kinds of its own, `approval_mode` and
-`dialog`. Their members are written like any other; the floor lists them
+The floor defines three closed kinds of its own: `approval_mode`,
+`dialog` and `repl` (the terminal, below). For the first two: Their members are written like any other; the floor lists them
 and calls them itself, on its own chain, outside the policy. This replaced
 the two decorators the kernel once had:
 
@@ -697,6 +697,29 @@ def careful(self, sdk, question): ...      def careful(self, sdk, question): ...
 
 The capability name is yours to choose, as for any method; nobody but the
 floor calls these. The parameter names are fixed by the kind.
+
+**The terminal — kind `repl`.** When Second Brain starts on a terminal, the
+floor lends it to one plugin: the first (by name) with a `repl` member, from
+the bundled or installed tree — never the workspace, which the agent can
+write. It calls that member once, on a chain whose root is the person, with
+no time limit; when it returns, the app stops.
+
+```python
+@capability("console", kind="repl")
+def run(self, sdk):
+    """The terminal's main loop."""
+    while True:
+        line = sdk.terminal.read("> ")          # waits for the person; the call's clock stops meanwhile
+        sdk.terminal.write(f"you said {line}")
+```
+
+`sdk.terminal.read(prompt="")` returns the next line the person types; at the
+end of input, or when the app stops, it raises `Failed`, code `closed`. If
+two reads wait at once (the main loop's, and a dialog's), the newest gets the
+next line and the older one's prompt is shown again. `sdk.terminal.write(text,
+end="\n")` prints, from any of the plugin's threads. Only the plugin holding
+the terminal may call either. The bundled `console` plugin is the REPL;
+`python main.py --no-repl` runs without one.
 
 **Offering an approval mode.** When a request needs approval, the approval
 mode decides how it is answered. The floor has three — lockdown, ask (the
