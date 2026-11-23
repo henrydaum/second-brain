@@ -134,7 +134,7 @@ def test_first_load_installs_and_a_second_does_nothing(life, pip, asker):
     asker.answers = ["once"]
     life.load("tool", chain=Chain("user"))
     assert asker.asked[0].title == "Install Python packages for 'tool'" and "newpkg>=1" in asker.asked[0].detail
-    assert [o[0] for o in asker.asked[0].options] == ["once", "no"]                # no "always"
+    assert [o[0] for o in asker.asked[0].options] == ["once", "always", "no", "never"]   # "always" covers the act
     assert pip.runs == [["install", "newpkg>=1"]]                                    # only the missing spec
     assert settings()["tool.trace"] == "il" and settings()["tool.n"] == 7            # on_install ran before on_load
     e = installs.entry("tool")
@@ -315,3 +315,39 @@ def test_uninstall_of_a_plugin_whose_files_are_gone(life, asker):
     asker.answers = ["once"]
     call(life, "admin.uninstall", "ghost")
     assert installs.entry("ghost") is None and "ghost.x" not in settings()
+
+
+def test_a_renamed_plugin_stays_installed_under_its_new_name(life, pip, asker):
+    path = write("alpha", source("alpha", pip=["left-pad"], settings={"color": {"default": "red"}, "trace": {"default": ""}}))
+    life.start()
+    asker.answers = ["once"]
+    life.load("alpha", chain=Chain("user"))
+    assert state(life, "alpha")["state"] == "active"
+    store.update("settings", lambda s: s.__setitem__("alpha.color", "blue"))         # the person's value
+    runs = len(pip.runs)
+    path.write_text(source("beta", pip=["left-pad"], settings={"color": {"default": "red"}, "trace": {"default": ""}}))
+    life.sync()
+    assert state(life, "beta")["state"] == "active"
+    assert "alpha" not in installs.entries() and "beta" in installs.entries()
+    assert settings()["beta.color"] == "blue" and "alpha.color" not in settings()
+    assert len(pip.runs) == runs                                                  # nothing uninstalled, nothing installed
+    assert settings()["beta.trace"].count("i") == 1                               # on_install did not run again
+
+
+def test_always_allowing_pip_installs_covers_the_next_plugin(logfile, pip):
+    paths.ensure_layout()
+    asker = Asker("always")
+    d = Dispatcher(answerer=asker)
+    life = Lifecycle(d)
+    try:
+        write("one", source("one", pip=["left-pad"], hooks=False))
+        life.start()
+        life.load("one", chain=Chain("user"))
+        assert state(life, "one")["state"] == "active" and len(asker.asked) == 1
+        write("two", source("two", pip=["other-pkg"], hooks=False))                # a different package: no question either
+        life.sync()
+        life.load("two", chain=Chain("user"))
+        assert state(life, "two")["state"] == "active" and len(asker.asked) == 1  # no second question
+    finally:
+        life.stop()
+        d.close()

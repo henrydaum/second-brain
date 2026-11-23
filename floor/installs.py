@@ -93,7 +93,7 @@ def prepare(m: Manifest, dispatcher, chain: Chain | None) -> dict[str, bool] | N
     """Before a plugin's box starts: install it (pip, then settings) and answer its
     pip map for record(), or, if it is installed already, reconcile it and answer None.
     Raises Denied if pip needs a yes nobody gave, Failed if pip fails."""
-    old = entry(m.name)
+    old = entry(m.name) or _renamed_from(m)
     if old is not None:
         reconcile(m, old, dispatcher, chain)
         return None
@@ -111,6 +111,31 @@ def record(m: Manifest, pip: dict[str, bool]) -> dict:
     return e
 
 
+def _renamed_from(m: Manifest) -> dict | None:
+    """The entry of the plugin this file was before its 'name' changed, moved to the
+    new name (settings and the uninstall copy with it); None if it is new."""
+    old = next((n for n, e in entries().items() if e.get("path") == str(m.path) and n != m.name), None)
+    if old is None:
+        return None
+    rename(old, m.name)
+    return entry(m.name)
+
+
+def rename(old: str, new: str) -> None:
+    """Carry an installed plugin over to its new name: entry, settings, uninstall copy."""
+    e = entry(old) or {}
+
+    def move(s: dict) -> None:
+        for k in e.get("settings", {}):
+            if f"{old}.{k}" in s and f"{new}.{k}" not in s:
+                s[f"{new}.{k}"] = s.pop(f"{old}.{k}")
+    store.update("settings", move)
+    if _copy(old).is_dir() and not _copy(new).exists():
+        _copy(old).rename(_copy(new))
+    store.update(RECORD, lambda d: d.__setitem__(new, d.pop(old)) if old in d else None)
+    logger.info("%s: renamed to %s; kept installed", old, new)
+
+
 def add_pip(m: Manifest, specs: list[str], dispatcher, chain: Chain | None) -> dict[str, bool]:
     """Install the specs the interpreter lacks, after one approval question:
     {spec: whether this install put it there}."""
@@ -118,7 +143,7 @@ def add_pip(m: Manifest, specs: list[str], dispatcher, chain: Chain | None) -> d
     if missing:
         chain = chain or Chain("floor")
         dispatcher.policy.check(chain, dispatcher.caller(chain).key, f"install Python packages for {m.name}",
-                                Ask(f"Install Python packages for '{m.name}'", ", ".join(missing), always=False),
+                                Ask(f"Install Python packages for '{m.name}'", ", ".join(missing)),   # "always" covers the act
                                 key="pip", label=f"install Python packages for '{m.name}'")
         code, out = PIP([sys.executable, "-m", "pip", "install", *missing])
         importlib.invalidate_caches()

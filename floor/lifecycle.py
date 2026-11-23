@@ -256,7 +256,12 @@ class Lifecycle:
         entry = installs.entry(name)
         if entry is None:
             return
-        why = installs.unsafe(name, entry, self.registry.found)
+        found = self.registry.found
+        now = next((m for m in found.plugins.values() if str(m.path) == entry.get("path")), None) if found else None
+        if now is not None and now.name != name and installs.entry(now.name) is None:
+            installs.rename(name, now.name)          # the same file under a new name: not an uninstall
+            return
+        why = installs.unsafe(name, entry, found)
         if why:
             logger.warning("%s: not found, but %s: keeping '%s' installed; sdk.plugins.uninstall('%s') removes it",
                            name, why, name, name)

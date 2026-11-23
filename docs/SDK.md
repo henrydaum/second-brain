@@ -946,8 +946,9 @@ it did (`installed.json` in the data folder):
 
 1. **Python packages.** Each package in `pip = [...]` that is not there yet is
    installed with pip — after one question to the person ("Install Python
-   packages for 'x'"). With nobody there to answer, the plugin waits, pending,
-   as for code that needs a yes.
+   packages for 'x'"; "Always allow" covers every install from then on). With
+   nobody there to answer, the plugin waits, pending, as for code that needs a
+   yes.
 2. **Settings.** Each declared setting's default is written to the settings,
    unless a value is already stored.
 3. **`on_install(self, sdk)`**, if the plugin has one — once, before its first

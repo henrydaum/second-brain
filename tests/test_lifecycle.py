@@ -343,8 +343,8 @@ def test_stop_does_not_wait_out_a_hanging_on_load(life, monkeypatch, tree):
     life._thread.start()
     life.sync(wait=False)
     deadline = time.monotonic() + 10
-    while time.monotonic() < deadline and states(life).get("stuck") != "loading":
-        time.sleep(0.05)
+    while time.monotonic() < deadline and not (states(life).get("stuck") == "loading" and "stuck" in life.dispatcher.boxes):
+        time.sleep(0.05)                            # its box is up (before that there is nothing to cut short)
     assert states(life)["stuck"] == "loading"
     start = time.monotonic()
     life.stop()
