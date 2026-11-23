@@ -1,8 +1,9 @@
 """approvals — the approval mode: how a request that needs approval is answered.
 
 The floor has three modes of its own — lockdown (refuse), ask (ask the person;
-the default) and yolo (allow) — and plugins may offer more with
-@approval_mode("name"). Offering a mode is free; choosing one is not:
+the default) and yolo (allow) — and plugins may offer more: a
+method of the kind "approval_mode" (@capability("x", kind="approval_mode")),
+named after the mode. Offering a mode is free; choosing one is not:
 tightening is free, loosening only with the person's permission. The choice is kept in the floor's settings
 (floor.approval_mode), so it outlasts a restart.
 
@@ -14,7 +15,7 @@ from __future__ import annotations
 
 import logging
 
-from floor import rules
+from floor import kinds, rules
 from floor.policy import Verdict
 from floor.syscalls import Caller
 from secondbrain.plugin import BUILTIN_MODES, capability, policy
@@ -31,6 +32,10 @@ DESCRIPTIONS = {
 
 class Approvals:
     name = "approvals"
+    # The kind a plugin marks an approval mode with (floor/kinds.py). Only the floor calls members.
+    kinds = {"approval_mode": {"description": "Answers an approval question: True (allow), False (refuse) or None "
+                                              "(ask the person). The mode's name is the method's name.",
+                               "params": ["question"], "closed": True}}
 
     @capability("approvals", label="list the approval modes")
     def modes(self, caller: Caller) -> list[dict]:
@@ -38,13 +43,8 @@ class Approvals:
         current = self.mode(caller)
         out = [{"name": m, "provider": "floor", "description": DESCRIPTIONS[m], "current": m == current}
                for m in BUILTIN_MODES]
-        d = caller.dispatcher
-        for box in sorted(d.offering, key=lambda b: b.name):
-            if box.dead:
-                continue
-            for mode in box.manifest.modes if box.manifest else ():
-                out.append({"name": mode.name, "provider": box.name, "description": mode.doc,
-                            "current": mode.name == current})
+        for box, mode in kinds.members(caller.dispatcher, "approval_mode"):
+            out.append({"name": mode.name, "provider": box.name, "description": mode.doc, "current": mode.name == current})
         return out
 
     @capability("approvals", label="read the approval mode")

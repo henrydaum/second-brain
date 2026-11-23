@@ -88,7 +88,8 @@ plugins inline too.
    refused. A relative import can reach the plugin's own files and nothing else.
 4. The box finds the plugin class, checks it provides exactly the methods the
    manifest says, creates it with its settings, and reports ready. Then
-   `on_load` (60 s limit) runs, and only then are its capabilities callable.
+   `on_load` runs — allowed the plugin's own `timeout` (up to 10 minutes), or 60 s
+   when that is longer — and only then are its capabilities callable.
 
 ## 4. Calls
 
@@ -97,12 +98,13 @@ plugins inline too.
   who started it and which plugins it passed through; the floor sets it,
   never the box.
 - Calls carry ids, so one box serves several at once and A → B → A works.
-- Timeouts (plugin-to-plugin calls: 300 s; `on_load`: 60 s; scripts: their own `timeout`, 60 s by
+- Timeouts (plugin-to-plugin calls: 300 s, or the plugin's own `timeout`; `on_load`: the
+  plugin's `timeout`, at least 60 s and at most 10 minutes; scripts: their own `timeout`, 60 s by
   default) count everything a call does, including the plugins it calls, except
-  time spent waiting for the user to answer an approval prompt. A process box
+  time spent waiting for the user to answer a dialog — which has no time limit. A process box
   that runs over is killed; an inline call can only be abandoned (it keeps its
   thread). Reading a stream is held to the provider's per-call limit for each
-  batch, and closing one to the same limit.
+  read, and closing one to the same limit.
 - Errors cross unchanged: `Denied` stays `Denied`, with its code, through any
   number of boxes. A plugin exception becomes `Failed` (code `error`) and the
   box stays up. A crashed box answers everything in flight with `box_exited`
@@ -123,10 +125,18 @@ Live objects never cross; data and references do.
   can't forge or borrow one. Handles die with their owner; one owner may have
   1000 open at once.
 - **Streams**: a method that `yield`s. The caller just iterates
-  (`for chunk in sdk.llm.stream(req)`); items come in batches of 64; breaking
-  out of the loop closes it and the provider's `finally` runs. Items produced
-  before an error still arrive. The provider's code runs as part of the
-  caller's chain. Streams a plugin still holds when it stops are closed.
+  (`for chunk in sdk.llm.stream(req)`). Items arrive as they are ready: each
+  read waits for one item, then takes what is queued, up to 64. The provider's
+  generator runs on a thread of its own in the provider's box, at most 256
+  items ahead of its reader (`QUEUE`, secondbrain/box.py); it starts at the
+  first read, so a stream never read runs nothing. Breaking out of the loop
+  closes it and the provider's `finally` runs. Items produced before an error
+  still arrive. The provider's code runs as part of the caller's chain: an SDK
+  call the generator makes between yields waits for the reader's next read and
+  runs under that read's chain and clocks, so a generator that calls the SDK
+  for every item moves one item per read. The floor's own streams
+  (`net.http(stream=True)`) are owned by the floor and work the same way.
+  Streams a plugin still holds when it stops are closed.
 
 So an LLM backend is an ordinary plugin: it imports its provider library (so it
 runs in a process), keeps the client in `on_load`, and provides
@@ -136,9 +146,11 @@ runs in a process), keeps the client in `on_load`, and provides
 ## 6. Scripts
 
 A script is a file with a module-level `def main(sdk, **kwargs)` (any
-function whose first parameter is `sdk` can be the entry). `run_script`
-reads and validates it, runs it in a fresh process box, and returns what the
-function returns — the old Second Brain's contract. Its grants are found the
+function whose first parameter is `sdk` can be the entry), or a folder
+`scripts/<name>/main.py` with helper files beside it, read exactly as a
+plugin folder is (every file hashed and validated; `from .helper import x`).
+`run_script` reads and validates it, runs it in a fresh process box (named
+`script:<name>`), and returns what the function returns — the old Second Brain's contract. Its grants are found the
 same way as a plugin's. Whether its code may run is judged like a plugin's
 (POLICY.md §3), with the caller's chain.
 

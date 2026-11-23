@@ -33,17 +33,17 @@ from typing import Any, Callable
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 
 CAPABILITY_MARK = "__capability__"
-APPROVAL_MODE_MARK = "__approval_mode__"
-DIALOG_MARK = "__dialog__"
 POLICY_MARK = "__policy__"
 LABEL_MARK = "__label__"
+KIND_MARK = "__kind__"
+META_MARK = "__meta__"
 MAX_LABEL = 80                 # characters in a capability method's human-readable label
 MAX_TIMEOUT = 3600.0           # the longest 'timeout' a plugin may declare, in seconds
 MAX_MEMORY_MB = 16384          # the most 'memory_mb' a plugin may declare
 BUILTIN_MODES = ("lockdown", "ask", "yolo")     # the floor's own approval modes
 
 
-def capability(name: str, label: str = "") -> Callable[[Callable], Callable]:
+def capability(name: str, label: str = "", kind: str = "", **meta: Any) -> Callable[[Callable], Callable]:
     """Mark a method as part of a capability this plugin provides.
 
         @capability("db", label="add a row to a table")
@@ -54,38 +54,30 @@ def capability(name: str, label: str = "") -> Callable[[Callable], Callable]:
     shows it in approval questions instead of "db.insert" ("'agent' wants to
     add a row to a table"). Safety is decided by the method's @policy and the
     floor, never by the label.
+
+    'kind' is optional too: what the method is for, as the plugin that defines
+    that kind (see Plugin.kinds) understands it — a "tool" a model may call, a
+    "parser", the floor's own "dialog" and "approval_mode". Any further
+    keywords are the member's data for that kind, JSON-shaped literals the
+    kind declares under "meta":
+
+        @capability("pdf", kind="parser", extensions=[".pdf"])
+        def parse(self, sdk, path: str) -> dict: ...
     """
     if not isinstance(name, str) or not NAME_RE.match(name):
         raise TypeError(f'@capability needs the capability name, e.g. @capability("db"), got {name!r}')
     if not isinstance(label, str) or "\n" in label or len(label) > MAX_LABEL:
         raise TypeError(f"@capability's label is a few words on one line, at most {MAX_LABEL} characters")
+    if not isinstance(kind, str) or (kind and not NAME_RE.match(kind)):
+        raise TypeError(f'@capability\'s kind is a name like kind="tool", got {kind!r}')
+    if meta and not kind:
+        raise TypeError("@capability: keywords other than label and kind belong to a kind; say which with kind=\"...\"")
 
     def mark(method: Callable) -> Callable:
         setattr(method, CAPABILITY_MARK, name)
         setattr(method, LABEL_MARK, label)
-        return method
-    return mark
-
-
-def approval_mode(name: str) -> Callable[[Callable], Callable]:
-    """Offer a method as an approval mode — a way of answering the floor's
-    approval questions that the user may choose, next to lockdown, ask and yolo:
-
-        @approval_mode("careful")
-        def careful(self, sdk, question: dict):
-            '''Allow reading-only commands; ask the person about the rest.'''
-            return True if question["call"] == "proc.run" and ... else None
-
-    The method is called with the question as plain data and answers True
-    (allow), False (refuse) or None (ask the person). Offering a mode is free;
-    switching to it always needs the person's permission.
-    """
-    if not isinstance(name, str) or not NAME_RE.match(name) or name in BUILTIN_MODES:
-        raise TypeError(f'@approval_mode needs a mode name other than {", ".join(BUILTIN_MODES)}, '
-                        f'e.g. @approval_mode("careful"), got {name!r}')
-
-    def mark(method: Callable) -> Callable:
-        setattr(method, APPROVAL_MODE_MARK, name)
+        setattr(method, KIND_MARK, kind)
+        setattr(method, META_MARK, dict(meta))
         return method
     return mark
 
@@ -105,9 +97,10 @@ def policy(method_name: str) -> Callable[[Callable], Callable]:
             return sdk.ask("Delete a note", f"{path} is not a draft", grant=[path.rsplit("/", 1)[0]])
 
     'request' is plain data: 'args' (the call's arguments by name), 'caller'
-    (who asks: name, tree, trusted, description, chain) and 'standing' (the
-    person's standing answers for this method: {"allow": [...], "deny": [...]},
-    grants as this policy phrased them, "*" for the whole method). It answers None (free), sdk.ask(...) or sdk.never(...). A
+    (who asks: name, tree, trusted, description, chain), 'context' (the tags
+    on the chain, from sdk.scope) and 'standing' (the person's standing answers
+    for this method: {"allow": [...], "deny": [...]}, grants as this policy
+    phrased them, "*" for the whole method). It answers None (free), sdk.ask(...) or sdk.never(...). A
     policy can only tighten; it may read through the SDK but change nothing;
     it has 10 seconds; if it fails, the person is asked. Named by the full
     method ("notes.delete"), one per method, written (self, sdk, request).
@@ -120,25 +113,6 @@ def policy(method_name: str) -> Callable[[Callable], Callable]:
         setattr(method, POLICY_MARK, method_name)
         return method
     return mark
-
-
-def dialog(method: Callable) -> Callable:
-    """Mark the method that puts dialogs to a person — a question with options,
-    a yes or no, some text — and returns the answer:
-
-        @dialog
-        def ask(self, sdk, dialog: dict):
-            '''Show the dialog in this chat and return what the person picked.'''
-            ...
-            return answer            # or None: nobody is here to answer
-
-    The floor sends every dialog to everything that can answer and takes the
-    first answer; the others get {"kind": "cancel", "id": ...} to take theirs
-    down. A plugin outside the app's own tree answers dialogs only once the
-    person has allowed it. One @dialog method per plugin.
-    """
-    setattr(method, DIALOG_MARK, True)
-    return method
 
 
 class Plugin:
@@ -159,6 +133,19 @@ class Plugin:
                    "ask" (never allow without asking) or a mode a plugin offers. It can only
                    tighten: every mode in force answers a request and the strictest answer
                    wins. "" = none
+      kinds        the kinds of method this plugin defines — what a member is for, and
+                   what shape it has. Other plugins mark members with
+                   @capability("x", kind="parser", ...); this plugin lists and calls them
+                   with sdk.kinds.list("parser") / sdk.kinds.call("parser", name, args):
+                     kinds = {
+                         "parser": {"description": "Turns one file into text.",   # required
+                                    "params": ["path"],            # every member is def x(self, sdk, path)
+                                    "meta": {"extensions": []},    # keywords a member may give, with defaults
+                                    "closed": False},              # True: only this plugin may list and call members
+                         "llm_backend": {"description": "...",
+                                         "methods": {"chat": ["request"], "models": []},   # a member is several methods
+                                         "required": ["chat"]},                            # default: every one of them
+                     }
 
     Worked out by the floor from the code, never written:
       provides     the capabilities named in this class's @capability marks
@@ -172,10 +159,14 @@ class Plugin:
       on_load(self, sdk)      after every capability in 'requires' is available
       on_unload(self, sdk)    before the plugin goes away; release what the
                               floor can't see (threads, sockets)
+      on_install(self, sdk)   once, the first time it loads (before on_load)
+      on_uninstall(self, sdk) once, when it is uninstalled (its files may be
+                              gone: it runs from a copy; no on_load first)
       @capability("x") methods: def name(self, sdk, ...)
-      @approval_mode("x") methods: def name(self, sdk, question) -> True | False | None
-      @dialog method:               def name(self, sdk, dialog) -> the answer, or None
       @policy("cap.method") methods: def name(self, sdk, request) -> None | sdk.ask(...) | sdk.never(...)
+      The floor's own two kinds, for plugins that answer for the person:
+      @capability("x", kind="approval_mode"): def name(self, sdk, question) -> True | False | None
+      @capability("x", kind="dialog"):        def name(self, sdk, dialog) -> the answer, or None
     """
 
     name: str = ""
@@ -188,6 +179,7 @@ class Plugin:
     timeout: float = 300.0
     memory_mb: int = 4096
     min_approval_mode: str = ""
+    kinds: dict[str, dict[str, Any]] = {}
 
     def __init__(self, settings: dict[str, Any] | None = None) -> None:
         # Instance-level settings are the *values* (defaults filled in by the floor);
@@ -196,6 +188,8 @@ class Plugin:
 
     def on_load(self, sdk: Any) -> None: ...
     def on_unload(self, sdk: Any) -> None: ...
+    def on_install(self, sdk: Any) -> None: ...
+    def on_uninstall(self, sdk: Any) -> None: ...
 
     @classmethod
     def methods(cls) -> dict[str, Callable]:
@@ -208,21 +202,10 @@ class Plugin:
         return found
 
     @classmethod
-    def approval_modes(cls) -> dict[str, Callable]:
-        """mode name -> function, for every @approval_mode on this class."""
-        return {getattr(fn, APPROVAL_MODE_MARK): fn for fn in vars(cls).values()
-                if callable(fn) and getattr(fn, APPROVAL_MODE_MARK, None)}
-
-    @classmethod
     def policies(cls) -> dict[str, Callable]:
         """method name ("notes.delete") -> function, for every @policy on this class."""
         return {getattr(fn, POLICY_MARK): fn for fn in vars(cls).values()
                 if callable(fn) and getattr(fn, POLICY_MARK, None)}
-
-    @classmethod
-    def dialog_method(cls) -> Callable | None:
-        """The @dialog method, if this plugin has one."""
-        return next((fn for fn in vars(cls).values() if callable(fn) and getattr(fn, DIALOG_MARK, False)), None)
 
     @classmethod
     def provides(cls) -> list[str]:

@@ -5,7 +5,7 @@
     sdk.dialog.approve("Send the draft to Ann?")                 -> True / False
 
 The question goes to whoever answers the person's dialogs — the front end, or a
-plugin with a @dialog method (floor/dialogs.py) — and the first answer wins.
+plugin with a member of the kind "dialog" (floor/dialogs.py) — and the first answer wins.
 Asking is free, but it needs someone there: with nobody to answer, or under
 lockdown, it is refused, never left waiting. dialog.approve is an approval
 like any other — the mode in force decides how it is answered — but it grants
@@ -28,6 +28,11 @@ MAX_OPTIONS = 50
 
 class DialogSyscall:
     name = "dialog"
+    # The kind a plugin marks its dialog method with (floor/kinds.py). Only the floor calls members.
+    kinds = {"dialog": {"description": "Puts the floor's dialogs to a person and returns the answer (None to leave it "
+                                       "to the others); called again with {'kind': 'cancel', 'id': ...} when someone "
+                                       "else answered first.",
+                        "params": ["dialog"], "closed": True}}
 
     @capability("dialog", label="ask you a question")
     def ask(self, caller: Caller, title: str, body: str = "", type: str = "text",
@@ -101,4 +106,8 @@ class DialogSyscall:
         if not caller.chain.attended or not dialogs.can_answer(caller.chain):
             raise Denied(f"'{caller.name}' asked you \"{dialog.title}\", and nobody was there to answer",
                          "unattended")
-        return dialogs.ask(dialog, caller.chain)
+        answer = dialogs.ask(dialog, caller.chain)
+        if answer is None and dialogs.closed:
+            raise Failed(f"'{caller.name}' asked you \"{dialog.title}\", and Second Brain stopped before it was answered",
+                         "cancelled")
+        return answer

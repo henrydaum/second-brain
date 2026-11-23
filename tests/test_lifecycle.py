@@ -1,5 +1,6 @@
 """Loading and unloading plugins: the registry, the lifecycle's settle rule, the watcher."""
 import textwrap
+import threading
 import time
 
 import pytest
@@ -329,6 +330,27 @@ def test_stop_unloads_everything_dependents_first(life, logfile):
     unloaded = [l.rsplit(" ", 1)[1] for l in log_lines(logfile, "floor.lifecycle: unloaded")]
     assert set(unloaded) == {"db", "notes", "alone"} and unloaded.index("notes") < unloaded.index("db")
     assert life.dispatcher.boxes == {} and all(r.state is State.PENDING for r in life.registry.records.values())
+
+
+@pytest.mark.parametrize("tree", ["workspace", "bundled"])      # a process box, and an inline one
+def test_stop_does_not_wait_out_a_hanging_on_load(life, monkeypatch, tree):
+    import floor.boxes
+    monkeypatch.setattr(floor.boxes, "LOAD_TIMEOUT", 30.0)
+    write("stuck", "import time\n" + source("stuck", ["stuck"], extra="def on_load(self, sdk):\n    time.sleep(60)\n"), tree)
+    write("after", source("after", ["after"]), tree)
+    write("quick", source("quick", ["quick"]), tree)
+    life._thread = threading.Thread(target=life._work, name="lifecycle", daemon=True)    # start() would wait for the load
+    life._thread.start()
+    life.sync(wait=False)
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline and states(life).get("stuck") != "loading":
+        time.sleep(0.05)
+    assert states(life)["stuck"] == "loading"
+    start = time.monotonic()
+    life.stop()
+    assert time.monotonic() - start < 10
+    assert life.dispatcher.boxes == {} and states(life)["stuck"] == "failed"
+    assert "cut short" in life.registry.records["stuck"].error
 
 
 # --- the watcher ------------------------------------------------------------------------------

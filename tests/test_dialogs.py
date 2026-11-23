@@ -1,12 +1,14 @@
-"""Dialogs: the @dialog decorator, the plugin attributes that came with it
-(autoload, subprocess, timeout, memory_mb), the floor's broadcast of each dialog
-to every answerer, sdk.dialog, and approvals answered through a dialog."""
+"""Dialogs: the kind "dialog" a plugin marks its dialog method with, the plugin
+attributes (autoload, subprocess, timeout, memory_mb), the floor's broadcast of
+each dialog to every answerer, sdk.dialog, and approvals answered through a dialog."""
 import textwrap
+import threading
 import time
 
 import pytest
 
-from floor import dialogs, paths, policy
+from floor import boxes, kinds, paths, policy
+from floor import dialogs as floor_dialogs
 from floor.dialogs import Dialog, Dialogs
 from floor.dispatch import Dispatcher
 from floor.lifecycle import Lifecycle
@@ -17,13 +19,14 @@ from secondbrain.manifest import ManifestError
 
 SCREEN = '''
 import time
-from secondbrain import Plugin, capability, dialog
+from secondbrain import Plugin, capability
 
 class Screen(Plugin):
     name = "screen"
 
-    @dialog
-    def show(self, sdk, d: dict):
+    @capability("screen", kind="dialog")
+    def show(self, sdk, dialog: dict):
+        d = dialog
         if d["kind"] == "cancel":
             sdk.fs.write(f"cancelled-{d['id']}.txt", "x")
             return None
@@ -121,21 +124,24 @@ def test_the_manifest_reads_the_dialog_method_and_the_attributes(tmp_path):
     p = tmp_path / "screen.py"
     p.write_text(textwrap.dedent(SCREEN))
     m = manifest.read(p)
-    assert m.dialog == "show" and m.provides == ("screen",)
+    assert [(x.full_name, x.kind) for x in m.methods] == [("screen.show", "dialog"), ("screen.ask_myself", "")]
+    assert m.provides == ("screen",)
     assert (m.autoload, m.subprocess, m.timeout, m.memory_mb) == (True, False, 300.0, 4096)
     p.write_text("from secondbrain import Plugin\nclass S(Plugin):\n    name = 's'\n    autoload = False\n"
                  "    subprocess = True\n    timeout = 20\n    memory_mb = 512\n")
     m = manifest.read(p)
-    assert (m.dialog, m.autoload, m.subprocess, m.timeout, m.memory_mb) == ("", False, True, 20.0, 512)
+    assert (m.methods, m.autoload, m.subprocess, m.timeout, m.memory_mb) == ((), False, True, 20.0, 512)
 
 
 @pytest.mark.parametrize("body,error", [
-    ("    @dialog\n    def a(self, sdk, d):\n        pass\n    @dialog\n    def b(self, sdk, d):\n        pass\n",
-     "one @dialog"),
-    ("    @dialog()\n    def a(self, sdk, d):\n        pass\n", "@dialog"),
-    ("    @dialog\n    def a(self, sdk):\n        pass\n", "dialog"),
-    ("    @dialog\n    def a(self, sdk, d, extra):\n        pass\n", "dialog"),
-    ("    @dialog\n    @capability('c')\n    def a(self, sdk, d):\n        pass\n", "no other decorator"),
+    ("    @capability('c', kind='dialog')\n    def a(self, sdk, dialog):\n        pass\n"
+     "    @capability('c', kind='dialog')\n    def b(self, sdk, dialog):\n        pass\n", "one dialog method; 'c.a' is already it"),
+    ("    @capability('c', kind='dialog')\n    def a(self, sdk):\n        pass\n", "a dialog is written 'def a\\(self, sdk, dialog\\):'"),
+    ("    @capability('c', kind='dialog')\n    def a(self, sdk, dialog, extra):\n        pass\n", "a dialog is written"),
+    ("    @capability('c', kind='dialog')\n    def a(self, sdk, d):\n        pass\n", "a dialog is written"),
+    ("    @capability('c', kind='dialog', screen='tty')\n    def a(self, sdk, dialog):\n        pass\n",
+     "'screen' on c.a is not a keyword of the kind 'dialog'; it takes none"),
+    ("    kinds = {'dialog': {'description': 'mine'}}\n", "the kind 'dialog' is the floor's own"),
     ("    timeout = 0\n", "timeout"),
     ("    timeout = 4000\n", "timeout"),
     ("    memory_mb = 10\n", "memory_mb"),
@@ -145,9 +151,9 @@ def test_the_manifest_reads_the_dialog_method_and_the_attributes(tmp_path):
 ])
 def test_bad_dialogs_and_attributes_are_refused(tmp_path, body, error):
     p = tmp_path / "bad.py"
-    p.write_text("from secondbrain import Plugin, capability, dialog\nclass B(Plugin):\n    name = 'b'\n" + body)
+    p.write_text("from secondbrain import Plugin, capability\nclass B(Plugin):\n    name = 'b'\n" + body)
     with pytest.raises(ManifestError, match=error):
-        manifest.read(p)
+        kinds.check(manifest.read(p), kinds.definitions([]))      # the floor's rules, on what the reader read
 
 
 # --- the attributes at work ---------------------------------------------------------------------
@@ -227,12 +233,29 @@ def test_silence_and_wrong_answers_are_passed_over():
     assert not Dialog("n", type="integer").fits(True) and Dialog("n", type="number").fits(3)
 
 
-def test_nobody_or_too_slow_means_no_answer():
+def test_nobody_means_no_answer_and_a_late_answer_is_waited_for():
     assert Dialogs(FakeDispatcher()).ask(Dialog("Anyone?")) is None
-    dialogs = Dialogs(FakeDispatcher(), timeout=0.2)
+    dialogs = Dialogs(FakeDispatcher())
     dialogs.add(Person("late", delay=1.0))
     started = time.monotonic()
-    assert dialogs.ask(Dialog("Anyone?")) is None and time.monotonic() - started < 0.9
+    assert dialogs.ask(Dialog("Anyone?")) == "late" and time.monotonic() - started >= 1.0
+    assert not hasattr(floor_dialogs, "DIALOG_TIMEOUT")                # a dialog waits until it is answered
+
+
+def test_stopping_the_floor_ends_an_open_dialog():
+    dialogs = Dialogs(FakeDispatcher())
+    silent = Person(None, delay=30.0)
+    dialogs.add(silent)
+    out = []
+    asking = threading.Thread(target=lambda: out.append(dialogs.ask(Dialog("Anyone?"))), daemon=True)
+    asking.start()
+    time.sleep(0.3)
+    assert asking.is_alive() and silent.seen
+    dialogs.close()
+    asking.join(3.0)
+    assert not asking.is_alive() and out == [None]
+    assert waits_for(lambda: silent.cancelled == [silent.seen[0].id])    # told to take the question down
+    assert dialogs.ask(Dialog("More?")) is None                         # stopped: nothing is asked any more
 
 
 # --- sdk.dialog ---------------------------------------------------------------------------------
@@ -240,7 +263,7 @@ def test_nobody_or_too_slow_means_no_answer():
 def test_a_plugin_asks_and_a_dialog_plugin_answers(stop):
     life = floor()
     stop(life)
-    assert {p["name"]: p["answers_dialogs"] for p in life.list()} == {"asker": False, "screen": True}
+    assert {p["name"]: p["members"] for p in life.list()} == {"asker": {}, "screen": {"screen.show": "dialog"}}
     assert call(life, "asker.ask", "Name?") == "from screen"
     assert call(life, "asker.ask", "How many?", type="integer") == 7
     assert call(life, "asker.ask", "Format", type="choice", options=["md", "txt"]) == "md"
@@ -314,25 +337,60 @@ def test_a_dialog_plugin_from_outside_the_app_answers_as_soon_as_it_runs(stop):
 
 STUCK = '''
 import time
-from secondbrain import Plugin, dialog
+from secondbrain import Plugin, capability
 
 class Stuck(Plugin):
     name = "stuck"
     subprocess = True
 
-    @dialog
-    def show(self, sdk, d: dict):
+    @capability("stuck", kind="dialog")
+    def show(self, sdk, dialog: dict):
         time.sleep(60)                                   # never answers, and ignores the cancel too
 '''
 
 
-def test_a_dialog_plugin_that_never_returns_is_stopped(stop, monkeypatch):
-    monkeypatch.setattr(dialogs, "DIALOG_GRACE", 0.5)
-    life = floor(plugins=[("bundled", "stuck", STUCK), ("workspace", "asker", ASKER)])
+@pytest.mark.parametrize("subprocess", [True, False])
+def test_a_dialog_plugin_unloaded_mid_question_does_not_hang_the_asker(stop, monkeypatch, subprocess):
+    monkeypatch.setattr(boxes, "STOP_GRACE", 0.5)
+    source = STUCK if subprocess else STUCK.replace("    subprocess = True\n", "")
+    life = floor(plugins=[("bundled", "stuck", source), ("workspace", "asker", ASKER)])
     stop(life)
-    life.dispatcher.dialogs.timeout = 0.3
     box = life.registry.records["stuck"].box
-    assert box.where == "process"
-    assert call(life, "asker.ask", "Name?") is None                   # nobody answered in time
-    assert waits_for(lambda: box.dead)                                 # and the plugin's call did not hang for ever
-    assert "ran longer than" in box.why
+    assert box.where == ("process" if subprocess else "inline")
+    out = []
+    asking = threading.Thread(target=lambda: out.append(call(life, "asker.ask", "Name?")), daemon=True)
+    asking.start()
+    time.sleep(0.5)
+    assert asking.is_alive()                                           # the question waits; nobody has answered
+    started = time.monotonic()
+    life.unload("stuck")
+    asking.join(10.0)
+    assert not asking.is_alive() and out == [None] and time.monotonic() - started < 5.0
+    assert box.dead
+
+
+def test_stopping_the_floor_answers_no_to_every_open_question(stop):
+    from floor.run import Floor
+    paths.ensure_layout()
+    put("workspace", "asker", ASKER)
+    silent = Person(None, delay=60.0)
+    f = Floor(answerer=silent)
+    f.start()
+    outcomes = {}
+
+    def ask(what, *args):
+        try:
+            outcomes[what] = call(f.lifecycle, f"asker.{what}", *args)
+        except (Failed, Denied) as e:
+            outcomes[what] = e
+    threads = [threading.Thread(target=ask, args=a, daemon=True) for a in (("ask", "Name?"), ("approve", "Send it?"))]
+    for t in threads:
+        t.start()
+    assert waits_for(lambda: len(silent.seen) == 1)                    # one is in front of the person; one waits its turn
+    started = time.monotonic()
+    f.stop()
+    for t in threads:
+        t.join(5.0)
+    assert not any(t.is_alive() for t in threads) and time.monotonic() - started < 5.0
+    assert isinstance(outcomes["ask"], Failed) and outcomes["ask"].code == "cancelled"
+    assert outcomes["approve"] is False                                # an approval nobody answered is a no

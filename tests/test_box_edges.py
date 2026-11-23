@@ -94,12 +94,25 @@ def test_a_hanging_on_load_times_out(d, monkeypatch):
     import floor.boxes
     monkeypatch.setattr(floor.boxes, "LOAD_TIMEOUT", 0.5)
     m = plugin("stuck", "import time\nfrom secondbrain import Plugin\nclass S(Plugin):\n    name = 'stuck'\n"
-                        "    def on_load(self, sdk):\n        time.sleep(60)\n")
+                        "    timeout = 1\n    def on_load(self, sdk):\n        time.sleep(60)\n")
     start = time.monotonic()
     with pytest.raises(Failed) as err:
         open_plugin(m, d)
     assert err.value.code == "timeout" and time.monotonic() - start < 10
     assert "stuck" not in d.boxes
+
+
+def test_on_load_may_take_the_plugins_own_timeout(d, monkeypatch):
+    """on_load gets LOAD_TIMEOUT or the plugin's own 'timeout', whichever is longer."""
+    import floor.boxes
+    monkeypatch.setattr(floor.boxes, "LOAD_TIMEOUT", 1.0)
+    source = ("import time\nfrom secondbrain import Plugin\nclass S(Plugin):\n    name = 'patient'\n"
+              "    timeout = 2\n    def on_load(self, sdk):\n        time.sleep(%s)\n")
+    assert open_plugin(plugin("patient", source % 1.5), d).timeout == 2       # longer than LOAD_TIMEOUT: allowed
+    d.boxes["patient"].stop()
+    with pytest.raises(Failed) as err:
+        open_plugin(plugin("patient", source % 3), d)                        # longer than its own timeout: not
+    assert err.value.code == "timeout" and "patient" not in d.boxes
 
 
 INLINE_ODD = '''
@@ -318,3 +331,28 @@ class Dawdler(Plugin):
     with pytest.raises(Failed) as err:
         d.dispatch(Chain("user"), "dawdler.nap", [3], {})
     assert err.value.code == "timeout"
+
+
+def test_an_inline_plugins_clock_pauses_while_the_person_is_asked(logfile):
+    """Waiting for an answer does not count against an inline plugin's timeout,
+    just as it does not for a process box."""
+    danger, ask = Danger(), Asker("once", delay=3.0)
+    d = Dispatcher(answerer=ask, syscall_objects=(Log(), danger))
+    box = open_plugin(plugin("risky", '''
+from secondbrain import Plugin, capability
+
+class Risky(Plugin):
+    name = "risky"
+    timeout = 2
+
+    @capability("risky")
+    def go(self, sdk) -> str:
+        return sdk.danger.delete("the archive")
+''', tree="bundled"), d)
+    try:
+        assert box.where == "inline"
+        start = time.monotonic()
+        assert d.dispatch(Chain("user"), "risky.go", [], {}) == "deleted the archive"
+        assert time.monotonic() - start >= 3 and danger.deleted == [("risky", "the archive")]
+    finally:
+        box.stop()

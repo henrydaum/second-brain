@@ -45,12 +45,12 @@ class Writer(Plugin):
 '''
 
 CAREFUL = '''
-from secondbrain import Plugin, approval_mode
+from secondbrain import Plugin, capability
 
 class Careful(Plugin):
     name = "careful"
 
-    @approval_mode("careful")
+    @capability("careful", kind="approval_mode")
     def careful(self, sdk, question: dict):
         """Allow paths with 'yes' in them, refuse 'refuse', ask about the rest."""
         path = str(question.get("args", {}).get("path", ""))
@@ -221,10 +221,10 @@ def test_bad_minimums_are_refused(tmp_path, body, error):
 
 def test_a_minimum_and_an_offered_mode_live_side_by_side(tmp_path):
     p = tmp_path / "both.py"
-    p.write_text("from secondbrain import Plugin, approval_mode\nclass B(Plugin):\n    name = 'b'\n"
-                 "    min_approval_mode = 'ask'\n    @approval_mode('m')\n    def m(self, sdk, q):\n        return None\n")
+    p.write_text("from secondbrain import Plugin, capability\nclass B(Plugin):\n    name = 'b'\n"
+                 "    min_approval_mode = 'ask'\n    @capability('b', kind='approval_mode')\n    def m(self, sdk, question):\n        return None\n")
     m = manifest.read(p)
-    assert m.min_approval_mode == "ask" and [x.name for x in m.modes] == ["m"]
+    assert m.min_approval_mode == "ask" and [x.name for x in m.methods if x.kind == "approval_mode"] == ["m"]
 
 
 # --- a plugin's mode as a minimum: the strictest answer wins -------------------------------------
@@ -242,12 +242,12 @@ class Guarded(Plugin):
 '''
 
 PICKY = '''
-from secondbrain import Plugin, approval_mode
+from secondbrain import Plugin, capability
 
 class Picky(Plugin):
     name = "picky"
 
-    @approval_mode("picky")
+    @capability("picky", kind="approval_mode")
     def picky(self, sdk, question: dict):
         """Allow only paths with 'picky' in them; refuse 'nope'; ask about the rest."""
         path = str(question.get("args", {}).get("path", ""))

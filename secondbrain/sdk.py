@@ -20,7 +20,11 @@ the floor, not the SDK, is the authority on what may be called.
 """
 from __future__ import annotations
 
+import contextlib
+import json
+import math
 import re
+import threading
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable
 
@@ -151,6 +155,29 @@ class Namespace:
         return f"<sdk.{self._capability}: {', '.join(dir(self)) or 'nothing available'}>"
 
 
+MAX_TAGS = 16             # context tags on one chain of calls
+MAX_TAG_BYTES = 1024      # their size as JSON
+
+
+def check_tags(tags: dict) -> dict:
+    """The rules for a chain's context tags (sdk.scope), checked in the box and
+    again by the floor: a few named plain values, nothing that can grow."""
+    for key, value in tags.items():
+        if not (isinstance(key, str) and key.isidentifier()):
+            raise Failed(f"a context tag's name must be an identifier like 'conversation', not {key!r}", "invalid_argument")
+        plain = value is None or isinstance(value, (str, int)) or (isinstance(value, float) and math.isfinite(value))
+        if not plain:
+            raise Failed(f"the context tag '{key}' must be text, a number, True, False or None, not a "
+                         f"{type(value).__name__}; keep bigger things in a file or a database row and tag its id",
+                         "invalid_argument")
+    size = len(json.dumps(tags))
+    if len(tags) > MAX_TAGS or size > MAX_TAG_BYTES:
+        raise Failed(f"the context would have {len(tags)} tags ({size} bytes); at most {MAX_TAGS} tags and "
+                     f"{MAX_TAG_BYTES} bytes ride a chain of calls — tag an id and keep the rest elsewhere",
+                     "invalid_argument")
+    return tags
+
+
 class SDK:
     Failed = Failed      # so plugin code can write 'except sdk.Failed'
     Denied = Denied
@@ -159,7 +186,46 @@ class SDK:
         self.plugin = plugin
         self._transport = transport
         self._available: tuple[str, ...] = ()
+        self._here = threading.local()    # the call this thread is serving: .caller, .tags; .scoped by scope()
         self.update(available)
+
+    # --- the call now running -----------------------------------------------------------
+    @property
+    def caller(self) -> str:
+        """Who called the method now running: a plugin's name — or, when no plugin
+        did, who started the work: "user", "floor", or "plugin" (a timer's tick,
+        a thread of this plugin's own). In a script: who ran it."""
+        return getattr(self._here, "caller", "plugin")
+
+    @property
+    def context(self) -> dict:
+        """The tags on the work this call belongs to, e.g. {"conversation": "c12"}:
+        set with scope() by the plugins along the chain of calls. A copy."""
+        return {**getattr(self._here, "tags", {}), **getattr(self._here, "scoped", {})}
+
+    @contextlib.contextmanager
+    def scope(self, **tags: Any):
+        """with sdk.scope(conversation="c12", turn=12): every SDK call this thread
+        makes inside the block carries these tags, on top of the ones it was
+        called with, and so does everything those calls lead to. A tag can be
+        added or shadowed, never removed; they are gone when the block ends."""
+        before = getattr(self._here, "scoped", {})
+        check_tags({**self.context, **tags})
+        self._here.scoped = {**before, **tags}
+        try:
+            yield
+        finally:
+            self._here.scoped = before
+
+    def _serve(self, caller: str, tags: dict, scoped: dict | None = None) -> tuple:
+        """The box's: note the call this thread now serves (scoped=None keeps the
+        thread's open scopes). Returns what was there, to put back after."""
+        here = self._here
+        before = (self.caller, getattr(here, "tags", {}), getattr(here, "scoped", {}))
+        here.caller, here.tags = caller, tags
+        if scoped is not None:
+            here.scoped = scoped
+        return before
 
     def update(self, available: Iterable[str]) -> None:
         """Replace the list of available methods (the floor sends it on change)."""

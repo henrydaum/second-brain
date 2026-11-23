@@ -13,8 +13,8 @@ request) -> verdict, fed the same request a plugin's policy gets (see
 floor/rules.py). A method with no policy is free; a method without the
 @capability mark is a helper, not part of the SDK.
 Every method receives a Caller first — who is asking, filled in by the floor,
-never by the plugin — then what the plugin passed. The list of what's here and
-why is docs/SDK_BUILTINS.md; the plan, docs/SYSCALLS_PLAN.md.
+never by the plugin — then what the plugin passed. The reference for every
+method is docs/SDK.md.
 """
 from __future__ import annotations
 
@@ -76,8 +76,10 @@ def standard() -> tuple:
     from floor.syscalls.approvals import Approvals
     from floor.syscalls.info import Info
     from floor.syscalls.dialog import DialogSyscall
+    from floor.syscalls.kinds import Kinds
+    from floor.syscalls.timers import Timers
     return (Log(), Fs(), Net(), Proc(), Scripts(), Config(), Secrets(), Paths(), Plugins(), App(), Info(), Approvals(),
-            DialogSyscall())
+            DialogSyscall(), Kinds(), Timers())
 
 
 def methods(objects) -> dict[str, tuple[Callable[..., Any], Callable | None]]:
@@ -109,4 +111,5 @@ def names(objects) -> tuple[str, ...]:
 
 
 # Every name a standard floor provides — what discovery refuses in plugins.
-NAMES = ("log", "fs", "net", "proc", "scripts", "config", "secrets", "paths", "plugins", "app", "info", "approvals", "dialog") + RESERVED
+NAMES = ("log", "fs", "net", "proc", "scripts", "config", "secrets", "paths", "plugins", "app", "info", "approvals", "dialog",
+         "kinds", "timers") + RESERVED

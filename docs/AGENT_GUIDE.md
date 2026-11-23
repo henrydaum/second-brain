@@ -30,7 +30,7 @@ Everything you write goes in the **data folder**, never in the repo:
 |---|---|
 | the data folder | `$SECOND_BRAIN_DATA`, else `~/.local/share/second-brain` |
 | your plugins | `<data>/workspace/plugins/<name>.py` |
-| your scripts | `<data>/workspace/scripts/<name>.py` |
+| your scripts | `<data>/workspace/scripts/<name>.py`, or `<name>/main.py` with helpers beside it |
 | files your plugins may write freely | anywhere under `<data>/workspace/` |
 | the log | `<data>/logs/second-brain.log` |
 
@@ -249,7 +249,9 @@ Things to know about this harness:
    workspace's plugins folder, or a full path) answers `ok`, `trusted`, a
    `verdict` in words, `errors` and `warnings` — and `provides` and
    `grants`, the capabilities it offers and the SDK calls the floor saw in
-   its code.
+   its code. Members of a kind are checked against the kind's definition
+   here too, and a kind another plugin already defines is an error ("would
+   fail to load: the kind 'x' is already defined by 'y'").
 4. `sdk.log.info(...)` lands in the log file as `plugin.<name>: ...`;
    anything you `print`, and tracebacks, as `box.<name>: ...` (for a script,
    `script.<name>` and `box.script.<name>`).
@@ -261,8 +263,9 @@ own record files, or `unavailable` when no active plugin provides the
 method — the message says so if the plugin exists but is pending or failed). **`sdk.Denied`** is the kind of `Failed` the security
 policy raises; never retry it. Its codes: `refused` (the user said no),
 `unattended` (nobody was there to ask), `never`, and
-`undeclared` (a call your code doesn't show). Catch a failure only when you
-can do something about it, as `kv._load` does.
+`undeclared` (a call your code doesn't show). A `Failed` with code `closed`
+means you called a member of a closed kind that only its definer may call.
+Catch a failure only when you can do something about it, as `kv._load` does.
 
 ## 6. What the SDK offers
 
@@ -271,16 +274,19 @@ The full reference, with every parameter, is **docs/SDK.md**. In short:
 | capability | methods | notes |
 |---|---|---|
 | `sdk.fs` | read, read_bytes, write, write_bytes, list, search, stat, exists, move, delete, mkdir, temp | reading is free anywhere except Second Brain's own records; writing is free in the workspace and the temp folder |
-| `sdk.net` | http | one call for everything: `sdk.net.http(url, method="GET", headers=, params=, json=, parse="json", to_file=)` → `{status, body, headers}`; a 404 is an answer, not an error |
+| `sdk.net` | http | one call for everything: `sdk.net.http(url, method="GET", headers=, params=, json=, parse="json", to_file=, timeout=)` → `{status, body, headers}`; a 404 is an answer, not an error; `stream=True` gives a stream instead: `{status, headers}`, then each line as it arrives |
 | `sdk.proc` | run, start, status, stop | `sdk.proc.run(["git", "status"])` → `{code, stdout, stderr}` |
-| `sdk.scripts` | run, collect, stop, list | `sdk.scripts.run("summary.py", title="Today")`; `run(..., wait=False)` then `collect()` runs several at once |
+| `sdk.scripts` | run, list | `sdk.scripts.run("summary.py", title="Today")` waits and returns the script's value; a folder script (`scripts/tidy/main.py` + helpers) runs as `run("tidy")` |
+| `sdk.caller`, `sdk.context`, `sdk.scope` | (attributes) | `sdk.caller` is the plugin that called you; `with sdk.scope(conversation="c12"):` tags every call made inside the block, and `sdk.context` reads the tags (docs/SDK.md, "Who called, and for what") |
+| `sdk.timers` | every, cancel, list | `every(60, "mail.poll", {"folder": "inbox"})` has the floor call one of your own methods every 60 s (1 to 86400), as if from a thread of your own; cancelled when you unload |
 | `sdk.config`, `sdk.secrets` | read, write; reveal | your settings; names starting `secret_` are credentials (§8) |
-| `sdk.plugins` | list, describe, validate, load, unload, reload | `describe(name)` lists a plugin's methods and parameters |
+| `sdk.plugins` | list, describe, validate, load, unload, reload, install, uninstall | `describe(name)` lists a plugin's methods and parameters |
 | `sdk.log` | debug, info, warning, error | |
 | `sdk.paths` | get | `workspace`, `plugins`, `scripts`, `temp`, `python`… |
 | `sdk.info` | list, describe | every method you can call now, built in or from a plugin; `describe("fs.read")` gives its parameters and docs |
-| `sdk.approvals` | modes, mode, set_mode, in_force | the approval mode; `in_force()` lists the modes governing your own work right now; a plugin can offer a mode with `@approval_mode("name")` (docs/SDK.md) |
-| `sdk.dialog` | ask, approve | ask the person something: `ask(title, body, type="text"\|"choice"\|"boolean"\|"number"\|"integer", options=, default=)` → the answer or None; `approve(reason)` → True/False, answered as the approval mode says |
+| `sdk.approvals` | modes, mode, set_mode, in_force | the approval mode; `in_force()` lists the modes governing your own work right now; a plugin can offer a mode as a member of the kind `approval_mode` (docs/SDK.md, "Kinds") |
+| `sdk.kinds` | list, call, defined | kinds: `list("tool")` names every running member of a kind, `call("tool", name, args)` calls one chosen at run time, `defined()` names the kinds (§9) |
+| `sdk.dialog` | ask, approve | ask the person something: `ask(title, body, type="text"\|"choice"\|"boolean"\|"number"\|"integer", options=, default=)` → the answer or None; it waits until answered, with no time limit; `approve(reason)` → True/False, answered as the approval mode says |
 | `sdk.app` | shutdown, restart | always asks |
 | any plugin's capability | `sdk.<capability>.<method>(...)` | `sdk.available()` lists what can be called right now |
 
@@ -383,22 +389,65 @@ can read the handle's text, but sending it or revealing it is refused
 
 - **Helpers:** make the plugin a folder, `plugins/todo/plugin.py`, with
   helper files beside it, imported relatively (`from .render import table`).
+  A script does the same as `scripts/todo/main.py` + helpers.
+- **Polling:** `sdk.timers.every(300, "todo.sweep")` has the floor call one
+  of your own methods every five minutes; no thread needed. The first run is
+  after the first period; ticks never overlap; the timer goes when the plugin
+  unloads (docs/SDK.md, "Timers").
 - **Live objects** (an open document, a client) stay in your process: return
   `handle(obj)` and callers get a reference they pass back to your methods.
   **A method that `yield`s is a stream** the caller iterates. Both are shown
-  in docs/SDK.md. A stream's provider runs ahead of its reader by a batch of
-  64 items, so don't give each item a side effect. From the harness a stream
-  arrives as a handle: read it with
+  in docs/SDK.md. Items arrive as they are ready (a read waits for one, then
+  takes what is queued, up to 64); the provider runs up to 256 items ahead
+  of its reader, so don't give each item a side effect. From the harness a
+  stream arrives as a handle: read it with
   `call("stream.next", h, max_items=64)` → `{"items": [...], "done": bool}`
   and end it early with `call("stream.close", h)`.
 - **Time limits:** a call into a plugin may run five minutes (set
-  `timeout = 60` on the class to change it, up to an hour), `on_load` one
-  minute; a plugin that runs over is stopped. A crash stays in its process.
+  `timeout = 60` on the class to change it, up to an hour), `on_load` the
+  same `timeout` or one minute, whichever is longer; a plugin that runs over
+  is stopped. A crash stays in its process.
 - **Every fixed limit** (sizes, timeouts) is listed in docs/LIMITS.md.
 - **Other class attributes:** `autoload = False` (loaded only when asked),
   `subprocess = True` (always its own process), `memory_mb = 1024`.
-- **Answering dialogs:** a plugin that shows questions to the person marks
-  one method `@dialog` (docs/SDK.md, "Answering dialogs").
+- **Kinds:** `@capability("weather", kind="tool")` says what a method is
+  for. Whoever cares about tools lists them with `sdk.kinds.list("tool")`
+  and calls one with `sdk.kinds.call("tool", name, args)`. A member is an
+  ordinary method; a kind is defined by a plugin in its `kinds` attribute
+  (or by the floor: `approval_mode`, `dialog`). A worked example:
+
+  ```python
+  import datetime
+
+  from secondbrain import Plugin, capability
+
+
+  class Clock(Plugin):
+      name = "clock"
+      description = "Tools that tell the time."
+
+      @capability("clock", kind="tool", label="tell the time")
+      def now(self, sdk, zone: str = "UTC") -> str:
+          """The current time, as an ISO 8601 string.
+
+          Args:
+              zone: "UTC" or "local"
+          """
+          moment = datetime.datetime.now(datetime.timezone.utc)
+          if zone == "local":
+              moment = moment.astimezone()
+          return moment.isoformat(timespec="seconds")
+  ```
+
+  Once loaded, `sdk.kinds.list("tool")` includes `clock.now` with its label,
+  docstring, parameters and a JSON Schema built from the annotations and the
+  `Args:` lines, and `sdk.kinds.call("tool", "clock.now", {"zone": "local"})`
+  calls it. A kind nobody defines still loads, with a note in
+  `sdk.plugins.list()`. Write the kind's name in quotes; the floor needs to
+  see it. The whole story — defining a kind, closed kinds, approval modes
+  and dialogs — is in docs/SDK.md, "Kinds".
+- **Answering dialogs, offering an approval mode:** members of the floor's
+  kinds `dialog` and `approval_mode` (docs/SDK.md, "The floor's two kinds").
 - **A plain name for a method:** `@capability("notes", label="delete a note")`
   — what the user sees in approval questions instead of `notes.delete`.
 - **Your own rule for a method:** `@policy("notes.delete")` on a method

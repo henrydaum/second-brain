@@ -7,6 +7,7 @@ import inspect
 import json
 from typing import Any
 
+from floor import kinds
 from floor.handles import Handles
 from floor.syscalls import Caller
 from secondbrain.plugin import capability
@@ -18,7 +19,9 @@ class Info:
 
     @capability("info", label="list what can be called")
     def list(self, caller: Caller) -> list[dict]:
-        """Every method that can be called now: [{name, provider, summary}], built-ins first."""
+        """Every method that can be called now: [{name, provider, summary}], built-ins
+        first. Members of closed kinds (a dialog plugin's dialog method) are not
+        here: only their definer calls them."""
         return [{"name": m["name"], "provider": m["provider"], "summary": m["doc"].split("\n", 1)[0]}
                 for m in _methods(caller.dispatcher)]
 
@@ -44,12 +47,15 @@ def _methods(dispatcher) -> list[dict]:
         fn = dispatcher.handles.next if name == "stream.next" else dispatcher.handles.close
         out.append(_from_function(name, "floor", fn, skip=1))               # the chain
     provided = []
+    known = kinds.definitions_of(dispatcher)
     for box in {id(b): b for b in dispatcher.providers.values() if not b.dead}.values():
         manifest = getattr(box, "manifest", None)
         described = {m.full_name: m for m in manifest.methods} if manifest else {}
         policies = {p.method: p.doc or True for p in manifest.policies} if manifest else {}
         for name in box.methods:
             m = described.get(name)
+            if m is not None and kinds.hidden(m, known):      # a closed kind's member answers to its definer alone
+                continue
             provided.append({"name": name, "provider": box.name, "label": m.label if m else "",
                              "doc": m.doc if m else "", "policy": policies.get(name, False),
                              "parameters": [{"name": p.name, "annotation": p.annotation, "default": _plain(p.default),

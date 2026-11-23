@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from typing import Any, TYPE_CHECKING
 
 from secondbrain import wire
-from secondbrain.box import RELEASE, STREAM_NEXT, check_arguments
+from secondbrain.box import RELEASE, STREAM_NEXT, Owned, check_arguments
 from secondbrain.sdk import Failed, Handle
 
 if TYPE_CHECKING:
@@ -37,6 +37,23 @@ class _Entry:
     holders: set[str] = field(default_factory=set)
 
 
+class Floor:
+    """The floor as an owner: a built-in that yields (net.http with stream=True)
+    keeps its generator here, and reads go to it as they would to a box."""
+    name = "floor"
+    dead = False
+    timeout = None
+
+    def __init__(self) -> None:
+        self.owned = Owned()
+
+    def call(self, method: str, args: list, kwargs: dict | None = None, chain: Any = None,
+             timeout: float | None = None) -> Any:
+        if method == STREAM_NEXT:
+            return self.owned.next(args[0].token, (kwargs or {}).get("max_items", 64))
+        return self.owned.release(args[0].token)
+
+
 class Handles:
     METHODS = ("stream.next", "stream.close")      # the core methods that read streams
     LIMIT = 1000                                   # live handles one owner may hand out
@@ -44,6 +61,11 @@ class Handles:
     def __init__(self) -> None:
         self._entries: dict[str, _Entry] = {}
         self._lock = threading.Lock()
+        self.floor = Floor()
+
+    def keep(self, generator, holder: str) -> Handle:
+        """A stream from a built-in: kept by the floor, handed to 'holder'."""
+        return self.export(self.floor, self.floor.owned.export(generator), holder)
 
     def export(self, owner: "Box", value: Any, holder: str) -> Any:
         """Replace the local Handles in a value returned by 'owner' with floor tokens

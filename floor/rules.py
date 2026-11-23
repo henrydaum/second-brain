@@ -3,8 +3,8 @@
 A built-in's rule is a @policy method of its class (floor/syscalls/fs.py, ...),
 written like a plugin's: (self, caller, request) -> verdict, where request is
 {"args": the call's arguments by parameter name, defaults filled in;
-"caller": who asks; "standing": what the person always allowed for this
-capability}. The bodies live here, one function per rule, taking the same
+"caller": who asks; "context": the chain's tags (sdk.scope), which no built-in
+rule reads; "standing": what the person always allowed for this capability}. The bodies live here, one function per rule, taking the same
 (caller, request), so the policy methods stay one line and the logic that
 several share (where a file may be written) is in one place:
 

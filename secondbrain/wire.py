@@ -14,15 +14,18 @@ so several can be in flight at once and nested calls work.
   floor -> box
     start   {mode: "plugin"|"script", name, package, root, files, entry,
              class_name, methods, settings, available, memory_mb}
-    call    {id, method, args, kwargs}      a provided method, on_load/on_unload,
+    call    {id, caller, tags, method, args, kwargs}   'caller' and 'tags': who
+                                            called, and the chain's context tags.
+                                            A provided method, on_load/on_unload,
                                             a script function, or the floor's
                                             __stream_next__ / __release__
     result  {id, ok, value | error}         answer to one of the box's requests
     table   {available}                     the SDK's method list changed
   box -> floor
     ready   {ok, methods | error}           after loading and checking the code
-    request {id, call, method, args, kwargs}  plugin code used the SDK; 'call'
-                                            is the call it happened during
+    request {id, call, tags, method, args, kwargs}  plugin code used the SDK;
+                                            'call' is the call it happened during,
+                                            'tags' what sdk.scope() adds for it
     return  {id, ok, value | error}         answer to a call
   error = {kind: "denied"|"failed", message, code, retryable}
 End of the floor's stream means stop: the box exits.

@@ -10,13 +10,14 @@ directly, so both kinds load and run code the same way.
 """
 from __future__ import annotations
 
+import collections
 import inspect
 import itertools
 import os
 import sys
 import threading
 import traceback
-from typing import Any
+from typing import Any, Callable
 
 from secondbrain import loader, wire
 from secondbrain.plugin import Plugin
@@ -26,22 +27,68 @@ from secondbrain.sdk import SDK, Failed, Handle, Kept, Terminated
 # those always look like 'capability.method').
 STREAM_NEXT = "__stream_next__"
 RELEASE = "__release__"
-MODE = "mode:"                 # "mode:careful" runs the plugin's approval mode 'careful'
-DIALOG = "dialog:"             # runs the plugin's @dialog method with one dialog
 POLICY = "policy:"             # "policy:notes.delete" runs the plugin's @policy for notes.delete with one request
 THREAD_STACK = 2 * 1024 * 1024    # bytes of stack reserved for each call's thread
+QUEUE = 256                       # items a stream's generator may run ahead of its reader
+
+
+class _Feed:
+    """One open stream: its generator, run on its own thread into a bounded
+    queue so a reader gets what is ready instead of waiting for a full batch."""
+
+    def __init__(self, gen) -> None:
+        self.gen = gen
+        self.items: collections.deque = collections.deque()
+        self.cond = threading.Condition()
+        self.thread: threading.Thread | None = None
+        self.pull: Any = None              # the context of the next()/release() call now waiting, if any
+        self.borrowed = 0                  # SDK calls the feeder is making under that context
+        self.parked = False                # the feeder is waiting (for room, or for a pull), not in the body
+        self.closed = False                # the reader let go: stop as soon as the body yields
+        self.interrupted = False           # the feeder was told to stop from inside an SDK call
+        self.interrupt: Callable[[], None] | None = None   # what when_closed() registered: makes a busy body give up
+        self.done = False                  # the feeder has finished, the generator is closed
+        self.error: BaseException | None = None
+
+
+_feeding = threading.local()               # .feed: the stream this thread is feeding, if it is a feeder thread
+
+
+def when_closed(fn: Callable[[], None]) -> None:
+    """From inside a stream's body: if the reader lets go while the body is busy
+    (blocked in a read, say), the thread closing the stream calls fn, so the
+    body can give up at once instead of when the read returns. Harmless
+    anywhere else."""
+    feed = getattr(_feeding, "feed", None)
+    if feed is not None:
+        feed.interrupt = fn
+
+
+class _Closed(BaseException):
+    """Raised in a feeder's SDK call when its stream was closed meanwhile (a
+    BaseException, like GeneratorExit, so the body can't swallow it and go on)."""
 
 
 class Owned:
     """Objects a box keeps and hands out by reference: streams (a method that
     yields) and handle(obj). Other plugins see a Handle; the floor swaps it for
-    this box's local id ('local:N') when the Handle comes back here."""
+    this box's local id ('local:N') when the Handle comes back here.
 
-    def __init__(self) -> None:
+    A stream's generator runs on a feeder thread of its own, ahead of the reader,
+    into a queue of at most QUEUE items: next() hands over whatever is ready the
+    moment one item is, so a slow stream is not held until a batch fills, and a
+    fast one still moves in batches. The generator's own SDK calls run under the
+    reader's call (its chain, its clocks, as if the reader had made them): the
+    feeder waits for a next() to be in flight before each one, and next() does
+    not return while one is under way. 'capture' reads the context the box keeps
+    per call thread, 'adopt' sets it on the feeder's."""
+
+    def __init__(self, capture: Callable[[], Any] | None = None, adopt: Callable[[Any], None] | None = None) -> None:
         self.objects: dict[str, Any] = {}
-        self.errors: dict[str, BaseException] = {}     # a stream's error, held until its items are read
         self.ids = itertools.count(1)
         self.lock = threading.Lock()
+        self.capture = capture or (lambda: None)
+        self.adopt = adopt or (lambda context: None)
 
     def _keep(self, obj: Any, stream: bool) -> Handle:
         with self.lock:
@@ -52,7 +99,7 @@ class Owned:
     def export(self, value: Any) -> Any:
         """A method's return value, with generators and handle(obj) replaced by local Handles."""
         if inspect.isgenerator(value):
-            return self._keep(value, True)
+            return self._keep(_Feed(value), True)
         if isinstance(value, Kept):
             return self._keep(value.obj, False)
         if isinstance(value, list):
@@ -66,38 +113,135 @@ class Owned:
         return wire.walk(value, lambda h: self.objects.get(h.token, h))
 
     def next(self, lid: str, max_items: int) -> dict:
-        if lid in self.errors:
-            raise self.errors.pop(lid)
-        gen = self.objects.get(lid)
-        if gen is None or not inspect.isgenerator(gen):
+        """Wait until at least one item is ready (or the stream ends), then take
+        everything queued, up to max_items."""
+        feed = self.objects.get(lid)
+        if not isinstance(feed, _Feed):
             raise Failed("that stream has ended or never existed", "unknown_handle")
-        items = []
-        try:
-            for _ in range(max(1, int(max_items))):
-                items.append(self.export(next(gen)))
-        except StopIteration:
+        with feed.cond:
+            if feed.thread is None:
+                feed.thread = threading.Thread(target=self._run, args=(feed,), name=f"stream-{lid}", daemon=True)
+                feed.thread.start()
+            feed.pull = self.capture()
+            feed.cond.notify_all()
+            try:
+                feed.cond.wait_for(lambda: (feed.items or feed.done or feed.closed) and not feed.borrowed)
+            finally:
+                feed.pull = None
+            if feed.closed:                             # released under us (another thread): nothing more to read
+                return {"items": [], "done": True}
+            items = [feed.items.popleft() for _ in range(min(max(1, int(max_items)), len(feed.items)))]
+            feed.cond.notify_all()                      # room for more
+            if feed.items or not feed.done:
+                return {"items": items, "done": False}
+            if feed.error is not None and items:
+                return {"items": items, "done": False}  # deliver what arrived first, fail on the next batch
             self.objects.pop(lid, None)
+            if feed.error is not None:
+                raise feed.error
             return {"items": items, "done": True}
-        except BaseException as e:
-            self.objects.pop(lid, None)
-            if not items:
-                raise
-            self.errors[lid] = e                        # deliver what arrived first, fail on the next batch
-        return {"items": items, "done": False}
 
     def release(self, lid: str) -> None:
-        self.errors.pop(lid, None)
         obj = self.objects.pop(lid, None)
-        close = getattr(obj, "close", None)
-        if callable(close):
-            close()                                     # a generator's finally runs here
+        if not isinstance(obj, _Feed):
+            close = getattr(obj, "close", None)
+            if callable(close):
+                close()
+            return
+        feed = obj
+        if feed.thread is None:
+            feed.gen.close()                            # never ran: nothing to wait for
+            return
+        with feed.cond:
+            feed.closed = True
+            feed.pull = self.capture()                  # the finally's SDK calls run under this call
+            feed.cond.notify_all()
+            busy = not feed.parked and not feed.done
+            interrupt = feed.interrupt if busy else None
+        if interrupt is not None:
+            try:
+                interrupt()                             # make the read it is in give up
+            except Exception:  # noqa: BLE001 — best effort; the body ends when it next yields anyway
+                pass
+        with feed.cond:
+            try:
+                if not busy or interrupt is not None:   # it can finish now: wait for its finally
+                    feed.cond.wait_for(lambda: feed.done)
+            finally:
+                feed.pull = None                        # else: it closes itself when the body next yields
+
+    def borrow(self) -> None:
+        """Called at the top of the box's transport. On a feeder thread: wait for a
+        next() (or the release) to be in flight and run under its context; a
+        closed stream's body is stopped here instead."""
+        feed = getattr(_feeding, "feed", None)
+        if feed is None:
+            return
+        with feed.cond:
+            feed.parked = True
+            try:
+                feed.cond.wait_for(lambda: feed.pull is not None or feed.closed)
+            finally:
+                feed.parked = False
+            if feed.closed and not feed.interrupted:
+                feed.interrupted = True
+                raise _Closed()
+            feed.borrowed += 1
+            context = feed.pull
+        self.adopt(context)
+
+    def unborrow(self) -> None:
+        """The transport's call is over (called in its finally)."""
+        feed = getattr(_feeding, "feed", None)
+        if feed is None:
+            return
+        with feed.cond:
+            feed.borrowed -= 1
+            feed.cond.notify_all()
+
+    def _run(self, feed: _Feed) -> None:
+        """The feeder thread: run the generator into the queue until it ends or the stream is closed."""
+        _feeding.feed = feed
+        with feed.cond:                                 # the next() that started us is waiting by now:
+            if feed.pull is not None:                   # the body starts out under its context (sdk.caller, sdk.context)
+                self.adopt(feed.pull)
+        try:
+            while True:
+                with feed.cond:
+                    feed.parked = True
+                    try:
+                        feed.cond.wait_for(lambda: feed.closed or len(feed.items) < QUEUE)
+                    finally:
+                        feed.parked = False
+                    if feed.closed:
+                        break
+                item = self.export(next(feed.gen))
+                wire.pack(item)                         # can it cross? if not, that is the stream's error, in its turn
+                with feed.cond:
+                    feed.items.append(item)
+                    feed.cond.notify_all()
+        except StopIteration:
+            pass
+        except _Closed:
+            pass
+        except BaseException as e:  # noqa: BLE001 — the stream's error, delivered after its items
+            feed.error = e
+        feed.interrupted = True                         # the body is over; its finally's SDK calls go through
+        try:
+            feed.gen.close()                            # its finally runs here, on the thread that ran it
+        except BaseException as e:  # noqa: BLE001
+            if feed.error is None:
+                feed.error = e
+        with feed.cond:
+            feed.done = True
+            feed.cond.notify_all()
 
 
 def prepare(box, module, msg: dict) -> None:
     """After loading: find the plugin class, check it provides exactly what its
     manifest says, and create it. Sets box.functions and box.instance."""
     if msg.get("mode", "plugin") == "script":
-        box.functions, box.instance, box.modes, box.dialog, box.policies = {}, None, {}, None, {}
+        box.functions, box.instance, box.policies = {}, None, {}
         return
     cls = getattr(module, msg["class_name"], None)
     if not (isinstance(cls, type) and issubclass(cls, Plugin)):
@@ -106,13 +250,6 @@ def prepare(box, module, msg: dict) -> None:
     if sorted(box.functions) != sorted(msg.get("methods", [])):
         raise Failed(f"the code provides {sorted(box.functions)} but its manifest says "
                      f"{sorted(msg.get('methods', []))}; it was not loaded", "mismatch")
-    box.modes = cls.approval_modes()
-    if sorted(box.modes) != sorted(msg.get("modes", [])):
-        raise Failed(f"the code offers approval modes {sorted(box.modes)} but its manifest says "
-                     f"{sorted(msg.get('modes', []))}; it was not loaded", "mismatch")
-    box.dialog = cls.dialog_method()
-    if (box.dialog.__name__ if box.dialog else "") != msg.get("dialog", ""):
-        raise Failed("the code's @dialog method is not the one its manifest says; it was not loaded", "mismatch")
     box.policies = cls.policies()
     if sorted(box.policies) != sorted(msg.get("policies", [])):
         raise Failed(f"the code has policies for {sorted(box.policies)} but its manifest says "
@@ -120,10 +257,19 @@ def prepare(box, module, msg: dict) -> None:
     box.instance = cls(msg.get("settings") or {})
 
 
-def invoke(box, method: str, args: list, kwargs: dict) -> Any:
+def invoke(box, method: str, args: list, kwargs: dict, caller: str = "floor", tags: dict | None = None) -> Any:
     """Run one method with the SDK and return its result ready to cross (kept
     objects exported as Handles). 'box' has .mode, .module, .instance,
-    .functions, .sdk and .owned."""
+    .functions, .sdk and .owned. 'caller' and 'tags' are the chain's, for
+    sdk.caller and sdk.context while this thread runs the method."""
+    before = box.sdk._serve(caller, dict(tags or {}), {})
+    try:
+        return _invoke(box, method, args, kwargs)
+    finally:
+        box.sdk._serve(*before)
+
+
+def _invoke(box, method: str, args: list, kwargs: dict) -> Any:
     if method == STREAM_NEXT:
         return box.owned.next(args[0].token, kwargs.get("max_items", 64))
     if method == RELEASE:
@@ -135,21 +281,8 @@ def invoke(box, method: str, args: list, kwargs: dict) -> Any:
             raise Failed(f"the script has no function {method!r}", "unavailable")
         check_arguments(fn, [box.sdk, *args], kwargs, method)
         return box.owned.export(fn(box.sdk, *args, **kwargs))
-    if method in ("on_load", "on_unload"):
+    if method in ("on_load", "on_unload", "on_install", "on_uninstall"):
         return getattr(box.instance, method)(box.sdk)
-    if method == DIALOG:
-        if box.dialog is None:
-            raise Failed("this plugin cannot put dialogs to a person", "unavailable")
-        return box.dialog(box.instance, box.sdk, *args)
-    if method.startswith(MODE):
-        fn = box.modes.get(method[len(MODE):])
-        if fn is None:
-            raise Failed(f"this plugin offers no approval mode {method[len(MODE):]!r}", "unavailable")
-        answer = fn(box.instance, box.sdk, *args)
-        if answer not in (True, False, None):
-            raise Failed(f"approval mode {method[len(MODE):]!r} answered {answer!r}; "
-                         "it must answer True, False or None", "invalid")
-        return answer
     if method.startswith(POLICY):
         fn = box.policies.get(method[len(POLICY):])
         if fn is None:
@@ -208,11 +341,15 @@ class Child:
         self.module = None
         self.instance: Plugin | None = None
         self.functions: dict[str, Any] = {}
-        self.modes: dict[str, Any] = {}
-        self.dialog = None
         self.policies: dict[str, Any] = {}
         self.sdk: SDK | None = None
-        self.owned = Owned()
+        self.owned = Owned(lambda: (getattr(self.local, "call", None), self.sdk.caller, self.sdk.context), self._adopt)
+
+    def _adopt(self, lent: tuple) -> None:
+        """A stream's feeder thread takes on its reader's call: its id, caller and
+        tags (None: the reader is gone, and the body's last calls are the plugin's own)."""
+        self.local.call, *who = lent or (None, "plugin", {})
+        self.sdk._serve(*who)
 
     def send(self, message: dict) -> None:
         data = wire.pack(message)                    # may raise Failed (not crossable / too large)
@@ -228,14 +365,16 @@ class Child:
         """The SDK's way out: send a request, wait for its result."""
         if self.closed.is_set():
             raise Terminated()
+        self.owned.borrow()                          # a stream's generator waits for its reader's next()
         rid = next(self.ids)
         slot = self.pending[rid] = [threading.Event(), None]
         try:
             self.send({"k": "request", "id": rid, "call": getattr(self.local, "call", None),
-                       "method": method, "args": args, "kwargs": kwargs})
+                       "tags": getattr(self.sdk._here, "scoped", {}), "method": method, "args": args, "kwargs": kwargs})
             slot[0].wait()
         finally:
             self.pending.pop(rid, None)
+            self.owned.unborrow()
         answer = slot[1]
         if answer is None:
             raise Terminated()
@@ -289,7 +428,8 @@ class Child:
         self.local.call = msg["id"]
         try:
             answer = {"k": "return", "id": msg["id"], "ok": True,
-                      "value": invoke(self, msg["method"], msg.get("args") or [], msg.get("kwargs") or {})}
+                      "value": invoke(self, msg["method"], msg.get("args") or [], msg.get("kwargs") or {},
+                                      msg.get("caller") or "floor", msg.get("tags"))}
             wire.pack(answer)                            # can it cross? if not, say so instead
         except Terminated:
             return

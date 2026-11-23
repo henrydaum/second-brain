@@ -397,7 +397,7 @@ CALLER = '''
 from secondbrain import Plugin, capability
 class Caller(Plugin):
     name = "caller"
-    @capability("caller")
+    @capability("errand")               # not "caller": that is an SDK word (sdk.caller)
     def go(self, sdk, path: str) -> str:
         return sdk.cleaner.tidy(path)
 '''
@@ -408,11 +408,11 @@ def test_each_call_is_judged_where_it_happens(guarded):
     open_(guarded, plugin("cleaner", CLEANER, tree="workspace"))
     caller = open_(guarded, plugin("caller", CALLER, tree="workspace"))
     guarded.ask.answers = ["once", "once"]
-    assert caller.call("caller.go", ["/tmp/x"], chain=Chain("user")) == "deleted /tmp/x"
+    assert caller.call("errand.go", ["/tmp/x"], chain=Chain("user")) == "deleted /tmp/x"
     (q,) = guarded.ask.asked
     assert (q.who, q.call, str(q.chain)) == ("workspace:cleaner", "danger.delete", "user → caller → cleaner")
     assert q.args == {"path": "/tmp/x"} and guarded.danger.deleted == [("cleaner", "/tmp/x")]
-    assert caller.call("caller.go", ["/tmp/y"], chain=Chain("user")) == "deleted /tmp/y"   # nothing remembered: asked again
+    assert caller.call("errand.go", ["/tmp/y"], chain=Chain("user")) == "deleted /tmp/y"   # nothing remembered: asked again
     assert len(guarded.ask.asked) == 2
 
 

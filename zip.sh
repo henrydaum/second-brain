@@ -1,6 +1,6 @@
 #!/bin/sh
-# Zip the Second Brain folder for download: everything in it, git history and
-# videos included, minus the Python environment and cached files.
+# Zip the Second Brain folder for download: everything in it, git history
+# included, minus the Python environment and cached files.
 # Run from anywhere:  sh ~/second-brain/zip.sh
 # Writes ~/second-brain-<date>.zip and prints its path and size.
 set -e

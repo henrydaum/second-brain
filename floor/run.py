@@ -34,9 +34,10 @@ class Floor:
 
     def start(self) -> None:
         paths.ensure_layout()
+        self.running = True                 # set first, so stop() works while a slow load is still starting
         self.lifecycle.start()
-        self.watcher.start()
-        self.running = True
+        if self.running:                    # unless stop() was called meanwhile
+            self.watcher.start()
         logger.info("started; %d plugin(s) active", sum(p["running"] for p in self.lifecycle.list()))
 
     def request_stop(self, restart: bool = False) -> None:
@@ -59,6 +60,7 @@ class Floor:
             return
         self.running = False
         self.watcher.stop()
+        self.dispatcher.dialogs.close()            # whoever is waiting on a question gets no answer, now
         self.lifecycle.stop()
         self.dispatcher.close()
         logger.info("stopped")

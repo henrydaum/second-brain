@@ -31,7 +31,7 @@ import threading
 from pathlib import Path
 from typing import Any, Callable
 
-from floor import paths, store
+from floor import installs, paths, store
 from floor.boxes import open_plugin
 from floor.dispatch import Dispatcher
 from floor.policy import Chain
@@ -52,19 +52,28 @@ class Lifecycle:
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()              # guards adding and removing records
         self._hook: str | None = None              # the plugin whose on_load / on_unload is running now
+        self._closing = False                      # stop() was called: nothing more is loaded
 
     # --- orders -----------------------------------------------------------------------
     def start(self) -> Changes:
         """Begin taking orders, and load every plugin found in the folders."""
         if self._thread is None:
+            self._closing = False
             self._thread = threading.Thread(target=self._work, name="lifecycle", daemon=True)
             self._thread.start()
-        return self.sync()
+        changes = self.sync()
+        self._order(self._sweep)
+        return changes
 
     def stop(self) -> None:
         """Unload every plugin, dependents first, and stop taking orders."""
         if self._thread is None:
             return
+        self._closing = True
+        record = self.registry.records.get(self._hook or "")
+        box = self.dispatcher.boxes.get(self._hook or "")
+        if record is not None and record.state is State.LOADING and box is not None and not box.dead:
+            box.abort("its on_load was cut short: the app is stopping")   # or every order would wait it out
         self._order(self._unload_all)
         self._orders.put(None)
         self._thread.join()
@@ -86,6 +95,14 @@ class Lifecycle:
     def reload(self, name: str, chain: Chain | None = None, wait: bool = True) -> dict | None:
         return self._order(lambda: self._on_request(name, "reload", chain), wait=wait)
 
+    def install(self, name: str, chain: Chain | None = None, wait: bool = True) -> dict | None:
+        """Install a found plugin now (it loads; on_install runs), or reconcile an installed one; its entry."""
+        return self._order(lambda: self._install(name, chain), wait=wait)
+
+    def uninstall(self, name: str, wait: bool = True) -> dict | None:
+        """Unload and uninstall a plugin; if its files are still here it is held until loaded again."""
+        return self._order(lambda: self._uninstall(name), wait=wait)
+
     def box_died(self, box) -> None:
         """A box ended by itself (crash, killed call). Told by the dispatcher."""
         if self._thread is not None:
@@ -94,7 +111,8 @@ class Lifecycle:
     # --- reading ------------------------------------------------------------------------
     def list(self) -> list[dict]:
         with self._lock:                           # records are not added or removed while we read
-            return [self.registry.describe(r) for _, r in sorted(self.registry.records.items())]
+            installed = store.read(installs.RECORD)
+            return [self.registry.describe(r, installed) for _, r in sorted(self.registry.records.items())]
 
     def get(self, name: str) -> Record | None:
         return self.registry.records.get(name)
@@ -166,6 +184,7 @@ class Lifecycle:
             with self._lock:
                 del self.registry.records[name]
             logger.info("%s: removed", name)
+            self._gone(name)
         for name in changes.changed:
             old = self.registry.records[name]
             if old.state is State.ACTIVE and fresh[name].held == NOT_AUTOLOADED:
@@ -174,6 +193,8 @@ class Lifecycle:
             with self._lock:
                 self.registry.records[name] = fresh[name]
             logger.info("%s: changed; %s", name, _verdict(fresh[name]))
+            if fresh[name].manifest is not None:
+                installs.moved(fresh[name].manifest)     # a same-named copy in another tree may have taken over
         for name in changes.added:
             with self._lock:
                 self.registry.records[name] = fresh[name]
@@ -203,6 +224,55 @@ class Lifecycle:
         self._settle()
         return self.registry.describe(record)
 
+    def _install(self, name: str, chain: Chain | None) -> dict:
+        record = self.registry.records.get(name)
+        if record is None:
+            raise Failed(f"no plugin named '{name}'", "not_found")
+        if record.manifest is None:
+            raise Failed(record.error, "invalid")
+        if record.state is State.ACTIVE and installs.entry(name) is not None:
+            installs.prepare(record.manifest, self.dispatcher, chain)      # installed: reconcile
+        else:
+            self._unload(record)                     # running from before the record knew it: load it again
+            self._on_request(name, "load", chain)
+        entry = installs.entry(name)
+        if entry is None:
+            raise Failed(f"'{name}' is not installed: {self.registry.describe(record)['error']}", "not_installed")
+        return entry
+
+    def _uninstall(self, name: str) -> dict:
+        record = self.registry.records.get(name)
+        if record is None and installs.entry(name) is None:
+            raise Failed(f"no plugin named '{name}' is installed", "not_found")
+        if record is not None:
+            self._unload(record)
+            record.held = "uninstalled on request; loading it installs it again"
+        done = installs.uninstall(name, self.dispatcher)
+        self._settle()
+        return {"name": name, "uninstalled": done}
+
+    def _gone(self, name: str) -> None:
+        """A plugin's files are gone: uninstall it, if that is certain."""
+        entry = installs.entry(name)
+        if entry is None:
+            return
+        why = installs.unsafe(name, entry, self.registry.found)
+        if why:
+            logger.warning("%s: not found, but %s: keeping '%s' installed; sdk.plugins.uninstall('%s') removes it",
+                           name, why, name, name)
+        else:
+            installs.uninstall(name, self.dispatcher)
+
+    def _sweep(self) -> None:
+        """After startup: uninstall what was removed while the app was not watching."""
+        try:
+            names = [n for n in installs.entries() if n not in self.registry.records]
+        except Failed as e:
+            logger.error("cannot check the installed plugins: %s", e)
+            return
+        for name in names:
+            self._gone(name)
+
     def _died(self, box) -> None:
         for record in list(self.registry.records.values()):
             if record.box is box and record.state is State.ACTIVE:
@@ -222,7 +292,7 @@ class Lifecycle:
             self._unload(running[0])
 
     def _settle(self) -> None:
-        while True:
+        while not self._closing:                    # stop() may arrive while a load is running
             stale = self.registry.stale()
             if stale:
                 self._unload(stale[0])
@@ -240,7 +310,14 @@ class Lifecycle:
         record.against = {cap: p.name for cap in record.requires if (p := self.registry.provider(cap))}
         self._hook = record.name
         try:
-            record.box = open_plugin(record.manifest, self.dispatcher, chain=chain)
+            pip = installs.prepare(record.manifest, self.dispatcher, chain)    # None: installed already
+            record.box = open_plugin(record.manifest, self.dispatcher, chain=chain, install=pip is not None)
+            if pip is not None:
+                try:
+                    installs.record(record.manifest, pip)
+                except BaseException:
+                    record.box.stop()
+                    raise
             record.state = State.ACTIVE
         except Denied as e:
             record.against = {}

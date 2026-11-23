@@ -1,7 +1,11 @@
 # Loading and unloading plugins (floor/registry.py, watcher.py, lifecycle.py, run.py)
 
-Built 2026-11-21. Installation — pip packages, the store, the install record —
-is not here; it is the plugin manager's job, a later and separate system.
+Built 2026-11-21. Installing and uninstalling (pip packages, settings,
+`on_install` / `on_uninstall`, the record in `installed.json`) was added
+2026-11-22 in floor/installs.py; the lifecycle calls it when it loads a plugin
+for the first time, when a plugin's files are deleted, and once after startup.
+The rules are in docs/SDK.md, "Installing and uninstalling". The store that
+fetches plugins from a source is to be a plugin.
 
 ## 1. Three parts, one job each
 
@@ -128,7 +132,6 @@ the workspace tree, unloads the old workspace's plugins and loads the new.
 
 ## 7. Not done yet
 
-- Installation and the plugin manager: pip packages, consent recorded at
-  install, the store.
+- The store (a plugin): fetching plugins from a source.
 - Remembering across restarts that a plugin was unloaded on request.
 - Choosing between two plugins that provide the same capability.

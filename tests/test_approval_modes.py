@@ -1,23 +1,23 @@
-"""Approval modes: the floor's own three, the ones plugins offer with
-@approval_mode, and choosing between them."""
+"""Approval modes: the floor's own three, the ones plugins offer as members of
+the floor's kind "approval_mode", and choosing between them."""
 import textwrap
 
 import pytest
 
-from floor import paths, store
+from floor import kinds, paths, store
 from floor.dispatch import Dispatcher
 from floor.lifecycle import Lifecycle
-from floor.policy import Chain
+from floor.policy import Chain, Question
 from secondbrain import Denied, Failed, manifest
 from secondbrain.manifest import ManifestError
 
 CAREFUL = '''
-from secondbrain import Plugin, approval_mode
+from secondbrain import Plugin, capability
 
 class Careful(Plugin):
     name = "careful"
 
-    @approval_mode("careful")
+    @capability("careful", kind="approval_mode")
     def careful(self, sdk, question: dict):
         """Allow writes inside /tmp; ask the person about the rest."""
         if question.get("call") == "fs.write" and str(question.get("args", {}).get("path", "")).startswith("/tmp/"):
@@ -44,6 +44,10 @@ class Switcher(Plugin):
     @capability("switch")
     def modes(self, sdk) -> list:
         return sdk.approvals.modes()
+
+    @capability("switch")
+    def judge(self, sdk) -> object:
+        return sdk.careful.careful({"call": "fs.write", "args": {"path": "/tmp/x"}})
 '''
 
 
@@ -80,43 +84,45 @@ def switch(life, method, *args, chain=None):
     return life.dispatcher.dispatch(chain or Chain("user"), f"switch.{method}", list(args), {})
 
 
-# --- the decorator, read by the manifest ------------------------------------------------------
+# --- the mark, read by the manifest; the floor's rules for it ----------------------------------
 
 def test_the_manifest_reads_approval_modes(tmp_path):
     p = tmp_path / "careful.py"
     p.write_text(textwrap.dedent(CAREFUL))
     m = manifest.read(p)
-    assert [(x.name, x.method, x.doc) for x in m.modes] == [
-        ("careful", "careful", "Allow writes inside /tmp; ask the person about the rest.")]
-    assert m.provides == () and m.methods == ()
+    assert [(x.full_name, x.kind, x.doc) for x in m.methods] == [
+        ("careful.careful", "approval_mode", "Allow writes inside /tmp; ask the person about the rest.")]
+    assert m.provides == ("careful",)                       # a mode is an ordinary method, with a kind
 
 
-@pytest.mark.parametrize("mark,signature,error", [
-    ('@approval_mode("yolo")', "(self, sdk, question)", "one of the floor's own approval modes"),
-    ('@approval_mode', "(self, sdk, question)", "takes only the mode's name"),
-    ('@approval_mode("x", strict=True)', "(self, sdk, question)", "takes only the mode's name"),
-    ('@approval_mode("x")', "(self, sdk)", "an approval mode must be written"),
-    ('@approval_mode("x")', "(self, sdk, question, extra)", "an approval mode must be written"),
-    ('@approval_mode("x")\n    @capability("c")', "(self, sdk, question)", "no other decorator"),
+@pytest.mark.parametrize("method,signature,error", [
+    ("yolo", "(self, sdk, question)", "one of the floor's own approval modes"),
+    ("m", "(self, sdk)", "b.m is an approval_mode, and an approval_mode is written 'def m\\(self, sdk, question\\):'"),
+    ("m", "(self, sdk, question, extra)", "an approval_mode is written"),
+    ("m", "(self, sdk, q)", "an approval_mode is written"),
+    ("m", "(self, sdk, question=None)", "an approval_mode is written"),
 ])
-def test_approval_modes_are_checked(tmp_path, mark, signature, error):
+def test_approval_modes_are_checked(tmp_path, method, signature, error):
     p = tmp_path / "bad.py"
-    p.write_text(f"from secondbrain import Plugin, approval_mode, capability\nclass B(Plugin):\n    name = 'b'\n"
-                 f"    {mark}\n    def m{signature}:\n        return None\n")
+    p.write_text(f"from secondbrain import Plugin, capability\nclass B(Plugin):\n    name = 'b'\n"
+                 f"    @capability('b', kind='approval_mode')\n    def {method}{signature}:\n        return None\n")
+    m = manifest.read(p)                                    # the reader knows nothing of the floor's kinds
     with pytest.raises(ManifestError, match=error):
+        kinds.check(m, kinds.definitions([m]))
+
+
+def test_a_mode_carries_no_other_decorator(tmp_path):
+    p = tmp_path / "bad.py"
+    p.write_text("from secondbrain import Plugin, capability, policy\nclass B(Plugin):\n    name = 'b'\n"
+                 "    @capability('b', kind='approval_mode')\n    @policy('b.m')\n    def m(self, sdk, question):\n        return None\n")
+    with pytest.raises(ManifestError, match="no other decorator"):
         manifest.read(p)
-
-
-def test_the_decorator_refuses_the_floors_names():
-    from secondbrain import approval_mode
-    with pytest.raises(TypeError):
-        approval_mode("ask")
 
 
 # --- listing and choosing -------------------------------------------------------------------------
 
 def test_modes_lists_the_floors_and_the_plugins(life):
-    assert {p["name"]: p["modes"] for p in life.list()}["careful"] == ["careful"]
+    assert {p["name"]: p["members"] for p in life.list()}["careful"] == {"careful.careful": "approval_mode"}
     assert switch(life, "modes") == [
         {"name": "lockdown", "provider": "floor", "description": "Refuse every request that needs approval, without asking.", "current": False},
         {"name": "ask", "provider": "floor", "description": "Ask the person about every request that needs approval. The default.", "current": True},
@@ -200,14 +206,19 @@ def test_one_plugin_per_mode_name(life):
     assert entry["state"] == "failed" and "approval mode 'careful' is already offered by 'careful'" in entry["error"]
 
 
-# --- the box runs a mode ----------------------------------------------------------------------
+# --- the floor runs a mode: an ordinary method of the box, called by the floor alone -------------
 
-def test_the_box_runs_a_mode_and_checks_its_answer(life):
+def test_the_floor_runs_a_mode_and_checks_its_answer(life, caplog):
     box = life.get("careful").box
-    assert box.call("mode:careful", [{"call": "fs.write", "args": {"path": "/tmp/x"}}]) is True
-    assert box.call("mode:careful", [{"call": "net.http", "args": {}}]) is None
-    with pytest.raises(Failed) as err:
-        box.call("mode:careful", [{"call": "bad"}])
-    assert err.value.code == "invalid" and "True, False or None" in str(err.value)
-    with pytest.raises(Failed):
-        box.call("mode:nonesuch", [{}])
+    assert box.call("careful.careful", [{"call": "fs.write", "args": {"path": "/tmp/x"}}]) is True
+    assert box.call("careful.careful", [{"call": "net.http", "args": {}}]) is None
+    judge = life.dispatcher._judge
+    question = lambda call: Question("workspace:switcher", call, "t", "", {}, Chain("user", ("switcher",)), ())
+    assert judge("careful", question("fs.write")) is None   # the real question carries the args; none here
+    assert judge("nonesuch", question("fs.write")) is None
+    with caplog.at_level("WARNING", logger="floor.dispatch"):
+        assert judge("careful", question("bad")) is None      # "maybe" is not an answer: the person is asked
+    assert "approval mode 'careful' answered 'maybe'; asking the person" in caplog.text
+    with pytest.raises(Failed) as err:                        # a plugin cannot call a mode: the floor alone does
+        switch(life, "judge", chain=Chain("user", ("switcher",)))
+    assert err.value.code == "closed" and "only the floor calls it" in str(err.value)

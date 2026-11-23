@@ -1,5 +1,4 @@
-"""Scripts: the limits a script declares for itself, runs in the background
-(scripts.run(wait=False), scripts.collect, scripts.stop) and scripts.list."""
+"""Scripts: the limits a script declares for itself, scripts.run and scripts.list."""
 import time
 
 import pytest
@@ -8,8 +7,7 @@ from floor import boxes, paths
 from floor.boxes import open_plugin
 from floor.dispatch import Dispatcher
 from floor.policy import Chain
-from floor.syscalls import scripts as scripts_module
-from secondbrain import Failed, manifest
+from secondbrain import Denied, Failed, manifest
 from secondbrain.manifest import ManifestError
 from test_boxes import plugin
 
@@ -33,20 +31,6 @@ def script(name, source, tree="workspace"):
 
 def call(d, method, *args, chain=USER, **kwargs):
     return d.dispatch(chain, method, list(args), kwargs)
-
-
-def runs(d):
-    """The floor's table of background runs."""
-    return next(o for o in d.syscall_objects if o.name == "scripts")._runs
-
-
-def wait_for(check, seconds=5.0):
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        if check():
-            return True
-        time.sleep(0.02)
-    return False
 
 
 def script_boxes(d):
@@ -105,192 +89,61 @@ def test_a_script_gets_the_memory_it_declares(d, monkeypatch):
     assert seen == [512, boxes.MEMORY_MB]
 
 
-# --- running in the background ----------------------------------------------------
+# --- running -------------------------------------------------------------------------
 
-def test_background_scripts_run_side_by_side(d):
-    script("nap.py", NAP)
-    call(d, "scripts.run", "nap.py", seconds=0)                     # warm up: the first box pays for Python's caches
-    began = time.monotonic()
-    started = [call(d, "scripts.run", "nap.py", wait=False, says=f"nap {n}") for n in range(4)]
-    assert all(s["script"] == "nap.py" and s["started"] is True for s in started)
-    assert len({s["id"] for s in started}) == 4
-    reports = call(d, "scripts.collect", [s["id"] for s in started])
-    assert time.monotonic() - began < 1.5                           # four naps of 0.5 s, not one after another
-    assert reports == [{"id": s["id"], "script": "nap.py", "state": "done", "ok": True, "value": f"nap {n}",
-                        "error": None} for n, s in enumerate(started)]
+def test_a_failed_script_reports_why(d):
+    script("oops.py", "def main(sdk):\n    raise ValueError('no good')\n")
+    with pytest.raises(Failed, match="no good"):
+        call(d, "scripts.run", "oops.py")
+    with pytest.raises(Failed) as err:
+        call(d, "scripts.run", "missing.py")
+    assert err.value.code == "not_found"
     assert not script_boxes(d)
 
 
-def test_collect_can_look_without_waiting_and_delivers_once(d):
-    script("nap.py", NAP)
-    run = call(d, "scripts.run", "nap.py", wait=False, seconds=0.4)
-    (report,) = call(d, "scripts.collect", [run["id"]], timeout=0)
-    assert report == {"id": run["id"], "script": "nap.py", "state": "running", "ok": False, "value": None,
-                      "error": None}
-    (report,) = call(d, "scripts.collect", run["id"], timeout=0.01)  # one id as a string; still running after 10 ms
-    assert report["state"] == "running"
-    (report,) = call(d, "scripts.collect", [run["id"]])
-    assert (report["state"], report["ok"], report["value"]) == ("done", True, "ok")
-    with pytest.raises(Failed, match="already collected") as err:    # handed over once, then forgotten
-        call(d, "scripts.collect", [run["id"]])
-    assert err.value.code == "not_found"
-    assert call(d, "scripts.collect") == []
-
-
-def test_collect_without_ids_takes_all_of_the_callers(d):
-    script("nap.py", NAP)
-    mine = [call(d, "scripts.run", "nap.py", wait=False, seconds=0.1)["id"] for _ in range(2)]
-    theirs = call(d, "scripts.run", "nap.py", wait=False, seconds=0.1, chain=Chain("floor"))["id"]
-    assert [r["id"] for r in call(d, "scripts.collect")] == mine
-    assert call(d, "scripts.collect") == []
-    assert [r["id"] for r in call(d, "scripts.collect", chain=Chain("floor"))] == [theirs]
-
-
-def test_a_failed_background_script_reports_why(d):
-    script("oops.py", "def main(sdk):\n    raise ValueError('no good')\n")
-    script("empty.py", "def helper(x):\n    return x\n")
-    ids = [call(d, "scripts.run", name, wait=False)["id"] for name in ("oops.py", "empty.py")]
-    oops, empty = call(d, "scripts.collect", ids)
-    assert (oops["state"], oops["ok"], oops["value"]) == ("failed", False, None)
-    assert oops["error"]["kind"] == "failed" and "no good" in oops["error"]["message"]
-    assert empty["state"] == "failed" and "has no function 'main" in empty["error"]["message"]
-    with pytest.raises(Failed) as err:                               # a path that is no script fails at once
-        call(d, "scripts.run", "missing.py", wait=False)
-    assert err.value.code == "not_found"
-    with pytest.raises(Failed, match="wait must be True") as err:
-        call(d, "scripts.run", "oops.py", wait="no")
-    assert err.value.code == "invalid_argument"
-
-
-def test_a_background_script_is_judged_like_any_other(d, tmp_path):
-    """It keeps the chain that started it: writing outside the workspace needs a
-    yes, and with nobody there to give one it is refused."""
+def test_a_script_is_judged_as_part_of_the_callers_chain(d, tmp_path):
+    """Writing outside the workspace needs a yes, and with nobody there to give
+    one it is refused."""
     outside = tmp_path / "elsewhere" / "a.md"
     outside.parent.mkdir()
     script("write.py", "def main(sdk, path):\n    return sdk.fs.write(path, 'hi')['bytes']\n")
-    inside = str(paths.WORKSPACE.path / "a.md")
-    ids = [call(d, "scripts.run", "write.py", wait=False, path=p)["id"] for p in (inside, str(outside))]
-    allowed, refused = call(d, "scripts.collect", ids)
-    assert (allowed["state"], allowed["value"]) == ("done", 2)
-    assert (refused["state"], refused["ok"], refused["value"]) == ("failed", False, None)
-    assert refused["error"]["kind"] == "denied" and refused["error"]["code"] == "unattended"
-    assert not outside.exists()
+    assert call(d, "scripts.run", "write.py", path=str(paths.WORKSPACE.path / "a.md")) == 2
+    with pytest.raises(Denied) as err:
+        call(d, "scripts.run", "write.py", path=str(outside))
+    assert err.value.code == "unattended" and not outside.exists()
 
 
-def test_stop_cancels_a_running_script(d):
+def test_wait_is_a_keyword_like_any_other(d):
+    """run() always waits: only 'entry' is its own word, so 'wait' goes to the
+    script like any other keyword."""
+    script("echo.py", "def main(sdk, **kw):\n    return kw\n")
     script("nap.py", NAP)
-    run = call(d, "scripts.run", "nap.py", wait=False, seconds=30)
-    assert wait_for(lambda: script_boxes(d))
-    box = d.boxes[script_boxes(d)[0]]
-    assert wait_for(lambda: box.calls)                               # it is inside main()
-    began = time.monotonic()
-    report = call(d, "scripts.stop", run["id"])
-    assert time.monotonic() - began < 3
-    assert (report["id"], report["state"], report["ok"], report["value"]) == (run["id"], "cancelled", False, None)
-    assert report["error"]["code"] == "cancelled" and "stopped before it finished" in report["error"]["message"]
-    assert not script_boxes(d) and box.proc.poll() is not None       # the box is gone, and its process
-    with pytest.raises(Failed) as err:                               # its report went with the stop
-        call(d, "scripts.stop", run["id"])
-    assert err.value.code == "not_found"
-
-
-def test_stopping_a_finished_script_returns_how_it_ended(d):
-    script("nap.py", NAP)
-    run = call(d, "scripts.run", "nap.py", wait=False, seconds=0)
-    assert wait_for(runs(d)[run["id"]]["ended"].is_set)
-    report = call(d, "scripts.stop", run["id"])
-    assert (report["state"], report["value"]) == ("done", "ok")
-    with pytest.raises(Failed) as err:
-        call(d, "scripts.stop", "no-such-id")
-    assert err.value.code == "not_found"
-
-
-def test_only_the_caller_that_started_a_script_can_reach_it(d):
-    script("nap.py", NAP)
-    run = call(d, "scripts.run", "nap.py", wait=False, seconds=0.2)
-    for method in ("scripts.collect", "scripts.stop"):
-        with pytest.raises(Failed) as err:
-            call(d, method, run["id"], chain=Chain("floor"))
-        assert err.value.code == "not_found"
-    assert call(d, "scripts.collect", chain=Chain("floor")) == []
-    assert call(d, "scripts.collect", [run["id"]])[0]["state"] == "done"
-
-
-def test_a_caller_can_only_run_so_many_at_once(d, monkeypatch):
-    monkeypatch.setattr(scripts_module, "MAX_RUNNING", 2)
-    script("nap.py", NAP)
-    first = [call(d, "scripts.run", "nap.py", wait=False, seconds=0.3)["id"] for _ in range(2)]
-    with pytest.raises(Failed, match="already have 2 scripts running") as err:
+    assert call(d, "scripts.run", "echo.py", wait=False) == {"wait": False}
+    with pytest.raises(Failed, match="unexpected keyword argument 'wait'") as err:   # nap.py's main takes no 'wait'
         call(d, "scripts.run", "nap.py", wait=False)
-    assert err.value.code == "busy" and err.value.retryable
-    assert call(d, "scripts.run", "nap.py", wait=False, seconds=0, chain=Chain("floor"))["started"]   # per caller
-    assert all(r["ok"] for r in call(d, "scripts.collect", first))
-    assert call(d, "scripts.run", "nap.py", wait=False, seconds=0)["started"]       # room again
-
-
-def test_only_so_many_finished_runs_are_remembered(d, monkeypatch):
-    monkeypatch.setattr(scripts_module, "KEEP", 2)
-    script("nap.py", NAP)
-    ids = []
-    for n in range(3):
-        ids.append(call(d, "scripts.run", "nap.py", wait=False, seconds=0, says=n)["id"])
-        assert wait_for(runs(d)[ids[-1]]["ended"].is_set)
-    assert [r["id"] for r in call(d, "scripts.collect")] == ids[1:]  # the oldest was dropped
-
-
-def test_closing_the_floor_stops_background_scripts(logfile):
-    d = Dispatcher()
-    script("nap.py", NAP)
-    run = call(d, "scripts.run", "nap.py", wait=False, seconds=30)
-    assert wait_for(lambda: script_boxes(d) and d.boxes[script_boxes(d)[0]].calls)
-    box = d.boxes[script_boxes(d)[0]]
-    entry = runs(d)[run["id"]]
-    began = time.monotonic()
-    d.close()
-    assert time.monotonic() - began < 2                              # killed, not waited for
-    assert box.proc.poll() is not None and not script_boxes(d)
-    assert entry["state"] == "cancelled" and not entry["thread"].is_alive()
+    assert err.value.code == "invalid_argument" and not script_boxes(d)
 
 
 # --- from a plugin ------------------------------------------------------------------
 
-FANOUT = '''
+LISTER = '''
 from secondbrain import Plugin, capability
 
-class Fanout(Plugin):
-    name = "fanout"
+class Lister(Plugin):
+    name = "lister"
 
-    @capability("fanout")
-    def go(self, sdk, count: int) -> list:
-        ids = [sdk.scripts.run("nap.py", wait=False, seconds=0.1, says=n)["id"] for n in range(count)]
-        return [report["value"] for report in sdk.scripts.collect(ids)]
-
-    @capability("fanout")
-    def start(self, sdk) -> str:
-        return sdk.scripts.run("nap.py", wait=False, seconds=30)["id"]
-
-    @capability("fanout")
-    def stop(self, sdk, id: str) -> str:
-        return sdk.scripts.stop(id)["state"]
-
-    @capability("fanout")
+    @capability("lister")
     def names(self, sdk) -> list:
         return [s["name"] for s in sdk.scripts.list()]
 '''
 
 
 @pytest.mark.parametrize("where", ["process", "inline"])
-def test_a_plugin_fans_out_over_scripts(d, where):
+def test_a_plugin_lists_the_scripts(d, where):
     script("nap.py", NAP)
-    box = open_plugin(plugin("fanout", FANOUT), d, where=where)
-    assert box.call("fanout.go", [3]) == [0, 1, 2]
-    assert box.call("fanout.names") == ["nap.py"]
-    started = box.call("fanout.start")
-    with pytest.raises(Failed) as err:                               # the plugin's, not the user's
-        call(d, "scripts.stop", started)
-    assert err.value.code == "not_found"
-    assert box.call("fanout.stop", [started]) == "cancelled"
-    assert {"scripts.run", "scripts.collect", "scripts.stop", "scripts.list"} <= {m["name"] for m in call(d, "info.list")}
+    box = open_plugin(plugin("lister", LISTER), d, where=where)
+    assert box.call("lister.names") == ["nap.py"]
+    assert {m["name"] for m in call(d, "info.list") if m["name"].startswith("scripts.")} == {"scripts.run", "scripts.list"}
 
 
 # --- scripts.list -------------------------------------------------------------------
@@ -299,20 +152,101 @@ def test_list_names_every_script(d):
     script("tidy.py", '"""Tidy the notes folder.\n\nMoves old notes away."""\n\ndef main(sdk):\n    return 1\n\n'
                       "def dry_run(sdk, days=30):\n    return 2\n\ndef helper(x):\n    return x\n")
     script("broken.py", "def main(sdk:\n")
+    script("main.py", "def main(sdk):\n    return 1\n")
     script("notes.txt", "not a script")
     (paths.WORKSPACE.path / "scripts" / "folder").mkdir()
     script("report.py", "def main(sdk):\n    return 1\n", tree="installed")
     script("tidy.py", "def main(sdk):\n    return 'the app's own'\n".replace("app's", "app"), tree="bundled")
     listed = call(d, "scripts.list")
-    assert [(s["tree"], s["name"]) for s in listed] == [("workspace", "broken.py"), ("workspace", "tidy.py"),
+    assert [(s["tree"], s["name"]) for s in listed] == [("workspace", "broken.py"), ("workspace", "folder"),
+                                                        ("workspace", "main.py"), ("workspace", "tidy.py"),
                                                         ("installed", "report.py"), ("bundled", "tidy.py")]
-    broken, tidy, report, _ = listed
+    broken, folder, bare, tidy, report, _ = listed
+    assert folder["files"] == [] and "needs an entry file named main.py" in folder["error"]
+    assert bare["functions"] == [] and "main.py alone" in bare["error"]           # run() refuses it too
     assert tidy == {"name": "tidy.py", "tree": "workspace", "path": str(paths.WORKSPACE.path / "scripts" / "tidy.py"),
                     "functions": ["main", "dry_run"], "doc": "Tidy the notes folder.", "error": ""}
     assert (report["functions"], report["doc"], report["error"]) == (["main"], "", "")
     assert broken["functions"] == [] and "broken.py:1: syntax error" in broken["error"]
-    assert call(d, "scripts.run", listed[3]["path"]) == "the app own"        # a listed path is one run() takes
+    assert call(d, "scripts.run", listed[5]["path"]) == "the app own"        # a listed path is one run() takes
 
 
 def test_list_with_no_scripts_folders(d):
     assert call(d, "scripts.list") == []
+
+
+# --- a folder script: main.py and its helpers ---------------------------------------
+
+def folder_script(name, files, tree="workspace"):
+    folder = paths.tree(tree).path / "scripts" / name
+    folder.mkdir(parents=True, exist_ok=True)
+    for rel, text in files.items():
+        (folder / rel).parent.mkdir(parents=True, exist_ok=True)
+        (folder / rel).write_text(text)
+    return folder
+
+
+TIDY = {"main.py": '"""Tidy, with help."""\nfrom .words import shout\nfrom .more.deep import depth\n\n'
+                   "def main(sdk, word='hi'):\n    return shout(sdk, word) + depth()\n",
+        "words.py": "def shout(sdk, word):\n    sdk.log.info('shouting')\n    return word.upper()\n",
+        "more/deep.py": "def depth():\n    return '!'\n"}
+
+
+def test_a_folder_script_runs_with_its_helpers(d):
+    folder = folder_script("tidy", TIDY)
+    sm = manifest.read_script(folder)
+    assert (sm.name, sm.root, sm.entry, list(sm.files)) == ("tidy", folder, "main.py", ["main.py", "words.py", "more/deep.py"])
+    assert sm.grants == ("log.info",) and sm.doc == "Tidy, with help." and sm.functions == ("main",)
+    assert manifest.read_script(folder / "main.py") == sm              # either path names it
+    for how in ("tidy", "tidy/", "tidy/main.py", str(folder)):
+        assert call(d, "scripts.run", how, word="yo") == "YO!", how
+    assert not script_boxes(d)
+
+
+def test_a_helpers_edit_changes_the_hash(d):
+    folder = folder_script("tidy", TIDY)
+    before = manifest.read_script(folder)
+    (folder / "words.py").write_text(TIDY["words.py"].replace("upper", "lower"))
+    after = manifest.read_script(folder)
+    assert after.files["main.py"] == before.files["main.py"] and after.files["words.py"] != before.files["words.py"]
+    assert after.digest != before.digest
+    assert call(d, "scripts.run", "tidy", word="YO") == "yo!"
+
+
+def test_a_bad_helper_is_refused_with_its_place(d):
+    folder_script("tidy", {**TIDY, "words.py": "import os\n\ndef shout(sdk, word):\n    return os.getcwd()\n"})
+    with pytest.raises(Failed) as err:
+        call(d, "scripts.run", "tidy")
+    assert err.value.code == "invalid" and "words.py:1" in str(err.value) and "imports 'os'" in str(err.value)
+    folder_script("tidy", {**TIDY, "words.py": "def shout(sdk, word:\n"})
+    with pytest.raises(Failed, match="words.py:1: syntax error") as err:
+        call(d, "scripts.run", "tidy")
+    assert err.value.code == "invalid"
+
+
+def test_a_single_file_script_has_no_helpers(d):
+    script("lone.py", "from .words import shout\n\ndef main(sdk):\n    return shout(sdk, 'x')\n")
+    with pytest.raises(Failed, match="a single-file script has no files beside it to import; make it a folder: "
+                                     "scripts/<name>/main.py") as err:
+        call(d, "scripts.run", "lone.py")
+    assert err.value.code == "invalid"
+    script("main.py", "def main(sdk):\n    return 1\n")
+    with pytest.raises(Failed) as err:                                  # main.py alone is a folder's entry, not a script
+        call(d, "scripts.run", "main.py")
+    assert err.value.code == "invalid_argument" and "main.py" in str(err.value)
+
+
+def test_list_shows_folder_scripts_and_what_is_wrong_with_them(d):
+    folder_script("tidy", TIDY)
+    folder_script("empty", {"notes.txt": "nothing here"})
+    folder_script("_private", {"main.py": "def main(sdk):\n    return 1\n"})
+    listed = {s["name"]: s for s in call(d, "scripts.list")}
+    assert sorted(listed) == ["empty", "tidy"]
+    assert listed["tidy"]["files"] == ["main.py", "words.py", "more/deep.py"] and listed["tidy"]["functions"] == ["main"]
+    assert listed["tidy"]["doc"] == "Tidy, with help." and listed["tidy"]["error"] == ""
+    assert listed["empty"]["files"] == [] and "needs an entry file named main.py" in listed["empty"]["error"]
+    folder_script("sly", {"main.py": "from .evil import x\n\ndef main(sdk):\n    return x\n",
+                          "evil.py": "import subprocess\nx = subprocess.run\n"})
+    sly = {s["name"]: s for s in call(d, "scripts.list")}["sly"]                  # the helper is what run() would refuse
+    assert sly["files"] == ["main.py", "evil.py"] and "refused by the validator: evil.py:1" in sly["error"]
+    assert call(d, "scripts.run", listed["tidy"]["path"]) == "HI!"

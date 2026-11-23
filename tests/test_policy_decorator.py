@@ -17,7 +17,7 @@ from floor.policy import Chain
 from secondbrain import Denied, Failed, manifest
 from secondbrain.manifest import ManifestError
 
-# The plugin from docs/POLICY_DECORATOR_PLAN.md, reading the person's standing
+# The example plugin from docs/POLICY.md, reading the person's standing
 # answers as they are now kept ({"allow": [...], "deny": [...]}, docs/SDK.md).
 NOTES = '''
 from secondbrain import Plugin, capability, policy

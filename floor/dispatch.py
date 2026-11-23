@@ -21,11 +21,12 @@ import logging
 import threading
 from typing import Any, TYPE_CHECKING
 
-from floor import syscalls
+from floor import kinds, syscalls
 from floor.handles import Handles
 from floor import policy
 from floor.dialogs import Answerer, Dialog, Dialogs
 from floor.policy import MAX_DEPTH, Chain, Policy, Question, Verdict
+from secondbrain.manifest import ManifestError, Method
 from secondbrain.plugin import LABEL_MARK
 from secondbrain.sdk import Denied, Failed
 
@@ -75,13 +76,30 @@ class Dispatcher:
             self.boxes[box.name] = box
 
     def provide(self, box: "Box") -> None:
-        """Make a box's capabilities callable. One provider per capability, and one
-        plugin per approval mode name."""
+        """Make a box's capabilities callable. One provider per capability, one
+        plugin per approval mode name, one definer per kind; and its members must
+        fit their kinds as defined on disk right now (a member may load before
+        its definer: floor/kinds.py)."""
         with self._lock:
             for mode in self.modes_of(box):
                 other = self.mode_owner(mode)
                 if other is not None and other is not box:
                     raise Failed(f"approval mode '{mode}' is already offered by '{other.name}'", "conflict")
+            manifest = getattr(box, "manifest", None)
+            if manifest is not None:
+                known = kinds.definitions_of(self)
+                for kind in manifest.kinds:
+                    # A running definer keeps its kind, whatever appears on disk later; among
+                    # plugins not running, the first by name has it.
+                    holder = next((b for b in self.offering if b is not box and not b.dead
+                                   and kind in getattr(getattr(b, "manifest", None), "kinds", {})), None)
+                    definer = holder.name if holder else known.get(kind, {}).get("definer", box.name)
+                    if definer != box.name:
+                        raise Failed(f"the kind '{kind}' is already defined by '{definer}'", "conflict")
+                try:
+                    kinds.check(manifest, known)
+                except ManifestError as e:
+                    raise Failed(str(e), "invalid") from None
             for cap in box.provides:
                 if cap in self.reserved:
                     raise Failed(f"'{cap}' is provided by the floor", "conflict")
@@ -94,11 +112,16 @@ class Dispatcher:
             self.offering.add(box)
 
     def withdraw(self, box: "Box") -> None:
-        """Hide a box's capabilities (first step of stopping it, or it died)."""
+        """Hide a box's capabilities (first step of stopping it, or it died); what
+        a syscall keeps for it alone (its timers) goes too."""
         with self._lock:
             for cap in [c for c, b in self.providers.items() if b is box]:
                 del self.providers[cap]
             self.offering.discard(box)
+        for obj in self.syscall_objects:
+            dropper = getattr(obj, "_drop", None)
+            if dropper:
+                dropper(box)
 
     def _approve(self, question: Question) -> "str | None":
         """Put an approval to the person as a dialog: the answer is one of the
@@ -113,19 +136,22 @@ class Dispatcher:
         """Let the plugin offering this approval mode answer the question: True,
         False, or None to ask the person (also None if the mode is not on offer
         or the plugin fails)."""
-        box = self.mode_owner(mode)
-        if box is None or box.name in question.chain.links:      # a mode never judges its own work
+        member = self.mode_member(mode)
+        if member is None or member[0].name in question.chain.links:      # a mode never judges its own work
             return None
+        box, method = member
         for clock in question.chain.clocks:                     # the judge's time is not the asker's
             clock.pause()
         try:
-            answer = box.call(f"mode:{mode}", [question.data()], chain=Chain("floor"), timeout=JUDGE_TIMEOUT)
+            answer = box.call(method.full_name, [question.data()], chain=Chain("floor"), timeout=JUDGE_TIMEOUT)
         except Failed as e:
             logger.warning("approval mode '%s' failed on %s: %s", mode, question.call, e)
             return None
         finally:
             for clock in question.chain.clocks:
                 clock.resume()
+        if not isinstance(answer, bool) and answer is not None:
+            logger.warning("approval mode '%s' answered %r; asking the person", mode, answer)
         return answer if isinstance(answer, bool) else None
 
     def _minimum(self, name: str) -> str:
@@ -135,17 +161,19 @@ class Dispatcher:
         return manifest.min_approval_mode if manifest else ""
 
     # --- approval modes offered by plugins (see floor/syscalls/approvals.py) --------
+    # A mode is a method of the kind "approval_mode"; the mode's name is the method's.
     @staticmethod
     def modes_of(box: "Box") -> list[str]:
         manifest = getattr(box, "manifest", None)
-        return [m.name for m in manifest.modes] if manifest else []
+        return [m.name for m in manifest.methods if m.kind == "approval_mode"] if manifest else []
+
+    def mode_member(self, mode: str) -> "tuple | None":
+        """(box, Method) of the running plugin offering this approval mode, if any."""
+        return next(((b, m) for b, m in kinds.members(self, "approval_mode") if m.name == mode), None)
 
     def mode_owner(self, mode: str) -> "Box | None":
-        """The running plugin offering this approval mode, if any."""
-        for box in list(self.offering):
-            if not box.dead and mode in self.modes_of(box):
-                return box
-        return None
+        member = self.mode_member(mode)
+        return member[0] if member else None
 
     def died(self, box: "Box") -> None:
         """A box ended by itself; whoever manages plugins should know."""
@@ -160,12 +188,16 @@ class Dispatcher:
         self.handles.drop(box)
 
     def available(self) -> list[str]:
+        """What may be called now — less the members of closed kinds, which answer to their definer alone."""
         with self._lock:
-            provided = [m for b in set(self.providers.values()) for m in b.methods]
+            boxes = set(self.providers.values())
+        known = kinds.definitions_of(self)
+        provided = [m for b in boxes for m in b.methods if not kinds.hidden(_method_of(b, m), known)]
         return sorted([*self.syscalls, *Handles.METHODS, *provided])
 
     # --- the path -------------------------------------------------------------
-    def dispatch(self, chain: Chain, method: str, args: list, kwargs: dict) -> Any:
+    def dispatch(self, chain: Chain, method: str, args: list, kwargs: dict, via: str = "") -> Any:
+        """'via': the kind this call was made through (sdk.kinds.call(via, method, args)), or ""."""
         if len(chain.links) > MAX_DEPTH:
             raise Failed(f"calls nested more than {MAX_DEPTH} plugins deep: {chain}", "too_deep")
         if chain.read_only and method not in READ_ONLY:   # a plugin's policy may only read
@@ -181,7 +213,8 @@ class Dispatcher:
                 verdict = policy_fn(caller, self._request(chain, method, named)) if policy_fn else policy.FREE
                 self._check(chain, method, verdict, named, label=getattr(fn, LABEL_MARK, ""))
             try:
-                return fn(caller, *args, **kwargs)
+                value = fn(caller, *args, **kwargs)
+                return self.handles.keep(value, chain.caller) if inspect.isgenerator(value) else value
             except Failed:
                 raise
             except Exception as e:
@@ -190,15 +223,21 @@ class Dispatcher:
         box = self.providers.get(method.partition(".")[0])
         if box is None or box.dead or method not in box.methods:
             raise Failed(f"'{method}' is not available to '{chain.caller}'{self._why_not(method)}", "unavailable")
+        member = _method_of(box, method)
+        if member.kind:                                # a member of a closed kind answers to its definer alone
+            known = kinds.definitions_of(self)
+            why = kinds.closed_to(chain.caller, member.kind, known)
+            if why:
+                raise Failed(f"'{method}' is a member of {kinds.closed_phrase(member.kind, known)}; {why}", "closed")
         if len(chain.links) >= MAX_DEPTH:              # this call would make the chain one plugin longer
             raise Failed(f"calls nested more than {MAX_DEPTH} plugins deep: {chain} → {box.name}", "too_deep")
         if chain.links:
             named = _by_name(box, method, args, kwargs)
             self._check(chain, method, policy.code(box.name, box.tree, box.report), named, call=f"run {method}",
-                        label=f"use the plugin '{box.name}'")
+                        label=f"use the plugin '{box.name}'", via=via)
             if _policy_of(box, method):               # the plugin's own rule for this method
                 self._check(chain, method, self._judge_policy(box, method, named, chain), named,
-                            label=_label_of(box, method))
+                            label=_label_of(box, method), via=via)
         return box.call(method, args, kwargs, chain, timeout=box.timeout or CALL_TIMEOUT)
 
     def _request(self, chain: Chain, method: str, named: dict) -> dict:
@@ -207,7 +246,8 @@ class Dispatcher:
         standing answers for the method ({"allow": [...], "deny": [...]})."""
         asker = self.boxes.get(chain.caller)
         return {"args": named, "standing": policy.standing(method),
-                "caller": {**(facts(asker) if asker else {"name": chain.caller}), "chain": str(chain)}}
+                "caller": {**(facts(asker) if asker else {"name": chain.caller}), "chain": str(chain)},
+                "context": dict(chain.tags)}
 
     def _judge_policy(self, box: "Box", method: str, named: dict, chain: Chain) -> Verdict:
         """Run the provider's @policy for this method, in its own box, read-only,
@@ -216,7 +256,8 @@ class Dispatcher:
         allow, never a silent refusal)."""
         asker = self.boxes.get(chain.caller)
         request = {"args": {k: v for k, v in named.items()}, "standing": policy.standing(method),
-                   "caller": {**(facts(asker) if asker else {"name": chain.caller}), "chain": str(chain)}}
+                   "caller": {**(facts(asker) if asker else {"name": chain.caller}), "chain": str(chain)},
+                "context": dict(chain.tags)}
         for clock in chain.clocks:                    # the policy's time is not the asker's
             clock.pause()
         try:
@@ -249,13 +290,9 @@ class Dispatcher:
         return ""
 
     def close(self) -> None:
-        """Stop what syscalls started that would hold a box open (background
-        scripts), stop every box, then let each syscall release what it holds
-        (running processes)."""
-        for obj in self.syscall_objects:
-            first = getattr(obj, "_before_close", None)
-            if first:
-                first()
+        """End every open dialog (its asker gets no answer), stop every box, then let
+        each syscall release what it holds (running processes, timers)."""
+        self.dialogs.close()
         for box in list(self.boxes.values()):
             try:
                 box.stop()
@@ -273,13 +310,14 @@ class Dispatcher:
         return syscalls.Caller(box.name, box.key, box.tree, chain, self)
 
     def _check(self, chain: Chain, method: str, verdict: Verdict, named: dict, call: str | None = None,
-               key: str | None = None, label: str = "") -> None:
+               key: str | None = None, label: str = "", via: str = "") -> None:
         """A call that isn't free must be written out in the caller's code (its
-        grants: what the user is shown of it); then the policy decides."""
+        grants: what the user is shown of it) — by name, or as the kind it was
+        made through ("kind:tool"); then the policy decides."""
         if verdict is None:
             return
         caller = self.boxes.get(chain.caller)
-        if caller is None or method not in caller.grants:
+        if caller is None or not (method in caller.grants or (via and f"kind:{via}" in caller.grants)):
             raise Denied(f"'{chain.caller}' calls {method}, which its code does not show; calls must be written "
                          f"out as sdk.<capability>.<method>(...)", "undeclared")
         self.policy.check(chain, caller.key, call or method, verdict, named, facts(caller), key, label)
@@ -295,10 +333,16 @@ def _who_started(chain: Chain) -> str:
     return f"{root}, through {through}"
 
 
+def _method_of(box: "Box", method: str) -> Method:
+    """A plugin method as its manifest describes it (a bare Method if the box has no manifest)."""
+    manifest = getattr(box, "manifest", None)
+    cap, _, name = method.partition(".")
+    return next((m for m in getattr(manifest, "methods", ()) if m.full_name == method), Method(cap, name))
+
+
 def _label_of(box: "Box", method: str) -> str:
     """A plugin method's label from its manifest ("delete a note"), or ""."""
-    manifest = getattr(box, "manifest", None)
-    return next((m.label for m in getattr(manifest, "methods", ()) if m.full_name == method), "")
+    return _method_of(box, method).label
 
 
 def _policy_of(box: "Box", method: str):

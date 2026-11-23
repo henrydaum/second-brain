@@ -18,8 +18,10 @@ DeepSeek Harness, and the paper Cordis is based on (notes in `~/research/`).
 | **plugin** | a Python file (`plugins/notes.py`), or a folder whose entry is `plugin.py` with helper files beside it, holding one class that subclasses `Plugin`. It has a `name`, settings, the capabilities it **requires**, and the capabilities it **provides**. |
 | **capability** | a named set of methods, e.g. `db`. Not the plugin's name: the plugin `database` may provide `db`, and other plugins require `db`. |
 | **method** | one callable of a capability, written `db.insert` and called as `sdk.db.insert(...)`. |
+| **kind** | a label on a method saying what it is for (`kind="tool"`); a plugin, or the floor, defines a kind and its members are listed and called through `sdk.kinds`. |
 | **SDK** | the object every plugin method receives as its `sdk` argument. Every call on it goes out of the box to the floor. |
-| **grants** | every method a plugin's files call through the SDK, found by the floor in the source. A call that would need approval must be among them. |
+| **tags** | a few named values (`conversation`, `turn`) that ride a chain of calls: set for a block with `sdk.scope(...)`, read with `sdk.context`; `sdk.caller` names the calling plugin. The floor carries them and reads none. |
+| **grants** | every method a plugin's files call through the SDK, found by the floor in the source, plus `kind:tool` for every kind it reaches through `sdk.kinds`. A call that would need approval must be among them. |
 | **box** | where one plugin (or script run) executes: a child process, or — for code that ships with the app — inline in the floor. See BOXES.md. |
 | **dispatch** | the single path every SDK call takes: find the provider, ask the policy, run it. |
 | **security policy** | judges every call — free, ask or never — from its arguments, the chain, the code that will run and the user's standing grants. Every capability's rule is a `@policy` beside its method, the built-ins' and a plugin's own alike; a plugin's policy can only tighten. See POLICY.md. |
@@ -51,6 +53,16 @@ class HealthTracker(Plugin):
             return sdk.charts.draw(rows=rows)      # optional: called, not required
         except sdk.Failed:
             return str(rows)
+
+    @capability("health", kind="tool", label="log a weight")   # a member of the kind "tool"
+    def log_weight(self, sdk, day: str, kg: float) -> None:
+        """Record a weight.
+
+        Args:
+            day: the date, YYYY-MM-DD
+            kg: the weight in kilograms
+        """
+        sdk.db.insert(table="weight", row={"day": day, "kg": kg})
 ```
 
 The SDK arrives as an argument — Henry's choice, so an agent writing a plugin
@@ -59,8 +71,8 @@ can see where it comes from. Helpers that need it are handed it:
 
 The floor reads all of this by parsing — it never imports plugin code outside a
 box. `secondbrain.manifest.read(path)` gives `requires`; `provides` (from the
-`@capability` marks); `methods` with their parameters, return annotation and
-docstring; `files` (every file reached by relative import, with its sha256);
+`@capability` marks); `methods` with their parameters, return annotation,
+docstring, `kind` and `meta`; `kinds` (the kinds it defines); `files` (every file reached by relative import, with its sha256);
 `grants`; and `optional` (called but not required).
 
 Rules, each refused with a message naming the file and line:
@@ -71,9 +83,21 @@ Rules, each refused with a message naming the file and line:
    versions — no flags, no URLs. Settings need a JSON-shaped `default`.
 3. `provides` and `grants` are never written; the floor works them out. A
    plugin may not require what it provides.
-4. Every provided method says its capability, `@capability("db")`, and nothing
-   else — safety is the floor's. (A typo such as `"bd"` makes a second
+4. Every provided method says its capability, `@capability("db")`, and may
+   add `label=`, `kind=` and, with a kind, the keywords that kind declares —
+   nothing else; safety is the floor's. (A typo such as `"bd"` makes a second
    capability; `main.py` lists each plugin's provides, which shows it.)
+   A **kind** is a label saying what a method is for (`kind="tool"`), so the
+   plugin that cares can list the members and call one chosen at run time
+   (`sdk.kinds.list("tool")`, `sdk.kinds.call("tool", name, args)`, with the
+   kind a literal). A plugin defines kinds in a literal `kinds` attribute:
+   a description, fixed parameter names or a set of methods, the keywords
+   members may give, and whether it is closed (only the definer calls). The
+   floor defines two closed kinds, `approval_mode` and `dialog`; a member
+   of either is written `@capability("x", kind="approval_mode")` on
+   `def name(self, sdk, question)` / `kind="dialog"` on `def show(self, sdk, dialog)`.
+   Members are checked against their kind at load. `kinds` is reserved as a
+   capability name and as a class attribute. The reference: SDK.md, "Kinds".
 5. Hooks are `def on_load(self, sdk)` / `def on_unload(self, sdk)`. Provided
    methods start `(self, sdk, ...)`; no other decorators, no `*args`, not async
    (yet), defaults are JSON literals (arguments cross as JSON; `**kwargs` is fine).
@@ -83,7 +107,8 @@ Rules, each refused with a message naming the file and line:
    stored, assigned or renamed, and there is no `self.sdk` — each would hide a
    call from the grants list.
 7. A single-file plugin imports no sibling files; a folder plugin's relative
-   imports stay inside its folder. No symlinks.
+   imports stay inside its folder. No symlinks. A script follows the same
+   rule: one file, or a folder `scripts/<name>/main.py` with helpers beside it.
 
 Errors plugins see: `sdk.Failed` (`.error` message, `.code` reason such as
 `unavailable`, `timeout`, `invalid_argument`) and `sdk.Denied`, a kind of
@@ -108,9 +133,15 @@ the same name. Each receives a **Caller** from the floor (who is asking, and
 through which chain), so a plugin can't act under another's name. They are
 the only doors to the outside world: `log`, `fs`, `net.http`, `proc`,
 `scripts`, `config` / `secrets`, `paths.get`, `plugins`, `app.shutdown` / `restart`, `info`,
-`approvals`, `dialog` — plus `stream.next / close`, which the SDK calls itself. The reference:
-[SDK.md](SDK.md) (SDK_BUILTINS.md and SYSCALLS_PLAN.md are the historical plans).
-Everything else (the database, the Timekeeper, conversations) is a plugin,
+`approvals`, `dialog`, `kinds`, `timers` — plus `stream.next / close`, which the SDK calls itself. The reference:
+[SDK.md](SDK.md).
+`timers` is the floor's clock: `sdk.timers.every(seconds, "mail.poll")` has
+one floor thread call one of the plugin's own methods every so often, each
+tick on its own thread through the dispatcher under the chain "plugin → name",
+as a thread of the plugin's own would; a plugin's timers go when it unloads.
+A syscall that yields (`net.http(stream=True)`) answers a stream the floor
+itself owns.
+Everything else (the database, conversations) is a plugin,
 most of them bundled with the app.
 
 ## 4. The security policy (floor/policy.py)
@@ -125,7 +156,8 @@ with an allow and a deny list (the whole method, or grants within it —
 folders, sites, commands, libraries, or what a plugin's own policy offered). An
 "ask" is answered by the approval modes in force — lockdown says no, ask
 puts it to the person as a dialog (any plugin may raise one; only the
-floor's own work may not), yolo says yes, a plugin's mode decides — and
+floor's own work may not), yolo says yes, a plugin's mode (a member of the
+floor's kind `approval_mode`) decides — and
 when several apply (the user's setting, and the `min_approval_mode` of each
 plugin in the chain) the strictest answer wins.
 
@@ -143,7 +175,7 @@ not built yet.
 ## 6. Undo: unload only
 
 Everything a plugin sets up through the floor while loaded (capabilities it
-provides, listeners, timers) is undone on unload. Work it does *with* its
+provides, timers; listeners, when there are any) is undone on unload. Work it does *with* its
 capabilities (rows inserted, files written) is not. Henry, 2026-11-20: undoing
 a plugin's whole history "would not only defeat the purpose of ever using them,
 but also would be nearly impossible to implement since actions can be
@@ -163,7 +195,8 @@ second-brain/        the checkout — code only, never written at run time
     lifecycle.py     the only thing that loads and unloads    run.py    the three started together
     validator.py     the bouncer
     syscalls/        the built-in SDK: log, fs, net, proc, scripts, config, secrets, paths, plugins, app,
-                     info, approvals, dialog
+                     info, approvals, dialog, kinds, timers
+    kinds.py         kind definitions (the floor's and the plugins'), the checks, the members
     boxes.py         process and inline boxes; open_plugin, run_script
     dispatch.py      the one call path    policy.py     verdicts, modes, the chain
     dialogs.py       questions to the person: every answerer at once, first answer wins
@@ -176,7 +209,7 @@ second-brain/        the checkout — code only, never written at run time
   tests/  docs/
 
 data folder (~/.local/share/second-brain, or $SECOND_BRAIN_DATA) — everything mutable
-  settings.json  plugins.json  logs/  temp/      (the floor keeps no database)
+  settings.json  installed.json  uninstall/  logs/  temp/      (the floor keeps no database)
   installed/plugins  installed/scripts    the store's
   workspace/plugins  workspace/scripts    the agent's
 ```

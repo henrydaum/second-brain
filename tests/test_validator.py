@@ -133,9 +133,9 @@ def test_the_plugin_api_names_pass_by_every_route(tmp_path):
 import secondbrain
 import secondbrain.sdk
 import secondbrain.plugin as sp
-from secondbrain import Plugin, capability, approval_mode, dialog, SDK, Denied, Failed, Handle, handle
+from secondbrain import Plugin, capability, policy, SDK, Denied, Failed, Handle, handle
 from secondbrain.sdk import SDK, Denied, Failed, Handle, handle
-from secondbrain.plugin import Plugin, capability, approval_mode, dialog
+from secondbrain.plugin import Plugin, capability, policy
 from secondbrain import *
 
 x = (secondbrain.Plugin, secondbrain.sdk.Failed, sp.capability, SDK.Failed, secondbrain.__name__)

@@ -33,7 +33,7 @@ Who decides what (docs/POLICY.md):
     answer wins, so a plugin's own mode only ever tightens
   * an "ask" that reaches the person goes as an approval dialog
     (floor/dialogs.py), answered by the front end or by a plugin with a
-    @dialog method
+    member of the kind "dialog"
 
 Every plugin may ask the person — on the person's behalf, on a timer, from a
 thread of its own. Only the floor's own work (loading plugins at startup) may
@@ -47,11 +47,12 @@ from __future__ import annotations
 import logging
 import threading
 from dataclasses import dataclass, field
-from typing import Any, Callable, Iterable
+from types import MappingProxyType
+from typing import Any, Callable, Iterable, Mapping
 
 from floor import store
 from secondbrain.plugin import BUILTIN_MODES
-from secondbrain.sdk import Denied
+from secondbrain.sdk import Denied, Failed, check_tags
 
 MAX_DEPTH = 8                  # longest chain of plugins calling plugins
 MODE_SETTING = "floor.approval_mode"     # where the chosen approval mode is kept
@@ -158,11 +159,13 @@ def strictest(*verdicts: Verdict) -> Verdict:
 class Chain:
     """Who started the work, and the plugins it passed through, last = the caller.
     'clocks' are the timeouts running along the way; they stop while a question
-    is being answered."""
+    is being answered. 'tags' are the context plugins put on the work with
+    sdk.scope(...) — a conversation, a turn; the floor carries them and reads none."""
     root: str = "floor"                    # "user" | "floor" | "plugin" (a plugin's own thread or timer)
     links: tuple[str, ...] = ()
     clocks: tuple = field(default=(), compare=False, repr=False)
     read_only: bool = False                # a policy's chain: only the reading built-ins answer on it
+    tags: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}), hash=False)   # read-only
 
     @property
     def caller(self) -> str:
@@ -174,10 +177,19 @@ class Chain:
         return self.root != "floor"
 
     def push(self, name: str) -> "Chain":
-        return Chain(self.root, self.links + (name,), self.clocks, self.read_only)
+        return Chain(self.root, self.links + (name,), self.clocks, self.read_only, self.tags)
 
     def timed(self, clock) -> "Chain":
-        return Chain(self.root, self.links, self.clocks + (clock,), self.read_only)
+        return Chain(self.root, self.links, self.clocks + (clock,), self.read_only, self.tags)
+
+    def tagged(self, more: Any) -> "Chain":
+        """This chain with more tags on top: they add or shadow, never remove."""
+        if not more:
+            return self
+        if not isinstance(more, dict):
+            raise Failed("context tags are a dict of names and plain values", "invalid_argument")
+        tags = MappingProxyType(check_tags({**self.tags, **more}))
+        return Chain(self.root, self.links, self.clocks, self.read_only, tags)
 
     def __str__(self) -> str:
         return " → ".join((self.root, *self.links))
@@ -299,6 +311,8 @@ class Question:
           chain       {root, links, attended, text}: who started the work
                       ("user", "floor", "plugin"), the plugins it passed through,
                       whether a person started it
+          context     the tags on the chain ({"conversation": "c12"}), set by the
+                      plugins along it with sdk.scope(...); {} when none
           options     the answers on offer, [{answer, label}]
           grant       what an "always" answer would be about: {key, entries} — the
                       method ("proc.run") and its grants, or ["*"] for the whole
@@ -314,6 +328,7 @@ class Question:
                 "who": self.who, "caller": dict(self.caller),
                 "chain": {"root": self.chain.root, "links": list(self.chain.links),
                           "attended": self.chain.attended, "text": str(self.chain)},
+                "context": dict(self.chain.tags),
                 "options": [{"answer": a, "label": l} for a, l in self.options],
                 "grant": {"key": self.grant[0], "entries": list(self.grant[1])} if self.grant else None,
                 "person": self.person, "mode": self.mode}

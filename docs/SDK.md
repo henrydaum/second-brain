@@ -20,6 +20,7 @@ async, no callbacks.
 | a capability other plugins (and the agent) can call | a **plugin** | `<workspace>/plugins/<name>.py` |
 | a plugin with helper files | a plugin **folder** | `<workspace>/plugins/<name>/plugin.py` + helpers beside it |
 | a one-off or reusable routine | a **script** | `<workspace>/scripts/<name>.py` |
+| a script with helper files | a script **folder** | `<workspace>/scripts/<name>/main.py` + helpers beside it |
 
 `sdk.paths.get("plugins")` and `sdk.paths.get("scripts")` tell you the
 folders.
@@ -38,6 +39,12 @@ Any module-level function whose first parameter is `sdk` can be an entry;
 — keyword arguments go to the function, and its return value comes back.
 Every script runs in a fresh process. Prefer a script to a shell command:
 everything a script does is an SDK call the floor can judge one by one.
+
+A script that needs helpers is a folder, like a plugin: `scripts/count/main.py`
+is the entry, and the other `.py` files in the folder are imported as
+`from .helper import words`. A single file imports no siblings. Run a folder
+script by its name: `sdk.scripts.run("count", path="notes.md")` (also
+`"count/"` or `"count/main.py"`).
 
 A run may take 60 seconds and 4096 MB of memory. A script that needs something
 else says so at module level, as plain numbers:
@@ -64,7 +71,7 @@ class Notes(Plugin):
     # optional, shown with their defaults:
     # autoload = True                    # False: not loaded at startup, only by sdk.plugins.load("notes")
     # subprocess = False                 # True: always its own process, even if it ships with the app
-    # timeout = 300                      # seconds one call into it may run (at most 3600)
+    # timeout = 300                      # seconds one call into it may run (at most 3600); on_load gets it too (up to 600)
     # memory_mb = 4096                   # its memory ceiling in its own process (64 to 16384)
 
     def on_load(self, sdk):              # optional: runs when everything in requires is available
@@ -88,6 +95,8 @@ class Notes(Plugin):
   instead of `notes.search` ("'agent' wants to search the notes: …"), and
   approval modes and front ends receive it too. One line, at most 80
   characters.
+- **`kind="tool"`** (optional, on `@capability`) says what the method is
+  for, so whoever cares about tools can find and call it. See "Kinds".
 - Every method that may use the SDK receives it as its **`sdk`** argument:
   hooks are `(self, sdk)`, provided methods `(self, sdk, ...)`. There is no
   `self.sdk`. Hand it to helper functions as an argument: `save(sdk, row)`.
@@ -123,8 +132,8 @@ sdk.notes.search("tax")                    # another plugin's capability, the sa
 
 - `sdk.Failed` — anything went wrong: `exc.error` is the message,
   `exc.code` a short reason (`not_found`, `invalid_argument`, `too_large`,
-  `timeout`, `unavailable`…), `exc.retryable` whether trying again later
-  could work.
+  `too_many`, `timeout`, `unavailable`, `closed`, `cancelled`…), `exc.retryable`
+  whether trying again later could work.
 - `sdk.Denied` — the user or the security policy said no. It is a kind of
   `Failed`, so `except sdk.Failed` catches both; catch `Denied` first to
   tell them apart. Never retry a `Denied`.
@@ -148,6 +157,71 @@ without it; the floor then loads the plugin only once it is available.
 to learn which calls it makes, and that list is what approval covers; a call it
 can't see is refused. So don't store `sdk` or parts of it in variables, and
 don't build method names at run time.
+
+## Who called, and for what
+
+Every call carries two facts the floor keeps for you, so you never pass them
+by hand.
+
+```python
+sdk.caller       # "agent": the plugin that called the method now running
+sdk.context      # {"conversation": "c12", "turn": 12}: the tags on this call, a copy
+```
+
+`sdk.caller` is the floor's word, not the caller's: a plugin cannot pretend
+to be another. When the call came straight from the root of the chain it is
+the root's word — `"user"`, `"plugin"` (a plugin's own thread or timer) or
+`"floor"` (as in `on_load`). In a script it is the plugin that ran it.
+
+**Tags** say what work a call belongs to. Whoever starts the work sets them
+for a block, and every call made inside the block carries them, as do the
+calls *those* calls make, all the way down:
+
+```python
+from secondbrain import Plugin, capability
+
+
+class Agent(Plugin):
+    name = "agent"
+
+    @capability("agent")
+    def turn(self, sdk, conversation: str, text: str) -> str:
+        """Run one turn of a conversation."""
+        with sdk.scope(conversation=conversation):
+            return sdk.notes.add(text=text)          # notes sees {"conversation": ...}
+
+
+class Notes(Plugin):
+    name = "notes"
+
+    def on_load(self, sdk):
+        self.rows = []
+
+    @capability("notes")
+    def add(self, sdk, text: str) -> str:
+        """Keep a note for the conversation this call belongs to."""
+        self.rows.append({"by": sdk.caller, "conversation": sdk.context.get("conversation"), "text": text})
+        return f"noted for {sdk.context.get('conversation')}"
+```
+
+(Two plugins, shown together; each goes in its own file.)
+
+The rules keep tags small and honest:
+
+- Tags last for the `with` block. When it ends they are gone; nothing is left
+  behind on the plugin, on another thread, or on a later call.
+- A scope may add a tag or shadow one for what is beneath it. It cannot
+  remove a tag set above it.
+- A key is a plain name; a value is a string, a number, a boolean or None.
+  At most 16 tags on a chain, 1024 bytes as JSON. Anything bigger belongs in
+  a database row the tag points at.
+- Tags ride every kind of call: `sdk.kinds.call`, `sdk.scripts.run`, the SDK
+  calls a stream's generator makes. A timer's tick and a plugin's own thread
+  start with none.
+- The floor reads no tag. It does not know what a conversation is.
+
+A `@policy` method and an approval mode get the tags as data:
+`request["context"]` and `question["context"]`.
 
 ## The built-in calls (syscalls)
 
@@ -180,7 +254,7 @@ Symlinks are followed: a path is judged and acted on where it really leads.
 ### The network — `sdk.net`
 ```python
 sdk.net.http(url, method="GET", headers=None, body=None, params=None, json=None,
-             parse=None, to_file=None, max_bytes=None)
+             parse=None, to_file=None, max_bytes=None, stream=False, timeout=None)
     -> {status, body, headers, truncated}
 ```
 An HTTP error status (404, 429…) is an answer, not a failure — check
@@ -193,6 +267,31 @@ content_type, final_url, ...}`; redirects within the same host are followed.
 Credentials: put the handle from `sdk.config.read("secret_...")` in a header,
 the query or the body; the floor swaps in the real value on the way out (never
 into the host). `headers` may not set Host, Content-Length or Transfer-Encoding.
+
+**Waiting**: `timeout=` is the seconds to wait for the reply, and between
+reads: 30 unless you say, at most 600. **Streaming**: `stream=True` answers a
+stream instead of a dict. Its first item is `{status, headers}`; then each
+line of the body arrives as text, with its newline, the moment the server
+sends it (the last line may lack one). That suits server-sent events, NDJSON
+and a model's tokens:
+
+```python
+def main(sdk, url):
+    """Print a model's tokens as they come."""
+    for item in sdk.net.http(url, stream=True, timeout=120):
+        if isinstance(item, dict):            # the first item: {"status": 200, "headers": {...}}
+            if item["status"] != 200:
+                return item["status"]
+        elif item.startswith("data:"):        # then each line, as it arrives
+            sdk.log.info(item[5:].strip())
+    return "done"
+```
+
+The request is sent when the first item is asked for. An error status streams
+too: a 404's body comes as lines. Breaking out of the loop closes the
+connection. `parse=` and `to_file=` cannot be combined with `stream=True`
+(`invalid_argument`). A line over 1 MB, or a body over 10 MB, ends the stream
+with `Failed`, code `too_large`.
 
 ### Commands — `sdk.proc`
 ```python
@@ -221,31 +320,64 @@ a command is a program the floor can't see into.
 ### Scripts — `sdk.scripts`
 ```python
 sdk.scripts.run(path, entry="main", **kwargs)   # runs entry(sdk, **kwargs) in a fresh process, returns its value
-sdk.scripts.run(path, wait=False, **kwargs)     # starts it in the background: {id, script, started}
-sdk.scripts.collect(ids=None, timeout=None)     # [{id, script, state, ok, value, error}] for background runs
-sdk.scripts.stop(id)                            # cancels one; returns its report, state "cancelled"
-sdk.scripts.list()                              # [{name, tree, path, functions, doc, error}]
+sdk.scripts.list()                              # [{name, tree, path, functions, doc, error, files?}]
 ```
-Background runs are how several scripts work side by side:
+`run` waits for the script and returns what it returned; a script that fails
+raises its error in the caller. `path` names a file (`"tidy.py"`) or a folder
+script (`"tidy"`, `"tidy/"` or `"tidy/main.py"`); a relative name is looked
+up in the workspace's scripts folder. `entry` belongs to `run`, so a script
+can't take a keyword argument with that name. `list` names every script there
+is to run, files and folders alike: `functions` are its entries, `error` says
+why it can't be run (`""` when it can), and a folder script also has
+`files` (`main.py` first). A folder without `main.py` is listed with an
+error.
+
+### Timers — `sdk.timers`
+```python
+sdk.timers.every(seconds, method, args=None) -> str   # call one of your own methods every so often; the timer's id
+sdk.timers.cancel(id) -> bool                         # stop one of your timers
+sdk.timers.list()                                     # [{id, method, seconds, args, runs, last_started, last_error}]
+```
+A plugin that must poll — a mailbox, a folder, a feed — asks the floor to
+call it instead of keeping a thread of its own:
 
 ```python
-ids = [sdk.scripts.run("analyse.py", wait=False, doc=d)["id"] for d in documents]
-for report in sdk.scripts.collect(ids):         # waits for all of them
-    if report["ok"]:
-        sdk.log.info(report["value"])
+from secondbrain import Plugin, capability
+
+
+class Mail(Plugin):
+    name = "mail"
+    description = "Watches a mailbox."
+
+    def on_load(self, sdk):
+        self.seen = 0
+        sdk.timers.every(60, "mail.poll", {"folder": "inbox"})
+
+    @capability("mail")
+    def poll(self, sdk, folder: str = "inbox") -> int:
+        """Look for new mail; the number seen so far."""
+        self.seen += len(sdk.fs.list(folder)["entries"])
+        return self.seen
 ```
-`state` is `"running"`, `"done"`, `"failed"` or `"cancelled"`; `value` is what a
-done script returned; `error` is `{kind, message, code}` otherwise.
-`collect()` with no ids takes every background script you started.
-`timeout=None` waits until each has ended (its own `timeout` bounds that),
-`timeout=0` only looks: one still running comes back as `"running"` and can be
-collected again. A finished result is handed over once, then forgotten — asking
-for its id again is `not_found`. You can only collect or stop scripts you
-started, at most 16 of yours run in the background at once (more: `busy`, try
-again), and a restart forgets them. A background script is judged exactly like
-one you wait for: it asks the same questions and is refused the same things.
-`entry` and `wait` belong to `run`, so a script can't take keyword arguments
-with those names.
+
+The rules:
+
+- `method` must be one of the calling plugin's own methods (`"mail.poll"`);
+  anything else is refused (`invalid_argument`). `args` is a dict of keyword
+  arguments for it.
+- `seconds` is a number from 1 to 86400 (a day). The first run is after the
+  first period, not at once.
+- A tick runs exactly as a call the plugin made from a thread of its own:
+  its chain is "plugin → name", and what it does is judged call by call when
+  it runs. It may ask the person, like any call; with nobody there to answer
+  it is refused (`unattended`).
+- Ticks never overlap: a tick still running when the next is due is skipped.
+- A tick that raises is noted in `last_error` and logged; the timer keeps
+  going. `runs` counts the ticks started.
+- A plugin's timers are cancelled when it unloads, dies or reloads. Nothing
+  to undo in `on_unload`.
+- At most 32 timers per plugin (`too_many`). `cancel` with an id that is not
+  yours raises `not_found`.
 
 ### Settings and secrets — `sdk.config`, `sdk.secrets`
 ```python
@@ -275,30 +407,311 @@ sdk.plugins.unload(name)                     # unload it (what needs it unloads 
 sdk.plugins.reload(name)                     # unload, then load
 sdk.app.shutdown()                           # unload everything and stop Second Brain; always asks
 sdk.app.restart()                            # ...and start it again; always asks
-sdk.approvals.modes()                        # the approval modes: lockdown, ask, yolo, and any a plugin offers
+sdk.approvals.modes()                        # the approval modes: lockdown, ask, yolo, and any a plugin offers (see "Kinds")
 sdk.approvals.mode()                         # the person's choice; it outlasts a restart
 sdk.approvals.set_mode(name)                 # ask and lockdown: free; yolo or a plugin's mode: asks the person
 sdk.approvals.in_force()                     # [{mode, why}]: every mode governing your own work now
 sdk.dialog.ask(title, body="", type="text")  # ask the person; the answer, or None. See "Asking the person"
 sdk.dialog.approve(reason)                   # yes or no from the person: True / False; grants nothing
+sdk.kinds.list(kind)                         # the running members of a kind: [{name, label, doc, params, schema, ...}]
+sdk.kinds.call(kind, name, args=None)        # call one member, chosen at run time; args by name. See "Kinds"
+sdk.kinds.defined()                          # every kind there is: [{name, definer, description, ...}]
 sdk.info.list()                              # every method you can call now: [{name, provider, summary}]
 sdk.info.describe("fs.read")                 # its parameters, return type and docs; or "fs" for all of fs
 sdk.available()                              # the methods you can call right now
 ```
 
-## Offering an approval mode
+## Kinds
 
-When a request needs approval, the approval mode decides how it is answered.
-The floor has three — lockdown, ask (the default), yolo — and a plugin may
-offer more:
+A **kind** is a label on a capability method that says what the method is
+for: a tool the model may call, a parser, a front end, an approval mode. Mark
+a method with `kind=` and it is a *member* of that kind. Whoever cares about
+the kind lists its members and calls the one it picks at run time. That is
+the whole mechanism: mark, list, call.
+
+A member is an ordinary capability method. Everything above applies to it
+unchanged: its address, its label, its `@policy`, standing answers,
+timeouts, streams. A script can still call it directly.
+
+### Marking a member
 
 ```python
-from secondbrain import Plugin, approval_mode
+from secondbrain import Plugin, capability
+
+
+class Weather(Plugin):
+    name = "weather"
+    description = "Weather lookups."
+
+    @capability("weather", kind="tool", label="look up the weather")
+    def forecast(self, sdk, city: str, days: int = 3) -> dict:
+        """The weather forecast for a city. Use when the person names a place.
+
+        Args:
+            city: the city's name, e.g. "Paris"
+            days: how many days ahead, 1 to 7
+        """
+        reply = sdk.net.http("https://api.example.com/forecast",
+                             params={"q": city, "days": days}, parse="json")
+        return reply["body"]
+```
+
+`weather.forecast` is now a member of the kind `tool`, and still callable as
+`sdk.weather.forecast("Paris")`. The docstring matters: its first lines tell
+a model what the tool is for, and its `Args:` lines describe each parameter.
+
+Keywords after `label` and `kind` are the member's data for that kind, its
+*meta*: `@capability("pdf", kind="parser", extensions=[".pdf"])`. They are
+JSON-shaped literals, and only the keywords the kind declares are allowed —
+a typo (`extension=`) fails at load with the allowed names: "'extension' on
+pdf.parse is not a keyword of the kind 'parser'; it takes extensions". A
+keyword with no
+`kind` is refused: "keywords other than label and kind belong to a kind".
+`label` and `kind` are never meta.
+
+A member of a kind nobody defines still loads. Its plugin's entry in
+`sdk.plugins.list()` carries a note, "nobody defines the kind 'tol'", which
+is how a misspelt kind shows.
+
+### Defining a kind
+
+Any plugin may define kinds, in the class attribute `kinds` — a literal
+dict, read like `settings`. The plugin that defines a kind is its
+**definer**. It holds the behaviour the members share: it picks among them,
+supplies defaults, retries, checks results. Members hold only their own work.
+
+```python
+import posixpath
+
+from secondbrain import Plugin, capability
+
+
+class Parsers(Plugin):
+    name = "parsers"
+    description = "Turns a file into text with whichever parser claims its extension."
+    kinds = {
+        "parser": {
+            "description": "Turns one file into {text, metadata}.",   # required
+            "params": ["path"],               # every member is written def x(self, sdk, path)
+            "meta": {"extensions": []},       # the keywords a member may give, with defaults
+        },
+    }
+
+    @capability("parse")
+    def file(self, sdk, path: str) -> dict:
+        """Parse a file with the parser that claims its extension."""
+        ext = posixpath.splitext(path)[1].lower()
+        claims = [m for m in sdk.kinds.list("parser") if ext in m["meta"]["extensions"]]
+        if not claims:
+            raise sdk.Failed(f"no parser for {ext}", "not_found")
+        return sdk.kinds.call("parser", claims[0]["name"], {"path": path})
+```
+
+A member, in another file:
+
+```python
+from secondbrain import Plugin, capability
+
+
+class Text(Plugin):
+    name = "text"
+    description = "Reads plain text files."
+
+    @capability("text", kind="parser", extensions=[".txt", ".md"])
+    def parse(self, sdk, path: str) -> dict:
+        """A text file as it is."""
+        text = sdk.fs.read(path)
+        return {"text": text, "metadata": {"lines": len(text.splitlines())}}
+```
+
+A definition may hold:
+
+| key | meaning |
+|---|---|
+| `description` | required. What a member does and how it is written; `kinds.defined()` shows it |
+| `params` | the parameter names every member has after `(self, sdk)`. Checked at load: "pdf.parse is a parser, and a parser is written 'def parse(self, sdk, path):'". Leave it out and a member may take any parameters (a tool does) |
+| `methods` | instead of `params`: a member is several methods that belong together, each with its parameter names, `{"chat": ["request"], "models": []}` |
+| `required` | with `methods`: the methods a member must have; by default all of them |
+| `meta` | the keywords a member may give, with their defaults (JSON-shaped) |
+| `closed` | `True`: only the definer may list and call members. Default `False` |
+
+`params` and `methods` cannot both be given; any other key is refused. A
+kind's name is written like a capability's, and may not be one of the
+floor's (`dialog`, `approval_mode`). One definer per kind: of two plugins
+on disk that define the same kind, the first by plugin name wins and the
+other fails to load ("the kind 'parser' is already defined by 'parsers'").
+
+Definitions are read from the plugin files on disk, whether the definer is
+running or not. So a member that loads before its definer is still checked,
+and a closed kind stays closed while its definer is unloaded.
+
+**Several methods as one member.** With `methods`, the member is the
+*capability*, and each marked method must be one of the kind's methods:
+
+```python
+from secondbrain import Plugin, capability
+
+
+class Llm(Plugin):
+    name = "llm"
+    description = "One door to every language model."
+    kinds = {
+        "llm_backend": {
+            "description": "Talks to one provider. chat yields {text} chunks, then {usage}.",
+            "methods": {"chat": ["request"], "models": []},
+            "required": ["chat"],                       # models is optional; the router has a default
+            "meta": {"display_name": ""},
+        },
+    }
+
+    @capability("llm")
+    def chat(self, sdk, messages: list, backend: str = "mock.chat") -> dict:
+        """One model call; retries live here, not in the backends."""
+        text, usage = "", {}
+        for chunk in sdk.kinds.call("llm_backend", backend, {"request": {"messages": messages}}):
+            text += chunk.get("text", "")
+            usage = chunk.get("usage", usage)
+        return {"content": text, "usage": usage}
+```
+
+```python
+from secondbrain import Plugin, capability
+
+
+class Mock(Plugin):
+    name = "mock"
+    description = "A pretend model, for tests."
+
+    @capability("mock", kind="llm_backend", display_name="Mock")
+    def chat(self, sdk, request: dict):
+        """Answer one request; a stream of chunks."""
+        yield {"text": "I am a mock model."}
+        yield {"usage": {"input_tokens": 12, "output_tokens": 5}}
+
+    @capability("mock", kind="llm_backend")
+    def models(self, sdk) -> list:
+        """The models this backend can reach."""
+        return [{"id": "mock-1", "context": 8000}]
+```
+
+A method whose name is not one of the kind's fails at load ("'model' is not
+an llm_backend method; did you mean 'models'?"), as does a member missing a
+required one, or a method whose parameters are not the ones declared.
+
+### Listing and calling members
+
+```python
+sdk.kinds.list("tool")                                        # the running members, sorted by name
+sdk.kinds.call("tool", "weather.forecast", {"city": "Paris"})   # call one; args by name
+sdk.kinds.defined()                                           # every kind there is, sorted by name
+```
+
+**`list(kind)`** answers one entry per member method, from running plugins:
+
+| field | meaning |
+|---|---|
+| `name` | the method's address, `"weather.forecast"` — what `call` takes |
+| `capability`, `method`, `plugin`, `tree` | its parts, the plugin, and which folder it came from (workspace, installed, bundled) |
+| `label`, `doc` | the label, and the docstring |
+| `params` | `[{name, type, default, required, doc}]` — `doc` from the `Args:` line |
+| `schema` | a JSON Schema object for the arguments, built from the annotations and `Args:` (below) |
+| `stream` | `True` if the method yields |
+| `meta` | the kind's declared defaults, with the member's keywords on top |
+
+An unknown kind raises `Failed`, code `not_found`: "no kind 'tol';
+kinds.defined() names them".
+
+**`call(kind, name, args=None)`** calls the member `name` with `args` as
+keyword arguments. The call is **your own call**, exactly as if you had
+written `sdk.weather.forecast(city="Paris")`: the member's policy, its
+label in the approval question, standing answers, timeouts and your chain
+all apply. A member that yields gives you a stream. Refused with `Failed`:
+an unknown kind (`not_found`); a name that is not a running member of that
+kind — "'fs.delete' is not a member of the kind 'tool'; kinds.list('tool')
+names them" (`not_found`); a closed kind you do not define (`closed`).
+
+**`defined()`** answers every kind, the floor's included: `name`, `definer`,
+`description`, `params` or `methods` (with `required`), `meta`, `closed`.
+Every key is present: `meta` is `{}`, `closed` is `False` and `required`
+is every method when the definition left them out. `definer` is the plugin's name, or `"floor"`. This is how a model finds
+out, from the running system, that "tool" exists and how to write one.
+
+**The kind is a literal.** Write `sdk.kinds.list("tool")` and
+`sdk.kinds.call("tool", name, args)` with the kind's name in quotes; the
+name of the member may be computed. The floor records a grant spelled
+`kind:tool`, which `sdk.plugins.describe(name)["grants"]` shows. A kind
+that is not a literal is refused:
+"sdk.kinds.call needs a literal kind name like "tool", so the floor can see
+what it may reach". That is the guard: an agent loop can call any *tool* by
+a name the model chose; it cannot be talked into `approvals.set_mode`.
+
+### The schema
+
+`schema` in `list` is `{"type": "object", "properties": {...}, "required":
+[...]}`, one property per parameter after `sdk`, with its `Args:` line as
+`description`. The floor reads the annotation as text:
+
+| annotation | schema |
+|---|---|
+| `str`, `int`, `float`, `bool` | `string`, `integer`, `number`, `boolean` |
+| `list`, `list[T]` | `array`, with `items` from `T` |
+| `dict`, `dict[str, T]` | `object`, with `additionalProperties` from `T` |
+| `X | None`, `Optional[X]` | the schema of `X` with `"null"` added to its type |
+| `Literal["a", "b"]` | `enum` |
+| anything else, or none | `{}` — no type |
+
+A parameter with no default is `required`. A type your plugin defines
+itself gives `{}`; for such a case a definer may declare a meta keyword
+(say `schema`) and let the member spell its own.
+
+### Closed kinds
+
+A kind with `"closed": True` may be listed and called only by its definer.
+Anyone else is refused with `Failed`, code `closed`: through `kinds.list`
+or `kinds.call`, "the kind 'frontend' is closed; only 'chat', which defines
+it, calls it"; by the member's own address, "'x.y' is a member of the
+closed kind 'frontend'; only 'chat', which defines it, calls it". Closed members
+are hidden from `sdk.info.list()` and `sdk.available()`;
+`sdk.plugins.describe(name)` still shows them, with their kind. Unloading
+the definer keeps a closed kind closed, because definitions are read from
+disk; deleting the definer's file undefines the kind, and its former
+members are ordinary open methods again. A front end
+wants this (only the chat plugin should drive a window), and so does the
+floor.
+
+### The floor's two kinds
+
+The floor defines two closed kinds of its own, `approval_mode` and
+`dialog`. Their members are written like any other; the floor lists them
+and calls them itself, on its own chain, outside the policy. This replaced
+the two decorators the kernel once had:
+
+```
+before                                     now
+@dialog                                    @capability("window", kind="dialog")
+def show(self, sdk, d): ...                def show(self, sdk, dialog): ...
+
+@approval_mode("careful")                  @capability("careful", kind="approval_mode")
+def careful(self, sdk, question): ...      def careful(self, sdk, question): ...
+```
+
+The capability name is yours to choose, as for any method; nobody but the
+floor calls these. The parameter names are fixed by the kind.
+
+**Offering an approval mode.** When a request needs approval, the approval
+mode decides how it is answered. The floor has three — lockdown, ask (the
+default), yolo — and a plugin may offer more. **The mode's name is the
+method's name.**
+
+```python
+from secondbrain import Plugin, capability
+
 
 class Careful(Plugin):
     name = "careful"
+    description = "An approval mode that lets writes into /tmp through."
 
-    @approval_mode("careful")
+    @capability("careful", kind="approval_mode")
     def careful(self, sdk, question):
         """Allow writes inside /tmp; ask the person about the rest."""
         if question["call"] == "fs.write" and question["args"]["path"].startswith("/tmp/"):
@@ -307,17 +720,59 @@ class Careful(Plugin):
 ```
 
 The method is written `(self, sdk, question)` and answers True, False or
-None; its docstring is what the person sees when choosing. `question` is
-plain data with everything needed to decide, in two forms: `text`, one plain
-sentence for a person or a language model ("'helper' wants to run a
-command: git push origin main"), and `label` ("run a command"); and for a
-deterministic rule `call` ("proc.run"), `capability`, `args` (the
-arguments by name), `caller` (name, tree, trusted, description), `chain`,
-`title`, `detail`, `options`, `grant` (what an "always" would cover),
-`person` and `mode`. Offering a mode is
-free; choosing it with `sdk.approvals.set_mode("careful")` always needs the
-person's permission. One plugin per mode name. Nothing the method does itself
-may ask the person.
+None; anything else counts as None and is logged. Its docstring is what
+the person sees when choosing. `question` is plain data with everything
+needed to decide, in two forms: `text`, one plain sentence for a person or
+a language model ("'helper' wants to run a command: git push origin main"),
+and `label` ("run a command"); and for a deterministic rule `call`
+("proc.run"), `capability`, `args` (the arguments by name), `caller`
+(name, tree, trusted, description), `chain`, `title`, `detail`,
+`options`, `grant` (what an "always" would cover), `person` and `mode`.
+Offering a mode is free; choosing it with
+`sdk.approvals.set_mode("careful")` always needs the person's permission.
+One plugin per mode name among the running plugins, and not one of the
+floor's own ("'ask' is one of the floor's own approval modes; choose another
+name"). Nothing the method does itself may ask the person.
+`sdk.approvals.modes()` lists every mode on offer, with its description
+and the plugin providing it.
+
+**Answering dialogs.** A plugin that puts questions in front of the person
+— a chat window, a phone app — offers one member of the kind `dialog`. The
+floor sends it every dialog (approvals included) at the same time as every
+other answerer, and takes the first answer:
+
+```python
+from secondbrain import Plugin, capability
+
+
+class Window(Plugin):
+    name = "window"
+    description = "Puts the floor's questions on the screen."
+
+    @capability("window", kind="dialog")
+    def show(self, sdk, dialog):
+        if dialog["kind"] == "cancel":    # someone else answered dialog["id"]: take it down
+            return None
+        ...                               # show dialog["title"], dialog["body"]; dialog["type"] is
+        return answer                     # choice, boolean, text, number or integer; a choice's
+                                          # answer is one of dialog["options"][i]["answer"]
+```
+
+`dialog` holds `kind` ("approval", "input" or "cancel"), `id`, `title`,
+`body`, `type`, `options`, `default` and `detail`. **Show the person
+`title`, `body` and the options' `label`s** — they are written to be read
+as they are (the body of an approval is the plain sentence, "'helper' wants
+to run a command: git push origin main", and who started it). `detail` is
+for your code, not for the screen: for an approval, the whole request as an
+approval mode receives it (`text`, `label`, `call`, `args`, `caller`,
+`chain`, `grant`, …); for a question, who asks. Return None to leave the
+dialog to the others. An answer that does not fit the type is ignored. One
+dialog member per plugin.
+
+Both kinds are closed: a plugin that calls `sdk.careful.careful(...)` or
+`sdk.window.show(...)` is refused with code `closed` ("'window.show' is a
+member of the floor's kind 'dialog'; only the floor calls it"), and neither shows
+in `sdk.info.list()`.
 
 ## Asking for a stricter mode
 
@@ -368,7 +823,8 @@ class Notes(Plugin):
 
 `request` is plain data: `args`, the call's arguments by name; `caller`,
 who is asking (`name`, `tree`, `trusted`, `description`, and `chain` such as
-`"user → agent → notes"`); and `standing`, the user's standing answers for
+`"user → agent → notes"`); `context`, the tags on the call (see "Who called,
+and for what"); and `standing`, the user's standing answers for
 this method, `{"allow": [...], "deny": [...]}` — grants in your policy's own
 words, `"*"` for the whole method. Answer `None` for free,
 `sdk.ask(title, detail, grant=[...])` when the user should decide — `grant`
@@ -403,46 +859,18 @@ if sdk.dialog.approve("Email the summary to Ann?"):
     ...
 ```
 
-`dialog.ask` returns the person's answer, or None if nobody answered within
-five minutes. `dialog.approve` is an approval like any other — the approval
-mode in force answers it: ask puts it to the person (True for Allow, False
-for Deny or no answer), lockdown is False without asking, yolo is True — but
+`dialog.ask` returns the person's answer, or None if every answerer passed
+it over. There is no time limit: a question waits until it is answered. (A
+front end that wants a limit imposes it itself, with its member of the kind
+`dialog`.) Your call's clock pauses while the question is open. If the floor
+stops first, `dialog.ask` raises `sdk.Failed` with code `cancelled`, and an
+open approval is refused. `dialog.approve` is an approval like any other —
+the approval mode in force answers it: ask puts it to the person (True for
+Allow, False for Deny), lockdown is False without asking, yolo is True — but
 it grants nothing: a call that needs approval still asks for itself. Asking
 is free but needs someone there: with nobody to answer (startup, no front
 end) it raises `sdk.Denied` with code `unattended` at once, and under
 lockdown `dialog.ask` raises `lockdown`.
-
-## Answering dialogs
-
-A plugin that puts questions in front of the person — a chat window, a
-phone app — marks one method `@dialog`. The floor sends it every dialog
-(approvals included) at the same time as every other answerer, and takes the
-first answer:
-
-```python
-from secondbrain import Plugin, dialog
-
-class Window(Plugin):
-    name = "window"
-
-    @dialog
-    def show(self, sdk, d):
-        if d["kind"] == "cancel":         # someone else answered d["id"]: take it down
-            return None
-        ...                               # show d["title"], d["body"]; d["type"] is choice,
-        return answer                     # boolean, text, number or integer; a choice's
-                                          # answer is one of d["options"][i]["answer"]
-```
-
-`d` holds `kind` ("approval" or "input"), `id`, `title`, `body`, `type`,
-`options`, `default` and `detail`. **Show the person `title`, `body` and
-the options' `label`s** — they are written to be read as they are (the body
-of an approval is the plain sentence, "'helper' wants to run a command: git
-push origin main", and who started it). `detail` is for your code, not for
-the screen: for an approval, the whole request as an approval mode receives
-it (`text`, `label`, `call`, `args`, `caller`, `chain`, `grant`, …); for a
-question, who asks. Return None to leave the dialog to the others. An answer that does not fit the type is ignored. One
-`@dialog` method per plugin.
 
 ## Objects: handles and streams
 
@@ -472,13 +900,19 @@ class Pdf(Plugin):
 ```python
 doc = sdk.pdf.open("report.pdf")
 first = sdk.pdf.page_text(doc, 0)
-for word in sdk.pdf.words(doc):                   # items arrive in batches
+for word in sdk.pdf.words(doc):                   # items arrive as they are ready
     if word == "Total":
         break                                     # stops the provider; its finally runs
 ```
 
-Items travel in batches of 64, so a provider runs ahead of its reader by up
-to a batch before a `break` reaches it: don't give each item a side effect.
+Items arrive as they are ready: each read waits for one item, then takes
+whatever else is queued, up to 64. A slow provider (a model's tokens) hands
+over each item at once; a fast one still moves 64 at a time. The provider's
+generator runs on a thread of its own, up to 256 items ahead of its reader,
+so a `break` reaches it late: don't give each item a side effect. A
+generator that makes SDK calls between its yields is the exception: those
+calls run as part of the reader's chain, only while the reader is asking,
+so such a generator moves one item per read.
 
 A handle works only with the plugin that made it, and dies when that plugin
 stops.
@@ -505,12 +939,49 @@ active plugin, and unloads when one of those goes away — so inside your
 methods the capabilities you require are always there. After writing or
 editing a plugin, check `sdk.plugins.list()` before relying on it.
 
+## Installing and uninstalling
+
+The first time a plugin loads, the floor **installs** it, and remembers that
+it did (`installed.json` in the data folder):
+
+1. **Python packages.** Each package in `pip = [...]` that is not there yet is
+   installed with pip — after one question to the person ("Install Python
+   packages for 'x'"). With nobody there to answer, the plugin waits, pending,
+   as for code that needs a yes.
+2. **Settings.** Each declared setting's default is written to the settings,
+   unless a value is already stored.
+3. **`on_install(self, sdk)`**, if the plugin has one — once, before its first
+   `on_load`. Use it for what should happen once per install: creating a
+   table, a starting file. Use `on_load` for what every start needs.
+
+When its files are deleted, the floor **uninstalls** it: it runs
+`on_uninstall(self, sdk)` (from a copy of the files the floor kept for this),
+removes the plugin's settings, uninstalls the Python packages it installed —
+none that were there before, none another installed plugin still declares —
+and forgets it. On startup it does the same for a plugin deleted while the app
+was closed, but only when it is sure: if the folder the plugin lived in has
+moved, is missing, or holds a file it cannot read, nothing is uninstalled and
+the log says why.
+
+Editing a plugin keeps it installed. New packages and settings are installed,
+ones no longer declared are removed, and a setting still at its old default
+moves to the new default. `on_install` does not run again. Renaming a plugin
+(its `name`) is an uninstall of the old name and an install of the new.
+
+`sdk.plugins.install(name)` installs a plugin now, or brings an installed one
+up to date with its file. `sdk.plugins.uninstall(name)` uninstalls one — asking
+the person first — whether or not its files are still there; one that is still
+there is unloaded and installed again the next time it loads. Its use is
+cleanup the floor was not sure enough to do itself. `sdk.plugins.list()` says
+`installed` for each plugin.
+
 ## Where your code runs
 
 Plugins you write run in a **separate process**. A crash, a memory leak or
 an endless loop stays inside it, and a call that runs too long (5 minutes for
-a call from another plugin unless the plugin sets `timeout`, 1 minute for
-`on_load` and, by default, for a script) is stopped. Plugins that ship with
+a call from another plugin unless the plugin sets `timeout`; the plugin's
+`timeout` or 1 minute, whichever is longer, up to 10 minutes, for `on_load`; 1 minute by
+default for a script) is stopped. Plugins that ship with
 the app may run inside Second Brain itself; `subprocess = True` keeps one in
 its own process. This does not change what your code may do: what is
 allowed is decided per call by the security policy.
@@ -537,9 +1008,10 @@ every edit:
 |---|---|
 | `self.sdk`, `x = sdk`, `db = sdk.db` | use `sdk` from the method's argument, and write calls out in full |
 | `sdk.call(name)` with a computed name | write `sdk.cap.method(...)` |
-| `async def` for `on_load` / `on_unload`, a `@capability`, `@approval_mode` or `@dialog` method, or a script's `main(sdk, ...)` | a plain `def` (the floor calls it without awaiting) |
+| `async def` for `on_load` / `on_unload`, a `@capability` or `@policy` method, or a script's `main(sdk, ...)` | a plain `def` (the floor calls it without awaiting) |
 | importing `secondbrain.manifest`, `.wire`, `.box`, `.loader`, or anything from `secondbrain` besides its exported names | `from secondbrain import Plugin, capability, ...` |
-| `@capability` with no name, or with extra arguments | `@capability("notes")` |
+| `@capability` with no name, or with arguments that are not literals | `@capability("notes")`, `@capability("pdf", kind="parser", extensions=[".pdf"])` |
+| `sdk.kinds.call(kind, ...)` with a computed kind | the kind in quotes: `sdk.kinds.call("tool", name, args)` |
 | `def on_load(self)` | `def on_load(self, sdk)` |
 | a method `def go(self, x)` marked `@capability` | `def go(self, sdk, x)` |
 | `__init__` in a plugin | set things up in `on_load` |
@@ -554,7 +1026,7 @@ every edit:
 | reaching a module through another (`shlex.os`, `random._os`), `codecs.open`, `io.open` | import what you need directly, or use the SDK |
 | changing a shared module (`json.dumps = ...`) | keep your own state |
 | `path.read_text()`, `.write_text()`, `.mkdir()`, `.unlink()` on anything but the SDK | `sdk.fs.read`, `sdk.fs.write`, `sdk.fs.mkdir`, `sdk.fs.delete` |
-| a single-file plugin importing a sibling file | make it a folder plugin |
+| a single-file plugin or script importing a sibling file | make it a folder: `plugins/<name>/plugin.py` or `scripts/<name>/main.py` + helpers |
 | a symlinked plugin file | a real file |
 
 Allowed, with a warning, but **not trusted** — loading the plugin, and calling
@@ -568,9 +1040,12 @@ be approved; what a library does by itself can't be seen.
 
 A plugin that uses only the pure standard library (`json`, `re`,
 `datetime`, `collections`, `dataclasses`, `urllib.parse`… — the list is
-`PURE_MODULES` in `floor/validator.py`), the names `secondbrain` exports (`Plugin`, `capability`, `approval_mode`, `dialog`, `SDK`, `Denied`, `Failed`, `Handle`, `handle`) and its own files
+`PURE_MODULES` in `floor/validator.py`), the names `secondbrain` exports (`Plugin`, `capability`, `policy`, `SDK`, `Denied`, `Failed`, `Handle`, `handle`) and its own files
 is **trusted**: everything it does to the outside world goes through the SDK.
 `sdk.plugins.validate(path)` returns `ok`, `trusted` and a `verdict` in words.
+It also checks the plugin's kinds and members against the definitions on
+disk, and reports a kind another plugin already defines: "would fail to
+load: the kind 'x' is already defined by 'y'".
 
 ## Approvals
 
@@ -594,6 +1069,7 @@ When the answer is no, the call raises `sdk.Denied` with a code: `refused`
 (the user, or a mode, said no — or the user chose "always deny" for your
 plugin and this capability), `lockdown` (a mode in force refuses without
 asking — the user's choice, or a plugin's `min_approval_mode`), `unattended` (nobody was there
-to answer — during startup, or with no front end; it never waits), `never`,
+to answer — during startup, or with no front end — or the floor stopped while
+the question was open; it never waits), `never`,
 or `undeclared` (a call your code doesn't show). Catch it like any `sdk.Failed` and carry on without. A yes
 covers that one call only. The rules in full: docs/POLICY.md.

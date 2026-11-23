@@ -16,10 +16,13 @@ docs/BOXES.md for boxes.
 
     main.py          bootstrap
     floor/           the kernel (never imported by plugins)
-    secondbrain/     what plugins import: Plugin, capability, SDK (stdlib only)
+    secondbrain/     what plugins import: Plugin, capability, policy, SDK (stdlib only)
     bundled/         plugins and scripts that ship with the app
     templates/       a worked example plugin
-    docs/            FLOOR.md (the map), BOXES.md (where plugins run)
+    demos/           the checkpoint demos
+    docs/            FLOOR.md (the map), SDK.md and AGENT_GUIDE.md (writing plugins), POLICY.md,
+                     BOXES.md, LIFECYCLE.md, LIMITS.md, PERFORMANCE.md, RETROSPECTIVE.md,
+                     PLUGIN_TYPES.md (the design behind kinds; SDK.md "Kinds" is the reference)
     tests/
 
 Mutable data (settings, installed plugins, the agent's workspace, logs) lives

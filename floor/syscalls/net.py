@@ -23,11 +23,14 @@ from floor import rules
 from floor.policy import Verdict
 from floor.syscalls import Caller, resolve_path
 from floor.syscalls.config import FLOOR, FLOOR_SETTINGS, HANDLE_RE, reveal_handles, values
+from secondbrain.box import when_closed
 from secondbrain.plugin import capability, policy
 from secondbrain.sdk import Denied, Failed
 
-TIMEOUT = 30.0                      # seconds, for connecting and for each read
-MAX_BODY = 10 * 1024 * 1024         # text bodies are cut here ('truncated'); bigger things go to_file
+TIMEOUT = 30.0                      # seconds, for connecting and for each read, unless the call says timeout=
+MAX_TIMEOUT = 600.0                 # the most a call may ask for
+MAX_BODY = 10 * 1024 * 1024         # text bodies are cut here ('truncated'); bigger things go to_file; a stream ends
+MAX_LINE = 1024 * 1024              # one line of a streamed reply
 CHUNK = 256 * 1024
 MAX_HOPS = 5                        # same-host redirects a download follows
 REDIRECTS = frozenset({301, 302, 303, 307, 308})
@@ -72,12 +75,16 @@ class Net:
     @capability("net", label="reach a website")
     def http(self, caller: Caller, url: str, method: str = "GET", headers: dict | None = None,
              body: str | bytes | None = None, params: dict | list | None = None, json: Any = None,
-             parse: str | None = None, to_file: str | None = None, max_bytes: int | None = None) -> dict:
+             parse: str | None = None, to_file: str | None = None, max_bytes: int | None = None,
+             stream: bool = False, timeout: float | None = None) -> dict:
         """Send one HTTP request. Answers {status, body, headers, truncated}.
         params go in the query string (a list value repeats the key); json= sends
         a JSON body; parse="json" decodes the reply's body; to_file= streams the
         reply into that file instead, up to the floor's max_download_mb (or
-        max_bytes, if smaller)."""
+        max_bytes, if smaller). stream=True answers a stream instead: first
+        {status, headers}, then each line of the body as text the moment it
+        arrives (for SSE, NDJSON, a model's tokens). timeout= is the seconds to
+        wait for the reply and between reads (30 by default, at most 600)."""
         if not isinstance(url, str) or not url:
             raise Failed("url must be a string like 'https://example.com/page'", "invalid_argument")
         host = host_of(url)         # judged as written: a secret handle never chooses the host
@@ -102,6 +109,13 @@ class Net:
         if parse and to_file:
             raise Failed("parse='json' and to_file cannot be combined: a download has no body to parse",
                          "invalid_argument")
+        if stream and (parse or to_file):
+            raise Failed("stream=True cannot be combined with parse= or to_file=: a stream hands over the "
+                         "body line by line, as it arrives", "invalid_argument")
+        if timeout is None:
+            timeout = TIMEOUT
+        elif isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0 < timeout <= MAX_TIMEOUT:
+            raise Failed(f"timeout must be a number of seconds between 0 and {MAX_TIMEOUT:g}", "invalid_argument")
         if max_bytes is not None and (type(max_bytes) is not int or max_bytes < 1):
             raise Failed("max_bytes must be a positive whole number of bytes", "invalid_argument")
         dest = resolve_path(to_file) if to_file is not None else None
@@ -128,18 +142,20 @@ class Net:
         request = urllib.request.Request(target, method=method.upper(), headers=headers,
                                          data=body.encode("utf-8") if isinstance(body, str) else body)
 
+        if stream:
+            return _stream(request, secret, timeout, min(MAX_BODY, max_bytes or MAX_BODY))
         if dest is not None:
-            answer = _download(request, host, scheme, shown, dest, _ceiling(max_bytes), secret)
+            answer = _download(request, host, scheme, shown, dest, _ceiling(max_bytes), secret, timeout)
             if secret and answer["final_url"] != shown:       # a hop may echo a secret, in any encoding
                 parts = urllib.parse.urlsplit(answer["final_url"])
                 answer["final_url"] = urllib.parse.urlunsplit(parts._replace(query="", fragment=""))
             return answer
         try:
-            with _open(request, secret) as response:
-                answer = _answer(response, min(MAX_BODY, max_bytes or MAX_BODY))
+            with _open(request, secret, timeout) as response:
+                answer = _answer(response, min(MAX_BODY, max_bytes or MAX_BODY), timeout)
         except urllib.error.HTTPError as e:
             with e:
-                answer = _answer(e, min(MAX_BODY, max_bytes or MAX_BODY))
+                answer = _answer(e, min(MAX_BODY, max_bytes or MAX_BODY), timeout)
         if parse == "json":
             answer["body"] = _parsed(answer)
         return answer
@@ -191,19 +207,19 @@ def _revealed(values, dispatcher) -> dict[str, str]:
     return {reveal_handles(h, dispatcher): h for h in found}
 
 
-def _no_reply(e: BaseException, secret: bool = False) -> Failed:
+def _no_reply(e: BaseException, secret: bool = False, timeout: float = TIMEOUT) -> Failed:
     """A request that got no answer: worth trying again later."""
     reason = getattr(e, "reason", e)
     if isinstance(reason, (TimeoutError, socket.timeout)):
-        return Failed(f"no reply within {TIMEOUT:g} seconds", "timeout", retryable=True)
+        return Failed(f"no reply within {timeout:g} seconds", "timeout", retryable=True)
     why = "details hidden: they could show a secret" if secret else reason
     return Failed(f"could not reach the server ({why})", "unreachable", retryable=True)
 
 
-def _open(request: urllib.request.Request, secret: bool):
+def _open(request: urllib.request.Request, secret: bool, timeout: float = TIMEOUT):
     """The response (HTTPError for an error status or a redirect), or Failed if none came."""
     try:
-        return _OPENER.open(request, timeout=TIMEOUT)
+        return _OPENER.open(request, timeout=timeout)
     except urllib.error.HTTPError:
         raise
     except (ValueError, http.client.InvalidURL) as e:   # a bad URL or header value, refused as it sends
@@ -211,14 +227,15 @@ def _open(request: urllib.request.Request, secret: bool):
         raise Failed(f"cannot send this request ({why}); a URL or header may not contain spaces "
                      "or control characters — put query values in params=", "invalid_argument") from None
     except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
-        raise _no_reply(e, secret) from None
+        raise _no_reply(e, secret, timeout) from None
 
 
-def _read(response, n: int) -> bytes:
+def _read(response, n: int, timeout: float = TIMEOUT, some: bool = False) -> bytes:
+    """Up to n bytes of the body; with 'some', whatever has arrived (at least one byte, unless it ended)."""
     try:
-        return response.read(n)
+        return response.read1(n) if some else response.read(n)
     except (OSError, http.client.HTTPException) as e:
-        raise _no_reply(e) from None
+        raise _no_reply(e, timeout=timeout) from None
 
 
 def _headers(response) -> dict[str, str]:
@@ -259,10 +276,10 @@ def _inflater(headers: dict[str, str]) -> _Inflater | None | bool:
     return _Inflater(encoding) if encoding in ("gzip", "x-gzip", "deflate") else False
 
 
-def _chunks(response, inflater: _Inflater | None, room):
+def _chunks(response, inflater: _Inflater | None, room, timeout: float = TIMEOUT, some: bool = False):
     """The body, decoded, chunk by chunk; room() says how much more is wanted."""
     while room() > 0 and not (inflater and inflater.z.eof):     # anything after the end is ignored
-        chunk = _read(response, CHUNK)
+        chunk = _read(response, CHUNK, timeout, some)
         if not chunk:
             if inflater:
                 yield inflater.flush(room())
@@ -270,13 +287,13 @@ def _chunks(response, inflater: _Inflater | None, room):
         yield inflater.feed(chunk, room()) if inflater else chunk
 
 
-def _answer(response, cap: int) -> dict:
+def _answer(response, cap: int, timeout: float = TIMEOUT) -> dict:
     """A reply as {status, body, headers, truncated}, its body read as text up to cap bytes."""
     headers = _headers(response)
     inflater = _inflater(headers)
     raw = bytearray()
     if inflater is not False:          # an encoding we cannot undo: empty body, the header says why
-        for chunk in _chunks(response, inflater, lambda: cap + 1 - len(raw)):
+        for chunk in _chunks(response, inflater, lambda: cap + 1 - len(raw), timeout):
             raw += chunk
     return {"status": response.status, "body": bytes(raw[:cap]).decode("utf-8", errors="replace"),
             "headers": headers, "truncated": len(raw) > cap}
@@ -294,15 +311,63 @@ def _parsed(answer: dict) -> Any:
                      "bad_response") from None
 
 
+# --- streams -------------------------------------------------------------------------------
+
+def _stream(request, secret: bool, timeout: float, cap: int):
+    """The reply as a stream: {status, headers} first, then the body line by
+    line (each with its newline; the last may lack one) as it arrives. The
+    request is sent when the first item is asked for; closing the stream
+    closes the connection."""
+    try:
+        response = _open(request, secret, timeout)
+    except urllib.error.HTTPError as e:
+        response = e                                # an error status is an answer, with a body to stream too
+    with response:
+        when_closed(lambda: _hang_up(response))     # a reader that lets go mid-read is not kept waiting
+        headers = _headers(response)
+        yield {"status": response.status, "headers": headers}
+        inflater = _inflater(headers)
+        if inflater is False:                       # an encoding we cannot undo: the header says why, no body
+            return
+        charset = response.headers.get_content_charset() or "utf-8"
+        try:
+            "".encode(charset)
+        except LookupError:
+            charset = "utf-8"
+        total, pending = 0, bytearray()
+        for chunk in _chunks(response, inflater, lambda: cap + 1 - total, timeout, some=True):
+            total += len(chunk)
+            if total > cap:
+                raise Failed(f"the reply ran past the {cap}-byte limit for a body", "too_large")
+            pending += chunk
+            while (cut := pending.find(b"\n")) >= 0:
+                if cut > MAX_LINE:
+                    raise Failed(f"a line of the reply ran past {MAX_LINE} bytes; net.http streams lines", "too_large")
+                yield bytes(pending[:cut + 1]).decode(charset, errors="replace")
+                del pending[:cut + 1]
+            if len(pending) > MAX_LINE:                 # a line still on its way is cut short too
+                raise Failed(f"a line of the reply ran past {MAX_LINE} bytes; net.http streams lines", "too_large")
+        if pending:
+            yield bytes(pending).decode(charset, errors="replace")
+
+
+def _hang_up(response) -> None:
+    """End the connection under a read that is waiting on it (closing alone would not wake it)."""
+    sock = getattr(getattr(response.fp, "raw", None), "_sock", None)
+    if sock is not None:
+        sock.shutdown(socket.SHUT_RDWR)
+
+
 # --- downloads ----------------------------------------------------------------------------
 
-def _download(request, host: str, scheme: str, shown: str, dest: Path, cap: int, secret: bool) -> dict:
+def _download(request, host: str, scheme: str, shown: str, dest: Path, cap: int, secret: bool,
+              timeout: float = TIMEOUT) -> dict:
     """Stream the reply into dest, following redirects that stay on the same
     host over http(s) — never from https down to http."""
     final = shown
     for _ in range(MAX_HOPS + 1):
         try:
-            response = _open(request, secret)
+            response = _open(request, secret, timeout)
         except urllib.error.HTTPError as e:
             with e:
                 location = e.headers.get("location", "")
@@ -312,11 +377,11 @@ def _download(request, host: str, scheme: str, shown: str, dest: Path, cap: int,
                 if e.status in REDIRECTS and hop and host_of(hop) == host and safe_scheme:
                     request, final = _redirected(request, hop, e.status), hop
                     continue
-                answer = _answer(e, MAX_BODY)       # an error, or a hop elsewhere: the plugin re-asks
+                answer = _answer(e, MAX_BODY, timeout)   # an error, or a hop elsewhere: the plugin re-asks
             return {**answer, "path": "", "bytes": 0,
                     "content_type": answer["headers"].get("content-type", ""), "final_url": final}
         with response:
-            return {**_save(response, dest, cap), "final_url": final}
+            return {**_save(response, dest, cap, timeout), "final_url": final}
     raise Failed(f"{shown} redirected more than {MAX_HOPS} times within {host}", "too_many_redirects")
 
 
@@ -329,7 +394,7 @@ def _redirected(request: urllib.request.Request, url: str, status: int) -> urlli
     return urllib.request.Request(url, method=method, data=data, headers=headers)
 
 
-def _save(response, dest: Path, cap: int) -> dict:
+def _save(response, dest: Path, cap: int, timeout: float) -> dict:
     headers = _headers(response)
     inflater = _inflater(headers)
     if inflater is False:
@@ -346,7 +411,7 @@ def _save(response, dest: Path, cap: int) -> dict:
     written = 0
     try:
         with os.fdopen(fd, "wb") as out:
-            for chunk in _chunks(response, inflater, lambda: cap + 1 - written):
+            for chunk in _chunks(response, inflater, lambda: cap + 1 - written, timeout):
                 written += len(chunk)
                 if written > cap:
                     raise _too_large(cap, "the reply ran past it")

@@ -25,6 +25,7 @@ class Greeter(Plugin):
         """Runs before the plugin goes away. Release threads or sockets here."""
 
     @capability("greet")                   # provides greet.hello: sdk.greet.hello(name="Henry")
+                                           # kind="tool" would also offer it to whoever lists tools (docs/SDK.md, "Kinds")
     def hello(self, sdk, name: str) -> str:
         """Say hello to someone."""
         greeting = self.settings.get("greeting", "hello")

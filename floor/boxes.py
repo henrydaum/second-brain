@@ -35,7 +35,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from floor import paths, policy, validator
 from floor.syscalls import config
@@ -49,7 +49,8 @@ from secondbrain.sdk import SDK, Failed, Terminated
 logger = logging.getLogger("floor.boxes")
 
 START_TIMEOUT = 60.0       # seconds to import the code and answer 'ready'
-LOAD_TIMEOUT = 60.0        # seconds on_load may run
+LOAD_TIMEOUT = 60.0        # seconds on_load may run — or the plugin's own 'timeout', when that is longer...
+LOAD_TIMEOUT_MAX = 600.0   # ...up to this: a hanging on_load holds up every other load, and shutdown
 STOP_GRACE = 5.0           # seconds for calls in flight to finish, then for on_unload, then to exit
 MEMORY_MB = 4096           # memory ceiling for a process box (Linux)
 MAX_REQUESTS = 64          # requests one process box may have waiting on the floor at once
@@ -80,6 +81,7 @@ class Box:
         self.package = f"{loader.PREFIX}{re.sub(r'[^a-z0-9_]', '_', name)}_{next(_numbers)}"
         self.dead = False
         self.timeout: float | None = None            # how long one call may run; a plugin's manifest sets it
+        self.why = ""                                    # why it stopped, for error messages
         self.log = logging.getLogger(f"box.{name.replace(':', '.')}")
         self._busy = 0
         self._idle = threading.Condition()
@@ -129,6 +131,12 @@ class Box:
     def refresh(self, available: list[str]) -> None:
         """Tell the box's SDK which methods exist now."""
 
+    def abort(self, why: str) -> None:
+        """Give up on it at once, calls in flight included (the app is stopping
+        and its on_load hangs): a process box is killed, an inline box's callers
+        are let go. stop() still does the tidying."""
+        raise NotImplementedError
+
     # --- what each kind supplies ------------------------------------------------------
     def _call(self, method: str, args: list, kwargs: dict, chain: Chain, timeout: float | None) -> Any:
         raise NotImplementedError
@@ -140,8 +148,6 @@ class Box:
         return {"k": "start", "mode": self.mode, "name": self.name, "package": self.package,
                 "root": str(self.root), "files": self.files, "entry": self.entry,
                 "class_name": self.class_name, "methods": list(self.methods), "settings": self.settings,
-                "modes": [m.name for m in self.manifest.modes] if self.manifest else [],
-                "dialog": self.manifest.dialog if self.manifest else "",
                 "policies": [p.method for p in self.manifest.policies] if self.manifest else [],
                 "available": self.dispatcher.available()}
 
@@ -195,7 +201,6 @@ class ProcessBox(Box):
         self.threads: list[threading.Thread] = []
         self.requests = threading.BoundedSemaphore(MAX_REQUESTS)
         self.stderr_tail: collections.deque[str] = collections.deque(maxlen=10)
-        self.why = ""                                    # why it stopped, for error messages
         self.cwd = paths.TEMP / "boxes" / self.package
 
     def start(self) -> None:
@@ -228,7 +233,8 @@ class ProcessBox(Box):
         state = self.calls[cid] = _Call(chain.push(self.name))
         state.chain = state.chain.timed(state)
         try:
-            self._send({"k": "call", "id": cid, "method": method, "args": args, "kwargs": kwargs})
+            self._send({"k": "call", "id": cid, "caller": chain.caller, "tags": dict(chain.tags),
+                        "method": method, "args": args, "kwargs": kwargs})
             while not state.done.wait(0.05):
                 if timeout is not None and state.running_time() > timeout:
                     self.why = f"{method} ran longer than {timeout:.0f}s, so the box was stopped"
@@ -246,6 +252,10 @@ class ProcessBox(Box):
     def refresh(self, available: list[str]) -> None:
         if not self.dead and self.ready.is_set():
             self._send({"k": "table", "available": available})
+
+    def abort(self, why: str) -> None:
+        self.why = why
+        self._kill()
 
     # --- internals ------------------------------------------------------------
     def _send(self, message: dict) -> None:
@@ -295,6 +305,7 @@ class ProcessBox(Box):
             state = self.calls.get(msg.get("call"))
             chain = state.chain if state else Chain("plugin", (self.name,))
             try:
+                chain = chain.tagged(msg.get("tags"))     # what sdk.scope() put on this call
                 value = self.dispatcher.dispatch(chain, str(msg.get("method")), list(msg.get("args") or []),
                                                  dict(msg.get("kwargs") or {}))
                 answer = {"k": "result", "id": msg.get("id"), "ok": True, "value": value}
@@ -379,7 +390,7 @@ class InlineBox(Box):
     where = "inline"
 
     def start(self) -> None:
-        self.owned = Owned()
+        self.owned = Owned(lambda: (_current.get(), self.sdk.caller, self.sdk.context), self._adopt)
         try:
             self.module = loader.load(self.package, self.root, self.files, self.entry)
             self.sdk = SDK(self.name, self._transport, self.dispatcher.available())
@@ -391,18 +402,27 @@ class InlineBox(Box):
             self.log.exception("could not start")
             raise Failed(f"'{self.name}' could not start: {type(e).__name__}: {e}", "error") from e
 
+    def _adopt(self, lent: tuple) -> None:
+        """A stream's feeder thread takes on its reader's call: its chain, caller and
+        tags (None: the reader is gone, and the body's last calls are the plugin's own)."""
+        chain, *who = lent or (None, "plugin", {})
+        _current.set(chain)
+        self.sdk._serve(*who)
+
     def _call(self, method, args, kwargs, chain, timeout):
-        token = _current.set(chain.push(self.name))
+        clock = _Call(chain.push(self.name))              # the same pausable clock a process box's call has
+        token = _current.set(clock.chain.timed(clock))
+        who = (chain.caller, dict(chain.tags))           # for sdk.caller and sdk.context
         try:
             if timeout:                                  # a hung call must not hang the floor (the thread can't be killed)
                 ctx = contextvars.copy_context()
                 args, kwargs = wire.roundtrip(args), wire.roundtrip(kwargs)
-                return wire.roundtrip(_with_grace(lambda: ctx.run(invoke, self, method, args, kwargs), timeout))
-            return wire.roundtrip(invoke(self, method, wire.roundtrip(args), wire.roundtrip(kwargs)))
+                return wire.roundtrip(_with_grace(lambda: ctx.run(invoke, self, method, args, kwargs, *who), timeout, clock, self))
+            return wire.roundtrip(invoke(self, method, wire.roundtrip(args), wire.roundtrip(kwargs), *who))
         except Failed:
             raise
         except Terminated:
-            raise Failed(f"'{self.name}' is not running", "box_exited") from None
+            raise Failed(f"'{self.name}' is not running" + (f": {self.why}" if self.why else ""), "box_exited") from None
         except KeyboardInterrupt:
             raise
         except BaseException as e:  # noqa: BLE001 — SystemExit from a plugin must not stop the floor
@@ -415,12 +435,26 @@ class InlineBox(Box):
         if not self.dead:
             self.sdk.update(available)
 
+    def abort(self, why: str) -> None:
+        self.why = why
+        self.log.error("%s", why)
+        self.dispatcher.withdraw(self)
+        self.dead = True                                 # its threads can't be killed; their callers are let go
+
     def _transport(self, method: str, args: list, kwargs: dict) -> Any:
         if self.dead:
             raise Terminated()
+        self.owned.borrow()                          # a stream's generator waits for its reader's next()
+        try:
+            return self._dispatch(method, args, kwargs)
+        finally:
+            self.owned.unborrow()
+
+    def _dispatch(self, method: str, args: list, kwargs: dict) -> Any:
         chain = _current.get()
         if chain is None or chain.caller != self.name:
             chain = Chain("plugin", (self.name,))
+        chain = chain.tagged(getattr(self.sdk._here, "scoped", None))     # what sdk.scope() put on this call
         value = self.dispatcher.dispatch(chain, method, wire.roundtrip(args), wire.roundtrip(kwargs))
         return wire.roundtrip(value)
 
@@ -428,8 +462,10 @@ class InlineBox(Box):
         loader.unload(self.package)
 
 
-def _with_grace(fn, timeout: float | None):
-    """Run fn on a thread and stop waiting after 'timeout' (a thread can't be killed)."""
+def _with_grace(fn, timeout: float, clock: _Call, box: Box):
+    """Run fn on a thread and stop waiting after 'timeout' of the clock's running
+    time — the time not spent waiting for the person — or when the box is
+    aborted (a thread can't be killed)."""
     out: dict = {}
 
     def run():
@@ -439,7 +475,10 @@ def _with_grace(fn, timeout: float | None):
             out["error"] = e
     t = threading.Thread(target=run, daemon=True)
     t.start()
-    t.join(timeout)
+    while t.is_alive() and not box.dead and clock.running_time() < timeout:
+        t.join(0.05)
+    if t.is_alive() and box.dead:
+        raise Terminated()
     if t.is_alive():
         raise Failed(f"did not finish within {timeout:.0f}s; left running", "timeout", True)
     if "error" in out:
@@ -470,8 +509,8 @@ def _where(name: str, root: Path, files: dict[str, str]) -> tuple[str, str, vali
 
 
 def open_plugin(manifest: Manifest, dispatcher: Dispatcher, where: str | None = None,
-                settings: dict | None = None, chain: Chain | None = None) -> Box:
-    """Start a plugin's box, run on_load, and make its capabilities callable.
+                settings: dict | None = None, chain: Chain | None = None, install: bool = False) -> Box:
+    """Start a plugin's box, run on_install (if 'install'), then on_load, and make its capabilities callable.
     Code runs inline only if it ships with the app and the validator allows;
     'where' may force a process, never the other way round."""
     tree, needed, report = _where(manifest.name, manifest.root, manifest.files)
@@ -498,7 +537,10 @@ def open_plugin(manifest: Manifest, dispatcher: Dispatcher, where: str | None = 
         dispatcher.forget(box)
         raise
     try:
-        box.call("on_load", chain=chain, timeout=LOAD_TIMEOUT)
+        limit = max(LOAD_TIMEOUT, min(box.timeout or 0, LOAD_TIMEOUT_MAX))
+        if install and "on_install" in manifest.hooks:
+            box.call("on_install", chain=chain, timeout=limit)
+        box.call("on_load", chain=chain, timeout=limit)
         dispatcher.provide(box)
     except BaseException:
         box.stop(unload=False)
@@ -508,22 +550,21 @@ def open_plugin(manifest: Manifest, dispatcher: Dispatcher, where: str | None = 
 
 
 def run_script(path: str | Path, dispatcher: Dispatcher, entry: str = "main", chain: Chain | None = None,
-               timeout: float | None = None, args: list | None = None, kwargs: dict | None = None,
-               on_start: Callable[[Callable[[], None]], None] | None = None) -> Any:
+               timeout: float | None = None, args: list | None = None, kwargs: dict | None = None) -> Any:
     """Run a script's entry function — entry(sdk, *args, **kwargs), main by
-    default — in a fresh process box, and return what it returns. The script's
+    default — in a fresh process box, and return what it returns. 'path' is
+    the .py file, or a folder script (its folder or its main.py). The script's
     own declarations set its time and memory limits ('timeout' here overrides
-    the first). 'on_start' is handed a function that kills the run, once its
-    box is up: how a background run is stopped early (floor/syscalls/scripts.py)."""
+    the first)."""
     args, kwargs = list(args or []), dict(kwargs or {})
     sm = read_script(path)
     if entry not in sm.functions:
-        raise Failed(f"{Path(path).name} has no function '{entry}(sdk, ...)'", "unavailable")
-    name = f"script:{Path(path).stem}"
+        raise Failed(f"{sm.path.name} has no function '{entry}(sdk, ...)'", "unavailable")
+    name = f"script:{sm.name}"
     tree, _, report = _where(name, sm.root, sm.files)
     chain = chain or Chain("floor")
-    dispatcher.policy.check(chain, dispatcher.caller(chain).key, f"run {Path(path).name}",
-                            policy.code(name, tree, report), label=f"run the script {Path(path).name}")
+    dispatcher.policy.check(chain, dispatcher.caller(chain).key, f"run {sm.path.name}",
+                            policy.code(name, tree, report), label=f"run the script {sm.path.name}")
     if name in dispatcher.boxes:                       # the same script already running: number this run
         name = f"{name}_{next(_numbers)}"
     box = ProcessBox(name, dispatcher, mode="script", tree=tree, root=sm.root,
@@ -531,8 +572,6 @@ def run_script(path: str | Path, dispatcher: Dispatcher, entry: str = "main", ch
     dispatcher.enlist(box)
     try:
         box.start()
-        if on_start:
-            on_start(box._kill)
         return box.call(entry, list(args), kwargs, chain=chain, timeout=sm.timeout if timeout is None else timeout)
     finally:
         box.stop(unload=False)

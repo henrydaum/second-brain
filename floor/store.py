@@ -6,7 +6,7 @@ to a temporary file, flushed to disk, then swapped into place — so a crash
 leaves either the old file or the new one, never half of each.
 
   settings.json   setting values: "floor.<key>" and "<plugin>.<key>" -> value
-  plugins.json    (checkpoints 3–4) installed plugins and their install records
+  installed.json  the installed plugins and what installing each did (floor/installs.py)
 """
 from __future__ import annotations
 

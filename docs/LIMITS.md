@@ -10,7 +10,7 @@ at the end.)
 | limit | value | where |
 |---|---|---|
 | one call into a plugin | 300 s, unless the plugin sets `timeout` (up to 3600 s) | `CALL_TIMEOUT`, floor/dispatch.py; `MAX_TIMEOUT`, secondbrain/plugin.py |
-| a plugin's `on_load` | 60 s | `LOAD_TIMEOUT`, floor/boxes.py |
+| a plugin's `on_load` | 60 s, or the plugin's own `timeout` when that is longer, up to 10 minutes | `LOAD_TIMEOUT`, `LOAD_TIMEOUT_MAX`, floor/boxes.py |
 | a box starting up (import and answer "ready") | 60 s | `START_TIMEOUT`, floor/boxes.py |
 | stopping: calls in flight, then `on_unload`, then exit | 5 s each | `STOP_GRACE`, floor/boxes.py |
 | memory for a plugin in its own process | 4096 MB, unless it sets `memory_mb` (64 to 16384) | `MEMORY_MB`, floor/boxes.py; `MAX_MEMORY_MB`, secondbrain/plugin.py |
@@ -18,21 +18,22 @@ at the end.)
 | calls one plugin may be running at once | 128; more get `busy` | `MAX_CALLS`, floor/boxes.py |
 | stack reserved per call thread in a process box | 2 MB | `THREAD_STACK`, secondbrain/box.py |
 | plugins calling plugins, deepest | 8 | `MAX_DEPTH`, floor/policy.py |
+| tags on a chain (`sdk.scope`) | 16 tags, 1024 bytes as JSON | `MAX_TAGS`, `MAX_TAG_BYTES`, secondbrain/sdk.py |
 | one message between a box and the floor | 16 MB | `MAX_MESSAGE`, secondbrain/wire.py |
 | a script run | 60 s and 4096 MB by default; the script's own `timeout` (at most 3600 s) and `memory_mb` (64 to 16384) | `read_script`, secondbrain/manifest.py |
-| background scripts | 16 running per caller (more: `busy`); 64 finished results kept until collected | `MAX_RUNNING`, `KEEP`, floor/syscalls/scripts.py |
 | a plugin's approval mode judging one question | 30 s, then the person is asked | `JUDGE_TIMEOUT`, floor/dispatch.py |
 | a plugin's @policy judging one request | 10 s; one that overruns in a process box stops its plugin and the call fails (`unavailable`); in the app's own box the person is asked instead | `POLICY_TIMEOUT`, floor/dispatch.py |
-| items a stream sends per read | 64 | `Handles.next`, floor/handles.py |
+| items a stream sends per read | 64, or fewer: whatever is ready once one item is | `Handles.next`, floor/handles.py |
+| items a stream's generator runs ahead of its reader | 256 | `QUEUE`, secondbrain/box.py |
 
 ## Dialogs
 
 | limit | value | where |
 |---|---|---|
-| waiting for an answer | 300 s, then "no answer" | `DIALOG_TIMEOUT`, floor/dialogs.py |
+| waiting for an answer | no limit: a dialog waits until it is answered, or the floor stops (then "no answer"); a front end that wants a limit imposes it itself | floor/dialogs.py |
 | a text answer | 100,000 characters | `MAX_TEXT`, floor/dialogs.py |
-| a @dialog plugin still inside its dialog method | 300 s + 10 s, then a process box is stopped (an inline one is abandoned) | `DIALOG_GRACE`, floor/dialogs.py |
-| a @dialog plugin hearing a cancel | 10 s | `CANCEL_TIMEOUT`, floor/dialogs.py |
+| a waiting dialog noticing that the floor is stopping, or that a dialog plugin went away | within 0.5 s | `POLL`, floor/dialogs.py |
+| a dialog plugin hearing a cancel | 10 s | `CANCEL_TIMEOUT`, floor/dialogs.py |
 | `sdk.dialog.ask`: title / body / options | 200 characters / 10,000 characters / 50 | floor/syscalls/dialog.py |
 
 ## Files (`sdk.fs`)
@@ -50,10 +51,18 @@ at the end.)
 
 | limit | value | where |
 |---|---|---|
-| connecting, and each read | 30 s | `TIMEOUT`, floor/syscalls/net.py |
-| a text body | 10 MB, then cut | `MAX_BODY`, floor/syscalls/net.py |
+| connecting, and each read | 30 s, unless the call says `timeout=` (at most 600 s) | `TIMEOUT`, `MAX_TIMEOUT`, floor/syscalls/net.py |
+| a text body | 10 MB, then cut; a streamed body (`stream=True`) ends with `too_large` there | `MAX_BODY`, floor/syscalls/net.py |
+| one line of a streamed reply | 1 MB | `MAX_LINE`, floor/syscalls/net.py |
 | redirects a download follows (same host) | 5 | `MAX_HOPS`, floor/syscalls/net.py |
 | a download (`to_file`) | 200 MB — the one limit that is a setting, `floor.max_download_mb` | floor/syscalls/config.py |
+
+## Timers (`sdk.timers`)
+
+| limit | value | where |
+|---|---|---|
+| a timer's period | 1 s to 86400 s (a day) | `MIN_SECONDS`, `MAX_SECONDS`, floor/syscalls/timers.py |
+| timers one plugin may have at once | 32 | `MAX_TIMERS`, floor/syscalls/timers.py |
 
 ## Commands (`sdk.proc`)
 

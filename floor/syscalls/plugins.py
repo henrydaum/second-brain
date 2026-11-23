@@ -1,16 +1,18 @@
-"""plugins — what is there, what state each plugin is in, loading and unloading
-them, and checking a plugin's code. All free: whether a plugin's *code* may run
-is judged when it loads (docs/POLICY.md §3), not here."""
+"""plugins — what is there, what state each plugin is in, loading, unloading,
+installing and uninstalling them, and checking a plugin's code. All free but
+uninstall, which asks: whether a plugin's *code* may run is judged when it
+loads (docs/POLICY.md §3), and installing its pip packages asks then too."""
 from __future__ import annotations
 
 from typing import Any
 
-from floor import discovery, paths, validator
+from floor import discovery, installs, kinds, paths, store, validator
+from floor.policy import Ask, Verdict
 from floor.syscalls import Caller, resolve_path
 from floor.syscalls.fs import _protected
 from secondbrain import manifest
 from secondbrain.manifest import ManifestError
-from secondbrain.plugin import capability
+from secondbrain.plugin import capability, policy
 from secondbrain.sdk import Failed
 
 
@@ -24,7 +26,9 @@ class Plugins:
         if caller.dispatcher.lifecycle is not None:
             return caller.dispatcher.lifecycle.list()
         found = discovery.discover(paths.dirs("plugins"))
+        known = kinds.definitions(found.plugins.values())
         running = caller.dispatcher.boxes
+        installed = store.read(installs.RECORD)
         out = []
         for m in found.plugins.values():
             located = paths.locate(m.path, resolve=False)
@@ -33,7 +37,9 @@ class Plugins:
                         "requires": list(m.requires), "tree": located.tree.name if located else "elsewhere",
                         "path": str(m.path), "running": bool(box and not box.dead),
                         "state": "active" if box and not box.dead else "pending",
-                        "where": box.where if box and not box.dead else None, "error": ""})
+                        "where": box.where if box and not box.dead else None, "error": "",
+                        "kinds": list(m.kinds), "members": {x.full_name: x.kind for x in m.methods if x.kind},
+                        "notes": kinds.notes(m, known), "installed": m.name in installed})
         return out
 
     @capability("plugins", label="describe a plugin")
@@ -43,7 +49,7 @@ class Plugins:
         m = found.plugins.get(name)
         if m is None:
             raise Failed(f"no plugin named '{name}'", "not_found")
-        return _describe(m)
+        return _describe(m, kinds.definitions(found.plugins.values()))
 
     @capability("plugins", label="check a plugin's code")
     def validate(self, caller: Caller, path: str) -> dict:
@@ -52,14 +58,21 @@ class Plugins:
         target = resolve_path(path, base=paths.WORKSPACE.path / "plugins")
         if _protected(target):
             raise Failed(f"{path} is one of the floor's own records, not a plugin", "protected")
+        known = kinds.definitions_of(caller.dispatcher)       # the kinds its members must fit
         try:
             m = manifest.read(target)
+            kinds.check(m, known)
         except ManifestError as e:
             return {"ok": False, "errors": [str(e)], "warnings": []}
+        for kind in m.kinds:                                  # the one-definer rule, as load applies it
+            definer = known.get(kind, {}).get("definer", m.name)
+            if definer != m.name:
+                return {"ok": False, "errors": [f"{m.path}: would fail to load: the kind '{kind}' is already defined by '{definer}'"],
+                        "warnings": []}
         report = validator.validate({rel: m.root / rel for rel in m.files})
         return {"ok": report.ok, "trusted": report.trusted, "verdict": report.render(),
                 "errors": [str(f) for f in report.errors], "warnings": [str(f) for f in report.warnings],
-                "needs_process": report.needs_process, **_describe(m)}
+                "needs_process": report.needs_process, **_describe(m, known)}
 
     @capability("plugins", label="load a plugin")
     def load(self, caller: Caller, name: str) -> dict:
@@ -76,6 +89,41 @@ class Plugins:
     def reload(self, caller: Caller, name: str) -> dict:
         """Unload and load a plugin again, with whatever depends on it."""
         return self._order(caller, "reload", name)
+
+    @capability("plugins", label="install a plugin")
+    def install(self, caller: Caller, name: str) -> dict:
+        """Install a plugin found in the folders now — its pip packages (asking
+        first), its settings' defaults, its on_install — by loading it; if it is
+        installed already, bring its install in line with its current code.
+        Answers its install record: {tree, path, pip, settings, uninstall_hook, installed}."""
+        life = caller.dispatcher.lifecycle
+        if life is None:
+            raise Failed("nothing here is managing plugins", "unavailable")
+        if life.get(name) is None:
+            raise Failed(f"no plugin named '{name}'", "not_found")
+        if not life.can_wait(caller.chain.links, name, stops=True):
+            raise Failed(f"'{name}' cannot be installed from inside its own work; ask again afterwards", "busy")
+        return life.install(name, chain=caller.chain)
+
+    @capability("plugins", label="uninstall a plugin")
+    def uninstall(self, caller: Caller, name: str) -> dict:
+        """Uninstall a plugin: unload it, run its on_uninstall, remove its settings
+        and the Python packages its install put in (unless something else needs
+        them), and forget it. Works whether or not its files are still here: if
+        they are, it stays unloaded, and the next time it loads it is installed
+        again (settings back to their defaults, on_install runs). Use it to clean
+        up a plugin the floor would not uninstall by itself, or to reset one."""
+        life = caller.dispatcher.lifecycle
+        if life is None:
+            raise Failed("nothing here is managing plugins", "unavailable")
+        wait = life.can_wait(caller.chain.links, name, stops=True)
+        return life.uninstall(name, wait=wait) or {"name": name, "scheduled": "uninstall"}
+
+    @policy("plugins.uninstall")
+    def uninstall_policy(self, caller: Caller, request: dict) -> Verdict:
+        """Always asks: it removes the plugin's settings and the Python packages it installed."""
+        name = request["args"].get("name")
+        return Ask(f"Uninstall '{name}'", "remove its settings and the Python packages it installed", always=False)
 
     @staticmethod
     def _order(caller: Caller, what: str, name: str) -> dict:
@@ -98,14 +146,16 @@ def _policy_doc(m: manifest.Manifest, method: str) -> Any:
     return next((p.doc or True for p in m.policies if p.method == method), False)
 
 
-def _describe(m: manifest.Manifest) -> dict[str, Any]:
+def _describe(m: manifest.Manifest, known: dict[str, dict]) -> dict[str, Any]:
+    """'known' is every kind defined (floor/kinds.py): a member's meta shows the kind's defaults filled in."""
     return {
         "name": m.name, "description": m.description, "requires": list(m.requires),
         "provides": list(m.provides), "grants": list(m.grants), "pip": list(m.pip),
-        "settings": m.settings, "files": list(m.files),
+        "settings": m.settings, "files": list(m.files), "kinds": m.kinds, "notes": kinds.notes(m, known),
         "policies": [{"method": p.method, "doc": p.doc} for p in m.policies],    # its own rules for its methods
         "methods": [{"name": x.full_name, "label": x.label, "doc": x.doc, "returns": x.returns,
-                     "policy": _policy_doc(m, x.full_name),
+                     "policy": _policy_doc(m, x.full_name), "kind": x.kind, "stream": x.stream,
+                     "meta": {**known.get(x.kind, {}).get("meta", {}), **x.meta} if x.kind else {},
                      "parameters": [{"name": p.name, "annotation": p.annotation, "default": p.default,
                                      "required": not p.has_default and not p.name.startswith("**")}
                                     for p in x.parameters]} for x in m.methods],

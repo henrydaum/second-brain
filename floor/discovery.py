@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from floor import syscalls, validator
+from floor import kinds, syscalls, validator
 from secondbrain import manifest
 from secondbrain.manifest import Manifest, ManifestError
 
@@ -72,4 +72,14 @@ def discover(plugin_dirs: list[Path]) -> Discovery:
                 found.trusted[m.name] = report.trusted
                 if report.warnings:
                     found.warnings[m.name] = [str(w) for w in report.warnings]
+    # Members are checked against the kinds every plugin found defines (and the
+    # floor's), so a definer later in the folders or not running still counts.
+    known = kinds.definitions(found.plugins.values())
+    for name, m in list(found.plugins.items()):
+        try:
+            kinds.check(m, known)
+        except ManifestError as e:
+            found.errors.append(e)
+            found.broken[m.path] = str(e)
+            del found.plugins[name]
     return found

@@ -4,7 +4,13 @@ The child answers `busy` when it can't start a thread, instead of dying. Each
 call thread reserves 2 MB of stack, and the child runs with
 MALLOC_ARENA_MAX=2. A 256 MB plugin went from 4 simultaneous calls to 82. The
 other suggestions in §6 are not done. The measuring scripts are kept in
-~/research/perf-2026-11-21/; the /tmp paths below point to where they ran.*
+~/research/perf-2026-11-21/; the /tmp paths below point to where they ran.
+Since 2026-11-22: streams no longer wait for a batch of 64. The provider's
+generator runs on a thread of its own into a queue of 256, and each read
+takes what is ready once one item is (secondbrain/box.py, `Owned`). The
+dialog timeout is gone (a dialog waits until answered), `on_load` gets the
+plugin's own `timeout` when that is over 60 s, and `net.http` takes
+`timeout=` (at most 600 s). The numbers below predate these.*
 
 # Second Brain kernel: speed and concurrency (measured 2026-11-21)
 
@@ -25,7 +31,7 @@ The VM is noisy: repeat runs differ by up to ~30%, so read numbers as orders of 
 * **Bounds:**
   - MAX_REQUESTS = 64 (floor/boxes.py:55,192,269-273) caps requests a box has *waiting on the floor* (SDK calls going out). Request 65 is refused at once with `busy`, not queued. Measured: 100 concurrent nested calls gave 64 OK and 36 `busy`.
   - **Nothing bounds calls INTO a box.** See the bug in §3.
-  - Other limits: MAX_DEPTH 8 plugins deep; MAX_MESSAGE 16 MiB per message; Handles.LIMIT 1000 per owner; timeouts CALL_TIMEOUT 300 s, LOAD 60 s, JUDGE 30 s, DIALOG 300 s.
+  - Other limits: MAX_DEPTH 8 plugins deep; MAX_MESSAGE 16 MiB per message; Handles.LIMIT 1000 per owner; timeouts CALL_TIMEOUT 300 s, LOAD 60 s (since: or the plugin's own timeout), JUDGE 30 s, DIALOG 300 s (since: none).
 
 ## 2. The path of one call (file:line)
 
@@ -149,7 +155,7 @@ The 50 ms poll in `_call` costs 0.24 CPU-s over 3 s with 64 calls waiting, about
 
 ## 5. Other things that serialize
 - **Dialog lock:** one question to the person at a time, app-wide. That is correct for one person. Call clocks are paused while a call waits for it (dialogs.py:132-140), so queued questions don't time calls out.
-- **Lifecycle worker:** one order at a time. A plugin whose on_load is slow (up to 60 s) holds up every other load, reload and sync behind it. Calls to running plugins are unaffected.
+- **Lifecycle worker:** one order at a time. A plugin whose on_load is slow (up to 60 s, or its own timeout since 2026-11-22) holds up every other load, reload and sync behind it. Calls to running plugins are unaffected.
 - **Per-box write lock:** sending a 5 MB message holds it while the pipe drains, so other answers from that box wait behind it. One reader thread per box also decodes every message in turn: a large answer delays small ones from the same box by tens of ms.
 - **`Box._idle` Condition** (floor/boxes.py:101-108) is taken twice per call. Probably why inline trivial calls drop from 20k/s (1 caller) to 5–7k/s with several callers on ONE plugin but not over 4; this is inferred, not proven.
 - **Handles.export** counts the owner's handles with a scan of all entries under the lock for each new handle (handles.py:60). O(handles), fine at today's LIMIT.

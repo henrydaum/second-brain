@@ -35,7 +35,7 @@ def test_every_syscall_is_registered_with_its_policy():
     assert set(syscalls.NAMES) == set(syscalls.names(d.syscall_objects))
     assert {m for m, (_, p) in d.syscalls.items() if p} == {
         "fs.write", "fs.write_bytes", "fs.mkdir", "fs.move", "fs.delete", "net.http", "proc.run", "proc.start",
-        "config.write", "secrets.reveal", "app.shutdown", "app.restart", "approvals.set_mode"}
+        "config.write", "secrets.reveal", "app.shutdown", "app.restart", "approvals.set_mode", "plugins.uninstall"}
     assert not [m for m in d.syscalls if m.endswith("_policy") or "._" in m]     # policies and helpers are not SDK methods
     assert {"log.info", "config.read", "config.write", "secrets.reveal", "paths.get", "plugins.list",
             "plugins.describe", "plugins.validate", "scripts.run", "app.shutdown", "app.restart", "plugins.load", "plugins.unload", "plugins.reload", "info.list", "info.describe"} <= set(d.syscalls)

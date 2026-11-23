@@ -39,13 +39,13 @@ class Agent(Plugin):
 '''
 
 JUDGE = '''
-from secondbrain import Plugin, approval_mode
+from secondbrain import Plugin, capability
 
 class Judge(Plugin):
     name = "judge"
     seen = []
 
-    @approval_mode("judge")
+    @capability("judge", kind="approval_mode")
     def judge(self, sdk, question: dict):
         """Records what it is shown; refuses, so the test can read the record through the refusal."""
         return question["text"] == "'agent' wants to delete a note: old/x.md is not a draft" \
@@ -66,7 +66,7 @@ def test_the_manifest_reads_a_label_and_checks_it(tmp_path):
     (m,) = manifest.read(p).methods
     assert (m.full_name, m.label) == ("notes.delete", "delete a note")
     for bad, words in [('label=3', "plain text"), ('label="a" * 100', "plain text"),
-                       ('label="' + "x" * 81 + '"', "at most 80"), ('title="x"', "if you like, a label")]:
+                       ('label="' + "x" * 81 + '"', "at most 80"), ('title="x"', "keywords other than label and kind belong to a kind")]:
         p.write_text(f"from secondbrain import Plugin, capability\nclass X(Plugin):\n    name = 'x'\n"
                      f"    @capability('x', {bad})\n    def go(self, sdk): pass\n")
         with pytest.raises(ManifestError, match=words):

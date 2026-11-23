@@ -34,17 +34,19 @@ from secondbrain.plugin import BUILTIN_MODES, MAX_LABEL, MAX_MEMORY_MB, MAX_TIME
 from secondbrain.sdk import SDK
 
 ENTRY = "plugin.py"                        # the entry file of a folder plugin
+SCRIPT_ENTRY = "main.py"                   # the entry file of a folder script
 DECLARATIONS = ("name", "description", "requires", "pip", "settings", "autoload", "subprocess", "timeout", "memory_mb",
-                "min_approval_mode")
+                "min_approval_mode", "kinds")
 
 BASE_NAMES = ("Plugin", "secondbrain.Plugin", "secondbrain.plugin.Plugin")
 CAPABILITY_NAMES = ("capability", "secondbrain.capability", "secondbrain.plugin.capability")
-MODE_NAMES = ("approval_mode", "secondbrain.approval_mode", "secondbrain.plugin.approval_mode")
-DIALOG_NAMES = ("dialog", "secondbrain.dialog", "secondbrain.plugin.dialog")
 POLICY_NAMES = ("policy", "secondbrain.policy", "secondbrain.plugin.policy")
-HOOKS = ("on_load", "on_unload")
-CONTRACT_NAMES = ("Plugin", "capability", "approval_mode", "dialog", "policy")
-SDK_NAMES = ("Failed", "Denied", "available", "ask", "never")   # sdk attributes that are not capabilities
+HOOKS = ("on_load", "on_unload", "on_install", "on_uninstall")
+CONTRACT_NAMES = ("Plugin", "capability", "policy")
+SDK_NAMES = ("Failed", "Denied", "available", "ask", "never", "caller", "context", "scope")   # sdk attributes that are not capabilities
+KIND_GRANT = "kind:"          # a grant "kind:tool": the code calls members of the kind 'tool' chosen at run time
+KIND_CALLS = ("kinds.list", "kinds.call")   # the built-ins that take a kind: its name must be a literal
+KIND_KEYS = ("description", "params", "methods", "required", "meta", "closed")   # what a kind's definition may hold
 
 # A method may not be named like anything on the Plugin base class, and a
 # capability may not be named like an SDK attribute or a Python keyword
@@ -77,18 +79,13 @@ class Method:
     returns: str = ""               # source text of the return annotation
     doc: str = ""
     label: str = ""                 # what it does in plain words ("add a row to a table"); "" if not given
+    kind: str = ""                  # what it is for ("tool", "dialog"), as some plugin's 'kinds' defines it; "" if nothing
+    meta: dict = field(default_factory=dict, compare=False)   # its data for that kind: the other @capability keywords
+    stream: bool = False            # it yields: a caller gets a stream
 
     @property
     def full_name(self) -> str:     # "db.insert"
         return f"{self.capability}.{self.name}"
-
-
-@dataclass(frozen=True)
-class Mode:
-    """An approval mode a plugin offers: @approval_mode("name") on def method(self, sdk, question)."""
-    name: str                       # "careful"
-    method: str                     # the Python method implementing it
-    doc: str = ""                   # its docstring: what the mode does, for the person choosing
 
 
 @dataclass(frozen=True)
@@ -118,8 +115,7 @@ class Manifest:
     settings: dict[str, dict[str, Any]] = field(default_factory=dict)
     hooks: tuple[str, ...] = ()           # which lifecycle hooks the class defines
     digest: str = ""                      # one sha256 over all files: changes if any file changes
-    modes: tuple[Mode, ...] = ()          # the approval modes it offers (@approval_mode)
-    dialog: str = ""                      # its @dialog method: it can put dialogs to a person
+    kinds: dict[str, dict[str, Any]] = field(default_factory=dict)   # the kinds of method it defines (Plugin.kinds)
     policies: tuple[Policy, ...] = ()     # its own rules for its methods (@policy)
     autoload: bool = True                 # False: loaded only on request
     subprocess: bool = False              # True: always its own process
@@ -132,7 +128,8 @@ class Manifest:
         """Capabilities this plugin calls but does not require: if one is missing,
         the call raises sdk.Failed and the plugin carries on. (Core capabilities
         such as log are always there, so they show up here too.)"""
-        return tuple(sorted({g.split(".")[0] for g in self.grants} - set(self.requires) - set(self.provides)))
+        return tuple(sorted({g.split(".")[0] for g in self.grants if not g.startswith(KIND_GRANT)}
+                            - set(self.requires) - set(self.provides)))
 
     def defaults(self) -> dict[str, Any]:
         return {k: spec["default"] for k, spec in self.settings.items()}
@@ -140,12 +137,15 @@ class Manifest:
 
 @dataclass(frozen=True)
 class ScriptManifest:
-    """A script: one .py file with a module-level entry function, main(sdk, **kwargs).
-    It may declare its own limits at module level: timeout = 300, memory_mb = 512."""
-    path: Path
+    """A script: a .py file with a module-level entry function, main(sdk, **kwargs),
+    or a folder holding main.py and the helper files it imports (from .helper
+    import x), as a plugin folder holds plugin.py. It may declare its own limits
+    at module level: timeout = 300, memory_mb = 512."""
+    path: Path                            # the file, or the folder
+    name: str                             # the file's stem, or the folder's name
     root: Path
     entry: str
-    files: dict[str, str]
+    files: dict[str, str]                 # relative path -> sha256, entry first
     grants: tuple[str, ...]
     functions: tuple[str, ...]            # module-level functions taking sdk first: possible entry points
     digest: str
@@ -201,7 +201,8 @@ def read(path: str | Path) -> Manifest:
         if "default" not in spec or not _is_json(spec["default"]):
             raise ManifestError(f"{where}: setting '{key}' needs a JSON-shaped 'default'")
 
-    methods, hooks, modes, dialog, policies = _methods(where, cls)
+    methods, hooks, policies = _methods(where, cls)
+    kinds = _kinds(where, decl.get("kinds", {}))
     autoload, subprocess = decl.get("autoload", True), decl.get("subprocess", False)
     if not isinstance(autoload, bool) or not isinstance(subprocess, bool):
         raise ManifestError(f"{where}: 'autoload' and 'subprocess' must be True or False")
@@ -216,7 +217,7 @@ def read(path: str | Path) -> Manifest:
                             "\"lockdown\", \"ask\" or a plugin's mode (yolo would add nothing); leave it out for none")
     provides = list(dict.fromkeys(m.capability for m in methods))
     for cap in provides:
-        if cap in RESERVED_CAPABILITIES:
+        if cap in RESERVED_CAPABILITIES or cap == "kinds":       # "kinds" is the floor's built-in about kinds
             raise ManifestError(f"{where}: '{cap}' is a reserved name and cannot be a capability")
     for cap in set(requires) & set(provides):
         raise ManifestError(f"{where}: '{name}' requires '{cap}', which it provides itself")
@@ -229,18 +230,29 @@ def read(path: str | Path) -> Manifest:
         path=path, name=name, class_name=cls.name, root=root, entry=entry, files=files,
         description=description, requires=tuple(requires), provides=tuple(provides),
         methods=tuple(methods), grants=tuple(sorted(grants)), pip=tuple(pip), settings=settings,
-        hooks=tuple(hooks), digest=_digest(files), modes=tuple(modes), dialog=dialog, policies=tuple(policies),
+        hooks=tuple(hooks), digest=_digest(files), kinds=kinds, policies=tuple(policies),
         autoload=autoload, subprocess=subprocess, timeout=float(timeout), memory_mb=memory_mb,
         min_approval_mode=minimum,
     )
 
 
 def read_script(path: str | Path) -> ScriptManifest:
-    """Read a script: one file, entry functions at module level taking sdk first."""
+    """Read a script — a .py file, or a folder holding main.py (given as either
+    path) — with its entry functions: the module-level ones taking sdk first."""
     path = Path(path)
-    trees = _collect(path.parent, path.name, folder=False)
-    tree = trees[path.name]
-    _refuse_aliases(path, tree)
+    if path.name == SCRIPT_ENTRY and not path.is_dir():
+        path = path.parent
+    if path.is_dir():
+        root, entry, folder = path, SCRIPT_ENTRY, True
+        if not (path / SCRIPT_ENTRY).is_file():
+            raise ManifestError(f"{path}: a folder script needs an entry file named {SCRIPT_ENTRY}")
+    else:
+        root, entry, folder = path.parent, path.name, False
+    trees = _collect(root, entry, folder, kind="script")
+    tree = trees[entry]
+    for rel, t in trees.items():
+        _refuse_aliases(root / rel, t)
+    path = root / entry                                   # the entry file: what the messages below name
     entries = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
                and n.args.args and n.args.args[0].arg == "sdk"]
     for n in entries:
@@ -269,16 +281,22 @@ def read_script(path: str | Path) -> ScriptManifest:
         raise ManifestError(f"{path}: 'timeout' must be a number of seconds above 0 and at most {MAX_TIMEOUT:g}")
     if isinstance(memory_mb, bool) or not isinstance(memory_mb, int) or not 64 <= memory_mb <= MAX_MEMORY_MB:
         raise ManifestError(f"{path}: 'memory_mb' must be a whole number of megabytes from 64 to {MAX_MEMORY_MB}")
-    files = {path.name: _sha(path)}
-    return ScriptManifest(path=path, root=path.parent, entry=path.name, files=files,
-                          grants=tuple(sorted(_grants(path, tree))), functions=functions, digest=_digest(files),
-                          doc=ast.get_docstring(tree) or "", timeout=float(timeout), memory_mb=memory_mb)
+    grants: set[str] = set()
+    for rel, t in trees.items():
+        grants |= _grants(root / rel, t)
+    files = {rel: _sha(root / rel) for rel in trees}
+    return ScriptManifest(path=root if folder else path, name=root.name if folder else path.stem, root=root,
+                          entry=entry, files=files, grants=tuple(sorted(grants)), functions=functions,
+                          digest=_digest(files), doc=ast.get_docstring(tree) or "", timeout=float(timeout),
+                          memory_mb=memory_mb)
 
 
 # --- files -------------------------------------------------------------------
 
-def _collect(root: Path, entry: str, folder: bool) -> dict[str, ast.Module]:
+def _collect(root: Path, entry: str, folder: bool, kind: str = "plugin") -> dict[str, ast.Module]:
     """Parse the entry file and every file it reaches by relative import."""
+    layout = (f"make it a folder with {ENTRY} and its helpers" if kind == "plugin"
+              else f"make it a folder: scripts/<name>/{SCRIPT_ENTRY} + helpers")
     trees: dict[str, ast.Module] = {}
     todo = [entry]
     while todo:
@@ -287,13 +305,13 @@ def _collect(root: Path, entry: str, folder: bool) -> dict[str, ast.Module]:
             continue
         path = root / rel
         if path.is_symlink() or not path.resolve().is_relative_to(root.resolve()):
-            raise ManifestError(f"{path}: plugin files may not be symlinks or lie outside the plugin's folder")
+            raise ManifestError(f"{path}: the files may not be symlinks or lie outside the plugin's (or script's) folder")
         trees[rel] = tree = _parse(path)
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom) and node.level:
                 if not folder:
-                    raise ManifestError(f"{path}:{node.lineno}: a single-file plugin has no files beside it to import; "
-                                        f"make it a folder with {ENTRY} and its helpers")
+                    raise ManifestError(f"{path}:{node.lineno}: a single-file {kind} has no files beside it to import; "
+                                        f"{layout}")
                 todo += _resolve(root, rel, node)
     return trees
 
@@ -312,7 +330,7 @@ def _resolve(root: Path, rel: str, node: ast.ImportFrom) -> list[str]:
     module = _module_file(root, target)
     if parts:
         if module is None:
-            raise ManifestError(f"{at}: cannot find '{'.' * node.level}{node.module}' in the plugin's folder")
+            raise ManifestError(f"{at}: cannot find '{'.' * node.level}{node.module}' beside it")
         found.append(module)
     elif (root / target / "__init__.py").is_file():
         found.append((target / "__init__.py").as_posix())
@@ -321,7 +339,7 @@ def _resolve(root: Path, rel: str, node: ast.ImportFrom) -> list[str]:
         if sub:
             found.append(sub)
         elif not parts and not (root / target / "__init__.py").is_file():
-            raise ManifestError(f"{at}: cannot find '{'.' * node.level}{alias.name}' in the plugin's folder")
+            raise ManifestError(f"{at}: cannot find '{'.' * node.level}{alias.name}' beside it")
     return found
 
 
@@ -390,9 +408,8 @@ def _names(path: Path, key: str, value: Any) -> list[str]:
 
 # --- provided methods and hooks ---------------------------------------------
 
-def _methods(path: Path, cls: ast.ClassDef) -> tuple[list[Method], list[str], list[Mode], str, list[Policy]]:
-    methods, hooks, modes, policies, seen = [], [], [], [], set()
-    dialog = ""
+def _methods(path: Path, cls: ast.ClassDef) -> tuple[list[Method], list[str], list[Policy]]:
+    methods, hooks, policies, seen = [], [], [], set()
     for node in cls.body:
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
@@ -405,15 +422,6 @@ def _methods(path: Path, cls: ast.ClassDef) -> tuple[list[Method], list[str], li
             if [x.arg for x in a.args] != ["self", "sdk"] or a.vararg or a.kwarg or a.kwonlyargs or a.posonlyargs:
                 raise ManifestError(f"{at}: {node.name} must be written 'def {node.name}(self, sdk):'")
             hooks.append(node.name)
-        if any(_dotted(d) in DIALOG_NAMES for d in node.decorator_list):
-            if dialog:
-                raise ManifestError(f"{at}: a plugin has one @dialog method; '{dialog}' is already it")
-            dialog = _dialog(at, node)
-            continue
-        mode_marks = [d for d in node.decorator_list if _dotted(d) in MODE_NAMES]
-        if mode_marks:
-            modes.append(_mode(at, node, mode_marks, modes))
-            continue
         policy_marks = [d for d in node.decorator_list if _dotted(d) in POLICY_NAMES]
         if policy_marks:
             policies.append(_policy(at, node, policy_marks, policies))
@@ -424,7 +432,7 @@ def _methods(path: Path, cls: ast.ClassDef) -> tuple[list[Method], list[str], li
         _not_async(at, node, f"def {node.name}(self, sdk, ...):")
         if len(node.decorator_list) != 1:
             raise ManifestError(f"{at}: method '{node.name}' may carry no decorator other than @capability")
-        cap, label = _capability_of(at, marks[0], node.name)
+        cap, label, kind, meta = _capability_of(at, marks[0], node.name)
         if not NAME_RE.match(node.name):
             raise ManifestError(f"{at}: method '{node.name}' must match {NAME_RE.pattern!r}")
         if node.name in RESERVED_METHODS or node.name in HOOKS:
@@ -432,10 +440,7 @@ def _methods(path: Path, cls: ast.ClassDef) -> tuple[list[Method], list[str], li
         if node.name in seen:
             raise ManifestError(f"{at}: method '{node.name}' is defined twice")
         seen.add(node.name)
-        methods.append(dataclasses.replace(_method(at, cap, node), label=label))
-    for mode in modes:
-        if mode.method in seen:
-            raise ManifestError(f"{path}: method '{mode.method}' is defined twice")
+        methods.append(dataclasses.replace(_method(at, cap, node), label=label, kind=kind, meta=meta))
     provided = {m.full_name for m in methods}
     for p in policies:
         if p.name in seen:
@@ -443,7 +448,7 @@ def _methods(path: Path, cls: ast.ClassDef) -> tuple[list[Method], list[str], li
         if p.method not in provided:       # a policy judges one of its own plugin's methods, not another's
             raise ManifestError(f"{path}: @policy(\"{p.method}\") on '{p.name}' names no @capability method of this class; "
                                 f"a policy judges a method of its own plugin, e.g. @policy(\"{next(iter(provided), 'notes.delete')}\")")
-    return methods, hooks, modes, dialog, policies
+    return methods, hooks, policies
 
 
 def _not_async(at: str, node: ast.FunctionDef | ast.AsyncFunctionDef, shape: str) -> None:
@@ -452,45 +457,6 @@ def _not_async(at: str, node: ast.FunctionDef | ast.AsyncFunctionDef, shape: str
     if isinstance(node, ast.AsyncFunctionDef):
         raise ManifestError(f"{at}: '{node.name}' is async; write it as a plain def: '{shape}' "
                             "(the floor does not await it, so an async one would never run)")
-
-
-def _dialog(at: str, node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
-    """@dialog on def method(self, sdk, dialog)."""
-    _not_async(at, node, f"def {node.name}(self, sdk, dialog):")
-    if len(node.decorator_list) != 1 or isinstance(node.decorator_list[0], ast.Call):
-        raise ManifestError(f"{at}: write @dialog alone, with no arguments and no other decorator")
-    if node.name in RESERVED_METHODS or node.name in HOOKS:
-        raise ManifestError(f"{at}: '{node.name}' is reserved on Plugin; rename the method")
-    a = node.args
-    if [x.arg for x in a.args][:2] != ["self", "sdk"] or len(a.args) != 3 or a.vararg or a.kwarg \
-            or a.kwonlyargs or a.posonlyargs or a.defaults:
-        raise ManifestError(f"{at}: the @dialog method must be written 'def {node.name}(self, sdk, dialog):'")
-    return node.name
-
-
-def _mode(at: str, node: ast.FunctionDef | ast.AsyncFunctionDef, marks: list, earlier: list[Mode]) -> Mode:
-    """@approval_mode("name") on def method(self, sdk, question)."""
-    _not_async(at, node, f"def {node.name}(self, sdk, question):")
-    if len(node.decorator_list) != 1:
-        raise ManifestError(f"{at}: '{node.name}' may carry @approval_mode and no other decorator")
-    mark = marks[0]
-    if not (isinstance(mark, ast.Call) and not mark.keywords and len(mark.args) == 1
-            and isinstance(mark.args[0], ast.Constant) and isinstance(mark.args[0].value, str)):
-        raise ManifestError(f"{at}: @approval_mode takes only the mode's name, e.g. @approval_mode(\"careful\")")
-    name = mark.args[0].value
-    if not NAME_RE.match(name):
-        raise ManifestError(f"{at}: approval mode name {name!r} must match {NAME_RE.pattern!r}")
-    if name in BUILTIN_MODES:
-        raise ManifestError(f"{at}: '{name}' is one of the floor's own approval modes; choose another name")
-    if any(m.name == name for m in earlier):
-        raise ManifestError(f"{at}: approval mode '{name}' is offered twice")
-    if node.name in RESERVED_METHODS or node.name in HOOKS:
-        raise ManifestError(f"{at}: '{node.name}' is reserved on Plugin; rename the method")
-    a = node.args
-    if [x.arg for x in a.args][:2] != ["self", "sdk"] or len(a.args) != 3 or a.vararg or a.kwarg \
-            or a.kwonlyargs or a.posonlyargs or a.defaults:
-        raise ManifestError(f"{at}: an approval mode must be written 'def {node.name}(self, sdk, question):'")
-    return Mode(name, node.name, ast.get_docstring(node) or "")
 
 
 def _policy(at: str, node: ast.FunctionDef | ast.AsyncFunctionDef, marks: list, earlier: list[Policy]) -> Policy:
@@ -516,27 +482,100 @@ def _policy(at: str, node: ast.FunctionDef | ast.AsyncFunctionDef, marks: list, 
     return Policy(method, node.name, ast.get_docstring(node) or "")
 
 
-def _capability_of(at: str, mark: ast.AST, method: str) -> tuple[str, str]:
-    """The capability name and the optional label: @capability("db", label="add a row")."""
+def _capability_of(at: str, mark: ast.AST, method: str) -> tuple[str, str, str, dict]:
+    """The capability name, the optional label, the optional kind and the kind's
+    keywords: @capability("pdf", label="read a PDF", kind="parser", extensions=[".pdf"])."""
     if not isinstance(mark, ast.Call):
         raise ManifestError(f"{at}: say which capability '{method}' belongs to, e.g. @capability(\"db\")")
-    extra = [k for k in mark.keywords if k.arg != "label"]
-    if extra or len(mark.args) != 1 or not isinstance(mark.args[0], ast.Constant) or not isinstance(mark.args[0].value, str):
-        raise ManifestError(f"{at}: @capability takes the capability name and, if you like, a label: "
+    if len(mark.args) != 1 or not isinstance(mark.args[0], ast.Constant) or not isinstance(mark.args[0].value, str) \
+            or any(k.arg is None for k in mark.keywords):
+        raise ManifestError(f"{at}: @capability takes the capability name and, if you like, a label and a kind: "
                             f"@capability(\"db\", label=\"add a row to a table\") (safety is decided by the floor, "
                             "not the plugin)")
     cap = mark.args[0].value
     if not NAME_RE.match(cap):
         raise ManifestError(f"{at}: capability name {cap!r} must match {NAME_RE.pattern!r} (e.g. 'db')")
-    label = ""
+    label, kind, meta = "", "", {}
+    seen: set[str] = set()
     for k in mark.keywords:
-        if not (isinstance(k.value, ast.Constant) and isinstance(k.value.value, str)):
-            raise ManifestError(f"{at}: the label of '{method}' must be plain text, e.g. label=\"add a row to a table\"")
-        label = k.value.value.strip()
-        if "\n" in label or len(label) > MAX_LABEL:
-            raise ManifestError(f"{at}: the label of '{method}' must be a few words on one line, at most {MAX_LABEL} "
-                                "characters")
-    return cap, label
+        if k.arg in seen:                       # Python refuses it only when the code runs
+            raise ManifestError(f"{at}: keyword '{k.arg}' is given twice on '{method}'")
+        seen.add(k.arg)
+        if k.arg in ("label", "kind"):
+            if not (isinstance(k.value, ast.Constant) and isinstance(k.value.value, str)):
+                raise ManifestError(f"{at}: the {k.arg} of '{method}' must be plain text, e.g. {k.arg}=\"{'add a row to a table' if k.arg == 'label' else 'tool'}\"")
+            if k.arg == "label":
+                label = k.value.value.strip()
+                if "\n" in label or len(label) > MAX_LABEL:
+                    raise ManifestError(f"{at}: the label of '{method}' must be a few words on one line, at most {MAX_LABEL} "
+                                        "characters")
+            else:
+                kind = k.value.value
+                if not NAME_RE.match(kind):
+                    raise ManifestError(f"{at}: the kind of '{method}' must match {NAME_RE.pattern!r} (e.g. 'tool')")
+            continue
+        if k.arg == "sdk" or keyword.iskeyword(k.arg):
+            raise ManifestError(f"{at}: '{k.arg}' cannot be a keyword of '{method}'")
+        try:
+            meta[k.arg] = ast.literal_eval(k.value)
+        except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
+            raise ManifestError(f"{at}: '{k.arg}' on '{method}' must be a literal, e.g. {k.arg}=[\".pdf\"]") from None
+        if not _is_json(meta[k.arg]):
+            raise ManifestError(f"{at}: '{k.arg}' on '{method}' must be JSON-shaped (strings, numbers, lists, dicts)")
+    if meta and not kind:
+        raise ManifestError(f"{at}: on '{method}', keywords other than label and kind belong to a kind; "
+                            f"say which with kind=\"...\" (got {', '.join(meta)})")
+    return cap, label, kind, meta
+
+
+def _kinds(path: Path, value: Any) -> dict[str, dict[str, Any]]:
+    """The 'kinds' declaration (see Plugin.kinds), checked key by key."""
+    if not isinstance(value, dict) or not all(isinstance(k, str) and isinstance(v, dict) for k, v in value.items()):
+        raise ManifestError(f"{path}: 'kinds' must be a dict of {{name: {{'description': ..., ...}}}}")
+    for name, spec in value.items():
+        where = f"{path}: kinds[{name!r}]"
+        if not NAME_RE.match(name):
+            raise ManifestError(f"{where}: a kind's name must match {NAME_RE.pattern!r}")
+        unknown = [k for k in spec if k not in KIND_KEYS]
+        if unknown:
+            raise ManifestError(f"{where}: unknown key {unknown[0]!r}; a kind has {', '.join(KIND_KEYS)}")
+        if not isinstance(spec.get("description"), str) or not spec["description"].strip():
+            raise ManifestError(f"{where}: 'description' is required: what a member of this kind is for, in a sentence")
+        if "params" in spec and "methods" in spec:
+            raise ManifestError(f"{where}: 'params' and 'methods' cannot both be given")
+        if "required" in spec and "methods" not in spec:
+            raise ManifestError(f"{where}: 'required' goes with 'methods'")
+        if "params" in spec:
+            _identifiers(where, "params", spec["params"])
+        if "methods" in spec:
+            methods = spec["methods"]
+            if not isinstance(methods, dict) or not methods:
+                raise ManifestError(f"{where}: 'methods' must be a dict of {{method name: [its parameter names]}}")
+            for m, params in methods.items():
+                if not (isinstance(m, str) and NAME_RE.match(m)) or keyword.iskeyword(m):
+                    raise ManifestError(f"{where}: method name {m!r} must match {NAME_RE.pattern!r} and not be a Python keyword")
+                _identifiers(where, f"methods[{m!r}]", params)
+            required = spec.get("required", list(methods))
+            _identifiers(where, "required", required)
+            missing = [r for r in required if r not in methods]
+            if missing:
+                raise ManifestError(f"{where}: 'required' names {missing[0]!r}, which is not in 'methods'")
+        meta = spec.get("meta", {})
+        if not isinstance(meta, dict) or not all(isinstance(k, str) and k.isidentifier() and not keyword.iskeyword(k)
+                                                and k != "sdk" and _is_json(v) for k, v in meta.items()):
+            raise ManifestError(f"{where}: 'meta' must be a dict of {{keyword: its JSON-shaped default}} "
+                                "(a keyword a member could write: not 'sdk', not a Python keyword)")
+        if "label" in meta or "kind" in meta:
+            raise ManifestError(f"{where}: 'label' and 'kind' are @capability's own keywords, not meta")
+        if not isinstance(spec.get("closed", False), bool):
+            raise ManifestError(f"{where}: 'closed' must be True or False")
+    return value
+
+
+def _identifiers(where: str, key: str, value: Any) -> None:
+    if not isinstance(value, list) or not all(isinstance(v, str) and v.isidentifier() and not keyword.iskeyword(v)
+                                              and v not in ("self", "sdk") for v in value) or len(set(value)) != len(value):
+        raise ManifestError(f"{where}: {key!r} must be a list of distinct parameter names after self and sdk, e.g. [\"path\"]")
 
 
 def _method(at: str, cap: str, node: ast.FunctionDef) -> Method:
@@ -563,7 +602,19 @@ def _method(at: str, cap: str, node: ast.FunctionDef) -> Method:
         params.append(Parameter(arg.arg, _src(arg.annotation), value, has_default))
     if a.kwarg:
         params.append(Parameter("**" + a.kwarg.arg, _src(a.kwarg.annotation)))
-    return Method(cap, node.name, tuple(params), _src(node.returns), ast.get_docstring(node) or "")
+    # A method that yields hands its caller a stream; a yield inside a nested def or lambda is not this method's.
+    stream = any(isinstance(n, (ast.Yield, ast.YieldFrom)) for n in _body_nodes(node))
+    return Method(cap, node.name, tuple(params), _src(node.returns), ast.get_docstring(node) or "", stream=stream)
+
+
+def _body_nodes(fn: ast.FunctionDef):
+    """Every node of a function's body, not descending into nested functions or classes."""
+    todo = list(fn.body)
+    while todo:
+        node = todo.pop()
+        yield node
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            todo.extend(ast.iter_child_nodes(node))
 
 
 # --- grants: what the code calls through the SDK -----------------------------
@@ -574,6 +625,9 @@ def _grants(path: Path, tree: ast.Module) -> set[str]:
     The SDK is the name 'sdk' — a parameter. Allowed uses:
       sdk.<cap>.<method>(...)          the normal call
       sdk.call("<cap>.<method>", ...)  the same, by literal name
+      sdk.kinds.list("tool") / sdk.kinds.call("tool", name, args)
+                                       the members of a kind, chosen at run time: the kind
+                                       is a literal, and is recorded as a grant "kind:tool"
       sdk.Failed / sdk.Denied / sdk.available()
       f(sdk), f(x, sdk=sdk)            handing it to a helper
       Thread(target=f, args=(sdk,))    ... including in a tuple of arguments
@@ -608,6 +662,8 @@ def _grants(path: Path, tree: ast.Module) -> set[str]:
                 first = grand.args[0] if grand.args else None
                 if isinstance(first, ast.Constant) and isinstance(first.value, str) and re.fullmatch(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", first.value):
                     found.add(first.value)
+                    if first.value in KIND_CALLS:
+                        found.add(_kind_grant(at, first.value, grand.args[1:], grand.keywords))
                     continue
                 raise ManifestError(f"{at}: sdk.call needs a literal name like \"db.insert\" so the floor can see what it calls")
             if isinstance(grand, ast.Attribute) and grand.value is parent:
@@ -617,11 +673,24 @@ def _grants(path: Path, tree: ast.Module) -> set[str]:
                 if isinstance(after, ast.Attribute) and after.value is grand:
                     raise ManifestError(f"{at}: nothing may be read off 'sdk.{parent.attr}.{grand.attr}'; call it")
                 found.add(f"{parent.attr}.{grand.attr}")
+                if f"{parent.attr}.{grand.attr}" in KIND_CALLS:
+                    call = after if isinstance(after, ast.Call) and after.func is grand else None
+                    found.add(_kind_grant(at, f"{parent.attr}.{grand.attr}", call.args if call else [],
+                                          call.keywords if call else []))
                 continue
             raise ManifestError(f"{at}: use 'sdk.{parent.attr}.<method>(...)' directly; the floor must see which method is called")
         raise ManifestError(f"{at}: sdk can be used as sdk.<capability>.<method>(...) or handed to a function; "
                             "don't store it or pass it around otherwise, so the floor can see what this plugin calls")
     return found
+
+
+def _kind_grant(at: str, method: str, args: list, keywords: list) -> str:
+    """The grant "kind:tool" for sdk.kinds.list("tool") / sdk.kinds.call("tool", ...):
+    the kind must be a literal, so the floor can see what the code may reach."""
+    kind = args[0] if args else next((k.value for k in keywords if k.arg == "kind"), None)
+    if isinstance(kind, ast.Constant) and isinstance(kind.value, str) and NAME_RE.match(kind.value):
+        return KIND_GRANT + kind.value
+    raise ManifestError(f'{at}: sdk.{method} needs a literal kind name like "tool", so the floor can see what it may reach')
 
 
 # --- helpers -----------------------------------------------------------------

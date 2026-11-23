@@ -29,7 +29,7 @@ from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from floor import discovery, paths, policy, syscalls
+from floor import discovery, kinds, paths, policy, store, syscalls
 from secondbrain.manifest import Manifest
 
 if TYPE_CHECKING:
@@ -90,6 +90,7 @@ class Changes:
 class Registry:
     def __init__(self) -> None:
         self.records: dict[str, Record] = {}
+        self.found: discovery.Discovery | None = None   # the last scan's discovery (the install sweep reads it)
 
     # --- reading the folders -----------------------------------------------------------
     def scan(self) -> dict[str, Record]:
@@ -98,7 +99,7 @@ class Registry:
         FAILED record under its file name, unless a good plugin in the same or a more
         specific tree has that name. A broken draft that hides a good plugin in a less
         specific tree says so: the good one is not loaded until the draft is fixed or removed."""
-        found = discovery.discover(paths.dirs("plugins"))
+        found = self.found = discovery.discover(paths.dirs("plugins"))
         fresh = {name: Record(name, m.path, _tree(m.path), m, trusted=found.trusted.get(name, False),
                               held="" if m.autoload else NOT_AUTOLOADED)
                  for name, m in found.plugins.items()}
@@ -172,17 +173,25 @@ class Registry:
                 parts.append(f"'{cap}' (provided by '{o.name}', which is {o.state.value})")
         return "waiting for " + ", ".join(parts) if parts else record.error
 
-    def describe(self, record: Record) -> dict:
+    def definitions(self, running=()) -> dict[str, dict]:
+        """Every kind defined by a plugin on disk, or by the floor (floor/kinds.py);
+        'running' are the manifests of the plugins on offer now, whose kinds stay theirs."""
+        return kinds.definitions((r.manifest for r in self.records.values() if r.manifest), running)
+
+    def describe(self, record: Record, installed: dict | None = None) -> dict:
         m = record.manifest
         box = record.box if record.box and not record.box.dead else None
         return {"name": record.name, "description": m.description if m else "", "state": record.state.value,
                 "tree": record.tree, "trusted": record.trusted, "path": str(record.path), "provides": list(record.provides),
                 "requires": list(record.requires), "running": record.state is State.ACTIVE,
-                "modes": [mode.name for mode in m.modes] if m else [],
+                "kinds": list(m.kinds) if m else [],                             # the kinds it defines
+                "members": {x.full_name: x.kind for x in m.methods if x.kind} if m else {},   # its methods that have a kind
+                "notes": kinds.notes(m, self.definitions()) if m else [],
                 "policies": [p.method for p in m.policies] if m else [],       # the methods it has its own rules for
-                "answers_dialogs": bool(m and m.dialog), "autoload": m.autoload if m else True,
+                "autoload": m.autoload if m else True,
                 "min_approval_mode": m.min_approval_mode if m else "",
                 "where": box.where if box else None,
+                "installed": record.name in (installed if installed is not None else store.read("installed")),
                 "error": self.waiting(record) if record.state is State.PENDING else record.error}
 
 
