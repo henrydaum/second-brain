@@ -1,0 +1,234 @@
+"""The bundled agent plugin (bundled/plugins/agent): the turn loop on the mock model, through the
+real conversations, llm, mock and tools plugins on a scratch floor. A workspace plugin drives the
+agent the way a front end will (it reads the turn's stream) and records what the hooks see."""
+import textwrap
+
+import pytest
+
+from floor import installs, paths, store
+from floor.dispatch import Dispatcher
+from floor.lifecycle import Lifecycle
+from floor.policy import Chain
+
+# Drives the agent and records hook events. turn_ending sends the model back once when asked.
+DRIVER = '''
+    from secondbrain import Plugin, capability
+
+    class Driver(Plugin):
+        name = "driver"
+        requires = ["agent", "conversations"]
+
+        def on_load(self, sdk):
+            self.seen = []
+            self.sent_back = 0
+
+        @capability("driver")
+        def say(self, sdk, text, title=""):
+            c = sdk.conversations.create(title)
+            sdk.conversations.act(c, "UserSaid", {"text": text})
+            return c
+
+        @capability("driver")
+        def run(self, sdk, conversation, stop_after_deltas=0):
+            events, deltas = [], 0
+            for event in sdk.agent.turn(conversation):
+                events.append(event)
+                if event["type"] == "text":
+                    deltas += 1
+                    if stop_after_deltas and deltas == stop_after_deltas:
+                        sdk.agent.stop(conversation)
+            return events
+
+        @capability("driver")
+        def busy(self, sdk, conversation):
+            first = sdk.agent.turn(conversation)
+            it = iter(first)
+            opened = next(it)                               # TurnBegan landed: the turn is open
+            try:
+                list(sdk.agent.turn(conversation))
+                code = None
+            except sdk.Failed as exc:
+                code = exc.code
+            status = sdk.agent.status(conversation)
+            rest = list(it)
+            return {"opened": opened, "code": code, "status": status, "last": rest[-1]}
+
+        @capability("driver")
+        def events(self, sdk):
+            return self.seen
+
+        @capability("driver", kind="hook", points=["before_prompt", "before_model", "before_tool", "turn_ending"], order=50)
+        def on_hook(self, sdk, event):
+            point = event["point"]
+            self.seen.append({"point": point, "scope": dict(sdk.context),
+                              "messages": event.get("messages"), "text": event.get("text")})
+            if point == "before_prompt":
+                return ["Remember: the driver is watching."]
+            if point == "turn_ending" and "send me back" in (event.get("text") or "") and not self.sent_back:
+                self.sent_back += 1
+                return {"send_back": "say second time"}
+            return None
+'''
+
+
+def put(name, text):
+    folder = paths.WORKSPACE.path / "plugins"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{name}.py"
+    path.write_text(textwrap.dedent(text))
+    return path
+
+
+@pytest.fixture
+def life(tmp_path, logfile, monkeypatch):
+    paths.relocate(tmp_path / "data")                         # no bundled=: the real bundled plugins load
+    paths.ensure_layout()
+    monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
+    store.write("settings", {"floor.approval_mode": "yolo", "agent.max_steps": 2})
+    put("driver", DRIVER)
+    (paths.WORKSPACE.path / "hello.txt").write_text("hi\n")
+    d = Dispatcher()
+    life = Lifecycle(d)
+    life.start()
+    yield life
+    life.stop()
+    d.close()
+
+
+def call(life, method, *args, **kwargs):
+    return life.dispatcher.dispatch(Chain("user"), method, list(args), kwargs)
+
+
+def kinds(nodes):
+    return [n["kind"] for n in nodes]
+
+
+def node_kinds(events):
+    return [e["node"]["kind"] for e in events if e["type"] == "node"]
+
+
+# --- loading and the kind -------------------------------------------------------------------------
+
+def test_agent_loads_and_defines_tool(life):
+    states = {p["name"]: p["state"] for p in life.list()}
+    assert states["agent"] == "active" and states["tools"] == "active" and states["driver"] == "active", states
+    kind = {k["name"]: k for k in call(life, "kinds.defined")}["tool"]
+    assert kind["definer"] == "agent"
+    assert kind["meta"] == {"exclusive": False, "prompt": "", "schema": None}
+    members = {m["name"]: m for m in call(life, "kinds.list", "tool")}
+    assert "tools.read_file" in members and "agent.spawn_subagent" in members
+    assert members["tools.run_command"]["meta"]["exclusive"] is True
+    assert call(life, "agent.status", "c-none") == {"running": False, "step": 0, "turn": None, "stopping": False}
+
+
+# --- turns ---------------------------------------------------------------------------------------
+
+def test_a_text_turn_streams_and_lands_in_the_log(life):
+    c = call(life, "driver.say", "please say hello there world")
+    events = call(life, "driver.run", c)
+    assert [e["delta"] for e in events if e["type"] == "text"] == ["hello ", "there ", "world"]
+    assert node_kinds(events) == ["TurnBegan", "ModelSaid", "TurnEnded"]
+    assert events[-1] == {"type": "done", "reason": "completed", "detail": ""}
+    nodes = call(life, "conversations.read", c)
+    assert kinds(nodes) == ["UserSaid", "TurnBegan", "ModelSaid", "TurnEnded"]
+    said = nodes[2]
+    assert said["body"]["text"] == "hello there world" and said["by"] == "agent" and said["turn"] == nodes[1]["id"]
+    assert said["body"]["usage"]["output_tokens"] == 3
+    assert call(life, "conversations.phase", c)["turn_open"] is False
+    assert call(life, "agent.status", c)["running"] is False
+
+
+def test_a_tool_call_runs_through_the_tools_plugin(life):
+    c = call(life, "driver.say", 'use tools__list_files args {"pattern": "*.txt"}')
+    events = call(life, "driver.run", c)
+    # the mock asks for the tool on every model call, so the 2-step budget ends the turn as blocked
+    assert node_kinds(events) == ["TurnBegan", "ModelSaid", "ToolCalled", "ToolAnswered",
+                                  "ModelSaid", "ToolCalled", "ToolAnswered", "TurnEnded"]
+    assert events[-1]["reason"] == "blocked"
+    results = [e for e in events if e["type"] == "tool_result"]
+    assert len(results) == 2 and "hello.txt" in results[0]["result"] and results[0]["tool"] == "tools__list_files"
+    nodes = call(life, "conversations.read", c)
+    called, answered = nodes[3], nodes[4]
+    assert called["body"]["tool"] == "tools__list_files" and called["body"]["args"] == {"pattern": "*.txt"}
+    assert answered["body"]["call_id"] == called["body"]["call_id"] and answered["body"]["error"] is None
+    assert "hello.txt" in answered["body"]["result"]
+    calls = [e for e in call(life, "driver.events") if e["point"] == "before_tool"]
+    assert calls and calls[0]["scope"]["conversation"] == c and calls[0]["scope"]["turn"] == nodes[1]["id"]
+
+
+def test_hooks_shape_the_prompt_and_send_the_model_back(life):
+    c = call(life, "driver.say", "say send me back")
+    events = call(life, "driver.run", c)
+    assert events[-1]["reason"] == "completed"
+    nodes = call(life, "conversations.read", c)
+    assert kinds(nodes) == ["UserSaid", "TurnBegan", "ModelSaid", "UserSaid", "ModelSaid", "TurnEnded"]
+    assert nodes[3]["body"] == {"text": "say second time", "attachments": [], "hook": True} and nodes[3]["by"] == "agent"
+    assert nodes[4]["body"]["text"] == "second time"
+    seen = call(life, "driver.events")
+    points = [e["point"] for e in seen]
+    assert points == ["before_prompt", "before_model", "turn_ending", "before_prompt", "before_model", "turn_ending"]
+    system = seen[1]["messages"][0]
+    assert system["role"] == "system" and "Remember: the driver is watching." in system["content"]
+    assert "Second Brain" in system["content"]
+    assert seen[1]["messages"][1] == {"role": "user", "content": "say send me back"}
+    assert all(e["scope"]["conversation"] == c for e in seen)
+
+
+def test_stop_cuts_the_model_short(life):
+    c = call(life, "driver.say", "say " + " ".join(f"w{i}" for i in range(40)))
+    events = call(life, "driver.run", c, stop_after_deltas=3)
+    assert events[-1]["reason"] == "cancelled"
+    deltas = [e for e in events if e["type"] == "text"]
+    assert 3 <= len(deltas) < 40
+    nodes = call(life, "conversations.read", c)
+    assert kinds(nodes) == ["UserSaid", "TurnBegan", "ModelSaid", "TurnEnded"]
+    assert nodes[2]["body"]["interrupted"] is True and nodes[2]["body"]["text"].startswith("w0 w1 w2")
+    assert nodes[3]["body"]["reason"] == "cancelled"
+    assert call(life, "agent.stop", c) is False                                    # nothing runs now
+
+
+def test_a_second_turn_while_one_is_open_is_busy(life):
+    c = call(life, "driver.say", "say one two three")
+    out = call(life, "driver.busy", c)
+    assert out["opened"]["node"]["kind"] == "TurnBegan"
+    assert out["code"] == "busy"
+    assert out["status"]["running"] is True and out["status"]["turn"] == out["opened"]["node"]["id"]
+    assert out["last"]["reason"] == "completed"
+    assert kinds(call(life, "conversations.read", c)) == ["UserSaid", "TurnBegan", "ModelSaid", "TurnEnded"]
+
+
+def test_compaction_when_the_context_limit_is_tiny(life):
+    store.write("settings", {"floor.approval_mode": "yolo", "agent.max_steps": 2, "agent.context_limit": 10})
+    life.stop()
+    life.start()
+    c = call(life, "driver.say", "say alpha beta gamma delta")
+    call(life, "driver.run", c)
+    call(life, "conversations.act", c, "UserSaid", {"text": "say epsilon zeta eta theta"})
+    events = call(life, "driver.run", c)
+    assert events[-1]["reason"] == "completed"
+    nodes = call(life, "conversations.read", c)
+    assert "Compacted" in kinds(nodes)
+    compacted = next(n for n in nodes if n["kind"] == "Compacted")
+    assert compacted["by"] == "agent" and compacted["body"]["summary"] == "alpha beta gamma delta"   # the mock's "say" reading of the transcript
+    assert kinds(nodes) == ["Compacted", "TurnBegan", "ModelSaid", "TurnEnded", "UserSaid", "TurnBegan", "ModelSaid", "TurnEnded"]
+    assert compacted["body"]["covers"] == [nodes[1]["parent"], nodes[1]["parent"]]     # it stands for the first UserSaid
+    before_model = [e for e in call(life, "driver.events") if e["point"] == "before_model"]
+    assert before_model                                                            # the driver's hook still ran
+
+
+def test_spawn_subagent_forks_runs_and_reports(life):
+    c = call(life, "driver.say", 'use agent__spawn_subagent args {"prompt": "say child report ready", "title": "kid"}')
+    events = call(life, "driver.run", c)
+    results = [e for e in events if e["type"] == "tool_result"]
+    assert results[0]["result"] == "child report ready"
+    nodes = call(life, "conversations.read", c)
+    assert kinds(nodes)[:7] == ["UserSaid", "TurnBegan", "ModelSaid", "ToolCalled", "Forked", "SubagentSpawned",
+                                "SubagentReturned"]
+    child = nodes[4]["body"]["child"]
+    assert nodes[5]["body"] == {"child": child, "prompt": "say child report ready"}
+    assert nodes[6]["body"] == {"child": child, "report": "child report ready"}
+    child_nodes = call(life, "conversations.read", child)
+    assert kinds(child_nodes) == ["UserSaid", "UserSaid", "TurnBegan", "ModelSaid", "TurnEnded"]   # the parent's ask, then its own
+    assert child_nodes[0]["id"] == nodes[0]["id"]                                  # shared by reference, forked before the turn
+    listed = {row["conversation"]: row for row in call(life, "conversations.list")}
+    assert listed[child]["title"] == "kid" and listed[child]["parent_conversation"] == c

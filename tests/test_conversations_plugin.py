@@ -1,0 +1,290 @@
+"""The bundled conversations plugin (bundled/plugins/conversations): the log, its phase, hooks, forks, undo, follow."""
+import shutil
+import textwrap
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from floor import installs, paths, store
+from floor.dispatch import Dispatcher
+from floor.lifecycle import Lifecycle
+from floor.policy import Chain
+from secondbrain import Failed
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# A workspace plugin: a hook that records what it sees, and a door into 'act' from another caller.
+RECORDER = '''
+    from secondbrain import Plugin, capability
+
+    class Recorder(Plugin):
+        name = "recorder"
+        requires = ["conversations"]
+
+        def on_load(self, sdk):
+            self.seen = []
+
+        @capability("recorder", kind="hook", points=["UserSaid", "TurnEnded", "before_model"], order=50)
+        def on_event(self, sdk, event):
+            self.seen.append({"point": event.get("point"), "kind": (event.get("node") or {}).get("kind"),
+                              "scope": sdk.context.get("conversation"), "depth": (event.get("phase") or {}).get("depth")})
+            return "recorder saw " + str(event.get("point"))
+
+        @capability("recorder")
+        def events(self, sdk):
+            return self.seen
+
+        @capability("recorder")
+        def act(self, sdk, conversation, kind, body=None):
+            return sdk.conversations.act(conversation, kind, body)
+'''
+
+# A hook with a misspelt point: logged once and skipped, never called.
+MISSPELT = '''
+    from secondbrain import Plugin, capability
+
+    class Bad(Plugin):
+        name = "badhook"
+        requires = ["conversations"]
+
+        @capability("badhook", kind="hook", points=["UserSad"])
+        def on_event(self, sdk, event):
+            raise RuntimeError("never")
+'''
+
+
+def put(name, text):
+    folder = paths.WORKSPACE.path / "plugins"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{name}.py"
+    path.write_text(textwrap.dedent(text))
+    return path
+
+
+@pytest.fixture
+def life(logfile, monkeypatch, tmp_path):
+    paths.relocate(tmp_path / "data")                       # the real bundled tree: database + conversations load
+    paths.ensure_layout()
+    monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
+    store.write("settings", {"floor.approval_mode": "yolo"})
+    put("recorder", RECORDER)
+    put("badhook", MISSPELT)
+    d = Dispatcher()
+    life = Lifecycle(d)
+    life.start()
+    yield life
+    life.stop()
+    d.close()
+
+
+def call(life, method, *args, **kwargs):
+    return life.dispatcher.dispatch(Chain("user"), method, list(args), kwargs)
+
+
+def illegal(life, method, *args, **kwargs):
+    with pytest.raises(Failed) as info:
+        call(life, method, *args, **kwargs)
+    return info.value
+
+
+def states(life):
+    return {p["name"]: p["state"] for p in life.list()}
+
+
+def kinds(nodes):
+    return [n["kind"] for n in nodes]
+
+
+def open_turn(life, c, text="hi"):
+    """A user message and an open turn, as the agent would do it (here the user is the agent too)."""
+    call(life, "conversations.act", c, "UserSaid", {"text": text})
+    return call(life, "conversations.act", c, "TurnBegan", {})
+
+
+def test_loads_with_its_tables_and_creates(life):
+    assert states(life)["conversations"] == "active" and states(life)["recorder"] == "active"
+    assert call(life, "conversations.list") == []
+    c = call(life, "conversations.create", title="first")
+    rows = call(life, "conversations.list")
+    assert rows[0]["conversation"] == c and rows[0]["title"] == "first" and rows[0]["head"] is None
+    call(life, "conversations.title", c, "renamed")
+    assert call(life, "conversations.list")[0]["title"] == "renamed"
+    assert call(life, "conversations.read", c) == []
+    assert call(life, "conversations.phase", c)["depth"] == 0
+    assert illegal(life, "conversations.read", "c-nothing").code == "not_found"
+
+
+def test_a_turn_from_begin_to_end(life):
+    c = call(life, "conversations.create")
+    said = call(life, "conversations.act", c, "UserSaid", {"text": "hello"})
+    assert said["kind"] == "UserSaid" and said["body"] == {"text": "hello", "attachments": []}
+    assert said["by"] == "user" and said["parent"] is None and said["turn"] is None
+    began = call(life, "conversations.act", c, "TurnBegan", {})
+    assert began["turn"] == began["id"] and began["parent"] == said["id"]
+    phase = call(life, "conversations.phase", c)
+    assert phase["turn_open"] and phase["turn"] == began["id"] and phase["awaiting"] == "model"
+    call(life, "conversations.act", c, "ModelSaid", {"text": "", "tool_calls": [{"id": "t1"}]})
+    call(life, "conversations.act", c, "ToolCalled", {"call_id": "t1", "tool": "fs.read", "args": {"path": "a"}})
+    phase = call(life, "conversations.phase", c)
+    assert phase["awaiting"] == "tools" and phase["pending_calls"] == ["t1"]
+    answered = call(life, "conversations.act", c, "ToolAnswered", {"call_id": "t1", "result": "text"})
+    assert answered["turn"] == began["id"]
+    assert call(life, "conversations.phase", c)["awaiting"] == "model"
+    call(life, "conversations.act", c, "ModelSaid", {"text": "done"})
+    call(life, "conversations.act", c, "TurnEnded", {"reason": "completed"})
+    phase = call(life, "conversations.phase", c)
+    assert not phase["turn_open"] and phase["awaiting"] is None and phase["depth"] == 7
+    nodes = call(life, "conversations.read", c)
+    assert kinds(nodes) == ["UserSaid", "TurnBegan", "ModelSaid", "ToolCalled", "ToolAnswered", "ModelSaid", "TurnEnded"]
+    assert [n["parent"] for n in nodes[1:]] == [n["id"] for n in nodes[:-1]]
+    assert kinds(call(life, "conversations.read", c, until=nodes[2]["id"])) == ["UserSaid", "TurnBegan", "ModelSaid"]
+
+
+def test_illegal_actions_are_refused_with_the_reason(life):
+    c = call(life, "conversations.create")
+    err = illegal(life, "conversations.act", c, "ModelSaid", {"text": "x"})
+    assert err.code == "illegal" and "needs an open turn" in str(err)
+    assert illegal(life, "conversations.act", c, "TurnEnded", {"reason": "completed"}).code == "illegal"
+    assert illegal(life, "conversations.act", c, "UserSaid", {}).code == "invalid_argument"        # text is required
+    assert illegal(life, "conversations.act", c, "Shouted", {"text": "x"}).code == "invalid_argument"
+    open_turn(life, c)
+    assert "already open" in str(illegal(life, "conversations.act", c, "TurnBegan", {}))
+    err = illegal(life, "conversations.act", c, "ToolAnswered", {"call_id": "nope", "result": 1})
+    assert err.code == "illegal" and "nope" in str(err)
+    assert illegal(life, "conversations.act", c, "Compacted", {"summary": "s", "covers": ["a", "b"]}).code == "illegal"
+    assert call(life, "conversations.fork", c).startswith("c-")                    # a fork is legal mid-turn (subagents)
+    assert illegal(life, "conversations.undo", c, "n-x").code == "illegal"
+    assert illegal(life, "conversations.act", c, "ApprovalAnswered", {"answer": True}).code == "illegal"
+    call(life, "conversations.act", c, "ApprovalAsked", {"question": "may I?"})
+    assert call(life, "conversations.phase", c)["open_approval"]
+    call(life, "conversations.act", c, "ApprovalAnswered", {"answer": True})
+    assert not call(life, "conversations.phase", c)["open_approval"]
+
+
+def test_the_person_acts_mid_turn_but_the_agent_side_is_one_caller(life):
+    c = call(life, "conversations.create")
+    call(life, "recorder.act", c, "UserSaid", {"text": "hi"})
+    began = call(life, "recorder.act", c, "TurnBegan", {})                      # 'recorder' is the agent here
+    assert began["by"] == "recorder" and call(life, "conversations.phase", c)["turn_by"] == "recorder"
+    call(life, "conversations.act", c, "UserSaid", {"text": "and another thing"})       # the person never waits
+    call(life, "conversations.act", c, "CommandRun", {"command": "status", "args": {}, "output": "ok"})
+    err = illegal(life, "conversations.act", c, "ModelSaid", {"text": "x"})              # but 'user' is not the agent
+    assert err.code == "illegal" and "'recorder'" in str(err) and "'user'" in str(err)
+    assert illegal(life, "conversations.act", c, "TurnEnded", {"reason": "cancelled"}).code == "illegal"
+    call(life, "recorder.act", c, "ModelSaid", {"text": "noted"})
+    call(life, "recorder.act", c, "TurnEnded", {"reason": "completed"})
+    assert kinds(call(life, "conversations.read", c)) == ["UserSaid", "TurnBegan", "UserSaid", "CommandRun",
+                                                           "ModelSaid", "TurnEnded"]
+
+
+def test_hooks_fire_after_the_append_under_the_conversation_scope(life, logfile):
+    from conftest import log_lines
+    c = call(life, "conversations.create")
+    call(life, "conversations.act", c, "UserSaid", {"text": "hi"})
+    call(life, "conversations.act", c, "TurnBegan", {})                                  # not a point of the recorder
+    call(life, "conversations.act", c, "TurnEnded", {"reason": "completed"})
+    seen = call(life, "recorder.events")
+    assert [(e["point"], e["kind"], e["scope"], e["depth"]) for e in seen] == [
+        ("UserSaid", "UserSaid", c, 1), ("TurnEnded", "TurnEnded", c, 3)]
+    out = call(life, "conversations.fire", "before_model", {"conversation": c, "messages": []})
+    assert [o for o in out if o is not None] == ["recorder saw before_model"]   # other hooks (the agent's) answer None
+    assert call(life, "conversations.fire", "before_tool", {"conversation": c}) == []
+    assert illegal(life, "conversations.fire", "before_lunch", {}).code == "invalid_argument"
+    warned = [l for l in log_lines(logfile) if "badhook.on_event" in l and "UserSad" in l]
+    assert len(warned) == 1, warned                                                       # logged once, skipped
+
+
+def test_fork_shares_the_prefix_and_is_recorded_on_the_parent(life):
+    c = call(life, "conversations.create", title="root")
+    open_turn(life, c)
+    call(life, "conversations.act", c, "ModelSaid", {"text": "a"})
+    call(life, "conversations.act", c, "TurnEnded", {"reason": "completed"})
+    nodes = call(life, "conversations.read", c)
+    child = call(life, "conversations.fork", c)
+    assert kinds(call(life, "conversations.read", c)) == kinds(nodes) + ["Forked"]
+    assert call(life, "conversations.read", c)[-1]["body"] == {"child": child}
+    assert call(life, "conversations.read", child) == nodes                             # the same nodes, by reference
+    rows = {r["conversation"]: r for r in call(life, "conversations.list")}
+    assert rows[child]["parent_conversation"] == c and rows[child]["title"] == "root" and rows[c]["parent_conversation"] is None
+    call(life, "conversations.act", child, "UserSaid", {"text": "on the branch"})
+    assert kinds(call(life, "conversations.read", c))[-1] == "Forked"                    # the parent did not move
+    earlier = call(life, "conversations.fork", c, at=nodes[0]["id"])
+    assert kinds(call(life, "conversations.read", earlier)) == ["UserSaid"]
+    assert illegal(life, "conversations.fork", c, at="n-nowhere").code == "not_found"
+
+
+def test_undo_moves_the_head_back_and_keeps_the_tail(life):
+    c = call(life, "conversations.create")
+    first = open_turn(life, c)["parent"]
+    call(life, "conversations.act", c, "ModelSaid", {"text": "a"})
+    last = call(life, "conversations.act", c, "TurnEnded", {"reason": "completed"})
+    phase = call(life, "conversations.undo", c, first)
+    assert phase["head"] == first and phase["depth"] == 1 and not phase["turn_open"]
+    assert kinds(call(life, "conversations.read", c)) == ["UserSaid"]
+    assert illegal(life, "conversations.undo", c, last["id"]).code == "not_found"       # no longer on the path
+    node = call(life, "conversations.act", c, "UserSaid", {"text": "again"})           # a new branch from 'first'
+    assert node["parent"] == first
+    back = call(life, "conversations.fork", c, at=first)                               # and the old one can be reached
+    assert [n["id"] for n in call(life, "conversations.read", back)] == [first]
+
+
+def test_compacted_stands_in_for_the_span_it_covers(life):
+    c = call(life, "conversations.create")
+    open_turn(life, c)
+    call(life, "conversations.act", c, "ModelSaid", {"text": "a"})
+    call(life, "conversations.act", c, "TurnEnded", {"reason": "completed"})
+    nodes = call(life, "conversations.read", c)
+    summary = call(life, "conversations.act", c, "Compacted",
+                   {"summary": "they greeted", "covers": [nodes[0]["id"], nodes[2]["id"]]})
+    folded = call(life, "conversations.read", c)
+    assert [n["id"] for n in folded] == [summary["id"], nodes[3]["id"]]
+    assert len(call(life, "conversations.read", c, until=nodes[1]["id"])) == 2          # before the summary: unfolded
+    err = illegal(life, "conversations.act", c, "Compacted", {"summary": "s", "covers": [nodes[2]["id"], nodes[0]["id"]]})
+    assert "wrong order" in str(err)
+    call(life, "conversations.act", c, "UserSaid", {"text": "more"})
+    assert kinds(call(life, "conversations.read", c)) == ["Compacted", "TurnEnded", "UserSaid"]
+
+
+def test_follow_streams_nodes_and_published_events(life):
+    c = call(life, "conversations.create")
+    handle = call(life, "conversations.follow", c)
+    got = {}
+
+    def read():
+        got["batch"] = call(life, "stream.next", handle, max_items=64)
+    t = threading.Thread(target=read)
+    t.start()
+    time.sleep(0.3)
+    assert t.is_alive()                                                                  # blocks until something lands
+    node = call(life, "conversations.act", c, "UserSaid", {"text": "hi"})
+    t.join(5)
+    assert got["batch"]["items"] == [node] and not got["batch"]["done"]
+    assert call(life, "conversations.publish", c, {"type": "delta", "text": "He"}) == 1
+    batch = call(life, "stream.next", handle, max_items=64)
+    assert batch["items"] == [{"type": "delta", "text": "He", "conversation": c}]
+    assert illegal(life, "conversations.publish", c, {"text": "no type"}).code == "invalid_argument"
+    call(life, "stream.close", handle)
+    for _ in range(50):                                                                  # the generator's finally ran
+        if call(life, "conversations.publish", c, {"type": "delta", "text": "llo"}) == 0:
+            break
+        time.sleep(0.1)
+    assert call(life, "conversations.publish", c, {"type": "delta", "text": "!"}) == 0
+
+
+def test_follow_after_replays_the_backlog_then_waits(life):
+    c = call(life, "conversations.create")
+    first = call(life, "conversations.act", c, "UserSaid", {"text": "one"})
+    second = call(life, "conversations.act", c, "UserSaid", {"text": "two"})
+    third = call(life, "conversations.act", c, "UserSaid", {"text": "three"})
+    handle = call(life, "conversations.follow", c, after=first["id"])
+    items = []
+    while len(items) < 2:
+        items += call(life, "stream.next", handle, max_items=64)["items"]
+    assert items == [second, third]
+    fourth = call(life, "conversations.act", c, "UserSaid", {"text": "four"})
+    assert call(life, "stream.next", handle, max_items=64)["items"] == [fourth]
+    call(life, "stream.close", handle)
+    handle = call(life, "conversations.follow", c, after="n-nowhere")                 # a stream fails on its first read
+    assert illegal(life, "stream.next", handle, max_items=64).code == "not_found"

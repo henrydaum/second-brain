@@ -364,7 +364,7 @@ def _by_name(box: "Box", method: str, args: list, kwargs: dict) -> dict:
 def facts(box: "Box") -> dict:
     """What the floor knows about a plugin, for whoever judges its request."""
     m = getattr(box, "manifest", None)
-    return {"name": box.name, "tree": box.tree, "trusted": bool(box.report and box.report.trusted),
+    return {"name": box.name, "tree": box.tree, "trusted": box.tree == "bundled" or bool(box.report and box.report.trusted),
             "description": m.description if m else "", "provides": list(box.provides),
             "requires": list(m.requires) if m else []}
 

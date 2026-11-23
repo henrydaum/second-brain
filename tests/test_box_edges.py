@@ -68,7 +68,7 @@ def test_symlinked_plugin_files_are_refused(tmp_path):
 
 
 def test_a_crashed_box_steps_aside_and_says_why(d):
-    box = open_plugin(plugin("edgy", EDGY), d)
+    box = open_plugin(plugin("edgy", EDGY), d, where="process")         # bundled code runs inline unless told otherwise
     with pytest.raises(Failed) as err:
         box.call("edgy.crash")
     assert err.value.code == "box_exited"
@@ -77,12 +77,12 @@ def test_a_crashed_box_steps_aside_and_says_why(d):
     with pytest.raises(Failed) as err:
         d.dispatch(Chain("floor"), "edgy.ok", [], {})
     assert err.value.code == "unavailable"
-    again = open_plugin(plugin("edgy", EDGY), d)                        # and it can be opened again
+    again = open_plugin(plugin("edgy", EDGY), d, where="process")       # and it can be opened again
     assert again.call("edgy.ok") == "ok"
 
 
 def test_text_that_cannot_be_encoded_is_refused_not_hung(d):
-    box = open_plugin(plugin("edgy", EDGY), d)
+    box = open_plugin(plugin("edgy", EDGY), d, where="process")
     with pytest.raises(Failed) as err:
         box.call("edgy.surrogate", timeout=10)
     assert err.value.code == "not_crossable"
@@ -246,7 +246,7 @@ def test_handles_per_owner_are_limited(d, monkeypatch):
 
 
 def test_a_process_box_leaves_no_temp_folder(d):
-    box = open_plugin(plugin("edgy", EDGY), d)
+    box = open_plugin(plugin("edgy", EDGY), d, where="process")
     assert isinstance(box, ProcessBox) and box.cwd.is_dir()
     box.stop()
     assert not box.cwd.exists()

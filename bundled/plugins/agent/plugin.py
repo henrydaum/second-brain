@@ -1,0 +1,472 @@
+"""The agent: the loop that turns a conversation's transcript into a model call, its tool calls into
+actions, and its answer into a reply — one step at a time, through conversations.act.
+
+The loop keeps nothing in memory but the step it is in: every message it sends the model is
+read back from the conversation, and every outcome is a node. Cancel (stop) is a flag checked
+between steps and between tools; a turn is never left open (TurnEnded always lands).
+
+One thing to know about the stream: a generator's SDK calls run only while its reader is asking
+for the next item, and the floor lets the generator keep making calls under the same read as long
+as it is quick about it — so a loop like this one would run whole steps ahead of its reader
+(stop() would come too late). A time.sleep(0) after each yield hands the item over first.
+
+Kind defined here:
+  tool   Any capability method the model may call. Its docstring and Args: become the schema;
+         meta: exclusive (run alone, never alongside another tool), prompt (static text added to
+         the system prompt), schema (a JSON schema of its own, when the annotations cannot say).
+"""
+
+import time
+from threading import Lock, Thread
+
+from secondbrain import Plugin, capability
+
+from . import compose
+
+SEND_BACKS = 3                                 # how often turn_ending may send the model back in one turn
+
+
+class Agent(Plugin):
+    name = "agent"
+    description = "Runs a conversation's turns: model call, tool calls, hooks, until the model answers in text."
+    requires = ["conversations", "llm"]
+    settings = {
+        "system_prompt": {"default": "You are Second Brain, a careful assistant working in the person's workspace. "
+                                     "Use the tools when they help; say plainly what you did and what you found.",
+                          "description": "The agent's own paragraph at the top of the system prompt."},
+        "max_steps": {"default": 25,
+                      "description": "Model calls a turn may make before it ends as 'blocked'."},
+        "context_limit": {"default": 60000,
+                          "description": "Rough token count (characters / 4) above which the oldest half of the "
+                                         "transcript is compacted into a summary before the model is called."},
+    }
+    kinds = {
+        "tool": {
+            "description": "A function the model may call. Any parameters; describe each under Args:. "
+                           "Return a JSON value, or {text, attachments}. Raise Failed to fail.",
+            "meta": {"exclusive": False, "prompt": "", "schema": None},
+        },
+    }
+
+    def on_load(self, sdk):
+        self._lock = Lock()
+        self._turns = {}                         # conversation -> {"stop": bool, "step": int, "turn": node id}
+
+    # --- the turn ---------------------------------------------------------------------------
+
+    @capability("agent", label="run one turn of a conversation")
+    def turn(self, sdk, conversation: str, profile: str = ""):
+        """Run one turn: call the model, run what it calls, until it answers in text; a stream of events.
+
+        The stream yields {"type": "node", "node"} for every node the turn appends,
+        {"type": "text", "delta"} and {"type": "tool_call", ...} as the model streams,
+        {"type": "tool_result", "call_id", "tool", "result" | "error"} per tool, and last
+        {"type": "done", "reason", "detail"} with reason completed, cancelled, error or blocked.
+        The same events go to conversations.publish for followers.
+
+        Args:
+            conversation: The conversation to take a turn on; the person's latest words are already in it.
+            profile: The llm profile to use; "" means the default.
+
+        Returns:
+            A stream of event dicts. Raises Failed "busy" at its first read when a turn is already open.
+        """
+        inner = self._turn(sdk, conversation, profile)
+        try:
+            for event in inner:
+                yield event
+                time.sleep(0)            # let the reader take the item before the next SDK call (see the module doc)
+        finally:
+            inner.close()
+
+    def _turn(self, sdk, conversation, profile):
+        """The turn itself: open, loop, close — whatever happens."""
+        with sdk.scope(conversation=conversation):
+            began = self._begin(sdk, conversation)
+        state = self._open(conversation, began["id"])
+        try:
+            with sdk.scope(conversation=conversation, turn=began["id"]):
+                yield {"type": "node", "node": began}
+                try:
+                    reason, detail = yield from self._loop(sdk, conversation, profile, state)
+                except GeneratorExit:                     # the reader let go: close the turn, quietly
+                    self._end(sdk, conversation, "cancelled", "the reader stopped listening")
+                    raise
+                except Exception as exc:  # noqa: BLE001 — whatever went wrong, the turn must end
+                    reason, detail = "error", f"{type(exc).__name__}: {exc}"
+                ended = self._end(sdk, conversation, reason, detail)
+                yield {"type": "node", "node": ended}
+                yield self._publish(sdk, conversation, {"type": "done", "reason": reason, "detail": detail})
+        finally:
+            self._close(conversation)
+
+    @capability("agent", label="stop a running turn")
+    def stop(self, sdk, conversation: str) -> bool:
+        """Ask the turn running on a conversation to stop at its next step or tool.
+
+        The model call in flight is cut short (ModelSaid is marked interrupted), tools not yet
+        started are answered "cancelled", and the turn ends with reason "cancelled".
+
+        Args:
+            conversation: The conversation whose turn should stop.
+
+        Returns:
+            True if a turn was running there, False if none was.
+        """
+        with self._lock:
+            state = self._turns.get(conversation)
+            if state is None:
+                return False
+            state["stop"] = True
+            return True
+
+    @capability("agent", label="ask whether a turn is running")
+    def status(self, sdk, conversation: str) -> dict:
+        """Whether a turn is running on a conversation, and at which step.
+
+        Args:
+            conversation: The conversation to ask about.
+
+        Returns:
+            {"running": bool, "step": the model calls made so far in this turn (0 when none runs),
+            "turn": the TurnBegan node's id or None, "stopping": whether stop() was asked}.
+        """
+        with self._lock:
+            state = self._turns.get(conversation)
+            if state is None:
+                return {"running": False, "step": 0, "turn": None, "stopping": False}
+            return {"running": True, "step": state["step"], "turn": state["turn"], "stopping": state["stop"]}
+
+    # --- the steps, one function each ------------------------------------------------------------
+
+    def _begin(self, sdk, conversation):
+        """Step 1: open the turn. Failed "busy" when one is open already."""
+        try:
+            return sdk.conversations.act(conversation, "TurnBegan", {})
+        except sdk.Failed as exc:
+            if exc.code == "illegal":
+                raise sdk.Failed(f"a turn is already running on {conversation}: {exc}", "busy",
+                                 retryable=True) from None
+            raise
+
+    def _loop(self, sdk, conversation, profile, state):
+        """Steps 2-5 until the model answers in text, the step budget runs out, or stop() is seen."""
+        max_steps = self._setting_int("max_steps", 25)
+        send_backs = 0
+        step = 0
+        while step < max_steps:
+            step += 1
+            with self._lock:
+                state["step"] = step
+            if state["stop"]:
+                return "cancelled", "stopped before step %d" % step
+            messages, tools, names = self._assemble(sdk, conversation, step)
+            said = yield from self._model(sdk, conversation, messages, tools, profile, state)
+            if said["body"]["interrupted"]:
+                return "cancelled", "stopped while the model was answering"
+            calls = said["body"]["tool_calls"]
+            if calls:
+                yield from self._tools(sdk, conversation, calls, names, state)
+                if state["stop"]:
+                    return "cancelled", "stopped after the tools"
+                continue
+            note = self._turn_ending(sdk, conversation, said)
+            if note is not None and send_backs < SEND_BACKS:
+                send_backs += 1
+                node = sdk.conversations.act(conversation, "UserSaid", {"text": note, "hook": True})
+                yield self._publish(sdk, conversation, {"type": "node", "node": node})
+                continue
+            return "completed", ""
+        return "blocked", f"{max_steps} model calls without a final answer"
+
+    def _assemble(self, sdk, conversation, step):
+        """Step 2: the system prompt, the transcript as messages, the tool list; before_prompt and before_model."""
+        members = sdk.kinds.list("tool")
+        tools, names = compose.tool_list(members)
+        sections = sdk.conversations.fire("before_prompt", {"conversation": conversation, "step": step})
+        system = compose.system_prompt(self.settings.get("system_prompt"), members, sections)
+        messages = [{"role": "system", "content": system}] + compose.messages(sdk.conversations.read(conversation))
+        replies = sdk.conversations.fire("before_model", {"conversation": conversation, "messages": messages,
+                                                           "tools": tools, "step": step})
+        for reply in replies:
+            if isinstance(reply, dict) and isinstance(reply.get("messages"), list) and reply["messages"]:
+                messages = reply["messages"]                     # the last one wins
+        return messages, tools, names
+
+    def _model(self, sdk, conversation, messages, tools, profile, state):
+        """Step 3: stream the model's reply, publish it, and append ModelSaid."""
+        text, calls, usage, done, interrupted = [], [], {}, None, False
+        stream = sdk.llm.chat(messages, tools, profile)
+        for event in stream:
+            if state["stop"]:
+                interrupted = True
+                break
+            kind = event.get("type")
+            if kind == "text":
+                text.append(str(event.get("delta") or ""))
+                yield self._publish(sdk, conversation, {"type": "text", "delta": event["delta"]})
+            elif kind == "tool_call":
+                call = {"id": str(event["id"]), "name": str(event["name"]), "args": event.get("args") or {}}
+                calls.append(call)
+                yield self._publish(sdk, conversation, dict(call, type="tool_call"))
+            elif kind == "done":
+                done = event
+        if interrupted:
+            stream.close()
+        if done is not None and not interrupted:
+            full, calls, usage = done.get("text") or "".join(text), done.get("tool_calls") or calls, done.get("usage") or {}
+        else:
+            full = "".join(text)
+        body = {"text": full, "tool_calls": calls if not interrupted else [], "usage": usage, "interrupted": interrupted}
+        node = sdk.conversations.act(conversation, "ModelSaid", body)
+        yield self._publish(sdk, conversation, {"type": "node", "node": node})
+        return node
+
+    def _tools(self, sdk, conversation, calls, names, state):
+        """Step 4: append ToolCalled for each call, veto through before_tool, run the batch, append ToolAnswered."""
+        planned = []                                   # (call, address or None, args, error or None)
+        for call in calls:
+            node = sdk.conversations.act(conversation, "ToolCalled",
+                                         {"call_id": call["id"], "tool": call["name"], "args": call["args"]})
+            yield {"type": "node", "node": node}
+            planned.append(self._vet(sdk, conversation, call, names))
+        exclusive = self._exclusive(sdk)
+        answers = self._run_batch(sdk, conversation, planned, exclusive, state)
+        for call, answer in zip(calls, answers):
+            node, event = self._answer(sdk, conversation, call, answer)
+            yield {"type": "node", "node": node}
+            yield event
+
+    def _vet(self, sdk, conversation, call, names):
+        """Resolve a call's tool and let before_tool hooks change its args or deny it."""
+        address = names.get(call["name"])
+        if address is None:
+            return call, None, call["args"], f"no tool named {call['name']!r}; the tools are: " + ", ".join(sorted(names))
+        args = call["args"] if isinstance(call["args"], dict) else {}
+        if not isinstance(call["args"], dict):
+            return call, address, {}, "the arguments must be a JSON object"
+        verdicts = sdk.conversations.fire("before_tool", {"conversation": conversation, "call_id": call["id"],
+                                                           "tool": call["name"], "address": address, "args": args})
+        for verdict in verdicts:
+            if not isinstance(verdict, dict):
+                continue
+            if verdict.get("deny"):
+                return call, address, args, f"refused by a hook: {verdict['deny']}"
+            if isinstance(verdict.get("args"), dict):
+                args = verdict["args"]
+        return call, address, args, None
+
+    def _run_batch(self, sdk, conversation, planned, exclusive, state):
+        """Run the vetted calls: non-exclusive ones together on threads, exclusive ones alone, in order.
+
+        Returns one answer per call, in the model's order: {"result": ...} or {"error": str}.
+        """
+        answers = [None] * len(planned)
+        turn = sdk.context.get("turn")
+
+        def run(i):
+            call, address, args, error = planned[i]
+            if error is not None:
+                answers[i] = {"error": error}
+            elif state["stop"]:
+                answers[i] = {"error": "cancelled: the turn was stopped before this tool ran"}
+            else:
+                answers[i] = self._call_tool(sdk, conversation, turn, address, args)
+
+        parallel = [i for i, p in enumerate(planned) if p[1] not in exclusive]
+        alone = [i for i, p in enumerate(planned) if p[1] in exclusive]
+        if len(parallel) == 1:
+            run(parallel[0])
+        elif parallel:
+            threads = [Thread(target=run, args=(i,), name=f"tool-{planned[i][0]['id']}", daemon=True) for i in parallel]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        for i in alone:
+            run(i)
+        return answers
+
+    def _call_tool(self, sdk, conversation, turn, address, args):
+        """One tool call under the turn's scope; a failure becomes an error text."""
+        try:
+            with sdk.scope(conversation=conversation, turn=turn):
+                return {"result": sdk.kinds.call("tool", address, args)}
+        except sdk.Denied as exc:
+            return {"error": f"refused: {exc}"}
+        except sdk.Failed as exc:
+            return {"error": f"failed ({exc.code}): {exc}"}
+        except Exception as exc:  # noqa: BLE001 — a tool's crash is its answer, not the turn's end
+            return {"error": f"failed: {type(exc).__name__}: {exc}"}
+
+    def _answer(self, sdk, conversation, call, answer):
+        """Append ToolAnswered for one call, spilling a large result to a temp file; the node and the published event."""
+        body = {"call_id": call["id"], "result": None, "error": None, "attachments": []}
+        if answer.get("error") is not None:
+            body["error"] = answer["error"]
+        else:
+            result = answer.get("result")
+            text = compose.render(result)
+            body["attachments"] = compose.attachments_of(result)
+            if compose.too_large(text):
+                path = sdk.fs.temp(suffix=".txt")
+                sdk.fs.write(path, text)
+                body["result"] = compose.preview(text, path)
+                body["attachments"].append(path)
+            else:
+                body["result"] = result if isinstance(result, (str, int, float, bool, list, dict)) or result is None else text
+        node = sdk.conversations.act(conversation, "ToolAnswered", body)
+        event = {"type": "tool_result", "call_id": call["id"], "tool": call["name"]}
+        event["error" if body["error"] is not None else "result"] = body["error"] if body["error"] is not None else body["result"]
+        return node, self._publish(sdk, conversation, event)
+
+    def _turn_ending(self, sdk, conversation, said):
+        """Step 5: fire turn_ending; the first {"send_back": note} wins, or None."""
+        replies = sdk.conversations.fire("turn_ending", {"conversation": conversation, "node": said,
+                                                          "text": said["body"]["text"]})
+        for reply in replies:
+            if isinstance(reply, dict) and isinstance(reply.get("send_back"), str) and reply["send_back"].strip():
+                return reply["send_back"]
+        return None
+
+    def _end(self, sdk, conversation, reason, detail):
+        """Append TurnEnded; the one thing that must happen however the turn went."""
+        body = {"reason": reason}
+        if detail:
+            body["detail"] = detail
+        try:
+            return sdk.conversations.act(conversation, "TurnEnded", body)
+        except sdk.Failed as exc:
+            sdk.log.error(f"agent: could not end the turn on {conversation}: {exc}")
+            return {"kind": "TurnEnded", "body": body, "id": None, "conversation": conversation}
+
+    # --- bookkeeping -------------------------------------------------------------------------------
+
+    def _open(self, conversation, turn):
+        state = {"stop": False, "step": 0, "turn": turn}
+        with self._lock:
+            self._turns[conversation] = state
+        return state
+
+    def _close(self, conversation):
+        with self._lock:
+            self._turns.pop(conversation, None)
+
+    def _exclusive(self, sdk):
+        """The addresses of the tool members marked exclusive."""
+        return {m["name"] for m in sdk.kinds.list("tool") if (m.get("meta") or {}).get("exclusive")}
+
+    def _publish(self, sdk, conversation, event):
+        try:
+            sdk.conversations.publish(conversation, event)
+        except sdk.Failed as exc:
+            sdk.log.warning(f"agent: could not publish {event.get('type')}: {exc}")
+        return event
+
+    def _setting_int(self, key, default):
+        try:
+            value = int(self.settings.get(key, default))
+        except (TypeError, ValueError):
+            return default
+        return value if value > 0 else default
+
+    # --- the compaction hook -----------------------------------------------------------------------
+
+    @capability("agent", kind="hook", points=["before_model"], order=10, label="compact a long transcript")
+    def compact(self, sdk, event: dict) -> dict | None:
+        """Before the model is called: when the messages exceed context_limit, summarize the oldest half.
+
+        Appends Compacted{summary, covers} to the conversation (the old nodes stay; read() folds
+        them) and returns the shortened messages.
+
+        Args:
+            event: {"point": "before_model", "conversation", "messages", "tools", "step"}.
+
+        Returns:
+            {"messages": the shortened list} when it compacted, else None.
+        """
+        conversation, messages = event.get("conversation"), event.get("messages") or []
+        if not conversation or compose.tokens(messages) <= self._setting_int("context_limit", 60000):
+            return None
+        nodes = sdk.conversations.read(conversation)
+        phase = sdk.conversations.phase(conversation)
+        if phase["turn_open"]:                           # only what came before this turn
+            nodes = [n for n in nodes if n["id"] != phase["turn"] and n["turn"] != phase["turn"]]
+        speaking = [n for n in nodes if n["kind"] in compose.SPEAKING]
+        if len(speaking) < 2:
+            return None                                  # nothing to fold that would leave something behind
+        last = speaking[max(1, len(speaking) // 2) - 1]
+        covered = nodes[: nodes.index(last) + 1]
+        summary = self._summarize(sdk, covered)
+        sdk.conversations.act(conversation, "Compacted", {"summary": summary, "covers": [covered[0]["id"], last["id"]]})
+        system = [m for m in messages[:1] if m.get("role") == "system"]
+        return {"messages": system + compose.messages(sdk.conversations.read(conversation))}
+
+    def _summarize(self, sdk, nodes):
+        """One llm call: a summary of the nodes' transcript."""
+        ask = [{"role": "system", "content": "Summarize the conversation below for someone who will continue it: "
+                                             "what was asked, what was done, what was found, what is still open. "
+                                             "Be concrete and brief."},
+               {"role": "user", "content": compose.transcript(nodes)}]
+        text = []
+        for ev in sdk.llm.chat(ask, [], ""):
+            if ev.get("type") == "done":
+                return ev.get("text") or "".join(text)
+            if ev.get("type") == "text":
+                text.append(str(ev.get("delta") or ""))
+        return "".join(text)
+
+    # --- the subagent tool ---------------------------------------------------------------------------
+
+    @capability("agent", kind="tool", label="spawn a subagent")
+    def spawn_subagent(self, sdk, prompt: str, title: str = "") -> str:
+        """Hand a task to a subagent that shares this conversation's transcript so far, and wait for its report.
+
+        The subagent works in a fork of the current conversation (it sees everything up to
+        this turn, not this turn's own steps), runs one full turn on the prompt, and its final
+        text comes back as the result. It cannot ask the person questions.
+
+        Args:
+            prompt: The task for the subagent, complete in itself.
+            title: A short name for the subagent's conversation; "" names it after the prompt.
+        """
+        parent = sdk.context.get("conversation")
+        if not parent:
+            raise sdk.Failed("spawn_subagent runs inside a conversation's turn; none is in scope", "invalid_argument")
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise sdk.Failed("the prompt must be a non-empty text", "invalid_argument")
+        child = self._fork_before_turn(sdk, parent)
+        sdk.conversations.title(child, title.strip() or ("subagent: " + prompt.strip()[:60]))
+        sdk.conversations.act(parent, "SubagentSpawned", {"child": child, "prompt": prompt})
+        report = self._run_child(sdk, child, prompt)
+        sdk.conversations.act(parent, "SubagentReturned", {"child": child, "report": report})
+        return report
+
+    def _fork_before_turn(self, sdk, parent):
+        """Fork the parent at the last node before its open turn, so the child starts between turns."""
+        phase = sdk.conversations.phase(parent)
+        at = None
+        if phase["turn_open"]:
+            ids = phase["path"]
+            i = ids.index(phase["turn"])
+            at = ids[i - 1] if i > 0 else None
+            if at is None:
+                raise sdk.Failed("cannot fork a conversation whose only node is the open turn", "illegal")
+        return sdk.conversations.fork(parent, at)
+
+    def _run_child(self, sdk, child, prompt):
+        """The child's turn, to completion; its final text (or what went wrong)."""
+        with sdk.scope(conversation=child, turn=None, subagent=True):
+            sdk.conversations.act(child, "UserSaid", {"text": prompt})
+            text, reason, detail = [], "error", "no done event"
+            for event in sdk.agent.turn(child):
+                if event.get("type") == "text":
+                    text.append(str(event.get("delta") or ""))
+                elif event.get("type") == "node" and event["node"].get("kind") == "ModelSaid":
+                    text = [event["node"]["body"]["text"]]
+                elif event.get("type") == "done":
+                    reason, detail = event.get("reason"), event.get("detail") or ""
+        report = "".join(text).strip()
+        if reason != "completed":
+            report = (report + "\n" if report else "") + f"[the subagent's turn ended: {reason}" + (f" — {detail}" if detail else "") + "]"
+        return report or "[the subagent answered nothing]"

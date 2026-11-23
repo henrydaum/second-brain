@@ -1,0 +1,165 @@
+"""The bundled vcs plugin (bundled/plugins/vcs): a git checkpoint after every turn, revert, history.
+Loads the real bundled tree on a scratch data folder with a real git."""
+import shutil
+import subprocess
+import textwrap
+
+import pytest
+
+from floor import installs, paths, store
+from floor.dispatch import Dispatcher
+from floor.lifecycle import Lifecycle
+from floor.policy import Chain
+from secondbrain import Failed
+
+pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+
+# A workspace plugin standing in for the agent: it runs a whole turn on a conversation
+# (TurnBegan, ModelSaid, TurnEnded) so the vcs hook fires from the real act() path.
+AGENT = '''
+    from secondbrain import Plugin, capability
+
+    class P(Plugin):
+        name = "driver"
+        requires = ["conversations", "vcs"]
+
+        @capability("driver")
+        def turn(self, sdk, conversation, text="done"):
+            with sdk.scope(conversation=conversation):
+                sdk.conversations.act(conversation, "TurnBegan", {})
+                sdk.conversations.act(conversation, "ModelSaid", {"text": text})
+                return sdk.conversations.act(conversation, "TurnEnded", {"reason": "completed"})
+
+        @capability("driver")
+        def say(self, sdk, conversation, text):
+            return sdk.conversations.act(conversation, "UserSaid", {"text": text})
+'''
+
+
+def put(name, text):
+    folder = paths.WORKSPACE.path / "plugins"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{name}.py").write_text(textwrap.dedent(text))
+
+
+@pytest.fixture
+def life(tmp_path, logfile, monkeypatch):
+    paths.relocate(tmp_path / "data")                         # no bundled=: the real bundled plugins load
+    paths.ensure_layout()
+    monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
+    store.write("settings", {"floor.approval_mode": "yolo"})  # git add/commit/checkout without a dialog
+    put("driver", AGENT)
+    d = Dispatcher()
+    life = Lifecycle(d)
+    life.start()
+    yield life
+    life.stop()
+    d.close()
+
+
+def call(life, method, *args, **kwargs):
+    return life.dispatcher.dispatch(Chain("user"), method, list(args), kwargs)
+
+
+def states(life):
+    return {p["name"]: p["state"] for p in life.list()}
+
+
+def gitdir():
+    return paths.WORKSPACE.path / ".secondbrain" / "vcs.git"
+
+
+def git(*args):
+    return subprocess.run(["git", *args], cwd=gitdir(), capture_output=True, text=True, check=True).stdout
+
+
+def write(name, text):
+    path = paths.WORKSPACE.path / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+def test_install_makes_the_repository_in_the_workspace(life):
+    s = states(life)
+    assert s["vcs"] == "active" and s["conversations"] == "active" and s["driver"] == "active", s
+    assert (gitdir() / "HEAD").exists() and (gitdir() / "config").exists()
+    assert not (paths.WORKSPACE.path / ".git").exists()                 # the person's folder is not made a repo
+    exclude = (gitdir() / "info" / "exclude").read_text()
+    assert ".secondbrain/" in exclude and "temp/" in exclude and ".venv/" in exclude and "node_modules/" in exclude
+    assert git("status", "--porcelain").strip() == "?? plugins/"       # the work tree is the workspace (driver.py is in it)
+    hooks = {m["name"]: m for m in call(life, "kinds.list", "hook")}
+    assert hooks["vcs.checkpoint"]["meta"]["points"] == ["TurnEnded"] and hooks["vcs.checkpoint"]["meta"]["order"] == 900
+
+
+def test_turn_ended_commits_and_records_the_node(life):
+    c = call(life, "conversations.create", "work")
+    write("notes.txt", "first\n")
+    ended = call(life, "driver.turn", c)
+    assert ended["kind"] == "TurnEnded"
+    rows = call(life, "db.query", "SELECT node, sha, message, conversation FROM vcs_commits")
+    assert len(rows) == 1 and rows[0]["node"] == ended["id"] and rows[0]["conversation"] == c
+    assert rows[0]["message"] == f"turn {ended['id']}"
+    assert git("log", "--format=%H %s").strip() == f"{rows[0]['sha']} turn {ended['id']}"
+    assert "notes.txt" in git("ls-files", "--full-name", ":/")
+    assert git("status", "--porcelain").strip() == ""
+
+
+def test_no_change_means_no_commit(life):
+    c = call(life, "conversations.create")
+    write("a.txt", "a\n")
+    call(life, "driver.turn", c)
+    write("temp/scratch.txt", "ignored\n")                             # excluded: not a change
+    call(life, "driver.turn", c)
+    call(life, "driver.turn", c)
+    assert len(call(life, "vcs.history")) == 1
+    assert git("log", "--format=%s").strip().count("\n") == 0
+
+
+def test_revert_checks_out_and_commits_anew(life):
+    c = call(life, "conversations.create")
+    write("doc.md", "version one\n")
+    first = call(life, "driver.turn", c)
+    write("doc.md", "version two\n")
+    write("extra.md", "added later\n")
+    second = call(life, "driver.turn", c)
+    out = call(life, "vcs.revert", first["id"])
+    assert (paths.WORKSPACE.path / "doc.md").read_text() == "version one\n"
+    assert (paths.WORKSPACE.path / "extra.md").exists()                  # added since: left alone, never deleted
+    assert out["node"] == first["id"] and out["saved"] is None and out["commit"]
+    messages = git("log", "--format=%s").split("\n")
+    assert messages[0] == f"revert to {first['id']}" and messages[1] == f"turn {second['id']}"
+    history = call(life, "vcs.history")
+    assert [h["message"] for h in history][0] == f"revert to {first['id']}" and history[0]["node"] == first["id"]
+    # a node without a checkpoint of its own (the UserSaid) resolves to the checkpoint just before it
+    said = call(life, "driver.say", c, "hello")
+    again = call(life, "vcs.revert", said["id"])
+    assert again["sha"] == out["commit"] and again["commit"] is None      # the files already matched
+    with pytest.raises(Failed) as e:
+        call(life, "vcs.revert", "n-nowhere")
+    assert e.value.code == "not_found"
+
+
+def test_dirty_tree_is_saved_as_your_edits_before_a_revert(life):
+    c = call(life, "conversations.create")
+    write("doc.md", "one\n")
+    first = call(life, "driver.turn", c)
+    write("doc.md", "two\n")
+    call(life, "driver.turn", c)
+    write("doc.md", "hand edit\n")                                     # the person edits between turns
+    out = call(life, "vcs.revert", first["id"])
+    assert out["saved"] and git("show", "-s", "--format=%s", out["saved"]).strip() == "your edits"
+    assert git("show", f"{out['saved']}:doc.md") == "hand edit\n"      # nothing lost
+    assert (paths.WORKSPACE.path / "doc.md").read_text() == "one\n"
+    assert [h["message"] for h in call(life, "vcs.history", 2)] == [f"revert to {first['id']}", "your edits"]
+    assert call(life, "vcs.history", 1)[0]["sha"] == out["commit"]
+
+
+def test_status_reports_the_repository_and_dirt(life):
+    st = call(life, "vcs.status")
+    assert st["repository"] == str(gitdir()) and st["workspace"] == str(paths.WORKSPACE.path)
+    assert st["dirty"] is True and st["changes"] == ["?? plugins/"]      # driver.py, not yet checkpointed
+    call(life, "driver.turn", call(life, "conversations.create"))
+    assert call(life, "vcs.status")["dirty"] is False
+    write("new.txt", "x\n")
+    st = call(life, "vcs.status")
+    assert st["dirty"] is True and any("new.txt" in line for line in st["changes"])

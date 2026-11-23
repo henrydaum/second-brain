@@ -100,7 +100,7 @@ class Registry:
         specific tree has that name. A broken draft that hides a good plugin in a less
         specific tree says so: the good one is not loaded until the draft is fixed or removed."""
         found = self.found = discovery.discover(paths.dirs("plugins"))
-        fresh = {name: Record(name, m.path, _tree(m.path), m, trusted=found.trusted.get(name, False),
+        fresh = {name: Record(name, m.path, _tree(m.path), m, trusted=found.trusted.get(name, False) or _tree(m.path) == "bundled",
                               held="" if m.autoload else NOT_AUTOLOADED)
                  for name, m in found.plugins.items()}
         for path, why in found.broken.items():

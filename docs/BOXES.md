@@ -31,7 +31,7 @@ run_script(path, d, n=21)                            # main(sdk, n=21) in a fres
 | kind | what | used for |
 |---|---|---|
 | process | a child `python -I` talking JSON lines over pipes | everything the app didn't ship; any code the validator says needs one; every script |
-| inline | the same loader and SDK in the floor's own process | plugins in the app's own `bundled/` tree that the validator allows |
+| inline | the same loader and SDK in the floor's own process | every plugin in the app's own `bundled/` tree: bundled code is trusted as it is, whatever it imports (the trusted/untrusted split is for the workspace and installed trees) |
 
 Both run the same loader, give the code the same SDK, send every call through
 the same `dispatch()`, and JSON-normalise every value — with the same size

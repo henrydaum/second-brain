@@ -500,19 +500,20 @@ def _where(name: str, root: Path, files: dict[str, str]) -> tuple[str, str, vali
     report = validator.validate(sources)
     if not report.ok:
         raise Failed(f"'{name}' was refused by the validator: " + "; ".join(str(f) for f in report.errors), "invalid")
-    for w in report.warnings:
-        logger.warning("%s: %s", name, w)
     trees = {(paths.locate(root / rel, resolve=False) or (None,))[0] for rel in files}
     tree = trees.pop().name if len(trees) == 1 and None not in trees else "elsewhere"
-    needed = "inline" if tree == "bundled" and not report.needs_process else "process"
-    return tree, needed, report
+    if tree == "bundled":                       # ships with the app: trusted as it is, and run inline
+        return tree, "inline", report
+    for w in report.warnings:
+        logger.warning("%s: %s", name, w)
+    return tree, "process", report
 
 
 def open_plugin(manifest: Manifest, dispatcher: Dispatcher, where: str | None = None,
                 settings: dict | None = None, chain: Chain | None = None, install: bool = False) -> Box:
     """Start a plugin's box, run on_install (if 'install'), then on_load, and make its capabilities callable.
-    Code runs inline only if it ships with the app and the validator allows;
-    'where' may force a process, never the other way round."""
+    Code runs inline only if it ships with the app (the bundled tree is trusted
+    as it is); 'where' may force a process, never the other way round."""
     tree, needed, report = _where(manifest.name, manifest.root, manifest.files)
     if where == "inline" and needed == "process":
         reasons = "; ".join(str(w) for w in report.warnings) or f"it lives in the {tree} tree, not the app's own"

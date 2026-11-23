@@ -131,7 +131,7 @@ class End(Plugin):
         return {"caller": sdk.caller, "context": sdk.context}
 '''
 
-# Threads need a process box (the validator's rule), so this one is not run inline.
+# Starts a thread of its own: outside the bundled tree that would mean a process box; here it runs in both.
 WORKER = '''
 import threading
 from secondbrain import Plugin, capability
@@ -282,10 +282,11 @@ def test_what_a_scope_refuses(d, where):
     assert "at most 16 tags" in attempt({f"m{i}": i for i in range(7)}, chain=full)
 
 
-def test_a_scope_is_one_threads_own(d):
+@pytest.mark.parametrize("where", WHERE)
+def test_a_scope_is_one_threads_own(d, where):
     """Another thread of the same plugin starts with no caller and no tags, and its calls carry none."""
     boxes(d, "inline")
-    worker = open_plugin(plugin("worker", WORKER), d)
+    worker = open_plugin(plugin("worker", WORKER), d, where=where)
     seen = worker.call("worker.thread", chain=Chain("user").tagged({"conversation": "c1"}))
     assert seen == {"caller": "plugin", "context": {}, "beneath": {"caller": "worker", "context": {}},
                     "mine": {"conversation": "c1", "a": 1}}

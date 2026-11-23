@@ -236,11 +236,24 @@ class Env(Plugin):
 '''
 
 
-def test_code_that_reaches_outside_must_run_in_a_process(dispatcher):
-    m = plugin("env", OS_USER)
-    with pytest.raises(Failed, match="must run in a process"):
+def test_code_outside_the_bundled_tree_must_run_in_a_process(dispatcher):
+    m = plugin("hello", HELLO, tree="workspace")                      # clean, trusted code — and still not the app's own
+    with pytest.raises(Failed, match="must run in a process: it lives in the workspace tree"):
         open_(dispatcher, m, "inline")
     assert isinstance(open_(dispatcher, m), ProcessBox)
+    with pytest.raises(Failed, match="'env' must run in a process: .*imports 'platform'"):   # untrusted: the validator's reasons
+        open_(dispatcher, plugin("env", OS_USER, tree="workspace"), "inline")
+
+
+def test_bundled_code_runs_inline_whatever_it_imports(dispatcher, logfile):
+    """What ships with the app is trusted as it is: no process, no question, no warning; 'where' can still force a process."""
+    m = plugin("env", OS_USER)
+    box = open_(dispatcher, m)                                        # a Dispatcher with nobody to ask: a question would be a refusal
+    assert isinstance(box, InlineBox) and box.report.needs_process   # the validator would not trust it; the tree does
+    assert box.call("env.slow", [0]) == "done"
+    assert not [line for line in log_lines(logfile, "floor.boxes") if "isn't trusted" in line]
+    box.stop()
+    assert isinstance(open_(dispatcher, m, "process"), ProcessBox)
 
 
 def test_the_validator_can_refuse(dispatcher):
@@ -252,7 +265,7 @@ def test_the_validator_can_refuse(dispatcher):
 
 def test_the_process_wall(dispatcher, logfile, monkeypatch):
     monkeypatch.setenv("SB_TEST_SECRET", "hunter2")
-    box = open_(dispatcher, plugin("env", OS_USER))
+    box = open_(dispatcher, plugin("env", OS_USER), "process")
     keys = box.call("env.keys")
     assert "SB_TEST_SECRET" not in keys and "PYTHONPATH" not in keys
     assert box.call("env.floor_importable") is False                 # floor code is not reachable from a box
@@ -263,7 +276,7 @@ def test_the_process_wall(dispatcher, logfile, monkeypatch):
 
 
 def test_a_crash_is_contained(dispatcher):
-    box = open_(dispatcher, plugin("env", OS_USER))
+    box = open_(dispatcher, plugin("env", OS_USER), "process")
     with pytest.raises(Failed) as err:
         box.call("env.crash")
     assert err.value.code == "box_exited"
@@ -273,7 +286,7 @@ def test_a_crash_is_contained(dispatcher):
 
 
 def test_a_runaway_call_is_killed(dispatcher):
-    box = open_(dispatcher, plugin("env", OS_USER))
+    box = open_(dispatcher, plugin("env", OS_USER), "process")
     start = time.monotonic()
     with pytest.raises(Failed) as err:
         box.call("env.slow", [30], timeout=0.5)
@@ -283,7 +296,7 @@ def test_a_runaway_call_is_killed(dispatcher):
 
 
 def test_one_box_serves_calls_at_the_same_time(dispatcher):
-    box = open_(dispatcher, plugin("env", OS_USER))
+    box = open_(dispatcher, plugin("env", OS_USER), "process")
     results = []
     threads = [threading.Thread(target=lambda: results.append(box.call("env.slow", [0.5]))) for _ in range(4)]
     start = time.monotonic()

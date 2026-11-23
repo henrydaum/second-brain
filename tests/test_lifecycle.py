@@ -299,6 +299,55 @@ def test_code_that_needs_a_yes_waits_for_it(life):
     assert person.asked[0].call == "load lite"
 
 
+LITE = '''
+import sqlite3
+import threading
+from secondbrain import Plugin, capability
+
+class Lite(Plugin):
+    name = "lite"
+
+    @capability("lite")
+    def answer(self, sdk) -> int:
+        out = []
+        ask = lambda: out.append(sqlite3.connect(":memory:").execute("select 40 + 2").fetchone()[0])
+        worker = threading.Thread(target=ask)
+        worker.start()
+        worker.join()
+        return out[0]
+'''
+
+
+def test_what_ships_with_the_app_is_trusted_as_it_is(life, logfile):
+    """A bundled plugin is trusted and runs inline whatever it imports: nobody is asked, nothing is warned."""
+    write("lite", LITE, tree="bundled")
+    life.start()
+    (entry,) = call(life, "plugins.list")
+    assert entry["state"] == "active" and not entry["error"]
+    assert (entry["tree"], entry["trusted"], entry["where"]) == ("bundled", True, "inline")
+    assert life.dispatcher.dialogs.native[0].asked == []               # no approval question
+    assert call(life, "lite.answer") == 42
+    assert "floor.boxes: loaded lite (inline, bundled)" in log_lines(logfile, "floor.boxes")
+    assert not [line for line in log_lines(logfile) if "isn't trusted" in line]
+
+
+def test_the_same_code_in_the_workspace_is_untrusted_and_gets_a_process(life, logfile):
+    write("lite", LITE)                                                # the same file, outside the bundled tree
+    life.start()
+    (entry,) = call(life, "plugins.list")
+    assert (entry["tree"], entry["trusted"], entry["state"], entry["where"]) == ("workspace", False, "pending", None)
+    assert entry["error"].startswith("needs your approval") and "sqlite3" in entry["error"] and "threading" in entry["error"]
+    person = life.dispatcher.dialogs.native[0]
+    person.answers = ["once"]
+    assert life.load("lite", chain=Chain("user"))["state"] == "active"
+    assert person.asked[0].call == "load lite"
+    (entry,) = call(life, "plugins.list")
+    assert (entry["tree"], entry["trusted"], entry["where"]) == ("workspace", False, "process")
+    assert call(life, "lite.answer") == 42
+    assert "floor.boxes: loaded lite (process, workspace)" in log_lines(logfile, "floor.boxes")
+    assert [line for line in log_lines(logfile) if "lite: " in line and "isn't trusted" in line]
+
+
 def test_a_crashed_plugin_fails_and_its_dependents_wait(life):
     write("db", "from platform import os\n" + source("db", ["db"], extra='''
         @capability("db")
