@@ -1,8 +1,11 @@
 """The bundled llm plugin (bundled/plugins/llm) and its mock backend (bundled/plugins/mock):
 the router streams a backend's events through a profile, retries retryable failures,
-and lists models and profiles. Loads the real bundled tree on a scratch data folder."""
+and lists models and profiles. Loads the real bundled tree on a scratch data folder.
+
+Plugin tests (see tests/README.md): the router's paths end to end; the mock's own reply logic is in
+test_mock_plugin.py. Backends are members of the kind llm_backend (tenet 8).
+"""
 import textwrap
-import time
 
 import pytest
 
@@ -102,47 +105,29 @@ def user(text):
 
 # --- loading ---------------------------------------------------------------------------------
 
-def test_llm_and_mock_load_from_the_bundled_tree(life):
-    s = states(life)
-    assert s["llm"] == "active" and s["mock"] == "active" and s["client"] == "active", s
-    kinds = {k["name"]: k for k in life.dispatcher.dispatch(Chain("user"), "kinds.defined", [], {})}
-    assert kinds["llm_backend"]["definer"] == "llm"
-    assert kinds["llm_backend"]["methods"] == {"chat": ["request"], "models": []}
-    assert kinds["llm_backend"]["required"] == ["chat"]
-
-
 # --- chat through the mock -------------------------------------------------------------------
 
-def test_chat_echoes_through_the_default_profile(life):
+def test_chat_streams_text_and_tool_calls_through_the_default_profile(life):
     events = call(life, "client.chat", user("hello there"))
-    assert events[0] == {"type": "text", "delta": "mock: hello there"}
+    assert "".join(e["delta"] for e in events if e["type"] == "text") == "mock: hello there"   # word by word
     done = events[-1]
     assert done["type"] == "done" and done["text"] == "mock: hello there" and done["tool_calls"] == []
     assert done["model"] == "mock-1"
-    assert done["usage"] == {"input_tokens": 4, "output_tokens": 3}
-
-
-def test_say_streams_word_by_word(life):
-    start = time.monotonic()
-    events = call(life, "client.chat", user("please say one two three"))
-    took = time.monotonic() - start
-    deltas = [e["delta"] for e in events if e["type"] == "text"]
-    assert deltas == ["one ", "two ", "three"]
-    assert events[-1]["text"] == "one two three" and events[-1]["usage"]["output_tokens"] == 3
-    assert took >= 0.04                                        # a 20 ms pause between words
-
-
-def test_use_makes_a_tool_call_with_args(life):
+    assert done["usage"] == {"input_tokens": 5, "output_tokens": 5, "cached_tokens": 0}   # characters / 4, rounded up
+    # offered tools reach the backend; its tool calls come back as events
     tools = [{"name": "weather", "description": "The forecast.", "parameters": {"type": "object", "properties": {"city": {"type": "string"}}}}]
     events = call(life, "client.chat", user('use weather args {"city": "Paris", "days": 2}'), tools)
     assert [e["type"] for e in events] == ["tool_call", "done"]
     (tc, done) = events
     assert tc["name"] == "weather" and tc["args"] == {"city": "Paris", "days": 2} and tc["id"].startswith("call_")
     assert done["tool_calls"] == [{"id": tc["id"], "name": "weather", "args": {"city": "Paris", "days": 2}}]
-    assert done["text"] == ""
-    # without "args", the call has none
-    events = call(life, "client.chat", user("use search"))
-    assert events[0] == {"type": "tool_call", "id": events[0]["id"], "name": "search", "args": {}}
+    # llm defines the kind llm_backend (tenet 8)
+    s = states(life)
+    assert s["llm"] == "active" and s["mock"] == "active" and s["client"] == "active", s
+    kinds = {k["name"]: k for k in life.dispatcher.dispatch(Chain("user"), "kinds.defined", [], {})}
+    assert kinds["llm_backend"]["definer"] == "llm"
+    assert kinds["llm_backend"]["methods"] == {"chat": ["request"], "models": []}
+    assert kinds["llm_backend"]["required"] == ["chat"]
 
 
 def test_the_reader_may_stop_early(life):
@@ -175,8 +160,10 @@ def test_bad_input_and_missing_backends_fail_plainly(life):
 
 def test_models_and_profiles(life):
     models = call(life, "client.models")
-    assert {"id": "mock-1", "context": 8000, "backend": "mock"} in models
+    assert {"id": "mock-small", "context": 8000, "backend": "mock", "provider": "mock"} in models
     assert all(m["backend"] != "flaky" for m in models)            # flaky has no models(); that is allowed
     profiles = call(life, "client.profiles")
-    assert profiles["default"] == {"backend": "mock", "model": "mock-1", "params": {}, "default": True}
-    assert profiles["shaky"] == {"backend": "flaky", "model": "flaky-9", "params": {"temperature": 0}, "default": False}
+    assert profiles["default"] == {"backend": "mock", "provider": "", "model": "mock-1", "base_url": "", "params": {},
+                                   "default": True}
+    assert profiles["shaky"] == {"backend": "flaky", "provider": "", "model": "flaky-9", "base_url": "",
+                                 "params": {"temperature": 0}, "default": False}

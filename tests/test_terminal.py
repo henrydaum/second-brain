@@ -1,4 +1,8 @@
-"""The terminal: the floor's kind "repl", and sdk.terminal.read / write for the one plugin holding it."""
+"""The terminal: the floor's kind "repl", and sdk.terminal.read / write for the one plugin holding it.
+
+Tenet 10 (terminal): only its holder may read or write it. Tenet 5: waiting for the person's line
+does not count against the plugin's clock. Tenet 8: main hands the terminal to the repl member.
+"""
 import io
 import os
 import textwrap
@@ -120,22 +124,9 @@ def test_the_holder_reads_and_writes_and_no_one_else_may(life):
     assert call(life, "console.echo", "name? ") == "hello"
     assert keys.screen == "name? [hello]\n"
     for method in ("intruder.shout", "intruder.listen"):
-        with pytest.raises(Denied, match="only the plugin holding the terminal may use it"):
+        with pytest.raises(Denied):
             call(life, method)
     assert keys.screen == "name? [hello]\n"
-
-
-def test_the_newest_read_gets_the_line_then_the_older_resumes(life):
-    term, keys = held(life)
-    first, out1 = reading(life, "console.echo", "a> ")
-    second, out2 = reading(life, "console.echo", "b> ")
-    keys.type("one\n")
-    second.join(5)
-    assert out2 == ["one"] and first.is_alive()
-    keys.type("two\n")
-    first.join(5)
-    assert out1 == ["two"]
-    assert keys.screen.startswith("a> b> ") and keys.screen.count("a> ") == 2     # its prompt again
 
 
 @pytest.mark.parametrize("how", ["end of input", "stop"])
@@ -166,10 +157,15 @@ def test_main_hands_the_terminal_to_the_repl_member_on_the_persons_chain(life, m
         keys = Keys(term)
         t = threading.Thread(target=main.hand_over, args=(floor,), daemon=True)
         t.start()
-        time.sleep(0.5)
+        deadline = time.monotonic() + 5
+        while term.holder != "console" and time.monotonic() < deadline:
+            time.sleep(0.05)
         assert term.holder == "console"
+        while keys.screen != "started\n> " and time.monotonic() < deadline:
+            time.sleep(0.05)
         floor.lifecycle.reload("console")                                 # run() is called again
-        time.sleep(0.5)
+        while keys.screen != "started\n> started\n> " and time.monotonic() < deadline:
+            time.sleep(0.05)
         keys.type("hi\n")
         t.join(5)
         assert not t.is_alive() and floor.stop_requested

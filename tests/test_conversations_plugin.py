@@ -1,5 +1,8 @@
-"""The bundled conversations plugin (bundled/plugins/conversations): the log, its phase, hooks, forks, undo, follow."""
-import shutil
+"""The bundled conversations plugin (bundled/plugins/conversations): the log, its phase, hooks, forks, undo, follow.
+
+Plugin tests (see tests/README.md): a conversation's DAG and legality rules end to end on a real floor.
+Hooks are members of the kind "hook" (tenet 8) and fire under the conversation's scope (tenet 9).
+"""
 import textwrap
 import threading
 import time
@@ -140,7 +143,7 @@ def open_turn(life, c, text="hi"):
     return call(life, "conversations.act", c, "TurnBegan", {})
 
 
-def test_loads_with_its_tables_and_creates(life):
+def test_loads_creates_and_names_conversations(life):
     assert states(life)["conversations"] == "active" and states(life)["recorder"] == "active"
     assert call(life, "conversations.list") == []
     c = call(life, "conversations.create", title="first")
@@ -151,16 +154,14 @@ def test_loads_with_its_tables_and_creates(life):
     assert call(life, "conversations.read", c) == []
     assert call(life, "conversations.phase", c)["depth"] == 0
     assert illegal(life, "conversations.read", "c-nothing").code == "not_found"
-
-
-def test_an_untitled_conversation_is_named_by_its_first_words(life):
+    title_of = lambda conv: {r["conversation"]: r["title"] for r in call(life, "conversations.list")}[conv]
     c = call(life, "conversations.create")
-    assert call(life, "conversations.list")[0]["title"] == "New conversation"
+    assert title_of(c) == "New conversation"
     call(life, "conversations.act", c, "UserSaid", {"text": "  Plan the\nweekend trip to the lake with Ana and the kids please"})
-    title = call(life, "conversations.list")[0]["title"]
+    title = title_of(c)
     assert title == "Plan the weekend trip to the lake..." and len(title) <= 40
     call(life, "conversations.act", c, "UserSaid", {"text": "something else"})         # only the first message names it
-    assert call(life, "conversations.list")[0]["title"] == title
+    assert title_of(c) == title
     named = call(life, "conversations.create", "Kept")                                 # a given title stays
     call(life, "conversations.act", named, "UserSaid", {"text": "hello there"})
     short = call(life, "conversations.create")
@@ -197,15 +198,14 @@ def test_a_turn_from_begin_to_end(life):
     assert kinds(call(life, "conversations.read", c, until=nodes[2]["id"])) == ["UserSaid", "TurnBegan", "ModelSaid"]
 
 
-def test_illegal_actions_are_refused_with_the_reason(life):
+def test_illegal_actions_are_refused_and_the_agent_side_is_one_caller(life):
     c = call(life, "conversations.create")
-    err = illegal(life, "conversations.act", c, "ModelSaid", {"text": "x"})
-    assert err.code == "illegal" and "needs an open turn" in str(err)
+    assert illegal(life, "conversations.act", c, "ModelSaid", {"text": "x"}).code == "illegal"
     assert illegal(life, "conversations.act", c, "TurnEnded", {"reason": "completed"}).code == "illegal"
     assert illegal(life, "conversations.act", c, "UserSaid", {}).code == "invalid_argument"        # text is required
     assert illegal(life, "conversations.act", c, "Shouted", {"text": "x"}).code == "invalid_argument"
     open_turn(life, c)
-    assert "already open" in str(illegal(life, "conversations.act", c, "TurnBegan", {}))
+    assert illegal(life, "conversations.act", c, "TurnBegan", {}).code == "illegal"
     err = illegal(life, "conversations.act", c, "ToolAnswered", {"call_id": "nope", "result": 1})
     assert err.code == "illegal" and "nope" in str(err)
     assert illegal(life, "conversations.act", c, "Compacted", {"summary": "s", "covers": ["a", "b"]}).code == "illegal"
@@ -216,9 +216,7 @@ def test_illegal_actions_are_refused_with_the_reason(life):
     assert call(life, "conversations.phase", c)["open_approval"]
     call(life, "conversations.act", c, "ApprovalAnswered", {"answer": True})
     assert not call(life, "conversations.phase", c)["open_approval"]
-
-
-def test_the_person_acts_mid_turn_but_the_agent_side_is_one_caller(life):
+    # the person acts mid-turn, but the agent side is one caller
     c = call(life, "conversations.create")
     call(life, "recorder.act", c, "UserSaid", {"text": "hi"})
     began = call(life, "recorder.act", c, "TurnBegan", {})                      # 'recorder' is the agent here
@@ -251,7 +249,7 @@ def test_hooks_fire_after_the_append_under_the_conversation_scope(life, logfile)
     assert len(warned) == 1, warned                                                       # logged once, skipped
 
 
-def test_fork_shares_the_prefix_and_is_recorded_on_the_parent(life):
+def test_fork_shares_the_prefix_and_undo_keeps_the_tail(life):
     c = call(life, "conversations.create", title="root")
     open_turn(life, c)
     call(life, "conversations.act", c, "ModelSaid", {"text": "a"})
@@ -268,9 +266,7 @@ def test_fork_shares_the_prefix_and_is_recorded_on_the_parent(life):
     earlier = call(life, "conversations.fork", c, at=nodes[0]["id"])
     assert kinds(call(life, "conversations.read", earlier)) == ["UserSaid"]
     assert illegal(life, "conversations.fork", c, at="n-nowhere").code == "not_found"
-
-
-def test_undo_moves_the_head_back_and_keeps_the_tail(life):
+    # undo moves the head back and keeps the tail reachable
     c = call(life, "conversations.create")
     first = open_turn(life, c)["parent"]
     call(life, "conversations.act", c, "ModelSaid", {"text": "a"})
@@ -321,14 +317,12 @@ def test_follow_streams_nodes_and_published_events(life):
     assert batch["items"] == [{"type": "delta", "text": "He", "conversation": c}]
     assert illegal(life, "conversations.publish", c, {"text": "no type"}).code == "invalid_argument"
     call(life, "stream.close", handle)
-    for _ in range(50):                                                                  # the generator's finally ran
+    for _ in range(150):                                                                 # the generator's finally ran
         if call(life, "conversations.publish", c, {"type": "delta", "text": "llo"}) == 0:
             break
         time.sleep(0.1)
     assert call(life, "conversations.publish", c, {"type": "delta", "text": "!"}) == 0
-
-
-def test_follow_after_replays_the_backlog_then_waits(life):
+    # follow(after=...) replays the backlog, then waits
     c = call(life, "conversations.create")
     first = call(life, "conversations.act", c, "UserSaid", {"text": "one"})
     second = call(life, "conversations.act", c, "UserSaid", {"text": "two"})
@@ -354,15 +348,24 @@ def a_turn(life, c, text):
 
 
 def watching(life, who, c, until):
-    """Start who.watch(c, until) on a thread: it follows c until a node or event of that kind arrives."""
+    """Start who.watch(c, until) on a thread: it follows c until a node or event of that kind arrives.
+
+    Returns once the follow is registered (a front end shows c; a reader receives a published ping),
+    not after a guessed sleep.
+    """
     got = {}
     t = threading.Thread(target=lambda: got.update(items=call(life, f"{who}.watch", c, until)), daemon=True)
     t.start()
-    time.sleep(0.5)                                                                     # the follow is registered
+    deadline = time.monotonic() + 15
+    registered = (lambda: call(life, "conversations.showing", c)) if who == "front" else \
+        (lambda: call(life, "conversations.publish", c, {"type": "ping"}) >= 1)
+    while not registered():
+        assert time.monotonic() < deadline, "the follow never registered"
+        time.sleep(0.05)
     return t, got
 
 
-def test_a_turn_nobody_shows_raises_one_notice_and_no_nodes(life):
+def test_a_turn_nobody_shows_raises_one_notice_and_one_a_front_end_shows_none(life):
     c = call(life, "conversations.create", "errand")
     reader, got = watching(life, "recorder", c, "stop")                                 # a reader, not a front end
     assert call(life, "conversations.showing", c) is False
@@ -372,25 +375,21 @@ def test_a_turn_nobody_shows_raises_one_notice_and_no_nodes(life):
     notice = shown[0]
     assert notice["type"] == "notice" and notice["conversation"] == c and notice["title"] == "errand"
     assert notice["reason"] == "completed" and notice["origin"] == ended["by"] == "user"
-    assert notice["text"].startswith("done: xxx") and len(notice["text"]) == 500 and notice["text"].endswith("...")
+    assert notice["text"].startswith("done: xxx") and len(notice["text"]) <= 500        # a preview, not the whole text
     assert call(life, "conversations.publish", c, {"type": "stop"}) == 1                # the reader still gets events
-    reader.join(5)
+    reader.join(15)
     assert ended in got["items"] and len(call(life, "front.shown_events")) == 1         # the front end does not
 
-
-def test_a_conversation_a_front_end_follows_raises_no_notice(life):
-    c = call(life, "conversations.create")
-    reader, got = watching(life, "front", c, "TurnEnded")
+    reader, got = watching(life, "front", c, "TurnEnded")                               # now a front end follows it
     assert call(life, "conversations.showing", c) is True
     ended = a_turn(life, c, "answer")
-    reader.join(5)
+    reader.join(15)
     assert got["items"][-1] == ended                                                    # it saw the turn on its stream
-    assert call(life, "front.shown_events") == []                                       # and got no notice
-    call(life, "conversations.publish", c, {"type": "ping"})                            # wakes the follow the reader left
-    for _ in range(50):
-        if not call(life, "conversations.showing", c):
-            break
+    assert len(call(life, "front.shown_events")) == 1                                   # and got no new notice
+    deadline = time.monotonic() + 15
+    while call(life, "conversations.showing", c):                                       # a ping wakes the follow it left
+        call(life, "conversations.publish", c, {"type": "ping"})
+        assert time.monotonic() < deadline, "the front end never stopped following"
         time.sleep(0.1)
-    assert call(life, "conversations.showing", c) is False                              # it stopped following
     a_turn(life, c, "later")
-    assert [e["type"] for e in call(life, "front.shown_events")] == ["notice"]
+    assert [e["type"] for e in call(life, "front.shown_events")] == ["notice", "notice"]

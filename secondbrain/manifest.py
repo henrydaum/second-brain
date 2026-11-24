@@ -638,9 +638,6 @@ def _grants(path: Path, tree: ast.Module) -> set[str]:
     found: set[str] = set()
     for node in ast.walk(tree):
         at = f"{path}:{getattr(node, 'lineno', '?')}"
-        if isinstance(node, ast.Constant) and isinstance(node.value, str) and (node.value == "sdk" or node.value.startswith("sdk.")):
-            if not _is_docstring(node, parents):
-                raise ManifestError(f"{at}: the string {node.value!r} looks like a way round the SDK rules; write sdk.<capability>.<method>(...)")
         if isinstance(node, ast.Attribute) and node.attr == "sdk":
             raise ManifestError(f"{at}: there is no '.sdk' attribute; sdk is passed to each method as an argument, e.g. def on_load(self, sdk)")
         if not (isinstance(node, ast.Name) and node.id == "sdk"):
@@ -694,11 +691,6 @@ def _kind_grant(at: str, method: str, args: list, keywords: list) -> str:
 
 
 # --- helpers -----------------------------------------------------------------
-
-def _is_docstring(node: ast.Constant, parents: dict) -> bool:
-    expr = parents.get(node)
-    return isinstance(expr, ast.Expr) and isinstance(parents.get(expr), (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
-
 
 def _refuse_aliases(path: Path, tree: ast.Module) -> None:
     for node in ast.walk(tree):

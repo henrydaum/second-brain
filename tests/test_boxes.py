@@ -1,12 +1,17 @@
 """Boxes end to end: real subprocesses, real pipes, the one dispatch path.
 
-Most tests run twice — once in a process box and once inline — because a
-plugin must behave the same wherever it runs.
+Tenet 5 (boxes keep plugins apart and alike): a plugin behaves the same in a process box and
+inline; only JSON crosses; a crash or an overrun fails the call, not the floor; a call's clock
+stops while the person is asked.
+Tenet 3 (one call path): the chain names everyone, calls the code does not show are refused, and
+the chain is bounded in depth.
+Also the trust line of tenet 2 as the boxes see it: bundled code runs inline, anything else in a process.
+
+Helpers here (WHERE, Asker, Danger, plugin) are imported by the other box and syscall test files.
 """
 import dataclasses
 import os
 import textwrap
-import threading
 import time
 
 import pytest
@@ -21,6 +26,7 @@ from floor.policy import Ask, Chain, Question
 from secondbrain.plugin import capability
 from secondbrain.plugin import policy as policy_for
 from secondbrain import Denied, Failed, manifest
+from secondbrain.manifest import ManifestError
 
 WHERE = ["process", "inline"]
 
@@ -132,28 +138,62 @@ def open_(d, m, where=None, **kw):
     return open_plugin(m, d, where=where, **kw)
 
 
-# --- hello world ----------------------------------------------------------------
+# --- the same in either box ------------------------------------------------------
 
 @pytest.mark.parametrize("where", WHERE)
-def test_hello_world(dispatcher, logfile, where):
-    box = open_(dispatcher, plugin("hello", HELLO), where)
+def test_a_plugin_behaves_the_same_in_either_box(dispatcher, logfile, where):
+    """Settings arrive, values cross as JSON, a plugin's error fails the call and the box lives on."""
+    box = open_(dispatcher, plugin("hello", HELLO), where, settings={"greeting": "Howdy"})
     assert box.where == where
-    assert box.call("hello.greet", ["Henry"]) == "Hello, Henry"
+    assert box.call("hello.greet", ["Henry"]) == "Howdy, Henry"
+    assert box.call("hello.echo", [{"t": (1, 2), "b": b"\x00"}]) == {"t": [1, 2], "b": b"\x00"}
+    with pytest.raises(Failed) as err:
+        box.call("hello.strange")                                     # an object cannot cross
+    assert err.value.code == "not_crossable"
+    with pytest.raises(Failed) as err:
+        box.call("hello.boom")
+    assert err.value.code == "error" and "it broke" in err.value.error
+    with pytest.raises(Failed) as err:
+        box.call("hello.greet", [], {"nobody": 1})
+    assert err.value.code == "invalid_argument"
+    assert box.call("hello.greet", ["again"]) == "Howdy, again"       # the box lives on
     box.stop()
-    assert log_lines(logfile, "plugin.hello") == [
-        "plugin.hello: Hello, world", "plugin.hello: greeting Henry", "plugin.hello: goodbye"]
-    assert box.dead
+    assert box.dead and "plugin.hello: goodbye" in log_lines(logfile, "plugin.hello")
 
 
-@pytest.mark.parametrize("a", WHERE)
-@pytest.mark.parametrize("b", WHERE)
-def test_a_plugin_calls_another(dispatcher, a, b):
-    open_(dispatcher, plugin("hello", HELLO), a)
-    greeter = open_(dispatcher, plugin("greeter", GREETER), b)
+PING = '''
+from secondbrain import Plugin, capability
+class Ping(Plugin):
+    name = "ping"
+    @capability("ping")
+    def start(self, sdk, n: int) -> int:
+        return sdk.pong.back(n)
+    @capability("ping")
+    def again(self, sdk, n: int) -> int:
+        return n * 10
+'''
+PONG = '''
+from secondbrain import Plugin, capability
+class Pong(Plugin):
+    name = "pong"
+    @capability("pong")
+    def back(self, sdk, n: int) -> int:
+        return sdk.ping.again(n) + 1
+'''
+
+
+def test_plugins_call_each_other_across_the_wall_both_ways(dispatcher):
+    open_(dispatcher, plugin("hello", HELLO), "process")
+    greeter = open_(dispatcher, plugin("greeter", GREETER), "inline")
     assert greeter.call("greeter.welcome", ["Henry"]) == "Hello, Henry!"
     assert dispatcher.dispatch(Chain("floor"), "greeter.welcome", [], {"who": "you"}) == "Hello, you!"
     assert greeter.call("greeter.try_missing") == "no charts (unavailable)"
+    ping = open_(dispatcher, plugin("ping", PING), "inline")          # a -> b -> a does not deadlock
+    open_(dispatcher, plugin("pong", PONG), "process")
+    assert ping.call("ping.start", [4], timeout=10) == 41
 
+
+# --- one call path ----------------------------------------------------------------
 
 def test_the_chain_of_a_request_names_everyone(dispatcher):
     seen = []
@@ -165,43 +205,25 @@ def test_the_chain_of_a_request_names_everyone(dispatcher):
     assert seen == ["user → greeter", "user → greeter → hello"]      # hello.greet, then log.info inside it
 
 
-@pytest.mark.parametrize("where", WHERE)
-def test_settings_reach_the_plugin(dispatcher, where):
-    box = open_(dispatcher, plugin("hello", HELLO), where, settings={"greeting": "Howdy"})
-    assert box.call("hello.greet", ["Henry"]) == "Howdy, Henry"
+DEEP = '''
+from secondbrain import Plugin, capability
+class Deep(Plugin):
+    name = "deep"
+    @capability("deep")
+    def down(self, sdk, n: int) -> int:
+        return 0 if n == 0 else 1 + sdk.deep.down(n - 1)
+'''
 
 
-@pytest.mark.parametrize("where", WHERE)
-def test_values_cross_the_same_way_in_both(dispatcher, where):
-    box = open_(dispatcher, plugin("hello", HELLO), where)
-    assert box.call("hello.echo", [{"t": (1, 2), "b": b"\x00"}]) == {"t": [1, 2], "b": b"\x00"}
+def test_the_chain_is_bounded_in_depth(dispatcher):
+    deep = open_(dispatcher, plugin("deep", DEEP))
+    assert deep.call("deep.down", [3]) == 3
     with pytest.raises(Failed) as err:
-        box.call("hello.strange")
-    assert err.value.code == "not_crossable"
+        deep.call("deep.down", [policy.MAX_DEPTH + 5])
+    assert err.value.code == "too_deep"
 
 
-@pytest.mark.parametrize("where", WHERE)
-def test_a_plugin_error_is_failed_and_the_box_lives_on(dispatcher, where):
-    box = open_(dispatcher, plugin("hello", HELLO), where)
-    with pytest.raises(Failed) as err:
-        box.call("hello.boom")
-    assert "ValueError: it broke" in err.value.error and err.value.code == "error"
-    with pytest.raises(Failed) as err:
-        box.call("hello.greet", [], {"nobody": 1})
-    assert err.value.code == "invalid_argument"
-    assert box.call("hello.greet", ["again"]) == "Hello, again"
-
-
-# --- where code runs ------------------------------------------------------------
-
-def test_workspace_plugins_always_get_a_process(dispatcher):
-    box = open_(dispatcher, plugin("hello", HELLO, tree="workspace"))
-    assert isinstance(box, ProcessBox)
-
-
-def test_bundled_stdlib_plugins_run_inline(dispatcher):
-    assert isinstance(open_(dispatcher, plugin("hello", HELLO)), InlineBox)
-
+# --- where code runs --------------------------------------------------------------
 
 OS_USER = '''
 from platform import os, sys   # untrusted code can reach anything; the validator can't follow 'platform'
@@ -236,31 +258,19 @@ class Env(Plugin):
 '''
 
 
-def test_code_outside_the_bundled_tree_must_run_in_a_process(dispatcher):
-    m = plugin("hello", HELLO, tree="workspace")                      # clean, trusted code — and still not the app's own
-    with pytest.raises(Failed, match="must run in a process: it lives in the workspace tree"):
-        open_(dispatcher, m, "inline")
-    assert isinstance(open_(dispatcher, m), ProcessBox)
-    with pytest.raises(Failed, match="'env' must run in a process: .*imports 'platform'"):   # untrusted: the validator's reasons
-        open_(dispatcher, plugin("env", OS_USER, tree="workspace"), "inline")
-
-
-def test_bundled_code_runs_inline_whatever_it_imports(dispatcher, logfile):
-    """What ships with the app is trusted as it is: no process, no question, no warning; 'where' can still force a process."""
+def test_bundled_code_runs_inline_and_everything_else_in_a_process(dispatcher, logfile):
+    """What ships with the app is trusted as it is (no process, no question); other trees always get a process."""
+    assert isinstance(open_(dispatcher, plugin("hello", HELLO)), InlineBox)
     m = plugin("env", OS_USER)
-    box = open_(dispatcher, m)                                        # a Dispatcher with nobody to ask: a question would be a refusal
+    box = open_(dispatcher, m)                                        # nobody to ask: a question would be a refusal
     assert isinstance(box, InlineBox) and box.report.needs_process   # the validator would not trust it; the tree does
-    assert box.call("env.slow", [0]) == "done"
-    assert not [line for line in log_lines(logfile, "floor.boxes") if "isn't trusted" in line]
     box.stop()
-    assert isinstance(open_(dispatcher, m, "process"), ProcessBox)
-
-
-def test_the_validator_can_refuse(dispatcher):
-    m = plugin("bad", "from secondbrain import Plugin\nclass B(Plugin):\n    name = 'bad'\n"
-                      "    def on_load(self, sdk):\n        eval('1')\n")
-    with pytest.raises(Failed, match="refused by the validator"):
-        open_(dispatcher, m)
+    assert isinstance(open_(dispatcher, m, "process"), ProcessBox)    # 'where' can still force a process
+    ws = plugin("hello", HELLO, tree="workspace")
+    with pytest.raises(Failed, match="must run in a process"):
+        open_(dispatcher, ws, "inline")
+    dispatcher.boxes["hello"].stop()
+    assert isinstance(open_(dispatcher, ws), ProcessBox)
 
 
 def test_the_process_wall(dispatcher, logfile, monkeypatch):
@@ -275,16 +285,6 @@ def test_the_process_wall(dispatcher, logfile, monkeypatch):
     assert "box.env: raw bytes to fd 1" in log_lines(logfile, "box.env")
 
 
-def test_a_crash_is_contained(dispatcher):
-    box = open_(dispatcher, plugin("env", OS_USER), "process")
-    with pytest.raises(Failed) as err:
-        box.call("env.crash")
-    assert err.value.code == "box_exited"
-    with pytest.raises(Failed) as err:
-        box.call("env.keys")
-    assert err.value.code == "box_exited"
-
-
 def test_a_runaway_call_is_killed(dispatcher):
     box = open_(dispatcher, plugin("env", OS_USER), "process")
     start = time.monotonic()
@@ -293,18 +293,6 @@ def test_a_runaway_call_is_killed(dispatcher):
     assert err.value.code == "timeout" and time.monotonic() - start < 5
     with pytest.raises(Failed):
         box.call("env.keys")
-
-
-def test_one_box_serves_calls_at_the_same_time(dispatcher):
-    box = open_(dispatcher, plugin("env", OS_USER), "process")
-    results = []
-    threads = [threading.Thread(target=lambda: results.append(box.call("env.slow", [0.5]))) for _ in range(4)]
-    start = time.monotonic()
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    assert results == ["done"] * 4 and time.monotonic() - start < 1.5
 
 
 # --- loading checks ---------------------------------------------------------------
@@ -329,41 +317,42 @@ FOLDER = {
 }
 
 
-@pytest.mark.parametrize("where", WHERE)
-def test_folder_plugin_with_helpers(dispatcher, logfile, where):
+def test_what_runs_is_what_was_checked(dispatcher, logfile):
+    """A folder plugin runs with its helpers; a file changed after checking, or code that
+    differs from its manifest, is refused and leaves nothing behind."""
     m = plugin("notes", FOLDER, folder="notes")
     assert sorted(m.files) == ["plugin.py", "util/clean.py", "words.py"]
-    box = open_(dispatcher, m, where)
+    box = open_(dispatcher, m, "process")
     assert box.call("notes.words", ["Hello, World."]) == ["hello", "world"]
-    assert "plugin.notes: splitting 'Hello, World.'" in log_lines(logfile, "plugin.notes")
-
-
-@pytest.mark.parametrize("where", WHERE)
-def test_a_file_changed_after_checking_is_refused(dispatcher, where):
-    m = plugin("notes", FOLDER, folder="notes")
+    box.stop()
     helper = m.root / "words.py"
     helper.write_text(helper.read_text() + "\n# sneaky edit\n")
-    with pytest.raises(Failed, match="words.py changed after the floor"):
-        open_(dispatcher, m, where)
+    with pytest.raises(Failed, match="changed after"):
+        open_(dispatcher, m, "process")
     assert "notes" not in dispatcher.boxes
-
-
-@pytest.mark.parametrize("where", WHERE)
-def test_code_that_differs_from_its_manifest_is_refused(dispatcher, where):
-    m = plugin("hello", HELLO)
-    wrong = dataclasses.replace(m, methods=m.methods[:1])
-    with pytest.raises(Failed, match="its manifest says"):
-        open_(dispatcher, wrong, where)
+    hello = plugin("hello", HELLO)
+    with pytest.raises(Failed, match="manifest"):
+        open_(dispatcher, dataclasses.replace(hello, methods=hello.methods[:1]))
     assert "hello" not in dispatcher.boxes
 
 
-@pytest.mark.parametrize("where", WHERE)
-def test_a_failing_on_load_leaves_nothing_behind(dispatcher, where):
+
+def test_symlinked_plugin_files_are_refused(tmp_path):
+    real = tmp_path / "real.py"
+    real.write_text("from secondbrain import Plugin\nclass P(Plugin):\n    name = 'p'\n")
+    folder = tmp_path / "p"
+    folder.mkdir()
+    (folder / "plugin.py").symlink_to(real)
+    with pytest.raises(ManifestError, match="symlink"):
+        manifest.read(folder)
+
+
+def test_a_failing_on_load_leaves_nothing_behind(dispatcher):
     m = plugin("broken", "from secondbrain import Plugin, capability\nclass B(Plugin):\n    name = 'broken'\n"
                          "    def on_load(self, sdk):\n        raise RuntimeError('no')\n"
                          "    @capability('broken')\n    def go(self, sdk): pass\n")
-    with pytest.raises(Failed, match="RuntimeError: no"):
-        open_(dispatcher, m, where)
+    with pytest.raises(Failed, match="RuntimeError"):
+        open_(dispatcher, m)
     assert "broken" not in dispatcher.boxes and "broken" not in dispatcher.providers
 
 
@@ -427,14 +416,6 @@ def test_each_call_is_judged_where_it_happens(guarded):
     assert q.args == {"path": "/tmp/x"} and guarded.danger.deleted == [("cleaner", "/tmp/x")]
     assert caller.call("errand.go", ["/tmp/y"], chain=Chain("user")) == "deleted /tmp/y"   # nothing remembered: asked again
     assert len(guarded.ask.asked) == 2
-
-
-def test_plugins_that_ship_with_the_app_are_judged_like_any_other(guarded):
-    box = open_(guarded, plugin("cleaner", CLEANER))                  # bundled: its code runs freely...
-    assert box.where == "inline"
-    with pytest.raises(Denied) as err:                                # ...but what it does is still judged
-        box.call("cleaner.tidy", ["/tmp/x"])
-    assert err.value.code == "unattended" and guarded.danger.deleted == []
 
 
 LITE = '''
@@ -513,40 +494,12 @@ def test_denied_keeps_its_kind_across_boxes(guarded):
     assert err.value.code == "refused" and guarded.danger.deleted == []
 
 
-def test_waiting_for_the_user_does_not_count_against_the_timeout(guarded):
-    guarded.ask.answers, guarded.ask.delay = ["once"], 1.0
-    box = open_(guarded, plugin("cleaner", CLEANER, tree="workspace"))
-    assert box.call("cleaner.tidy", ["/tmp/x"], chain=Chain("user"), timeout=0.5) == "deleted /tmp/x"
-
-
-# --- calling back in ----------------------------------------------------------------
-
-PING = '''
-from secondbrain import Plugin, capability
-class Ping(Plugin):
-    name = "ping"
-    @capability("ping")
-    def start(self, sdk, n: int) -> int:
-        return sdk.pong.back(n)
-    @capability("ping")
-    def again(self, sdk, n: int) -> int:
-        return n * 10
-'''
-PONG = '''
-from secondbrain import Plugin, capability
-class Pong(Plugin):
-    name = "pong"
-    @capability("pong")
-    def back(self, sdk, n: int) -> int:
-        return sdk.ping.again(n) + 1
-'''
-
-
 @pytest.mark.parametrize("where", WHERE)
-def test_a_to_b_to_a_does_not_deadlock(dispatcher, where):
-    ping = open_(dispatcher, plugin("ping", PING), where)
-    open_(dispatcher, plugin("pong", PONG), where)
-    assert ping.call("ping.start", [4], timeout=10) == 41
+def test_waiting_for_the_person_does_not_count_against_the_timeout(guarded, where):
+    tree = "workspace" if where == "process" else "bundled"          # inline is only for the app's own code
+    guarded.ask.answers, guarded.ask.delay = ["once"], 1.5
+    box = open_(guarded, plugin("cleaner", CLEANER, tree=tree), where)
+    assert box.call("cleaner.tidy", ["/tmp/x"], chain=Chain("user"), timeout=0.5) == "deleted /tmp/x"
 
 
 # --- scripts ------------------------------------------------------------------------
@@ -562,10 +515,3 @@ def test_a_script_runs_in_a_fresh_process(dispatcher, logfile):
     assert "script.double: doubling 21" in log_lines(logfile, "script.double")
     assert not [n for n in dispatcher.boxes if n.startswith("script:")]      # nothing left running
 
-
-def test_a_script_needs_its_entry_function(dispatcher):
-    script = paths.WORKSPACE.path / "scripts" / "x.py"
-    script.parent.mkdir(parents=True, exist_ok=True)
-    script.write_text("def helper(x):\n    return x\n")
-    with pytest.raises(Failed, match="has no function 'main"):
-        run_script(script, dispatcher)

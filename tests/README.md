@@ -1,0 +1,51 @@
+# What the tests pin
+
+The kernel is stable, so its tests are tripwires, not a specification: one or a few tests per
+**tenet** below, each checking the principle, not a message's wording or a variable's name. The
+bundled plugins are still changing, so their tests are looser and may be rewritten freely.
+
+A test earns its place if breaking it would mean Second Brain broke a promise below.
+
+## The kernel's tenets
+
+1. **The manifest is read, never run.** A plugin's declarations (name, requires, settings, kinds,
+   capabilities, policies, the SDK calls it makes) come from its source text; the floor never imports
+   plugin code to learn about it. A broken plugin is refused with the file and line and what to write.
+2. **The validator decides trust.** Pure standard library plus the SDK is trusted; a way around the
+   SDK (files, network, processes, the interpreter's internals) is refused with the SDK way to do it;
+   a library the floor cannot see into makes code untrusted: it runs in its own process and needs the
+   person's yes. Everything in the bundled tree is trusted and runs inside the floor.
+3. **One call path.** Every SDK call goes through one dispatcher: the caller's code must show the call
+   (or the kind it reaches through), the chain records who called whom, and it is bounded in depth.
+4. **The policy decides: free, ask or never.** Built-in rules judge by arguments (folders, sites,
+   commands, settings); a plugin's own @policy can only tighten; standing answers ("always") are kept
+   per method and grant; approval modes (lockdown, ask, yolo, a plugin's mode) answer, the strictest
+   wins; nobody there to answer means no.
+5. **Boxes keep plugins apart and alike.** Process and inline boxes behave the same; only JSON crosses
+   the wall; generators become streams and objects become handles owned by their maker; a crash or an
+   overrun fails the call, not the floor; a call's clock stops while the person is being asked.
+6. **The lifecycle settles by one rule.** A plugin runs only while everything it requires is provided
+   by an active plugin; an edit reloads it and what depends on it; a deletion unloads it after its
+   dependents; the workspace shadows installed, which shadows bundled; shutdown unloads dependents first.
+7. **Installing and uninstalling.** The first load installs (pip after a yes, setting defaults,
+   on_install); deleting uninstalls (on_uninstall, settings, the packages it added) — and nothing is
+   uninstalled on a guess.
+8. **Kinds.** A kind is a label on capability methods: members are listed and called through it by a
+   literal kind name; a closed kind answers to its definer only; the floor's own kinds (dialog,
+   approval_mode, repl) are called by the floor alone.
+9. **Context.** sdk.caller is the floor's word and cannot be forged; tags set with sdk.scope ride every
+   call beneath and end with the block.
+10. **The built-in calls keep their rules.** Files: the workspace is free, elsewhere asks, Second
+    Brain's own files never. Network: a new site asks; secrets travel as handles only the declaring
+    plugin can reveal. Commands: what is safe runs, the rest asks. Settings: your own are free, another's
+    ask, the floor's protected ones never. Scripts: judged call by call. Timers: your own methods only.
+    Terminal: only its holder.
+11. **Dialogs reach every answerer, and the first answer wins**; they wait until answered and are
+    cancelled when the app stops.
+
+## The bundled plugins
+
+Each plugin's tests show its main paths work end to end on a real floor (with the mock model): a
+conversation's DAG and legality rules, the agent's turn, the tools, the console and its commands, the
+backends against a fake server, install hooks. They are fewer and broader than the kernel's, and are
+expected to change with the plugins.

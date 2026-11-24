@@ -1,5 +1,9 @@
 """The bundled vcs plugin (bundled/plugins/vcs): a git checkpoint after every turn, revert, history.
-Loads the real bundled tree on a scratch data folder with a real git."""
+Loads the real bundled tree on a scratch data folder with a real git.
+
+Plugin tests (see tests/README.md): checkpoint, revert and history end to end; on_install makes the
+repository (tenet 7); the checkpoint is a member of the kind "hook" (tenet 8).
+"""
 import shutil
 import sqlite3
 import subprocess
@@ -80,7 +84,7 @@ def write(name, text):
     path.write_text(text)
 
 
-def test_install_makes_the_repository_in_the_workspace(life):
+def test_install_makes_the_repository_and_status_reports_it(life):
     s = states(life)
     assert s["vcs"] == "active" and s["conversations"] == "active" and s["driver"] == "active", s
     assert (gitdir() / "HEAD").exists() and (gitdir() / "config").exists()
@@ -90,6 +94,14 @@ def test_install_makes_the_repository_in_the_workspace(life):
     assert git("status", "--porcelain").strip() == "?? plugins/"       # the work tree is the workspace (driver.py is in it)
     hooks = {m["name"]: m for m in call(life, "kinds.list", "hook")}
     assert hooks["vcs.checkpoint"]["meta"]["points"] == ["TurnEnded"] and hooks["vcs.checkpoint"]["meta"]["order"] == 900
+    st = call(life, "vcs.status")
+    assert st["repository"] == str(gitdir()) and st["workspace"] == str(paths.WORKSPACE.path)
+    assert st["dirty"] is True and st["changes"] == ["?? plugins/"]      # driver.py, not yet checkpointed
+    call(life, "driver.turn", call(life, "conversations.create"))
+    assert call(life, "vcs.status")["dirty"] is False
+    write("new.txt", "x\n")
+    st = call(life, "vcs.status")
+    assert st["dirty"] is True and any("new.txt" in line for line in st["changes"])
 
 
 def test_turn_ended_commits_and_records_the_node(life):
@@ -103,6 +115,13 @@ def test_turn_ended_commits_and_records_the_node(life):
     assert git("log", "--format=%H %s").strip() == f"{rows[0]['sha']} work, turn 1"
     assert "notes.txt" in git("ls-files", "--full-name", ":/")
     assert git("status", "--porcelain").strip() == ""
+    # history makes old messages (with ids) readable
+    c = call(life, "conversations.create", "Old times")
+    write("a.txt", "a\n")
+    ended = call(life, "driver.turn", c)
+    with sqlite3.connect(paths.DATA_DIR / "database.db") as db:     # as an older version wrote it
+        db.execute("UPDATE vcs_commits SET message = ? WHERE node = ?", [f"turn {ended['id']}", ended["id"]])
+    assert [h["message"] for h in call(life, "vcs.history")][0] == "Old times, turn 1"
 
 
 def test_no_change_means_no_commit(life):
@@ -116,7 +135,7 @@ def test_no_change_means_no_commit(life):
     assert git("log", "--format=%s").strip().count("\n") == 0
 
 
-def test_revert_checks_out_and_commits_anew(life):
+def test_revert_checks_out_commits_anew_and_saves_your_edits_first(life):
     c = call(life, "conversations.create", "Docs")
     write("doc.md", "version one\n")
     first = call(life, "driver.turn", c)
@@ -139,9 +158,7 @@ def test_revert_checks_out_and_commits_anew(life):
     with pytest.raises(Failed) as e:
         call(life, "vcs.revert", "n-nowhere")
     assert e.value.code == "not_found"
-
-
-def test_dirty_tree_is_saved_as_your_edits_before_a_revert(life):
+    # a dirty tree is saved as "your edits" before a revert
     c = call(life, "conversations.create")
     call(life, "driver.say", c, "Fix the readme please")              # names the conversation
     write("doc.md", "one\n")
@@ -157,21 +174,3 @@ def test_dirty_tree_is_saved_as_your_edits_before_a_revert(life):
     assert call(life, "vcs.history", 1)[0]["sha"] == out["commit"]
 
 
-def test_history_makes_old_id_messages_readable(life):
-    c = call(life, "conversations.create", "Old times")
-    write("a.txt", "a\n")
-    ended = call(life, "driver.turn", c)
-    with sqlite3.connect(paths.DATA_DIR / "database.db") as db:     # as an older version wrote it
-        db.execute("UPDATE vcs_commits SET message = ?", [f"turn {ended['id']}"])
-    assert [h["message"] for h in call(life, "vcs.history")] == ["Old times, turn 1"]
-
-
-def test_status_reports_the_repository_and_dirt(life):
-    st = call(life, "vcs.status")
-    assert st["repository"] == str(gitdir()) and st["workspace"] == str(paths.WORKSPACE.path)
-    assert st["dirty"] is True and st["changes"] == ["?? plugins/"]      # driver.py, not yet checkpointed
-    call(life, "driver.turn", call(life, "conversations.create"))
-    assert call(life, "vcs.status")["dirty"] is False
-    write("new.txt", "x\n")
-    st = call(life, "vcs.status")
-    assert st["dirty"] is True and any("new.txt" in line for line in st["changes"])

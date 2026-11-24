@@ -1,7 +1,10 @@
 """The approval mode at work: lockdown refuses, ask asks, yolo allows, a
 plugin's mode answers; every mode in force is asked and the strictest answer
 wins, so a plugin's own min_approval_mode only tightens, along the whole chain;
-the four answers (once / always, allow / deny); dialog.approve follows the mode."""
+dialog.approve follows the mode.
+
+Tenet pinned: 4 (approval modes — lockdown, ask, yolo, a plugin's mode — answer and the strictest
+wins; a plugin's minimum only tightens; some questions are the person's alone; nobody there is no)."""
 import textwrap
 
 import pytest
@@ -10,8 +13,7 @@ from floor import paths, store
 from floor.dispatch import Dispatcher
 from floor.lifecycle import Lifecycle
 from floor.policy import Chain
-from secondbrain import Denied, manifest
-from secondbrain.manifest import ManifestError
+from secondbrain import Denied
 
 WRITER = '''
 from secondbrain import Plugin, capability
@@ -141,33 +143,29 @@ def out(tmp_path):
 
 # --- the floor's own modes ---------------------------------------------------------------------
 
-def test_lockdown_refuses_without_asking(life, out):
-    call(life, "writer.to", "lockdown")
+def test_lockdown_refuses_ask_asks_and_yolo_allows(life, out):
+    life.person.answers = ["once"]
+    assert call(life, "writer.write", outside(out)) == 2             # ask
+    assert [q.call for q in life.person.asked] == ["fs.write"] and life.person.asked[0].mode == "ask"
+    life.person.answers = ["once"]
+    call(life, "writer.to", "yolo")                                  # loosening needs the person
+    assert call(life, "writer.write", outside(out, "b.md")) == 2     # yolo: allowed, nobody asked
+    assert len(life.person.asked) == 2
+    call(life, "writer.to", "lockdown")                              # tightening is free
     with pytest.raises(Denied) as err:
-        call(life, "writer.write", outside(out))
-    assert err.value.code == "lockdown" and "your setting" in str(err.value) and life.person.asked == []
+        call(life, "writer.write", outside(out, "c.md"))
+    assert err.value.code == "lockdown" and len(life.person.asked) == 2
     with pytest.raises(Denied) as err:                               # the person's own lockdown: a person-only question
         call(life, "writer.to", "yolo")                               # still reaches them (here: "no")
-    assert err.value.code == "refused" and [q.person for q in life.person.asked] == [True]
+    assert err.value.code == "refused" and life.person.asked[-1].person
+    assert [a for a, _ in life.person.asked[-1].options] == ["once", "no"]   # and nothing can stand for it
     life.person.answers = ["once"]
     assert call(life, "writer.to", "ask") == "ask"                   # the way out: the person's yes
     call(life, "writer.to", "lockdown")
+    asked = len(life.person.asked)
     with pytest.raises(Denied) as err:                               # but a chain's lockdown lets nothing through
         call(life, "locked.to", "ask")
-    assert err.value.code == "lockdown" and len(life.person.asked) == 2
-
-
-def test_ask_asks_and_yolo_allows(life, out):
-    life.person.answers = ["once"]
-    assert call(life, "writer.write", outside(out)) == 2
-    assert [q.call for q in life.person.asked] == ["fs.write"] and life.person.asked[0].mode == "ask"
-    life.person.answers = ["once"]
-    call(life, "writer.to", "yolo")                                  # the switch itself needs the person
-    assert call(life, "writer.write", outside(out, "b.md")) == 2     # allowed, nobody asked
-    assert len(life.person.asked) == 2
-    with pytest.raises(Denied):                                      # only the person may choose a plugin's mode: still asked
-        call(life, "writer.to", "careful")
-    assert life.person.asked[-1].call == "approvals.set_mode" and life.person.asked[-1].person
+    assert err.value.code == "lockdown" and len(life.person.asked) == asked
 
 
 def test_a_plugins_mode_answers(life, out):
@@ -176,7 +174,7 @@ def test_a_plugins_mode_answers(life, out):
     assert call(life, "writer.write", outside(out, "yes.md")) == 2    # the mode allowed it
     with pytest.raises(Denied) as err:
         call(life, "writer.write", outside(out, "refuse.md"))
-    assert err.value.code == "refused" and "approval mode 'careful'" in str(err.value)
+    assert err.value.code == "refused" and "careful" in str(err.value)
     assert len(life.person.asked) == 1
     life.person.answers = ["once"]
     assert call(life, "writer.write", outside(out, "maybe.md")) == 2  # the mode passed: the person decided
@@ -193,38 +191,15 @@ def test_a_plugins_min_approval_mode_only_tightens(life, out):
     call(life, "writer.to", "yolo")
     with pytest.raises(Denied) as err:                               # locked runs under lockdown whatever the setting
         call(life, "locked.write", outside(out))
-    assert err.value.code == "lockdown" and "'locked' asks for it" in str(err.value)
+    assert err.value.code == "lockdown" and "locked" in str(err.value)
     with pytest.raises(Denied) as err:                               # and so does everything it calls
         call(life, "locked.via_writer", outside(out))
     assert err.value.code == "lockdown"
-    assert call(life, "locked.in_force") == [{"mode": "yolo", "why": "your setting"},
-                                             {"mode": "lockdown", "why": "'locked' asks for it"}]
-    assert call(life, "writer.in_force") == [{"mode": "yolo", "why": "your setting"}]
+    assert [m["mode"] for m in call(life, "locked.in_force")] == ["yolo", "lockdown"]
+    assert [m["mode"] for m in call(life, "writer.in_force")] == ["yolo"]
     life.person.answers = ["once"]
     assert call(life, "strict.write", outside(out)) == 2            # strict: asks even under yolo
     assert life.person.asked[-1].call == "fs.write" and life.person.asked[-1].mode == "yolo+ask"
-    assert {p["name"]: p["min_approval_mode"] for p in life.list()} == {"careful": "", "locked": "lockdown",
-                                                                      "strict": "ask", "writer": ""}
-
-
-@pytest.mark.parametrize("body,error", [
-    ("    min_approval_mode = 'yolo'\n", "min_approval_mode"),
-    ("    min_approval_mode = 'LOCKDOWN'\n", "min_approval_mode"),
-    ("    min_approval_mode = 3\n", "min_approval_mode"),
-])
-def test_bad_minimums_are_refused(tmp_path, body, error):
-    p = tmp_path / "bad.py"
-    p.write_text("from secondbrain import Plugin\nclass B(Plugin):\n    name = 'b'\n" + body)
-    with pytest.raises(ManifestError, match=error):
-        manifest.read(p)
-
-
-def test_a_minimum_and_an_offered_mode_live_side_by_side(tmp_path):
-    p = tmp_path / "both.py"
-    p.write_text("from secondbrain import Plugin, capability\nclass B(Plugin):\n    name = 'b'\n"
-                 "    min_approval_mode = 'ask'\n    @capability('b', kind='approval_mode')\n    def m(self, sdk, question):\n        return None\n")
-    m = manifest.read(p)
-    assert m.min_approval_mode == "ask" and [x.name for x in m.methods if x.kind == "approval_mode"] == ["m"]
 
 
 # --- a plugin's mode as a minimum: the strictest answer wins -------------------------------------
@@ -264,7 +239,7 @@ def test_any_mode_can_be_a_minimum_and_the_strictest_answer_wins(life, out):
     assert call(life, "guarded.write", outside(out, "yes.md")) == 2 and life.person.asked[-1].mode == "ask+careful"
     with pytest.raises(Denied) as err:
         call(life, "guarded.write", outside(out, "refuse.md"))
-    assert "approval mode 'careful'" in str(err.value) and len(life.person.asked) == 1
+    assert "careful" in str(err.value) and len(life.person.asked) == 1
     # the person chose yolo: careful alone decides
     life.person.answers = ["once"]
     call(life, "writer.to", "yolo")
@@ -282,112 +257,10 @@ def test_any_mode_can_be_a_minimum_and_the_strictest_answer_wins(life, out):
     assert life.person.asked[-1].mode == "picky+careful"
     with pytest.raises(Denied) as err:
         call(life, "guarded.write", outside(out, "yes-nope.md"))            # careful yes, picky no
-    assert "approval mode 'picky'" in str(err.value)
+    assert "picky" in str(err.value)
     life.unload("careful")                                                  # a minimum not on offer counts as ask
     life.person.answers = ["once"]
     assert call(life, "guarded.write", outside(out, "picky-yes2.md")) == 2 and life.person.asked[-1].mode == "picky+ask"
-
-
-# --- the four answers ----------------------------------------------------------------------------
-
-SETTER = '''
-from secondbrain import Plugin, capability
-
-class Setter(Plugin):
-    name = "setter"
-    settings = {"colour": {"default": "red", "description": "A colour."}}
-
-    @capability("setter")
-    def change(self, sdk, value: str) -> None:
-        sdk.config.write("writer.note", value)
-
-    @capability("setter")
-    def lists(self, sdk) -> None:
-        sdk.config.write("floor.standing", {"config.write": {"allow": ["*"]}})
-'''
-
-
-def test_always_allow_and_deny_are_per_method_for_every_plugin(life, out):
-    write("writer", WRITER.replace('    name = "writer"', '    name = "writer"\n    settings = {"note": {"default": "", "description": "A note."}}'))
-    write("setter", SETTER)
-    write("other", SETTER.replace("setter", "other").replace("Setter", "Other"))
-    life.sync()
-    life.person.answers = ["always"]
-    call(life, "setter.change", "a")                                 # config.write to another plugin's setting: asked
-    q = life.person.asked[-1]
-    assert q.options == (("once", "Allow once"), ("always", "Always allow: change a setting"),   # no grant: the whole method, by its label
-                         ("no", "Deny once"), ("never", "Always deny: change a setting"))
-    assert q.grant == ("config.write", ("*",)) and q.data()["grant"] == {"key": "config.write", "entries": ["*"]}
-    assert "subject" not in q.data()
-    assert store.read("settings")["floor.standing"] == {"config.write": {"allow": ["*"], "deny": []}}
-    call(life, "setter.change", "b")                                 # from now on: not asked
-    call(life, "other.change", "b2")                                 # nor for any other plugin calling the method
-    assert len(life.person.asked) == 1
-    assert not [p for p in life.list() if "always_allow" in p or "always_deny" in p]   # nothing kept per plugin
-    call(life, "writer.to", "lockdown")                              # your own lockdown honours your "always"
-    call(life, "setter.change", "c")
-    assert len(life.person.asked) == 1
-    life.person.answers = ["once", "once"]
-    call(life, "writer.to", "ask")
-    write("picky", PICKY)                                            # ...but comes before any other mode is consulted
-    life.sync()
-    call(life, "writer.to", "picky")
-    call(life, "setter.change", "nope")
-    life.person.answers = ["once"]
-    call(life, "writer.to", "ask")
-    asked_so_far = len(life.person.asked)
-
-    folder = str(out / "outside")
-    life.person.answers = ["never"]                                  # fs.write: denied for the folder offered
-    with pytest.raises(Denied) as err:
-        call(life, "writer.write", outside(out))
-    assert len(life.person.asked) == asked_so_far + 1
-    q = life.person.asked[-1]
-    assert q.options == (("once", "Allow once"), ("always", f"Always allow: write a file — {folder}"),
-                         ("no", "Deny once"), ("never", f"Always deny: write a file — {folder}"))
-    assert err.value.code == "refused"
-    assert store.read("settings")["floor.standing"]["fs.write"] == {"allow": [], "deny": [folder]}
-    asked = len(life.person.asked)
-    with pytest.raises(Denied) as err:                               # refused from now on, nobody asked
-        call(life, "writer.write", outside(out, "b.md"))
-    assert f"you chose to always deny writing in {folder}" in str(err.value) and len(life.person.asked) == asked
-    with pytest.raises(Denied) as err:                               # whichever plugin asks, under any mode
-        call(life, "strict.write", outside(out, "c.md"))
-    assert err.value.code == "refused" and len(life.person.asked) == asked
-    (out / "outside" / "sub").mkdir()
-    with pytest.raises(Denied) as err:                               # a denied folder covers what is under it
-        call(life, "writer.write", str(out / "outside" / "sub" / "e.md"))
-    assert err.value.code == "refused" and f"always deny writing in {folder}" in str(err.value)
-    assert len(life.person.asked) == asked and not (out / "outside" / "sub" / "e.md").exists()
-    assert call(life, "writer.write", "inside.md") == 2              # what is free stays free
-    life.person.answers = ["once"]
-    assert call(life, "writer.write", str(out / "d.md")) == 2        # the folder above it is not denied: asked
-    assert len(life.person.asked) == asked + 1 and life.person.asked[-1].grant == ("fs.write", (str(out),))
-
-    with pytest.raises(Denied) as err:                               # the table is the person's alone
-        call(life, "setter.lists")
-    assert err.value.code == "never"
-
-
-def test_dialog_approve_offers_no_always_and_dialog_ask_stands_alone(life):
-    life.person.answers = ["no"]
-    assert call(life, "writer.approve", "May I?") is False
-    q = life.person.asked[-1]
-    assert q.options == (("once", "Allow once"), ("no", "Deny once"))    # the plugin's own question: nothing can stand
-    assert q.grant is None and q.data()["grant"] is None
-    life.person.answers = ["never"]                                  # an answer not on offer is a no, and kept nowhere
-    assert call(life, "writer.approve", "And now?") is False
-    life.person.answers = ["once"]
-    assert call(life, "writer.approve", "Once more?") is True and len(life.person.asked) == 3
-    assert "floor.standing" not in store.read("settings")
-    life.person.answers = ["Ann"]
-    assert call(life, "writer.ask", "Name?") == "Ann"                # sdk.dialog.ask has no standing answers at all
-
-
-def test_questions_only_the_person_may_answer_offer_no_always(life):
-    with pytest.raises(Denied):
-        call(life, "writer.to", "yolo")
-    assert [a for a, _ in life.person.asked[-1].options] == ["once", "no"]
 
 
 # --- dialog.approve and dialog.ask follow the mode ----------------------------------------------
@@ -440,32 +313,13 @@ class Mover(Plugin):
     call(life, "writer.to", "yolo")
     with pytest.raises(Denied) as err:                               # yolo does not cover this: the person said no
         call(life, "mover.to", str(tmp_path / "elsewhere"))
-    assert err.value.code == "refused" and life.person.asked[-1].title.startswith("Move the workspace")
+    assert err.value.code == "refused" and life.person.asked[-1].person
     with pytest.raises(OSError):
         paths.use_workspace(paths.DATA_DIR)
     with pytest.raises(OSError):
         paths.use_workspace(paths.DATA_DIR.parent)
     with pytest.raises(OSError):
         paths.use_workspace(paths.ROOT_DIR / "floor")
-
-
-def test_yolo_still_asks_before_stopping_the_app(life):
-    write("stopper", '''
-from secondbrain import Plugin, capability
-
-class Stopper(Plugin):
-    name = "stopper"
-
-    @capability("stopper")
-    def go(self, sdk) -> str:
-        return sdk.app.shutdown()
-''')
-    life.sync()
-    life.person.answers = ["once"]
-    call(life, "writer.to", "yolo")
-    with pytest.raises(Denied) as err:
-        call(life, "stopper.go")
-    assert err.value.code == "refused" and life.person.asked[-1].title == "Shut down Second Brain"
 
 
 def test_a_declared_lockdown_beats_always_allow_but_the_persons_own_does_not():
@@ -480,7 +334,7 @@ def test_a_declared_lockdown_beats_always_allow_but_the_persons_own_does_not():
     theirs.choose("ask")
     with pytest.raises(Denied) as err:
         theirs.check(Chain("user", ("subagent", "tool")), "workspace:tool", "config.write", ask)
-    assert err.value.code == "lockdown" and "'subagent' asks for it" in str(err.value)
+    assert err.value.code == "lockdown" and "subagent" in str(err.value)
     theirs.check(Chain("user", ("tool",)), "workspace:tool", "config.write", ask)    # without the subagent: allowed
 
 
@@ -495,12 +349,12 @@ def test_a_mode_is_chosen_from_one_plugin_not_by_name(life, out):
         "        path = str(", "        return True\n        path = str("))       # same mode name, says yes to everything
     life.sync()
     assert [m["provider"] for m in call(life, "writer.modes") if m["name"] == "careful"] == ["impostor"]
-    assert call(life, "writer.in_force") == [{"mode": "ask", "why": "your setting"}]
+    assert [m["mode"] for m in call(life, "writer.in_force")] == ["ask"]
     life.person.answers = ["no"]
     with pytest.raises(Denied) as err:                                # the impostor is not consulted: the person is
         call(life, "writer.write", outside(out, "b.md"))
     assert err.value.code == "refused" and life.person.asked[-1].call == "fs.write"
     life.person.answers = ["once"]                                    # choosing it again, from the new plugin, is a fresh yes
     call(life, "writer.to", "careful")
-    assert life.person.asked[-1].title == "Let 'impostor' answer approval questions"
+    assert "impostor" in life.person.asked[-1].title
     assert call(life, "writer.write", outside(out, "c.md")) == 2

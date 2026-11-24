@@ -22,7 +22,7 @@ from threading import Lock, Thread
 
 from secondbrain import Plugin, capability
 
-from . import commands, render
+from . import commands, model as model_command, render
 
 
 class Console(Plugin):
@@ -203,11 +203,19 @@ class Console(Plugin):
         self._spawn(self._show, sdk, c)
 
     def _show(self, sdk, c):
+        thinking = []                                 # the model's reasoning so far, shown as one line once it ends
         try:
             for item in sdk.conversations.follow(c):
                 if self._following != c:
                     break
                 kind = item.get("type")
+                if kind == "reasoning":
+                    thinking.append(str(item.get("delta") or ""))
+                    continue
+                if thinking:
+                    self.write(sdk, ("\n" if self._midline else "") + render.dim(render.reasoning("".join(thinking)),
+                                                                               self._color()))
+                    thinking = []
                 if kind == "text":
                     self.write(sdk, str(item.get("delta") or ""), end="")
                 elif kind == "tool_call":
@@ -336,6 +344,11 @@ class Console(Plugin):
     def help(self, sdk, conversation, args):
         """The commands."""
         return commands.help_(self, sdk, conversation, args)
+
+    @capability("console", kind="command", usage="[list | use | add | key | effort | set | remove]", show_to_model=False)
+    def model(self, sdk, conversation, args):
+        """Which model answers: the profiles, the API keys, effort and parameters (/model shows how)."""
+        return model_command.model(self, sdk, conversation, args)
 
     @capability("console", kind="command", show_to_model=False)
     def quit(self, sdk, conversation, args):

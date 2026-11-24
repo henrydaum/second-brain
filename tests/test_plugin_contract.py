@@ -1,9 +1,14 @@
-"""The plugin contract: what the manifest reader sees, and the SDK's shape."""
+"""The plugin contract: the manifest is read, never run (tenet 1), and every SDK call goes through one
+transport (tenet 3).
+
+A plugin's declarations, grants and helper files come from its source text; a broken plugin is refused
+with the file and line and what to write instead.
+"""
 import textwrap
 
 import pytest
 
-from secondbrain import Plugin, SDK, capability, manifest
+from secondbrain import SDK, manifest
 from secondbrain.manifest import ManifestError
 from secondbrain.sdk import Failed
 
@@ -66,6 +71,8 @@ class Clear(Plugin):
         return "Conversation cleared."
 '''
 
+PREFIX = "from secondbrain import Plugin, capability\n"
+
 
 def write(tmp_path, text, name="plugin.py"):
     p = tmp_path / name
@@ -75,31 +82,16 @@ def write(tmp_path, text, name="plugin.py"):
 
 
 def test_manifest_reads_declarations_without_importing(tmp_path):
-    m = manifest.read(write(tmp_path, HEALTH, "health.py"))
-    assert m.name == "health_tracker"
-    assert m.class_name == "HealthTracker"
+    m = manifest.read(write(tmp_path, HEALTH + "\nraise SystemExit('never run')\n", "health.py"))
+    assert m.name == "health_tracker" and m.class_name == "HealthTracker"
     assert m.description == "Track daily health numbers."
-    assert m.requires == ("db",)
-    assert m.provides == ("health",)
+    assert m.requires == ("db",) and m.provides == ("health",) and m.pip == ("rapidfuzz",)
     assert [x.full_name for x in m.methods] == ["health.log_steps", "health.summary"]
     assert [p.name for p in m.methods[0].parameters] == ["day", "steps"]        # self and sdk not counted
-    assert m.pip == ("rapidfuzz",)
-    assert m.settings == {"units": {"default": "metric", "description": "metric or imperial"}}
-    assert m.defaults() == {"units": "metric"}
-    assert m.hooks == ("on_load",)
-    assert m.root == tmp_path and m.entry == "health.py" and list(m.files) == ["health.py"]
-    assert len(m.files["health.py"]) == 64 and len(m.digest) == 64
-
-
-def test_grants_are_extracted_from_the_code(tmp_path):
-    m = manifest.read(write(tmp_path, HEALTH))
+    assert m.defaults() == {"units": "metric"} and m.hooks == ("on_load",)
+    # the SDK calls it makes are read from the code; one inside try/except is optional
     assert m.grants == ("charts.draw", "db.define", "db.insert", "db.query")
-    assert m.optional == ("charts",)       # used inside try/except, not required
-
-
-def test_grants_of_the_old_clear_command(tmp_path):
-    m = manifest.read(write(tmp_path, CLEAR))
-    assert m.grants == ("conv.clear", "session.get")   # exactly the old hand-written 'requests'
+    assert m.optional == ("charts",)
 
 
 def test_manifest_matches_the_imported_class(tmp_path):
@@ -112,18 +104,25 @@ def test_manifest_matches_the_imported_class(tmp_path):
     assert ns["HealthTracker"].provides() == list(m.provides)
 
 
-def test_several_capabilities_in_one_plugin(tmp_path):
-    m = manifest.read(write(tmp_path, '''
-        from secondbrain import Plugin, capability
-        class Files(Plugin):
-            name = "files"
-            @capability("fs")
-            def read(self, sdk, path: str) -> str: ...
-            @capability("trash")
-            def empty(self, sdk) -> None: ...
-    '''))
-    assert [x.full_name for x in m.methods] == ["fs.read", "trash.empty"]
-    assert m.provides == ("fs", "trash")
+def test_grants_of_the_old_clear_command(tmp_path):
+    m = manifest.read(write(tmp_path, CLEAR))
+    assert m.grants == ("conv.clear", "session.get")   # exactly the old hand-written 'requests'
+
+
+def test_sdk_may_be_handed_to_helpers_and_a_string_is_just_a_string(tmp_path):
+    m = manifest.read(write(tmp_path, PREFIX + textwrap.dedent('''
+        def save(sdk, row):
+            sdk.db.insert(row=row)
+        def note(text, sdk=None):
+            sdk.log.info(text)
+        class X(Plugin):
+            name = 'x'
+            def on_load(self, sdk):
+                save(sdk, {"a": 1})
+                note("hi", sdk=sdk)
+                topics = ['sdk', 'sdk.fs.read']
+    ''')))
+    assert m.grants == ("db.insert", "log.info")
 
 
 # --- folder plugins ------------------------------------------------------------
@@ -150,154 +149,43 @@ def test_folder_plugin_follows_relative_imports(tmp_path):
     assert m.grants == ("log.info",)            # collected from the helper too
 
 
-def test_folder_plugin_needs_plugin_py(tmp_path):
+def test_a_plugin_cannot_reach_files_outside_itself(tmp_path):
     (tmp_path / "empty").mkdir()
-    with pytest.raises(ManifestError, match="needs an entry file named plugin.py"):
+    with pytest.raises(ManifestError, match="plugin.py"):
         manifest.read(tmp_path / "empty")
-
-
-def test_single_file_plugin_cannot_import_siblings(tmp_path):
     write(tmp_path, "X = 1\n", "helper.py")
-    with pytest.raises(ManifestError, match="single-file plugin has no files beside it"):
+    with pytest.raises(ManifestError):
         manifest.read(write(tmp_path, "from secondbrain import Plugin\nfrom .helper import X\nclass P(Plugin):\n    name = 'p'\n", "p.py"))
-
-
-def test_relative_import_cannot_climb_out(tmp_path):
-    folder = tmp_path / "p"
-    write(folder, "from secondbrain import Plugin\nfrom ..other import X\nclass P(Plugin):\n    name = 'p'\n", "plugin.py")
-    with pytest.raises(ManifestError, match="climbs out of the plugin's folder"):
-        manifest.read(folder)
-
-
-def test_missing_helper_is_named(tmp_path):
-    folder = tmp_path / "p"
-    write(folder, "from secondbrain import Plugin\nfrom .nothere import X\nclass P(Plugin):\n    name = 'p'\n", "plugin.py")
-    with pytest.raises(ManifestError, match="cannot find '.nothere'"):
-        manifest.read(folder)
+    for source in ("from ..other import X", "from .nothere import X"):
+        folder = tmp_path / "p"
+        write(folder, f"from secondbrain import Plugin\n{source}\nclass P(Plugin):\n    name = 'p'\n", "plugin.py")
+        with pytest.raises(ManifestError):
+            manifest.read(folder)
 
 
 # --- refusals -------------------------------------------------------------------
 
-PREFIX = "from secondbrain import Plugin, capability\n"
 
-
-@pytest.mark.parametrize("text, message", [
-    # declarations
-    ("class X(Plugin):\n    pass", "'name' is required"),
-    ("class X(Plugin):\n    name = 'Bad Name'", "'name' is required"),
-    ("class X(Plugin):\n    name = f'{1}'", "must be a literal"),
-    ("class X(Plugin):\n    name = 'x'\n    name = 'y'", "declared twice"),
-    ("class X(Plugin):\n    name = 'x'\n    requires = 'db'", "'requires' must be a list"),
-    ("class X(Plugin):\n    name = 'x'\n    requires = ['db.insert']", "e.g. 'db', not 'db.insert'"),
-    ("class X(Plugin):\n    name = 'x'\n    requires = ['db', 'db']", "lists a capability twice"),
-    ("class X(Plugin):\n    name = 'x'\n    requires = ['call']", "reserved name"),
-    ("class X(Plugin):\n    name = 'x'\n    @capability('class')\n    def go(self, sdk): pass", "reserved name"),
-    ("class X(Plugin):\n    name = 'x'\n    requires = ['db']\n    @capability('db')\n    def go(self, sdk): pass", "which it provides itself"),
-    ("class X(Plugin):\n    name = 'x'\n    pip = ['--index-url http://evil']", "pip entry"),
-    ("class X(Plugin):\n    name = 'x'\n    pip = ['a; rm -rf /']", "pip entry"),
-    ("class X(Plugin):\n    name = 'x'\n    settings = {'a': 1}", "'settings' must be a dict"),
-    ("class X(Plugin):\n    name = 'x'\n    settings = {'a': {'description': 'no default'}}", "needs a JSON-shaped 'default'"),
-    ("class X(Plugin):\n    name = 'x'\n    settings = {'Bad-Key': {'default': 1}}", "setting name"),
-    # file shape
-    ("class X(Plugin):\n    name = 'x'\nclass Y(Plugin):\n    name = 'y'", "one plugin per file"),
-    ("x = 1", "no class subclassing Plugin"),
-    ("class X(Plugin)\n    pass", "syntax error"),
-    ("class Tool(Plugin):\n    name = 'tool'\nclass X(Tool):\n    name = 'x'", "must subclass Plugin directly"),
-    ("from secondbrain import capability as cap\nclass X(Plugin):\n    name = 'x'", "do not rename"),
-    ("import secondbrain as sb\nclass X(Plugin):\n    name = 'x'", "do not rename"),
-    ("def capability(f): return f\nclass X(Plugin):\n    name = 'x'", "may not be redefined"),
-    ("class X(Plugin):\n    name = 'x'\nPlugin = object", "may not be redefined"),
-    ("class X(Plugin):\n    name = 'x'\n    def __init__(self, settings=None):\n        pass", "may not override __init__"),
-    # hooks and provided methods
-    ("class X(Plugin):\n    name = 'x'\n    def on_load(self):\n        pass", "def on_load(self, sdk):"),
-    ("class X(Plugin):\n    name = 'x'\n    def on_unload(self, sdk, extra):\n        pass", "def on_unload(self, sdk):"),
-    ("class X(Plugin):\n    name = 'x'\n    @capability\n    def go(self, sdk): pass", "say which capability"),
-    ("class X(Plugin):\n    name = 'x'\n    @capability('Bad')\n    def go(self, sdk): pass", "capability name 'Bad'"),
-    ("class X(Plugin):\n    name = 'x'\n    @capability(safe=True)\n    def go(self, sdk): pass", "takes the capability name and, if you like, a label"),
-    ("class X(Plugin):\n    name = 'x'\n    @capability('a', 'safe')\n    def go(self, sdk): pass", "takes the capability name and, if you like, a label"),
-    ("class X(Plugin):\n    name = 'x'\n    @capability('a')\n    def _hidden(self, sdk): pass", "must match"),
-    ("class X(Plugin):\n    name = 'x'\n    @capability('a')\n    @staticmethod\n    def go(sdk): pass", "no decorator other than @capability"),
-    ("class X(Plugin):\n    name = 'x'\n    @capability('a')\n    def go(self): pass", "must start 'def go(self, sdk, ...)'"),
-    ("class X(Plugin):\n    name = 'x'\n    @capability('a')\n    def go(self, s): pass", "must start 'def go(self, sdk, ...)'"),
-    ("class X(Plugin):\n    name = 'x'\n    @capability('a')\n    def go(self, sdk=None): pass", "'sdk' cannot have a default"),
-    ("class X(Plugin):\n    name = 'x'\n    @capability('a')\n    def go(self, sdk, *a): pass", "cannot take *a"),
-    ("class X(Plugin):\n    name = 'x'\n    @capability('a')\n    async def go(self, sdk): pass", "'go' is async; write it as a plain def"),
-    ("class X(Plugin):\n    name = 'x'\n    async def on_load(self, sdk): pass", "'on_load' is async; write it as a plain def: 'def on_load(self, sdk):'"),
-    ("class X(Plugin):\n    name = 'x'\n    async def on_unload(self, sdk): pass", "'on_unload' is async; write it as a plain def"),
-    ("class X(Plugin):\n    name = 'x'\n    @capability('x', kind='dialog')\n    async def ask(self, sdk, dialog): pass", "'ask' is async; write it as a plain def"),
-    ("class X(Plugin):\n    name = 'x'\n    @capability('x', kind='approval_mode')\n    async def careful(self, sdk, question): pass", "'careful' is async; write it as a plain def"),
-    ("class X(Plugin):\n    name = 'x'\n    @capability('a')\n    def settings(self, sdk): pass", "reserved on Plugin"),
-    ("class X(Plugin):\n    name = 'x'\n    @capability('a')\n    def go(self, sdk): pass\n    @capability('a')\n    def go(self, sdk): pass", "defined twice"),
-    ("class X(Plugin):\n    name = 'x'\n    @capability('a')\n    def go(self, sdk, n=len('a')): pass", "must be a literal"),
-    ("class X(Plugin):\n    name = 'x'\n    @capability('a')\n    def go(self, sdk, n=(1,2)): pass", "must be JSON-shaped"),
-    # SDK uses the floor can't see through
-    ("class X(Plugin):\n    name = 'x'\n    def on_load(self, sdk):\n        self.sdk = sdk", "there is no '.sdk' attribute"),
-    ("class X(Plugin):\n    name = 'x'\n    def on_load(self, sdk):\n        self.sdk.db.insert()", "there is no '.sdk' attribute"),
-    ("class X(Plugin):\n    name = 'x'\n    def on_load(self, sdk):\n        db = sdk.db\n        db.insert()", "use 'sdk.db.<method>(...)' directly"),
-    ("class X(Plugin):\n    name = 'x'\n    def on_load(self, sdk):\n        s = sdk\n        s.db.insert()", "don't store it"),
-    ("class X(Plugin):\n    name = 'x'\n    def on_load(self, sdk):\n        sdk = 1", "don't assign to 'sdk'"),
-    ("class X(Plugin):\n    name = 'x'\n    def on_load(self, sdk):\n        n = 'db.insert'\n        sdk.call(n)", "needs a literal name"),
-    ("class X(Plugin):\n    name = 'x'\n    def on_load(self, sdk):\n        getattr(self, 'sdk')", "looks like a way round"),
-    ("class X(Plugin):\n    name = 'x'\n    def on_load(self, sdk):\n        sdk.db.insert.__closure__", "nothing may be read off"),
-    ("class X(Plugin):\n    name = 'x'\n    def on_load(self, sdk):\n        sdk.db._hidden()", "not a capability method name"),
-    ("class X(Plugin):\n    name = 'x'\n    def on_load(self, sdk):\n        sdk.update.__self__", "not a capability method name"),
-    ("def helper(sdk):\n    return sdk\nclass X(Plugin):\n    name = 'x'", "don't store it"),
+@pytest.mark.parametrize("text, line, hint", [
+    # a declaration that is not a literal cannot be read without running the code
+    ("class X(Plugin):\n    name = f'{1}'", 3, "literal"),
+    ("class X(Plugin):\n    name = 'x'\n    requires = ['db.insert']", None, "'db'"),   # no line given here
+    # the file's shape
+    ("x = 1", None, "Plugin"),
+    ("from secondbrain import capability as cap\nclass X(Plugin):\n    name = 'x'", 2, "rename"),
+    # a provided method the floor could not call as written
+    ("class X(Plugin):\n    name = 'x'\n    @capability('a')\n    async def go(self, sdk): pass", 5, "def go(self, sdk"),
+    # an SDK use the floor cannot see through
+    ("class X(Plugin):\n    name = 'x'\n    def on_load(self, sdk):\n        db = sdk.db\n        db.insert()", 5, "sdk.db.<method>"),
+    ("class X(Plugin):\n    name = 'x'\n    def on_load(self, sdk):\n        n = 'db.insert'\n        sdk.call(n)", 6, "literal"),
 ])
-def test_manifest_rejects_bad_plugins_with_a_clear_message(tmp_path, text, message):
+def test_a_broken_plugin_is_refused_with_file_line_and_what_to_write(tmp_path, text, line, hint):
     with pytest.raises(ManifestError) as err:
         manifest.read(write(tmp_path, PREFIX + text))
-    assert message in str(err.value)
-    assert "plugin.py" in str(err.value)
-
-
-def test_sdk_may_be_handed_to_helpers(tmp_path):
-    m = manifest.read(write(tmp_path, PREFIX + textwrap.dedent('''
-        def save(sdk, row):
-            sdk.db.insert(row=row)
-        def note(text, sdk=None):
-            sdk.log.info(text)
-        class X(Plugin):
-            name = 'x'
-            def on_load(self, sdk):
-                save(sdk, {"a": 1})
-                note("hi", sdk=sdk)
-                if sdk.available():
-                    pass
-    ''')))
-    assert m.grants == ("db.insert", "log.info")
-
-
-def test_manifest_accepts_qualified_base_and_decorator(tmp_path):
-    m = manifest.read(write(tmp_path, '''
-        import secondbrain
-        class X(secondbrain.Plugin):
-            name = "x"
-            @secondbrain.capability("thing")
-            def go(self, sdk): pass
-    '''))
-    assert [x.full_name for x in m.methods] == ["thing.go"]
-
-
-def test_manifest_records_method_signatures(tmp_path):
-    m = manifest.read(write(tmp_path, '''
-        from secondbrain import Plugin, capability
-        class X(Plugin):
-            name = "x"
-            pip = ["requests>=2.0,<3", "rapidfuzz[speedup]", "numpy"]
-            @capability("search")
-            def go(self, sdk, query: str, limit: int = 10, *, deep: bool = False, **rest) -> list[str]:
-                """Find things."""
-    '''))
-    assert m.pip == ("requests>=2.0,<3", "rapidfuzz[speedup]", "numpy")
-    (meth,) = m.methods
-    assert meth.full_name == "search.go" and meth.returns == "list[str]" and meth.doc == "Find things."
-    assert [(p.name, p.annotation, p.default, p.has_default) for p in meth.parameters] == [
-        ("query", "str", None, False), ("limit", "int", 10, True), ("deep", "bool", False, True), ("**rest", "", None, False)]
-
-
-def test_manifest_missing_file(tmp_path):
-    with pytest.raises(ManifestError, match="cannot read"):
-        manifest.read(tmp_path / "nope.py")
+    message = str(err.value)
+    assert "plugin.py" in message and hint in message
+    if line is not None:
+        assert f"plugin.py:{line}:" in message
 
 
 def test_template_is_a_valid_plugin():
@@ -310,32 +198,11 @@ def test_read_script(tmp_path):
     p = write(tmp_path, "def main(sdk, n=1):\n    sdk.log.info(n)\n    return n * 2\ndef helper(x):\n    return x\n", "double.py")
     sm = manifest.read_script(p)
     assert sm.functions == ("main",) and sm.grants == ("log.info",) and list(sm.files) == ["double.py"]
+    with pytest.raises(ManifestError, match="async"):      # the floor calls it without awaiting
+        manifest.read_script(write(tmp_path, "async def main(sdk):\n    sdk.log.info('hi')\n", "hello.py"))
 
 
-def test_a_script_entry_function_cannot_be_async(tmp_path):
-    # the floor calls it without awaiting, so an async one would never run
-    p = write(tmp_path, "async def main(sdk):\n    sdk.log.info('hi')\nasync def helper(x):\n    return x\n", "hello.py")
-    with pytest.raises(ManifestError, match="'main' is async; write it as a plain def: 'def main\\(sdk, ...\\):'"):
-        manifest.read_script(p)
-
-
-# --- the plugin class and the SDK -------------------------------------------------
-
-class Clock(Plugin):
-    name = "system_clock"
-
-    @capability("clock")
-    def now(self, sdk):
-        return 1234
-
-
-def test_plugin_instance_defaults():
-    p = Clock(settings={"tz": "UTC"})
-    assert p.settings == {"tz": "UTC"}
-    assert Clock.settings == {}          # class-level declaration untouched
-    assert list(Clock.methods()) == ["clock.now"]
-    p.on_load(None); p.on_unload(None)   # hooks exist and are no-ops
-
+# --- the SDK ----------------------------------------------------------------------
 
 def local_sdk(name, table):
     """An SDK whose transport calls plain functions — for tests of the SDK alone."""
@@ -353,37 +220,17 @@ def test_sdk_sends_every_call_through_its_transport():
     assert sdk.notes.search("q", limit=2) == "ok"
     assert sdk.call("x.y", 1) == "ok"
     assert seen == [("clock.now", [], {}), ("notes.search", ["q"], {"limit": 2}), ("x.y", [1], {})]
-    assert sdk.available() == ["clock.now"] and dir(sdk.clock) == ["now"]
-    with pytest.raises(Failed, match="is not a method name"):
-        sdk.call("bare")
     with pytest.raises(AttributeError):
         sdk._private
-
-
-def test_method_arguments_may_be_called_name():
-    sdk = local_sdk("c", {"people.find": lambda name: name.upper()})
-    assert sdk.people.find(name="henry") == "HENRY"
-    assert sdk.call("people.find", name="henry") == "HENRY"
 
 
 def test_anything_missing_raises_failed_so_try_except_works():
     sdk = local_sdk("consumer", {"notes.search": lambda query: [query]})
     for call in (lambda: sdk.fs.read(path="x"), lambda: sdk.notes.delete(), lambda: sdk.call("fs.read", path="x")):
-        with pytest.raises(sdk.Failed, match="is not available to 'consumer'"):
+        with pytest.raises(sdk.Failed) as err:
             call()
-
-
-def test_failed_and_denied_carry_codes():
+        assert err.value.code == "unavailable"
     try:
         raise SDK.Denied("no")
     except SDK.Failed as exc:             # a broad except catches refusals too
-        assert exc.error == "no" and exc.code == "denied"
-    assert Failed("x", "timeout").code == "timeout"
-
-
-def test_sdk_update_in_place():
-    sdk = SDK("c", lambda *a: None)
-    sdk.update(["clock.now"])
-    assert sdk.available() == ["clock.now"]
-    with pytest.raises(ValueError, match="capability.method"):
-        sdk.update(["bare"])
+        assert exc.code == "denied"

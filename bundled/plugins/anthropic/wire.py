@@ -1,0 +1,262 @@
+"""Anthropic Messages API wire format: building a request, reading its stream.
+
+Pure: no SDK. The router hands over OpenAI-style messages; to_anthropic turns
+them into Anthropic's (system apart, tool calls as tool_use blocks, tool
+answers as tool_result blocks in a user message, same-role neighbours merged)
+and marks two cache breakpoints: the system prompt and the last message's last
+block, so the whole prefix is reused on the next step. A Reader turns the SSE
+stream into the shared events:
+
+    {"type": "text", "delta"}, {"type": "reasoning", "delta"},
+    {"type": "tool_call", "id", "name", "args"},
+    {"type": "done", "text", "reasoning", "tool_calls", "usage", "model", "stop"}
+"""
+
+import json
+
+EPHEMERAL = {"type": "ephemeral"}
+THINKING_BUDGET = {"low": 2048, "medium": 8192, "high": 24576}
+STOPS = {"end_turn": "end", "stop_sequence": "end", "tool_use": "tool_calls", "max_tokens": "max_tokens"}
+ERRORS = {"authentication_error": ("auth", False), "permission_error": ("auth", False),
+          "rate_limit_error": ("rate_limited", True), "overloaded_error": ("unavailable", True),
+          "api_error": ("network", True), "invalid_request_error": ("bad_request", False),
+          "not_found_error": ("bad_request", False), "request_too_large": ("context_limit", False)}
+
+
+def to_anthropic(messages, replay=False):
+    """Split the router's messages into Anthropic's system text and message list.
+
+    Args:
+        messages: [{"role": "system"|"user"|"assistant"|"tool", "content", "tool_calls"?, "tool_call_id"?,
+            "replay"?}].
+        replay: Whether to send back the signed thinking blocks of the LAST assistant message
+            (its "replay", as this backend's "done" gave it): the API needs them when thinking
+            is on and a tool loop goes on. Older ones are never sent.
+
+    Returns:
+        (system, messages): the system messages' text joined, and the rest as
+        [{"role": "user"|"assistant", "content": [blocks]}] with same-role neighbours merged.
+    """
+    system, out = [], []
+    last_said = max((i for i, m in enumerate(messages) if m["role"] == "assistant"), default=-1)
+    for i, m in enumerate(messages):
+        role, text = m["role"], m.get("content") or ""
+        if role == "system":
+            if text:
+                system.append(text)
+            continue
+        blocks = []
+        if role == "tool":
+            role = "user"
+            blocks.append({"type": "tool_result", "tool_use_id": str(m.get("tool_call_id", "")), "content": text})
+        else:
+            kept = m.get("replay") if replay and i == last_said and isinstance(m.get("replay"), dict) else {}
+            blocks.extend(dict(b) for b in kept.get("anthropic_thinking") or [] if isinstance(b, dict))
+            if text:
+                blocks.append({"type": "text", "text": text})
+            if role == "assistant":
+                for c in m.get("tool_calls") or []:
+                    fn = c.get("function") if isinstance(c.get("function"), dict) else None
+                    args = c.get("args") or {}
+                    if fn:                                              # an OpenAI-form call
+                        try:
+                            args = json.loads(fn.get("arguments") or "{}")
+                        except ValueError:
+                            args = {}
+                    blocks.append({"type": "tool_use", "id": str(c.get("id", "")),
+                                   "name": str(fn["name"] if fn else c.get("name", "")), "input": args})
+        if not blocks:
+            continue
+        if out and out[-1]["role"] == role:
+            out[-1]["content"].extend(blocks)
+        else:
+            out.append({"role": role, "content": blocks})
+    return "\n\n".join(system), out
+
+
+def build_body(request, default_max_tokens=8192):
+    """The JSON body of one streamed Messages request, with two cache breakpoints.
+
+    Args:
+        request: {"model", "messages", "tools", "params"} from the router.
+        default_max_tokens: max_tokens when params has no max_output_tokens (Anthropic requires one).
+
+    Returns:
+        The body dict.
+    """
+    params = request.get("params") or {}
+    budget = THINKING_BUDGET.get(params.get("reasoning_effort") or "")
+    system, messages = to_anthropic(request.get("messages") or [], replay=bool(budget))
+    if messages:
+        last = messages[-1]["content"][-1]
+        last["cache_control"] = dict(EPHEMERAL)
+    body = {"model": request.get("model", ""), "messages": messages, "stream": True,
+            "max_tokens": int(params.get("max_output_tokens") or default_max_tokens)}
+    if system:
+        body["system"] = [{"type": "text", "text": system, "cache_control": dict(EPHEMERAL)}]
+    tools = request.get("tools") or []
+    if tools:
+        body["tools"] = [{"name": t["name"], "description": t.get("description", ""),
+                          "input_schema": t.get("parameters") or {"type": "object", "properties": {}}} for t in tools]
+    if budget:
+        body["thinking"] = {"type": "enabled", "budget_tokens": budget}
+        if body["max_tokens"] <= budget:
+            body["max_tokens"] = budget + default_max_tokens
+    else:                                       # thinking allows neither temperature nor top_p
+        for key in ("temperature", "top_p"):
+            if params.get(key) is not None:
+                body[key] = params[key]
+    stop = params.get("stop")
+    if stop:
+        body["stop_sequences"] = [stop] if isinstance(stop, str) else list(stop)
+    extra = params.get("extra") or {}
+    if isinstance(extra, dict):
+        body.update(extra)
+    return body
+
+
+class StreamError(Exception):
+    """The server sent an error event inside the stream: args (code, retryable, message)."""
+
+
+class Reader:
+    """Reads a Messages SSE stream, line by line, into events.
+
+    Usage:
+        reader = Reader(model)
+        for line in lines:
+            yield from reader.line(line)
+        yield from reader.finish()
+    """
+
+    def __init__(self, model):
+        self.model = model
+        self.text, self.reasoning, self.calls = [], [], []
+        self.blocks = {}                          # index -> the open block {"type", "id", "name", "json"}
+        self.thinking = []                        # the signed thinking blocks, as the API wants them back
+        self.usage = {"input_tokens": 0, "output_tokens": 0, "cached_tokens": 0}
+        self.stop = "end"
+
+    def line(self, line):
+        """Take one line of the stream; returns the events it makes."""
+        line = line.strip()
+        if not line.startswith("data:"):
+            return []                              # "event: ..." lines repeat the data's type
+        try:
+            data = json.loads(line[5:].strip())
+        except ValueError:
+            return []
+        if not isinstance(data, dict):
+            return []
+        kind = data.get("type")
+        if kind == "message_start":
+            msg = data.get("message") or {}
+            self.model = msg.get("model") or self.model
+            self._usage(msg.get("usage") or {})
+        elif kind == "content_block_start":
+            block = data.get("content_block") or {}
+            self.blocks[data.get("index", 0)] = {"type": block.get("type"), "id": block.get("id", ""),
+                                                 "name": block.get("name", ""), "json": "", "thinking": "",
+                                                 "signature": "", "data": block.get("data", "")}
+            if block.get("type") == "text" and block.get("text"):
+                self.text.append(block["text"])
+                return [{"type": "text", "delta": block["text"]}]
+        elif kind == "content_block_delta":
+            delta = data.get("delta") or {}
+            dt = delta.get("type")
+            if dt == "text_delta" and delta.get("text"):
+                self.text.append(delta["text"])
+                return [{"type": "text", "delta": delta["text"]}]
+            if dt == "signature_delta" and data.get("index", 0) in self.blocks:
+                self.blocks[data.get("index", 0)]["signature"] += delta.get("signature") or ""
+            if dt == "thinking_delta" and delta.get("thinking"):
+                if data.get("index", 0) in self.blocks:
+                    self.blocks[data.get("index", 0)]["thinking"] += delta["thinking"]
+                self.reasoning.append(delta["thinking"])
+                return [{"type": "reasoning", "delta": delta["thinking"]}]
+            if dt == "input_json_delta":
+                self.blocks.setdefault(data.get("index", 0), {"type": "tool_use", "id": "", "name": "", "json": ""})
+                self.blocks[data.get("index", 0)]["json"] += delta.get("partial_json") or ""
+        elif kind == "content_block_stop":
+            block = self.blocks.pop(data.get("index", 0), None)
+            if block and block["type"] == "thinking":
+                self.thinking.append({"type": "thinking", "thinking": block["thinking"], "signature": block["signature"]})
+            if block and block["type"] == "redacted_thinking":
+                self.thinking.append({"type": "redacted_thinking", "data": block["data"]})
+            if block and block["type"] == "tool_use":
+                try:
+                    args = json.loads(block["json"]) if block["json"].strip() else {}
+                except ValueError:
+                    args = {"_unparsed": block["json"]}
+                call = {"id": block["id"] or f"call_{len(self.calls) + 1}", "name": block["name"],
+                        "args": args if isinstance(args, dict) else {"value": args}}
+                self.calls.append(call)
+                return [dict(call, type="tool_call")]
+        elif kind == "message_delta":
+            reason = (data.get("delta") or {}).get("stop_reason")
+            if reason:
+                self.stop = STOPS.get(reason, "end")
+            self._usage(data.get("usage") or {})
+        elif kind == "error":
+            err = data.get("error") or {}
+            code, retry = ERRORS.get(err.get("type"), ("network", True))
+            msg = str(err.get("message") or err.get("type") or "error")
+            if code == "bad_request" and "context" in msg.lower():
+                code = "context_limit"
+            raise StreamError(code, retry, msg)
+        return []
+
+    def _usage(self, u):
+        if "input_tokens" in u or "cache_read_input_tokens" in u:
+            cached = int(u.get("cache_read_input_tokens") or 0)
+            self.usage["input_tokens"] = int(u.get("input_tokens") or 0) + cached + \
+                int(u.get("cache_creation_input_tokens") or 0)
+            self.usage["cached_tokens"] = cached
+        if "output_tokens" in u:
+            self.usage["output_tokens"] = int(u.get("output_tokens") or 0)
+
+    def finish(self):
+        """The closing "done" event; "replay" holds the signed thinking blocks, when there are any."""
+        done = {"type": "done", "text": "".join(self.text), "reasoning": "".join(self.reasoning),
+                "tool_calls": list(self.calls), "usage": dict(self.usage), "model": self.model,
+                "stop": self.stop}
+        if self.thinking:
+            done["replay"] = {"anthropic_thinking": list(self.thinking)}
+        return [done]
+
+
+def classify(status, message):
+    """The shared error code for an HTTP status and the error text.
+
+    Args:
+        status: The HTTP status.
+        message: The error message.
+
+    Returns:
+        (code, retryable).
+    """
+    low = (message or "").lower()
+    if status in (401, 403):
+        return "auth", False
+    if status == 429:
+        return "rate_limited", True
+    if status in (400, 413) and ("context" in low or "too long" in low):
+        return "context_limit", False
+    if 400 <= status < 500:
+        return "bad_request", False
+    if status == 529:
+        return "unavailable", True
+    return "network", True
+
+
+def error_text(lines):
+    """The error message from an error reply's body lines."""
+    raw = "".join(lines).strip()
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return raw[:300]
+    err = data.get("error") if isinstance(data, dict) else None
+    if isinstance(err, dict) and err.get("message"):
+        return str(err["message"])[:300]
+    return raw[:300]

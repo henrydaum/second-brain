@@ -1,4 +1,8 @@
-"""Handles and streams: live objects stay with their owner; references cross."""
+"""Handles and streams: live objects stay with their owner; references cross.
+
+Tenet 5: generators become streams and objects become handles owned by their maker, the same
+whichever box each side is in; a handle is good only while its owner lives, and cannot be made up.
+"""
 import pytest
 
 from conftest import log_lines
@@ -101,55 +105,27 @@ def d(logfile):
         box.stop()
 
 
-@pytest.mark.parametrize("a", WHERE)
-@pytest.mark.parametrize("b", WHERE)
-def test_handle_goes_back_to_its_owner(d, a, b):
+
+@pytest.mark.parametrize("a, b", [("process", "inline"), ("inline", "process")])
+def test_handles_and_streams_cross_between_boxes(d, logfile, a, b):
     open_plugin(plugin("docs", OWNER), d, where=a)
     reader = open_plugin(plugin("reader", USER), d, where=b)
-    assert reader.call("reader.length_of", ["hello world"]) == 11
-
-
-@pytest.mark.parametrize("a", WHERE)
-@pytest.mark.parametrize("b", WHERE)
-def test_streams_arrive_in_order_across_batches(d, a, b):
-    open_plugin(plugin("docs", OWNER), d, where=a)
-    reader = open_plugin(plugin("reader", USER), d, where=b)
-    assert reader.call("reader.all_numbers", [150]) == list(range(150))
-
-
-@pytest.mark.parametrize("where", WHERE)
-def test_stopping_early_closes_the_providers_stream(d, logfile, where):
-    open_plugin(plugin("docs", OWNER), d, where=where)
-    reader = open_plugin(plugin("reader", USER), d, where=where)
+    relay = open_plugin(plugin("relay", THIRD), d, where=b)
+    assert reader.call("reader.length_of", ["hello world"]) == 11                 # the handle went back to its owner
+    assert reader.call("reader.all_numbers", [150]) == list(range(150))         # in order, across batches
+    doc = reader.call("reader.keep", ["four"])                                  # the floor, as caller, now holds it
+    assert isinstance(doc, Handle) and relay.call("relay.measure", [doc]) == 4  # and can pass it on
     assert reader.call("reader.first_words", ["a b c d e f", 2]) == ["a", "b"]
-    assert "plugin.docs: words stream closed" in log_lines(logfile, "plugin.docs")
+    assert "plugin.docs: words stream closed" in log_lines(logfile, "plugin.docs")  # stopping early closed it
 
 
-@pytest.mark.parametrize("where", WHERE)
-def test_a_handle_can_be_passed_on(d, where):
-    open_plugin(plugin("docs", OWNER), d, where=where)
-    reader = open_plugin(plugin("reader", USER), d, where=where)
-    relay = open_plugin(plugin("relay", THIRD), d, where=where)
-    doc = reader.call("reader.keep", ["four"])          # the floor, as caller, now holds it
-    assert isinstance(doc, Handle) and not doc.token.startswith("local:")
-    assert relay.call("relay.measure", [doc]) == 4     # floor -> relay -> docs
-    assert reader.call("reader.use", [doc]) == 4
-
-
-@pytest.mark.parametrize("where", WHERE)
-def test_made_up_handles_are_refused(d, where):
-    open_plugin(plugin("docs", OWNER), d, where=where)
-    reader = open_plugin(plugin("reader", USER), d, where=where)
+def test_made_up_handles_are_refused_and_handles_die_with_their_owner(d):
+    docs = open_plugin(plugin("docs", OWNER), d, where="process")
+    reader = open_plugin(plugin("reader", USER), d, where="inline")
     for fake in (Handle("local:1"), Handle("guessed-token")):
         with pytest.raises(Failed) as err:
             reader.call("reader.use", [fake])
         assert err.value.code == "unknown_handle"
-
-
-@pytest.mark.parametrize("where", WHERE)
-def test_handles_die_with_their_owner(d, where):
-    docs = open_plugin(plugin("docs", OWNER), d, where=where)
-    reader = open_plugin(plugin("reader", USER), d, where=where)
     doc = reader.call("reader.keep", ["x"])
     docs.stop()
     with pytest.raises(Failed) as err:
@@ -193,10 +169,10 @@ class Counter(Plugin):
 '''
 
 
-@pytest.mark.parametrize("where", WHERE)
-def test_a_stream_that_hangs_is_cut_off_at_its_providers_timeout(d, where):
-    open_plugin(plugin("stalls", STALLS), d, where=where)
-    counter = open_plugin(plugin("counter", TICKS), d, where=where)
+
+def test_a_stream_that_hangs_is_cut_off_at_its_providers_timeout(d):
+    open_plugin(plugin("stalls", STALLS), d, where="process")
+    counter = open_plugin(plugin("counter", TICKS), d, where="inline")
     with pytest.raises(Failed) as err:
         counter.call("counter.read_all")
     assert err.value.code == "timeout"

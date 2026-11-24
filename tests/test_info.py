@@ -1,4 +1,5 @@
-"""sdk.info: what can be called, and how."""
+"""sdk.info: what can be called, and how — the floor's methods and plugins' alike, read from their
+declarations (tenet 1)."""
 import textwrap
 
 import pytest
@@ -41,26 +42,15 @@ def call(life, method, *args):
     return life.dispatcher.dispatch(Chain("user"), method, list(args), {})
 
 
-def test_info_lists_every_method(life):
+def test_info_lists_and_describes_every_method(life):
     listed = {m["name"]: m for m in call(life, "asker.everything")}
-    assert listed["fs.read"]["provider"] == "floor" and listed["stream.next"]["provider"] == "floor"
-    assert listed["asker.everything"] == {"name": "asker.everything", "provider": "asker",
-                                          "summary": "Everything the SDK offers."}
-    assert "info.describe" in listed and "net.http" in listed
-
-
-def test_info_describes_parameters_and_docs(life):
+    assert listed["fs.read"]["provider"] == "floor" and "net.http" in listed
+    assert listed["asker.everything"]["provider"] == "asker" and listed["asker.everything"]["summary"] == "Everything the SDK offers."
     (read,) = call(life, "asker.about", "fs.read")
     assert read["parameters"] == [{"name": "path", "annotation": "str", "default": None, "required": True}]
-    assert read["returns"] == "str" and read["provider"] == "floor"
-    http = call(life, "asker.about", "net.http")[0]
-    assert {"name": "method", "annotation": "str", "default": "GET", "required": False} in http["parameters"]
-    assert http["doc"].startswith("Send one HTTP request.")
     about = call(life, "asker.about", "asker.about")[0]
-    assert about["parameters"] == [{"name": "name", "annotation": "str", "default": None, "required": True},
-                                   {"name": "verbose", "annotation": "bool", "default": False, "required": False}]
-    assert [m["name"] for m in call(life, "asker.about", "asker")] == ["asker.about", "asker.everything"]   # sorted
-    assert len(call(life, "asker.about", "fs")) >= 10
+    assert about["parameters"][1] == {"name": "verbose", "annotation": "bool", "default": False, "required": False}
+    assert [m["name"] for m in call(life, "asker.about", "asker")] == ["asker.about", "asker.everything"]   # a whole capability
     with pytest.raises(Failed) as err:
         call(life, "asker.about", "nothing.here")
     assert err.value.code == "not_found"

@@ -191,6 +191,18 @@ class Compacted(Action):
         return True, ""
 
 
+class ContextNoted(Action):
+    kind = "ContextNoted"
+    required = ("text",)
+
+    def is_legal(self, phase):
+        # At any time; while a turn is open, only from the caller that opened it (the agent).
+        if phase["turn_open"] and self.by != phase["turn_by"]:
+            return False, (f"ContextNoted during a turn must come from '{phase['turn_by']}', which opened the "
+                           f"turn, not '{self.by}'")
+        return True, ""
+
+
 class Forked(Action):
     kind = "Forked"
     required = ("child",)
@@ -226,7 +238,7 @@ class TurnEnded(Action):
 
 ACTIONS = {cls.kind: cls for cls in (
     UserSaid, ModelSaid, ToolCalled, ToolAnswered, CommandRun, FormStep, ApprovalAsked, ApprovalAnswered,
-    Compacted, Forked, SubagentSpawned, SubagentReturned, TurnBegan, TurnEnded)}
+    Compacted, ContextNoted, Forked, SubagentSpawned, SubagentReturned, TurnBegan, TurnEnded)}
 
 KINDS = tuple(ACTIONS)
 

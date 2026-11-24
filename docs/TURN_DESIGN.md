@@ -40,7 +40,7 @@ One kind, `hook`, defined by `conversations`: `@capability("memory", kind="hook"
 | point | may return | used for |
 |---|---|---|
 | `<action>` (after any action) | nothing | observers: ledger, git checkpoint, notifications |
-| `before_prompt` | a list of prompt sections | system prompt contributors (static text is a tool keyword; live text is this) |
+| ~~`before_prompt`~~ | — | *replaced (2026-11-23) by the `prompt` plugin's kind `prompt`: members with `where="system"` (stable text, cached) or `where="context"` (per-turn facts, sent as a note at the tail only when they change)* |
 | `before_model` | the messages, changed | compaction, context trimming, injecting memory |
 | `before_tool` | `{"args": ...}` or `{"deny": reason}` | agent-level vetoes (the floor's policy still judges the call itself) |
 | `turn_ending` | `{"send_back": note}` | the old EndTurn verdict: make the model keep going |
@@ -52,7 +52,7 @@ Rules, written down once: handlers run in `order`, then by name; a handler that 
 `agent.turn(conversation)` — called by a front end with `with sdk.scope(conversation=c, by="user")` after it appended UserSaid. Steps, copied from DeepSeek where they fit:
 
 1. TurnBegan. Claim what is new since the last turn (UserSaid, CommandRun nodes).
-2. Assemble: the system prompt (static text + `before_prompt` sections, committed as a node only when it changed, so caching works), the path as messages, the tool list (`sdk.kinds.list("tool")`, filtered by the conversation's profile). `before_model`.
+2. Assemble: the system prompt from `prompt.build` (byte-identical while nothing stable changes, so caching works; per-turn facts go in a ContextNoted node at the tail, only when they change), the path as messages, the tool list (`sdk.kinds.list("tool")`, filtered by the conversation's profile). `before_model`.
 3. Call `sdk.llm.chat(messages, tools)` and read the stream; publish tokens as ephemeral events; on the end append ModelSaid (or, if cancelled, ModelSaid with `interrupted`).
 4. If it called tools: `before_tool` for each; run the batch through `sdk.kinds.call("tool", ...)` — in parallel on threads, except tools marked `exclusive`, which run alone; append ToolAnswered in the model's order; a tool that was started but never answered gets "outcome unknown", never an automatic retry. Back to 2.
 5. If it answered in text: `turn_ending`; a send-back re-enters at 2. Else TurnEnded.

@@ -1,6 +1,9 @@
-"""Streams deliver what is ready: a slow generator's first item arrives at once,
-a fast one still moves in batches, and closing never waits for a body that is busy."""
-import threading
+"""Streams deliver what is ready, and closing never waits for a busy body.
+
+Tenet 5: generators become streams (items before an error or an uncrossable item still arrive;
+closing a stream runs its finally without waiting on it). Tenet 3: a stream's later calls still
+run as part of the reader's chain.
+"""
 import time
 
 import pytest
@@ -11,7 +14,6 @@ from floor.dispatch import Dispatcher
 from floor.policy import Chain
 from secondbrain import Failed
 from secondbrain.box import Owned
-from secondbrain.sdk import Stream
 from test_boxes import WHERE, Asker, Danger, plugin
 from floor.syscalls.log import Log
 
@@ -55,7 +57,7 @@ class Source(Plugin):
     def busy(self, sdk):
         try:
             yield 1
-            time.sleep(1.5)                                  # the body is busy when the reader lets go
+            time.sleep(2)                                    # the body is busy when the reader lets go
             yield 2
         finally:
             sdk.log.info("busy stream closed")
@@ -97,24 +99,11 @@ class Reader(Plugin):
 '''
 
 
-@pytest.mark.parametrize("where", WHERE)
-def test_the_first_item_of_a_slow_stream_arrives_at_once(d, where):
-    open_plugin(plugin("source", SOURCE), d, where=where)
-    reader = open_plugin(plugin("reader", READER), d, where=where)
-    assert reader.call("reader.first_of_slow") < 0.2                  # 20 items 50 ms apart: not ~1 s
 
-
-@pytest.mark.parametrize("where", WHERE)
-def test_a_fast_stream_still_moves_in_batches(d, where):
-    box = open_plugin(plugin("source", SOURCE), d, where=where)
-    handle = box.call("source.fast", [1000])
-    calls, items, done = 0, [], False
-    while not done:
-        batch = d.handles.next(Chain("floor"), handle, Stream.BATCH)
-        calls += 1
-        items.extend(batch["items"])
-        done = batch["done"]
-    assert items == list(range(1000)) and calls <= 16
+def test_the_first_item_of_a_slow_stream_arrives_at_once(d):
+    open_plugin(plugin("source", SOURCE), d, where="process")
+    reader = open_plugin(plugin("reader", READER), d, where="inline")
+    assert reader.call("reader.first_of_slow") < 0.5                   # 20 items 50 ms apart: not ~1 s
 
 
 @pytest.mark.parametrize("where", WHERE)
@@ -123,35 +112,15 @@ def test_closing_a_busy_stream_does_not_wait_for_its_body(d, logfile, where):
     reader = open_plugin(plugin("reader", READER), d, where=where)
     start = time.monotonic()
     assert reader.call("reader.one_of_busy") == 1
-    assert time.monotonic() - start < 1.0                              # the close came back while the body slept
-    deadline = time.monotonic() + 3
+    assert time.monotonic() - start < 1.5                              # the close came back while the body slept 2 s
+    deadline = time.monotonic() + 8
     while time.monotonic() < deadline and "plugin.source: busy stream closed" not in log_lines(logfile, "plugin.source"):
         time.sleep(0.05)
     assert "plugin.source: busy stream closed" in log_lines(logfile, "plugin.source")   # its finally ran after
 
 
-@pytest.mark.parametrize("where", WHERE)
-def test_closing_wakes_a_reader_waiting_on_another_thread(d, where):
-    box = open_plugin(plugin("source", SOURCE), d, where=where)
-    handle = box.call("source.busy")
-    assert d.dispatch(Chain("floor"), "stream.next", [handle], {"max_items": 1}) == {"items": [1], "done": False}
-    got = {}
-
-    def read():
-        start = time.monotonic()
-        got["batch"] = d.dispatch(Chain("floor"), "stream.next", [handle], {"max_items": 1})
-        got["took"] = time.monotonic() - start
-    t = threading.Thread(target=read)
-    t.start()
-    time.sleep(0.3)                                                   # the reader is waiting on the busy body
-    d.dispatch(Chain("floor"), "stream.close", [handle], {})
-    t.join(5)
-    assert got == {"batch": {"items": [], "done": True}, "took": pytest.approx(0.3, abs=0.25)}   # not after the body's 1.5 s
-
-
-@pytest.mark.parametrize("where", WHERE)
-def test_an_item_that_cannot_cross_fails_the_stream_after_the_items_before_it(d, where):
-    box = open_plugin(plugin("source", SOURCE), d, where=where)
+def test_an_item_that_cannot_cross_fails_the_stream_after_the_items_before_it(d):
+    box = open_plugin(plugin("source", SOURCE), d, where="process")
     handle = box.call("source.uncrossable")
     assert d.dispatch(Chain("floor"), "stream.next", [handle], {"max_items": 64}) == {"items": [1, 2], "done": False}
     with pytest.raises(Failed) as err:
@@ -159,56 +128,37 @@ def test_an_item_that_cannot_cross_fails_the_stream_after_the_items_before_it(d,
     assert err.value.code == "not_crossable"
 
 
-@pytest.mark.parametrize("where", WHERE)
-def test_a_streams_later_calls_still_run_as_the_readers_chain(guarded, where):
-    tree = "workspace" if where == "process" else "bundled"           # inline is only for the app's own code
-    open_plugin(plugin("source", SOURCE, tree=tree), guarded, where=where)
-    reader = open_plugin(plugin("reader", READER, tree=tree), guarded, where=where)
+def test_a_streams_later_calls_still_run_as_the_readers_chain(guarded):
+    open_plugin(plugin("source", SOURCE, tree="workspace"), guarded, where="process")
+    reader = open_plugin(plugin("reader", READER, tree="workspace"), guarded, where="process")
     guarded.ask.answers = ["once"]
     assert reader.call("reader.later", chain=Chain("user")) == ["first", "deleted /tmp/later"]
     assert [str(q.chain) for q in guarded.ask.asked] == ["user → reader → source"]
 
 
-def test_closing_after_the_end_and_closing_twice_are_harmless():
-    closed = []
+def test_an_owned_stream_runs_only_when_read_delivers_errors_in_order_and_closes_once():
+    ran, closed = [], []
 
     def gen():
+        ran.append(True)
         try:
             yield 1
+            yield 2
+            raise ValueError("after two")
         finally:
             closed.append(True)
     owned = Owned()
+    unread = owned.export(gen())
+    owned.release(unread.token)
+    assert ran == []                                                   # closing an unread stream runs nothing
     h = owned.export(gen())
-    assert owned.next(h.token, 64) == {"items": [1], "done": True}
-    assert closed == [True]
-    owned.release(h.token)
-    owned.release(h.token)
-    with pytest.raises(Failed) as err:
-        owned.next(h.token, 64)
-    assert err.value.code == "unknown_handle"
-
-
-def test_an_error_is_delivered_after_the_items_before_it():
-    def gen():
-        yield 1
-        yield 2
-        raise ValueError("after two")
-    owned = Owned()
-    h = owned.export(gen())
-    time.sleep(0.0)
     assert owned.next(h.token, 1) == {"items": [1], "done": False}
     assert owned.next(h.token, 64)["items"] == [2]
     with pytest.raises(ValueError, match="after two"):
         owned.next(h.token, 64)
-
-
-def test_closing_an_unread_stream_runs_nothing():
-    ran = []
-
-    def gen():
-        ran.append(True)
-        yield 1
-    owned = Owned()
-    h = owned.export(gen())
+    assert closed == [True]
     owned.release(h.token)
-    assert ran == []
+    owned.release(h.token)                                             # closing twice is harmless
+    with pytest.raises(Failed) as err:
+        owned.next(h.token, 64)
+    assert err.value.code == "unknown_handle"

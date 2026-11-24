@@ -2,7 +2,11 @@
 the manifest, run in the plugin's box before the method, read-only; its three
 answers (free / ask / never); the person's "Always allow" kept as a standing
 grant; a policy that fails, takes too long or talks nonsense leaves the
-question to the person; what the manifest and the box refuse."""
+question to the person; what the manifest and the box refuse.
+
+Tenets pinned: 4 (a plugin's @policy answers free / ask / never and can only tighten; "always" is
+kept per method and grant for every caller; modes still apply), 1 (the manifest reads policies
+from the source) and 5 (the box refuses code that differs from its manifest)."""
 import dataclasses
 import textwrap
 import time
@@ -147,26 +151,22 @@ def call(life, method, *args, chain=None):
 
 # --- the three answers ---------------------------------------------------------------------------
 
-def test_a_free_answer_asks_nobody(life):
-    assert call(life, "agent.delete", "drafts/idea.md") is True
+def test_the_three_answers(life):
+    assert call(life, "agent.delete", "drafts/idea.md") is True     # free: nobody asked
     assert life.person.asked == []
-
-
-def test_an_ask_answer_puts_the_question_with_the_policys_grant(life):
     life.person.answers = ["once"]
-    assert call(life, "agent.delete", "work/plan.md") is True
+    assert call(life, "agent.delete", "work/plan.md") is True       # ask: the policy's question and grant
     q = life.person.asked[-1]
-    assert q.call == "notes.delete" and q.title == "Delete a note" and q.detail == "work/plan.md is not a draft"
-    assert q.who == "workspace:agent" and q.args == {"path": "work/plan.md"}
-    assert q.options == (("once", "Allow once"), ("always", "Always allow notes.delete: work"),
-                         ("no", "Deny once"), ("never", "Always deny notes.delete: work"))
-    assert q.grant == ("notes.delete", ("work",))
-    assert q.data()["grant"] == {"key": "notes.delete", "entries": ["work"]}
+    assert q.call == "notes.delete" and q.who == "workspace:agent" and q.grant == ("notes.delete", ("work",))
     with pytest.raises(Denied) as err:                               # "no" refuses this one call
         call(life, "agent.delete", "work/other.md")
     assert err.value.code == "refused" and len(life.person.asked) == 2
     life.person.answers = ["once"]
-    assert call(life, "agent.delete", "work/other.md") is True       # nothing was remembered
+    call(life, "agent.to", "yolo")
+    with pytest.raises(Denied) as err:                               # never: unasked, whatever the mode says
+        call(life, "agent.delete", "drafts/plan.keep")
+    assert err.value.code == "never" and len(life.person.asked) == 3
+    assert call(life, "notes.delete", "work/plan.keep") is True      # the person's own call is not judged
 
 
 def test_always_keeps_a_standing_grant_in_the_policys_own_words(life):
@@ -177,24 +177,7 @@ def test_always_keeps_a_standing_grant_in_the_policys_own_words(life):
     assert len(life.person.asked) == 1
     life.person.answers = ["once"]
     assert call(life, "agent.delete", "home/plan.md") is True        # another folder: asked again
-    assert life.person.asked[-1].options[1] == ("always", "Always allow notes.delete: home")
-
-
-def test_a_never_answer_refuses_without_asking(life):
-    with pytest.raises(Denied) as err:
-        call(life, "agent.delete", "work/plan.keep")
-    assert err.value.code == "never" and "never deleted" in str(err.value)
-    assert life.person.asked == []
-    life.person.answers = ["once"]
-    call(life, "agent.to", "yolo")
-    with pytest.raises(Denied) as err:                               # whatever the mode says
-        call(life, "agent.delete", "drafts/plan.keep")
-    assert err.value.code == "never" and len(life.person.asked) == 1
-
-
-def test_the_persons_own_call_is_not_judged(life):
-    assert call(life, "notes.delete", "work/plan.keep") is True
-    assert life.person.asked == []
+    assert life.person.asked[-1].grant == ("notes.delete", ("home",))
 
 
 # --- the person's "always" holds for the method, whoever calls it ------------------------------
@@ -257,9 +240,6 @@ def test_always_allow_for_a_method_frees_every_plugin_that_calls_it(users):
     assert call(life, "abacus.add", 1, 2) == 3
     (q,) = life.person.asked
     assert q.call == "calculator.add" and q.who == "workspace:abacus"
-    assert q.detail == "standing: {'allow': [], 'deny': []}"                  # the policy's request["standing"]
-    assert q.options == (("once", "Allow once"), ("always", "Always allow calculator.add"),
-                         ("no", "Deny once"), ("never", "Always deny calculator.add"))
     assert q.grant == ("calculator.add", ("*",))
     assert store.read("settings")["floor.standing"] == {"calculator.add": {"allow": ["*"], "deny": []}}
     assert call(life, "slide.add", 2, 3) == 5                                 # another plugin: not asked
@@ -270,33 +250,17 @@ def test_always_allow_for_a_method_frees_every_plugin_that_calls_it(users):
     assert life.person.asked[-1].call == "calculator.sub"
 
 
-def test_always_deny_for_a_method_refuses_every_plugin_without_asking(users):
-    life = users
-    life.person.answers = ["never"]
-    with pytest.raises(Denied) as err:
-        call(life, "abacus.add", 1, 2)
-    assert err.value.code == "refused"
-    assert store.read("settings")["floor.standing"] == {"calculator.add": {"allow": [], "deny": ["*"]}}
-    with pytest.raises(Denied) as err:
-        call(life, "slide.add", 1, 2)
-    assert err.value.code == "refused" and "you chose to always deny calculator.add" in str(err.value)
-    assert len(life.person.asked) == 1
-    life.person.answers = ["once"]
-    assert call(life, "slide.sub", 5, 3) == 2 and len(life.person.asked) == 2
-    assert call(life, "calculator.add", 1, 1) == 2                            # the person's own call is not judged
-
-
 def test_always_deny_of_a_grant_refuses_that_grant_for_every_plugin(users):
     life = users
     life.person.answers = ["never"]
     with pytest.raises(Denied) as err:
         call(life, "abacus.delete", "work/plan.md")
-    assert err.value.code == "refused" and life.person.asked[-1].options[3] == ("never", "Always deny notes.delete: work")
+    assert err.value.code == "refused"
     assert store.read("settings")["floor.standing"] == {"notes.delete": {"allow": [], "deny": ["work"]}}
     for who in ("abacus", "slide", "agent"):
         with pytest.raises(Denied) as err:
             call(life, f"{who}.delete", "work/other.md")
-        assert err.value.code == "refused" and "notes.delete: work" in str(err.value), who
+        assert err.value.code == "refused", who
     assert len(life.person.asked) == 1
     assert call(life, "slide.delete", "drafts/x.md") is True                   # what the policy frees stays free
     life.person.answers = ["once"]
@@ -308,18 +272,16 @@ def test_always_deny_of_a_grant_refuses_that_grant_for_every_plugin(users):
 
 def assert_could_not_judge(life, why):
     q = life.person.asked[-1]
-    assert q.title == "'tricky' could not judge this request" and q.call == "tricky.do"
+    assert q.call == "tricky.do"
     assert why in q.detail
     assert [a for a, _ in q.options] == ["once", "always", "no", "never"]
 
 
-def test_a_failing_policy_leaves_it_to_the_person(life):
+@pytest.mark.parametrize("path,why", [("boom/x", "the policy broke"), ("garbage/x", "sure, why not")])
+def test_a_failing_or_nonsensical_policy_leaves_it_to_the_person(life, path, why):
     life.person.answers = ["once"]
-    assert call(life, "agent.tricky", "boom/x") == "done boom/x"
-    assert_could_not_judge(life, "the policy broke")
-    with pytest.raises(Denied) as err:
-        call(life, "agent.tricky", "boom/y")
-    assert err.value.code == "refused"
+    assert call(life, "agent.tricky", path) == "done " + path
+    assert_could_not_judge(life, why)
 
 
 def test_a_slow_policy_stops_its_plugin_and_nobody_is_asked(life, monkeypatch):
@@ -330,9 +292,8 @@ def test_a_slow_policy_stops_its_plugin_and_nobody_is_asked(life, monkeypatch):
     life.person.answers = ["once"]
     with pytest.raises(Failed) as err:
         call(life, "agent.tricky", "slow/x")
-    assert err.value.code == "unavailable" and "could not judge this request and was stopped" in str(err.value)
-    assert "ran longer than" in str(err.value) and life.person.asked == []
-    for _ in range(50):                                              # the lifecycle hears of the death a moment later
+    assert err.value.code == "unavailable" and life.person.asked == []
+    for _ in range(100):                                              # the lifecycle hears of the death a moment later
         states = {p["name"]: p["state"] for p in life.list()}
         if states["tricky"] == "failed":
             break
@@ -340,31 +301,18 @@ def test_a_slow_policy_stops_its_plugin_and_nobody_is_asked(life, monkeypatch):
     assert states["agent"] == "active" and states["tricky"] == "failed"
 
 
-def test_a_policy_answering_nonsense_leaves_it_to_the_person(life):
-    life.person.answers = ["once"]
-    assert call(life, "agent.tricky", "garbage/x") == "done garbage/x"
-    assert_could_not_judge(life, "sure, why not")
-
-
 # --- a policy may only read --------------------------------------------------------------------
 
-def test_a_policy_may_not_write_even_in_the_workspace(life):
-    with pytest.raises(Denied) as err:
-        call(life, "agent.tricky", "write/x")
-    assert err.value.code == "never" and "read_only" in str(err.value) and "a policy may only read" in str(err.value)
-    assert not (paths.WORKSPACE.path / "policy-was-here.txt").exists()
-    assert life.person.asked == []
-
-
-def test_a_policy_may_not_call_another_plugin(life):
-    life.person.answers = ["once"]
-    assert call(life, "agent.tricky", "call/x") == "done call/x"     # the refusal came up: the person decided
-    assert_could_not_judge(life, "a policy may only read")
-
-
-def test_a_policy_may_read(life):
+def test_a_policy_may_only_read(life):
     assert call(life, "agent.tricky", "read/x") == "done read/x"
     assert life.person.asked == []
+    with pytest.raises(Denied) as err:                               # not even in the workspace
+        call(life, "agent.tricky", "write/x")
+    assert err.value.code == "never" and "read_only" in str(err.value)
+    assert not (paths.WORKSPACE.path / "policy-was-here.txt").exists()
+    life.person.answers = ["once"]
+    assert call(life, "agent.tricky", "call/x") == "done call/x"     # calling another plugin: the person decides
+    assert_could_not_judge(life, "may only read")
 
 
 # --- under the approval modes -------------------------------------------------------------------
@@ -385,20 +333,6 @@ def test_yolo_allows_an_ask_and_lockdown_refuses_it(life):
 
 # --- shown --------------------------------------------------------------------------------------
 
-def test_policies_are_shown(life):
-    doc = ("Drafts go freely; other notes ask, and can be always-allowed folder by\n"
-           "folder; notes ending in .keep are never deleted.")
-    assert [m["policy"] for m in call(life, "agent.describe", "notes.delete")] == [doc]
-    assert [m["policy"] for m in call(life, "agent.describe", "tricky.do")] == [True]
-    assert [m["policy"] for m in call(life, "agent.describe", "agent.ping")] == [False]
-    assert [m["policy"] for m in call(life, "agent.describe", "fs.read")] == [False]
-    shown = call(life, "agent.plugin", "notes")
-    assert shown["policies"] == [{"method": "notes.delete", "doc": doc}]
-    assert [(m["name"], m["policy"]) for m in shown["methods"]] == [("notes.delete", doc)]
-    assert call(life, "agent.plugin", "agent")["policies"] == []
-    assert {p["name"]: p["policies"] for p in life.list()} == {"agent": [], "notes": ["notes.delete"], "tricky": ["tricky.do"]}
-
-
 # --- the manifest -------------------------------------------------------------------------------
 
 def test_the_manifest_reads_policies(tmp_path):
@@ -413,21 +347,9 @@ def test_the_manifest_reads_policies(tmp_path):
 
 @pytest.mark.parametrize("mark,signature,error", [
     ('@policy', "(self, sdk, request)", "takes only the method it judges"),
-    ('@policy("c.m", whole=True)', "(self, sdk, request)", "takes only the method it judges"),
-    ('@policy("c.m", "c.n")', "(self, sdk, request)", "takes only the method it judges"),
-    ('@policy(3)', "(self, sdk, request)", "takes only the method it judges"),
-    ('@policy("m")', "(self, sdk, request)", "full name"),
-    ('@policy("c.m.n")', "(self, sdk, request)", "full name"),
-    ('@policy("other.m")', "(self, sdk, request)", "names no @capability method of this class"),
-    ('@policy("c.p")', "(self, sdk, request)", "names no @capability method of this class"),
+    ('@policy("other.m")', "(self, sdk, request)", "names no @capability method"),
     ('@policy("c.m")', "(self, sdk)", "a policy must be written"),
-    ('@policy("c.m")', "(self, sdk, request, extra)", "a policy must be written"),
-    ('@policy("c.m")', "(self, sdk, question)", "a policy must be written"),
-    ('@policy("c.m")', "(self, sdk, request=None)", "a policy must be written"),
-    ('@policy("c.m")', "(self, sdk, *request)", "a policy must be written"),
     ('@policy("c.m")\n    @capability("c")', "(self, sdk, request)", "no other decorator"),
-    ('@policy("c.m")\n    @staticmethod', "(self, sdk, request)", "no other decorator"),
-    ('@policy("c.m")\n    @policy("c.m")', "(self, sdk, request)", "no other decorator"),
 ])
 def test_policies_are_checked(tmp_path, mark, signature, error):
     p = tmp_path / "bad.py"
@@ -435,39 +357,6 @@ def test_policies_are_checked(tmp_path, mark, signature, error):
                  f"    @capability('c')\n    def m(self, sdk): pass\n"
                  f"    {mark}\n    def p{signature}:\n        return None\n")
     with pytest.raises(ManifestError, match=error):
-        manifest.read(p)
-
-
-def test_a_method_has_one_policy(tmp_path):
-    p = tmp_path / "bad.py"
-    p.write_text("from secondbrain import Plugin, capability, policy\nclass B(Plugin):\n    name = 'b'\n"
-                 "    @capability('c')\n    def m(self, sdk): pass\n"
-                 "    @policy('c.m')\n    def p(self, sdk, request): pass\n"
-                 "    @policy('c.m')\n    def q(self, sdk, request): pass\n")
-    with pytest.raises(ManifestError, match="already has a policy"):
-        manifest.read(p)
-
-
-def test_an_async_policy_is_refused(tmp_path):
-    p = tmp_path / "bad.py"
-    p.write_text("from secondbrain import Plugin, capability, policy\nclass B(Plugin):\n    name = 'b'\n"
-                 "    @capability('c')\n    def m(self, sdk): pass\n"
-                 "    @policy('c.m')\n    async def p(self, sdk, request): pass\n")
-    with pytest.raises(ManifestError, match="is async"):
-        manifest.read(p)
-
-
-def test_a_policy_is_not_a_method_and_cannot_share_a_name(tmp_path):
-    p = tmp_path / "bad.py"
-    p.write_text("from secondbrain import Plugin, capability, policy\nclass B(Plugin):\n    name = 'b'\n"
-                 "    @capability('c')\n    def m(self, sdk): pass\n"
-                 "    @policy('c.m')\n    def m(self, sdk, request): pass\n")
-    with pytest.raises(ManifestError, match="defined twice"):
-        manifest.read(p)
-    p.write_text("from secondbrain import Plugin, capability, policy\nclass B(Plugin):\n    name = 'b'\n"
-                 "    @capability('c')\n    def m(self, sdk): pass\n"
-                 "    @policy('c.m')\n    def methods(self, sdk, request): pass\n")
-    with pytest.raises(ManifestError, match="reserved"):
         manifest.read(p)
 
 

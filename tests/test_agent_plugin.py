@@ -1,6 +1,10 @@
 """The bundled agent plugin (bundled/plugins/agent): the turn loop on the mock model, through the
 real conversations, llm, mock and tools plugins on a scratch floor. A workspace plugin drives the
-agent the way a front end will (it reads the turn's stream) and records what the hooks see."""
+agent the way a front end will (it reads the turn's stream) and records what the hooks see.
+
+Plugin tests (see tests/README.md): the agent's turn end to end. Subagents under lockdown pin tenet 4
+(nobody to answer means no; a child is refused what its parent was asked).
+"""
 import json
 import textwrap
 
@@ -76,13 +80,15 @@ DRIVER = '''
         def notices(self, sdk):
             return self.shown
 
-        @capability("driver", kind="hook", points=["before_prompt", "before_model", "before_tool", "turn_ending"], order=50)
+        @capability("driver", kind="prompt", where="system")
+        def watching(self, sdk, conversation):
+            return "Remember: the driver is watching."
+
+        @capability("driver", kind="hook", points=["before_model", "before_tool", "turn_ending"], order=50)
         def on_hook(self, sdk, event):
             point = event["point"]
             self.seen.append({"point": point, "scope": dict(sdk.context),
                               "messages": event.get("messages"), "text": event.get("text")})
-            if point == "before_prompt":
-                return ["Remember: the driver is watching."]
             if point == "turn_ending" and "send me back" in (event.get("text") or "") and not self.sent_back:
                 self.sent_back += 1
                 return {"send_back": "say second time"}
@@ -128,7 +134,22 @@ def node_kinds(events):
 
 # --- loading and the kind -------------------------------------------------------------------------
 
-def test_agent_loads_and_defines_tool(life):
+# --- turns ---------------------------------------------------------------------------------------
+
+def test_a_text_turn_streams_and_lands_in_the_log(life):
+    c = call(life, "driver.say", "please say hello there world")
+    events = call(life, "driver.run", c)
+    assert [e["delta"] for e in events if e["type"] == "text"] == ["hello ", "there ", "world"]
+    assert node_kinds(events) == ["TurnBegan", "ContextNoted", "ModelSaid", "TurnEnded"]
+    assert events[-1] == {"type": "done", "reason": "completed", "detail": ""}
+    nodes = call(life, "conversations.read", c)
+    assert kinds(nodes) == ["UserSaid", "TurnBegan", "ContextNoted", "ModelSaid", "TurnEnded"]
+    said = nodes[3]
+    assert said["body"]["text"] == "hello there world" and said["by"] == "agent" and said["turn"] == nodes[1]["id"]
+    assert said["body"]["usage"]["output_tokens"] > 0
+    assert call(life, "conversations.phase", c)["turn_open"] is False
+    assert call(life, "agent.status", c)["running"] is False
+    # the agent defines the kind "tool"; the tools and subagents plugins are members
     states = {p["name"]: p["state"] for p in life.list()}
     assert states["agent"] == "active" and states["tools"] == "active" and states["driver"] == "active", states
     assert states["subagents"] == "active", states
@@ -141,33 +162,17 @@ def test_agent_loads_and_defines_tool(life):
     assert call(life, "agent.status", "c-none") == {"running": False, "step": 0, "turn": None, "stopping": False}
 
 
-# --- turns ---------------------------------------------------------------------------------------
-
-def test_a_text_turn_streams_and_lands_in_the_log(life):
-    c = call(life, "driver.say", "please say hello there world")
-    events = call(life, "driver.run", c)
-    assert [e["delta"] for e in events if e["type"] == "text"] == ["hello ", "there ", "world"]
-    assert node_kinds(events) == ["TurnBegan", "ModelSaid", "TurnEnded"]
-    assert events[-1] == {"type": "done", "reason": "completed", "detail": ""}
-    nodes = call(life, "conversations.read", c)
-    assert kinds(nodes) == ["UserSaid", "TurnBegan", "ModelSaid", "TurnEnded"]
-    said = nodes[2]
-    assert said["body"]["text"] == "hello there world" and said["by"] == "agent" and said["turn"] == nodes[1]["id"]
-    assert said["body"]["usage"]["output_tokens"] == 3
-    assert call(life, "conversations.phase", c)["turn_open"] is False
-    assert call(life, "agent.status", c)["running"] is False
-
-
 def test_a_tool_call_runs_through_the_tools_plugin(life):
     c = call(life, "driver.say", 'use tools__list_files args {"pattern": "*.txt"}')
     events = call(life, "driver.run", c)
     # the mock asks for the tool, then says what it returned
-    assert node_kinds(events) == ["TurnBegan", "ModelSaid", "ToolCalled", "ToolAnswered", "ModelSaid", "TurnEnded"]
+    assert node_kinds(events) == ["TurnBegan", "ContextNoted", "ModelSaid", "ToolCalled", "ToolAnswered", "ModelSaid",
+                                  "TurnEnded"]
     assert events[-1]["reason"] == "completed"
     results = [e for e in events if e["type"] == "tool_result"]
     assert len(results) == 1 and "hello.txt" in results[0]["result"] and results[0]["tool"] == "tools__list_files"
     nodes = call(life, "conversations.read", c)
-    called, answered = nodes[3], nodes[4]
+    called, answered = nodes[4], nodes[5]
     assert called["body"]["tool"] == "tools__list_files" and called["body"]["args"] == {"pattern": "*.txt"}
     assert answered["body"]["call_id"] == called["body"]["call_id"] and answered["body"]["error"] is None
     assert "hello.txt" in answered["body"]["result"]
@@ -180,16 +185,18 @@ def test_hooks_shape_the_prompt_and_send_the_model_back(life):
     events = call(life, "driver.run", c)
     assert events[-1]["reason"] == "completed"
     nodes = call(life, "conversations.read", c)
-    assert kinds(nodes) == ["UserSaid", "TurnBegan", "ModelSaid", "UserSaid", "ModelSaid", "TurnEnded"]
-    assert nodes[3]["body"] == {"text": "say second time", "attachments": [], "hook": True} and nodes[3]["by"] == "agent"
-    assert nodes[4]["body"]["text"] == "second time"
+    assert kinds(nodes) == ["UserSaid", "TurnBegan", "ContextNoted", "ModelSaid", "UserSaid", "ModelSaid", "TurnEnded"]
+    assert nodes[4]["body"] == {"text": "say second time", "attachments": [], "hook": True} and nodes[4]["by"] == "agent"
+    assert nodes[5]["body"]["text"] == "second time"
     seen = call(life, "driver.events")
     points = [e["point"] for e in seen]
-    assert points == ["before_prompt", "before_model", "turn_ending", "before_prompt", "before_model", "turn_ending"]
-    system = seen[1]["messages"][0]
+    assert points == ["before_model", "turn_ending", "before_model", "turn_ending"]
+    system = seen[0]["messages"][0]
     assert system["role"] == "system" and "Remember: the driver is watching." in system["content"]
     assert "Second Brain" in system["content"]
-    assert seen[1]["messages"][1] == {"role": "user", "content": "say send me back"}
+    assert seen[0]["messages"][1] == {"role": "user", "content": "say send me back"}
+    assert seen[0]["messages"][2]["content"].startswith("<context>\n")
+    assert seen[2]["messages"][0] == system                                        # the same system text at every step
     assert all(e["scope"]["conversation"] == c for e in seen)
 
 
@@ -200,29 +207,27 @@ def test_stop_cuts_the_model_short(life):
     deltas = [e for e in events if e["type"] == "text"]
     assert 3 <= len(deltas) < 40
     nodes = call(life, "conversations.read", c)
-    assert kinds(nodes) == ["UserSaid", "TurnBegan", "ModelSaid", "TurnEnded"]
-    assert nodes[2]["body"]["interrupted"] is True and nodes[2]["body"]["text"].startswith("w0 w1 w2")
-    assert nodes[3]["body"]["reason"] == "cancelled"
+    assert kinds(nodes) == ["UserSaid", "TurnBegan", "ContextNoted", "ModelSaid", "TurnEnded"]
+    assert nodes[3]["body"]["interrupted"] is True and nodes[3]["body"]["text"].startswith("w0 w1 w2")
+    assert nodes[4]["body"]["reason"] == "cancelled"
     assert call(life, "agent.stop", c) is False                                    # nothing runs now
 
 
-def test_words_typed_while_the_last_answer_streams_are_answered_in_the_same_turn(life):
-    c = call(life, "driver.say", "say one two three four five")
-    events = call(life, "driver.interject", c, "say late answer")
-    assert events[-1]["reason"] == "completed"
-    nodes = call(life, "conversations.read", c)
-    assert kinds(nodes) == ["UserSaid", "TurnBegan", "UserSaid", "ModelSaid", "ModelSaid", "TurnEnded"]
-    assert nodes[3]["body"]["text"] == "one two three four five" and nodes[4]["body"]["text"] == "late answer"
-
-
-def test_a_second_turn_while_one_is_open_is_busy(life):
+def test_one_turn_at_a_time_but_the_person_can_type_during_it(life):
     c = call(life, "driver.say", "say one two three")
     out = call(life, "driver.busy", c)
     assert out["opened"]["node"]["kind"] == "TurnBegan"
     assert out["code"] == "busy"
     assert out["status"]["running"] is True and out["status"]["turn"] == out["opened"]["node"]["id"]
     assert out["last"]["reason"] == "completed"
-    assert kinds(call(life, "conversations.read", c)) == ["UserSaid", "TurnBegan", "ModelSaid", "TurnEnded"]
+    assert kinds(call(life, "conversations.read", c)) == ["UserSaid", "TurnBegan", "ContextNoted", "ModelSaid", "TurnEnded"]
+    # words typed while the answer streams are answered in the same turn
+    c = call(life, "driver.say", "say one two three four five")
+    events = call(life, "driver.interject", c, "say late answer")
+    assert events[-1]["reason"] == "completed"
+    nodes = call(life, "conversations.read", c)
+    assert kinds(nodes) == ["UserSaid", "TurnBegan", "ContextNoted", "UserSaid", "ModelSaid", "ModelSaid", "TurnEnded"]
+    assert nodes[4]["body"]["text"] == "one two three four five" and nodes[5]["body"]["text"] == "late answer"
 
 
 def test_compaction_when_the_context_limit_is_tiny(life):
@@ -238,7 +243,8 @@ def test_compaction_when_the_context_limit_is_tiny(life):
     assert "Compacted" in kinds(nodes)
     compacted = next(n for n in nodes if n["kind"] == "Compacted")
     assert compacted["by"] == "agent" and compacted["body"]["summary"] == "alpha beta gamma delta"   # the mock's "say" reading of the transcript
-    assert kinds(nodes) == ["Compacted", "TurnBegan", "ModelSaid", "TurnEnded", "UserSaid", "TurnBegan", "ModelSaid", "TurnEnded"]
+    assert kinds(nodes) == ["Compacted", "TurnBegan", "ContextNoted", "ModelSaid", "TurnEnded", "UserSaid", "TurnBegan",
+                            "ModelSaid", "TurnEnded"]
     assert compacted["body"]["covers"] == [nodes[1]["parent"], nodes[1]["parent"]]     # it stands for the first UserSaid
     before_model = [e for e in call(life, "driver.events") if e["point"] == "before_model"]
     assert before_model                                                            # the driver's hook still ran
@@ -250,21 +256,19 @@ def test_spawn_subagent_forks_runs_and_reports(life):
     results = [e for e in events if e["type"] == "tool_result"]
     assert results[0]["result"] == "child report ready"
     nodes = call(life, "conversations.read", c)
-    assert kinds(nodes)[:7] == ["UserSaid", "TurnBegan", "ModelSaid", "ToolCalled", "Forked", "SubagentSpawned",
-                                "SubagentReturned"]
-    child = nodes[4]["body"]["child"]
-    assert nodes[5]["body"] == {"child": child, "prompt": "say child report ready"}
-    assert nodes[6]["body"] == {"child": child, "report": "child report ready"}
+    assert kinds(nodes)[:8] == ["UserSaid", "TurnBegan", "ContextNoted", "ModelSaid", "ToolCalled", "Forked",
+                                "SubagentSpawned", "SubagentReturned"]
+    child = nodes[5]["body"]["child"]
+    assert nodes[6]["body"] == {"child": child, "prompt": "say child report ready"}
+    assert nodes[7]["body"] == {"child": child, "report": "child report ready"}
     child_nodes = call(life, "conversations.read", child)
-    assert kinds(child_nodes) == ["UserSaid", "UserSaid", "TurnBegan", "ModelSaid", "TurnEnded"]   # the parent's ask, then its own
+    assert kinds(child_nodes) == ["UserSaid", "UserSaid", "TurnBegan", "ContextNoted", "ModelSaid", "TurnEnded"]   # the parent's ask, then its own
     assert child_nodes[0]["id"] == nodes[0]["id"]                                  # shared by reference, forked before the turn
     listed = {row["conversation"]: row for row in call(life, "conversations.list")}
     assert listed[child]["title"] == "kid" and listed[child]["parent_conversation"] == c
     notices = call(life, "driver.notices")
     assert [(n["type"], n["conversation"]) for n in notices] == [("notice", c)]   # the parent's turn; none for the child
-
-
-def test_a_subagent_without_a_title_is_named_after_its_prompt(life):
+    # a subagent without a title is named after its prompt
     c = call(life, "driver.say", 'use subagents__spawn_subagent args {"prompt": "say child report ready"}')
     call(life, "driver.run", c)
     child = next(n["body"]["child"] for n in call(life, "conversations.read", c) if n["kind"] == "Forked")

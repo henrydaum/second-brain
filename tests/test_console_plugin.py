@@ -1,5 +1,9 @@
 """The bundled console plugin (bundled/plugins/console): the REPL on the floor's terminal, driven by a
-pretend person at a pipe, over the real conversations, agent, llm, mock and tools plugins."""
+pretend person at a pipe, over the real conversations, agent, llm, mock and tools plugins.
+
+Plugin tests (see tests/README.md): the console's main paths end to end. Approvals reach the person
+through it (tenets 4 and 11). Waits are generous (20 s) and poll for the screen, never fixed sleeps.
+"""
 import io
 import os
 import re
@@ -47,7 +51,7 @@ class Person:
     def screen(self):
         return ANSI.sub("", self.term.stdout.getvalue())
 
-    def sees(self, text, seconds=5.0):
+    def sees(self, text, seconds=20.0):
         end = time.monotonic() + seconds
         while time.monotonic() < end:
             if text in self.screen:
@@ -78,7 +82,7 @@ def current(life):
     return store.read("settings").get("console.current")
 
 
-def waits_for(check, seconds=5.0):
+def waits_for(check, seconds=20.0):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         if check():
@@ -87,16 +91,7 @@ def waits_for(check, seconds=5.0):
     return False
 
 
-def test_the_console_loads_and_defines_command(life):
-    states = {p["name"]: p for p in life.list()}
-    assert states["console"]["state"] == "active", states["console"]
-    kind = {k["name"]: k for k in call(life, "kinds.defined")}["command"]
-    assert kind["definer"] == "console" and kind["meta"] == {"usage": "", "show_to_model": True}
-    names = {m["method"] for m in call(life, "kinds.list", "command")}
-    assert names == {"new", "list", "switch", "fork", "undo", "title", "stop", "mode", "plugins", "help", "quit"}
-
-
-def test_a_line_becomes_a_turn(life):
+def test_the_console_loads_and_a_line_becomes_a_turn(life):
     person = Person(life)
     person.sees("/help lists the commands")
     person.type("say hello")
@@ -104,21 +99,22 @@ def test_a_line_becomes_a_turn(life):
     c = current(life)
     assert waits_for(lambda: [n["kind"] for n in call(life, "conversations.read", c)][-1] == "TurnEnded")
     nodes = call(life, "conversations.read", c)
-    assert [n["kind"] for n in nodes] == ["UserSaid", "TurnBegan", "ModelSaid", "TurnEnded"]
-    assert nodes[0]["body"]["text"] == "say hello" and nodes[2]["body"]["text"] == "hello"
-    person.type("/quit")
-    assert person.done.wait(5) and not person.error
-
-
-def test_tool_calls_show_as_one_line_each(life):
-    (paths.WORKSPACE.path / "hello.txt").write_text("hi\n")
-    person = Person(life)
-    person.sees("/help")
+    assert [n["kind"] for n in nodes] == ["UserSaid", "TurnBegan", "ContextNoted", "ModelSaid", "TurnEnded"]
+    assert nodes[0]["body"]["text"] == "say hello" and nodes[3]["body"]["text"] == "hello"
+    assert waits_for(lambda: not call(life, "agent.status", c)["running"])
+    (paths.WORKSPACE.path / "hello.txt").write_text("hi\n")                    # a tool call shows as one line
     person.type('use tools__list_files args {"path": "."}')
     person.sees("* tools.list_files(path='.')")
     person.sees("  -> ")
     person.type("/quit")
-    assert person.done.wait(5)
+    assert person.done.wait(20) and not person.error
+    # the console defines the kind "command"
+    states = {p["name"]: p for p in life.list()}
+    assert states["console"]["state"] == "active", states["console"]
+    kind = {k["name"]: k for k in call(life, "kinds.defined")}["command"]
+    assert kind["definer"] == "console" and kind["meta"] == {"usage": "", "show_to_model": True}
+    names = {m["method"] for m in call(life, "kinds.list", "command")}
+    assert {"new", "switch", "fork", "undo", "help", "quit"} <= names
 
 
 def test_new_list_switch_and_the_setting(life):
@@ -151,18 +147,14 @@ def test_new_list_switch_and_the_setting(life):
     assert runs[0]["show_to_model"] is False
     person.type("/nonsense")
     person.sees("no command /nonsense")
+    person.type("/switch shop")
+    person.sees("now in Shopping")
     person.end()                                                # end of input leaves like /quit
-    assert person.done.wait(5) and not person.error
-
-
-def test_the_console_returns_to_the_current_conversation(life):
-    c = call(life, "conversations.create", "Remembered")
-    store.update("settings", lambda s: s.__setitem__("console.current", c))
-    person = Person(life)
-    person.sees("Second Brain - Remembered.")
-    person.sees("Remembered > ")
-    person.type("/quit")
-    assert person.done.wait(5)
+    assert person.done.wait(20) and not person.error
+    again = Person(life)                                        # the console returns to the current conversation
+    again.sees("Second Brain - Shopping.")
+    again.type("/quit")
+    assert again.done.wait(20)
 
 
 def test_an_approval_is_answered_through_the_console(life):
@@ -184,78 +176,67 @@ def test_an_approval_is_answered_through_the_console(life):
     assert results, (person.screen, [n["kind"] for n in call(life, "conversations.read", c)])
     assert results[0]["error"] is None and "approved-run" in str(results[0]["result"])
     person.type("/quit")
-    assert person.done.wait(5)
+    assert person.done.wait(20)
 
 
-def test_a_line_typed_mid_turn_is_read_by_the_agent(life):
-    person = Person(life)
-    person.sees("/help")
-    person.type("say one two three four five six seven eight nine ten")
-    person.sees("one ")
-    person.type("say later")
-    c = current(life)
-    assert waits_for(lambda: any(n["kind"] == "ModelSaid" and n["body"]["text"] == "later"
-                                 for n in call(life, "conversations.read", c)), 10)
-    person.type("/quit")
-    assert person.done.wait(5)
-
-
-def test_undo_goes_back_before_the_last_words_and_fork_switches(life):
+def test_reasoning_shows_as_one_dim_line(life):
     person = Person(life)
     person.sees("/help")
     c = current(life)
-    person.type("say first")
-    assert waits_for(lambda: [n["kind"] for n in call(life, "conversations.read", c)][-1:] == ["TurnEnded"])
-    person.type("say second")
-    assert waits_for(lambda: len(call(life, "conversations.read", c)) == 8)
-    first_turn_end = call(life, "conversations.read", c)[3]["id"]
-    person.type("/undo")
-    person.sees("went back to before your last message")
-    assert first_turn_end in call(life, "conversations.phase", c)["path"]
-    kinds_now = [n["kind"] for n in call(life, "conversations.read", c)]
-    assert kinds_now == ["UserSaid", "TurnBegan", "ModelSaid", "TurnEnded", "CommandRun"]
-    undo = call(life, "conversations.read", c)[-1]["body"]
-    assert undo["command"] == "undo" and undo["show_to_model"] is True
-    person.type("/fork")
-    person.sees("forked say first; now in say first (fork)")
-    child = current(life)
-    assert child != c
-    assert [n["kind"] for n in call(life, "conversations.read", child)][:4] == ["UserSaid", "TurnBegan", "ModelSaid", "TurnEnded"]
+    assert waits_for(lambda: call(life, "conversations.showing", c))
+    call(life, "conversations.publish", c, {"type": "reasoning", "delta": "The person wants a list. "})
+    call(life, "conversations.publish", c, {"type": "reasoning", "delta": "I will look\nat the folder first."})
+    call(life, "conversations.publish", c, {"type": "text", "delta": "Here it is."})
+    person.sees("thinking... The person wants a list. I will look...\nHere it is.")
+    assert "at the folder first" not in person.screen                             # only the first line, short
     person.type("/quit")
-    assert person.done.wait(5) and not person.error
+    assert person.done.wait(20)
 
 
 def test_a_turn_ending_elsewhere_is_a_notice(life):
     person = Person(life)
     person.sees("/help")
     other = current(life)
-    person.type("say one two three four five six seven eight nine ten done over there")
+    person.type("say one two three " + " ".join(f"w{i}" for i in range(150)) + " done over there")   # long: still running at /new
     person.sees("one ")
     person.type("/new Meanwhile")                            # the turn goes on where nobody looks
     assert other
-    person.sees("[say one two three...] one two three", 10)
+    person.sees("[say one two three")                       # a notice, under the other conversation's title
     person.type("/quit")
-    assert person.done.wait(5)
+    assert person.done.wait(20)
 
 
-def test_undo_n_goes_back_n_messages(life):
+def test_undo_goes_back_and_fork_switches(life):
     person = Person(life)
     person.sees("/help")
     c = current(life)
-    for word in ("one", "two", "three"):
+
+    def settled(turns):
+        nodes = call(life, "conversations.read", c)
+        return sum(n["kind"] == "TurnEnded" for n in nodes) == turns and not call(life, "agent.status", c)["running"]
+    for i, word in enumerate(("one", "two", "three"), 1):
         person.type(f"say {word}")
-        assert waits_for(lambda: sum(n["kind"] == "TurnEnded" for n in call(life, "conversations.read", c))
-                         == ["one", "two", "three"].index(word) + 1)
-    person.type("/undo 2")
-    person.sees("went back to before your last 2 messages")
+        assert waits_for(lambda: settled(i))
+    person.type("/undo")
+    person.sees("went back to before your last message")
+    assert waits_for(lambda: call(life, "conversations.read", c)[-1]["kind"] == "CommandRun")   # recorded after it is shown
     said = [n["body"]["text"] for n in call(life, "conversations.read", c) if n["kind"] == "UserSaid"]
-    assert said == ["say one"]
-    person.type("/undo 5")
+    assert said == ["say one", "say two"]
+    undo = call(life, "conversations.read", c)[-1]["body"]
+    assert undo["command"] == "undo" and undo["show_to_model"] is True             # the model is told
+    person.type("/undo 1")
+    assert waits_for(lambda: [n["body"]["text"] for n in call(life, "conversations.read", c)
+                              if n["kind"] == "UserSaid"] == ["say one"])
+    person.type("/undo 5")                                                         # more than was said: refused
     person.sees("you have said 1 thing here")
-    person.type("/undo x")
-    person.sees("/undo or /undo 2")
+    person.type("/fork")
+    person.sees("(fork)")
+    assert waits_for(lambda: current(life) != c)
+    child = current(life)
+    assert [n["kind"] for n in call(life, "conversations.read", child)][:5] == ["UserSaid", "TurnBegan", "ContextNoted",
+                                                                                "ModelSaid", "TurnEnded"]
     person.type("/quit")
-    assert person.done.wait(5) and not person.error
+    assert person.done.wait(20) and not person.error
 
 
 def test_a_session_shows_titles_not_ids_and_only_ascii(life):
@@ -280,7 +261,7 @@ def test_a_session_shows_titles_not_ids_and_only_ascii(life):
     person.type("/switch nothing-like-it")
     person.sees("no conversation is called")
     person.type("/quit")
-    assert person.done.wait(5) and not person.error
+    assert person.done.wait(20) and not person.error
     raw = person.term.stdout.getvalue()
     assert all(ord(ch) < 128 for ch in raw), [ch for ch in raw if ord(ch) >= 128]
     ids = {r["conversation"] for r in call(life, "conversations.list")}

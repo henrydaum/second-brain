@@ -7,14 +7,10 @@ and turns a tool's answer into text the model can read.
 
 import json
 
-DEFAULT_SYSTEM_PROMPT = (
-    "You are Second Brain, a careful assistant working in the person's workspace. "
-    "Use the tools when they help; say plainly what you did and what you found."
-)
 RESULT_CAP = 8 * 1024                          # characters a tool result may carry inline
 PREVIEW = 1024                                 # characters of a spilled result shown to the model
 CHARS_PER_TOKEN = 4                            # the rough token estimate the compaction hook uses
-SPEAKING = ("UserSaid", "ModelSaid", "ToolAnswered", "CommandRun", "Compacted", "SubagentReturned")   # the kinds that become messages
+SPEAKING = ("UserSaid", "ModelSaid", "ToolAnswered", "CommandRun", "Compacted", "SubagentReturned")   # what someone said; compaction halves these
 
 
 # --- tools -----------------------------------------------------------------------------------
@@ -45,28 +41,6 @@ def tool_list(members):
     return tools, names
 
 
-def system_prompt(static, members, sections):
-    """The system message's text: the static text, the tools' prompt keywords, the hooks' sections.
-
-    Args:
-        static: The agent's own paragraph (the system_prompt setting).
-        members: The tool members; each meta "prompt" that is non-empty is appended once.
-        sections: What the before_prompt hooks returned: strings, or lists of strings; anything else is skipped.
-    """
-    parts = [str(static or DEFAULT_SYSTEM_PROMPT).strip()]
-    seen = set()
-    for m in members:
-        text = str((m.get("meta") or {}).get("prompt") or "").strip()
-        if text and text not in seen:
-            seen.add(text)
-            parts.append(text)
-    for section in sections:
-        for text in (section if isinstance(section, list) else [section]):
-            if isinstance(text, str) and text.strip():
-                parts.append(text.strip())
-    return "\n\n".join(parts)
-
-
 # --- the transcript as messages ----------------------------------------------------------
 
 def messages(nodes):
@@ -74,7 +48,9 @@ def messages(nodes):
 
     UserSaid -> user; ModelSaid -> assistant (with its tool_calls); ToolAnswered -> tool;
     CommandRun -> a user-role note when the command is shown to the model; Compacted -> a
-    system note with the summary; SubagentReturned -> a user-role note; everything else is skipped.
+    system note with the summary; SubagentReturned -> a user-role note; ContextNoted -> a
+    user-role "<context>" note; everything else is skipped. A ModelSaid's reasoning text is never
+    sent back; its "replay" (a backend's opaque data, e.g. signed thinking) rides on its message.
 
     Args:
         nodes: The node dicts, root first.
@@ -91,6 +67,8 @@ def messages(nodes):
             m = {"role": "assistant", "content": body["text"]}
             if body.get("tool_calls"):
                 m["tool_calls"] = body["tool_calls"]
+            if body.get("replay") is not None:
+                m["replay"] = body["replay"]                # opaque, for the backend that made it
             out.append(m)
         elif kind == "ToolAnswered":
             content = body["error"] if body.get("error") else render(body["result"])
@@ -106,7 +84,22 @@ def messages(nodes):
             out.append({"role": "system", "content": "[earlier in this conversation, summarized]\n" + body["summary"]})
         elif kind == "SubagentReturned":
             out.append({"role": "user", "content": f"[a subagent ({body['child']}) reported]\n{body['report']}"})
+        elif kind == "ContextNoted" and body.get("text"):
+            out.append({"role": "user", "content": context_note(body["text"])})
     return out
+
+
+def context_note(text):
+    """The user-role message a ContextNoted node becomes: the text between <context> tags."""
+    return f"<context>\n{text}\n</context>"
+
+
+def last_context(nodes):
+    """The text of the last ContextNoted among the nodes, or "" when there is none."""
+    for node in reversed(nodes):
+        if node["kind"] == "ContextNoted":
+            return str(node["body"].get("text") or "")
+    return ""
 
 
 def tokens(msgs):
@@ -120,9 +113,9 @@ def tokens(msgs):
 
 
 def transcript(nodes):
-    """The nodes as plain text, one line each, for a summary request."""
+    """The nodes as plain text, one line each, for a summary request (context notes left out)."""
     lines = []
-    for m in messages(nodes):
+    for m in messages([n for n in nodes if n["kind"] != "ContextNoted"]):
         lines.append(f"{m['role']}: {m['content']}" + (f" [calls: {json.dumps(m['tool_calls'])}]" if m.get("tool_calls") else ""))
     return "\n".join(lines)
 

@@ -5,6 +5,9 @@ The loop keeps nothing in memory but the step it is in: every message it sends t
 read back from the conversation, and every outcome is a node. Cancel (stop) is a flag checked
 between steps and between tools; a turn is never left open (TurnEnded always lands).
 
+The prompt comes from the prompt plugin: its system text is the system message at every step,
+and its context text (the date, the approval mode...) lands as a ContextNoted node when it changes.
+
 One thing to know about the stream: a generator's SDK calls run only while its reader is asking
 for the next item, and the floor lets the generator keep making calls under the same read as long
 as it is quick about it — so a loop like this one would run whole steps ahead of its reader
@@ -29,11 +32,8 @@ SEND_BACKS = 3                                 # how often turn_ending may send 
 class Agent(Plugin):
     name = "agent"
     description = "Runs a conversation's turns: model call, tool calls, hooks, until the model answers in text."
-    requires = ["conversations", "llm"]
+    requires = ["conversations", "llm", "prompt"]
     settings = {
-        "system_prompt": {"default": "You are Second Brain, a careful assistant working in the person's workspace. "
-                                     "Use the tools when they help; say plainly what you did and what you found.",
-                          "description": "The agent's own paragraph at the top of the system prompt."},
         "max_steps": {"default": 25,
                       "description": "Model calls a turn may make before it ends as 'blocked'."},
         "context_limit": {"default": 60000,
@@ -59,7 +59,8 @@ class Agent(Plugin):
         """Run one turn: call the model, run what it calls, until it answers in text; a stream of events.
 
         The stream yields {"type": "node", "node"} for every node the turn appends,
-        {"type": "text", "delta"} and {"type": "tool_call", ...} as the model streams,
+        {"type": "text", "delta"}, {"type": "reasoning", "delta"} (the model's visible thinking, when
+        it shows any) and {"type": "tool_call", ...} as the model streams,
         {"type": "tool_result", "call_id", "tool", "result" | "error"} per tool, and last
         {"type": "done", "reason", "detail"} with reason completed, cancelled, error or blocked.
         The same events go to conversations.publish for followers.
@@ -160,7 +161,9 @@ class Agent(Plugin):
                 state["step"] = step
             if state["stop"]:
                 return "cancelled", "stopped before step %d" % step
-            messages, tools, names, seen = self._assemble(sdk, conversation, step)
+            messages, tools, names, seen, noted = self._assemble(sdk, conversation, step)
+            if noted is not None:
+                yield {"type": "node", "node": noted}
             said = yield from self._model(sdk, conversation, messages, tools, profile, state)
             if said["body"]["interrupted"]:
                 return "cancelled", "stopped while the model was answering"
@@ -182,22 +185,32 @@ class Agent(Plugin):
         return "blocked", f"{max_steps} model calls without a final answer"
 
     def _assemble(self, sdk, conversation, step):
-        """Step 2: the system prompt, the transcript as messages, the tool list; before_prompt and before_model.
+        """Step 2: the prompt, the transcript as messages, the tool list; before_model.
 
-        Also returns the id of the last node read, so the loop can tell what landed after it."""
-        members = sdk.kinds.list("tool")
-        tools, names = compose.tool_list(members)
-        sections = sdk.conversations.fire("before_prompt", {"conversation": conversation, "step": step})
-        system = compose.system_prompt(self.settings.get("system_prompt"), members, sections)
+        The system message is prompt.build's system text, the same every step (so the provider's
+        cache hits). Its context text is appended as a ContextNoted node only when it differs
+        from the last ContextNoted on the path, so what came before never changes.
+
+        Returns:
+            (messages, tools, names, seen, noted): seen is the id of the last node read, so the
+            loop can tell what landed after it; noted is the ContextNoted node appended, or None.
+        """
+        tools, names = compose.tool_list(sdk.kinds.list("tool"))
+        built = sdk.prompt.build(conversation)
         nodes = sdk.conversations.read(conversation)
+        noted = None
+        context = str(built.get("context") or "")
+        if context != compose.last_context(nodes):
+            noted = sdk.conversations.act(conversation, "ContextNoted", {"text": context})
+            nodes = nodes + [noted]
         seen = nodes[-1]["id"] if nodes else None
-        messages = [{"role": "system", "content": system}] + compose.messages(nodes)
+        messages = [{"role": "system", "content": str(built.get("system") or "")}] + compose.messages(nodes)
         replies = sdk.conversations.fire("before_model", {"conversation": conversation, "messages": messages,
                                                            "tools": tools, "step": step})
         for reply in replies:
             if isinstance(reply, dict) and isinstance(reply.get("messages"), list) and reply["messages"]:
                 messages = reply["messages"]                     # the last one wins
-        return messages, tools, names, seen
+        return messages, tools, names, seen, noted
 
     def _new_input(self, sdk, conversation, seen):
         """Did the person say something (a UserSaid not from a hook, or a CommandRun shown to the
@@ -216,8 +229,12 @@ class Agent(Plugin):
         return False
 
     def _model(self, sdk, conversation, messages, tools, profile, state):
-        """Step 3: stream the model's reply, publish it, and append ModelSaid."""
-        text, calls, usage, done, interrupted = [], [], {}, None, False
+        """Step 3: stream the model's reply, publish it, and append ModelSaid.
+
+        ModelSaid keeps the model's reasoning (body "reasoning") for the person to see; it is never
+        sent back to the model. A backend's opaque "replay" (e.g. signed thinking blocks) is kept as
+        body "replay" and goes back on that assistant message. Its "model" and "stop" are what the backend said ("" when it said nothing)."""
+        text, thought, calls, usage, done, interrupted = [], [], [], {}, None, False
         stream = sdk.llm.chat(messages, tools, profile)
         for event in stream:
             if state["stop"]:
@@ -227,6 +244,9 @@ class Agent(Plugin):
             if kind == "text":
                 text.append(str(event.get("delta") or ""))
                 yield self._publish(sdk, conversation, {"type": "text", "delta": event["delta"]})
+            elif kind == "reasoning":
+                thought.append(str(event.get("delta") or ""))
+                yield self._publish(sdk, conversation, {"type": "reasoning", "delta": str(event.get("delta") or "")})
             elif kind == "tool_call":
                 call = {"id": str(event["id"]), "name": str(event["name"]), "args": event.get("args") or {}}
                 calls.append(call)
@@ -235,11 +255,15 @@ class Agent(Plugin):
                 done = event
         if interrupted:
             stream.close()
+        full, reasoning, model, stop = "".join(text), "".join(thought), "", ""
         if done is not None and not interrupted:
-            full, calls, usage = done.get("text") or "".join(text), done.get("tool_calls") or calls, done.get("usage") or {}
-        else:
-            full = "".join(text)
-        body = {"text": full, "tool_calls": calls if not interrupted else [], "usage": usage, "interrupted": interrupted}
+            full, calls, usage = done.get("text") or full, done.get("tool_calls") or calls, done.get("usage") or {}
+            reasoning = done.get("reasoning") or reasoning
+            model, stop = str(done.get("model") or ""), str(done.get("stop") or "")
+        body = {"text": full, "tool_calls": calls if not interrupted else [], "usage": usage, "interrupted": interrupted,
+                "reasoning": reasoning, "model": model, "stop": stop}
+        if done is not None and not interrupted and done.get("replay") is not None:
+            body["replay"] = done["replay"]              # the backend's opaque data for this turn (signed thinking)
         node = sdk.conversations.act(conversation, "ModelSaid", body)
         yield self._publish(sdk, conversation, {"type": "node", "node": node})
         return node

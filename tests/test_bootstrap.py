@@ -1,4 +1,5 @@
-"""main.py sets up the layout and logging, and finds plugins."""
+"""Boot: main.py sets up the layout and finds plugins by reading them (tenet 1), the workspace
+shadowing installed shadowing bundled (tenet 6); a broken file is reported, not fatal."""
 
 import main
 from floor import paths
@@ -11,15 +12,9 @@ def plugin(folder, name, *body):
     (folder / f"{name}.py").write_text("\n".join(lines) + "\n")
 
 
-def test_boot_creates_layout():
-    found = main.boot()
-    assert found.plugins == {}
-    for t in paths.TREES:
-        assert (t.path / "plugins").is_dir() and (t.path / "scripts").is_dir()
-    assert paths.LOGS.is_dir()
-
-
 def test_boot_discovers_with_precedence_and_records():
+    assert main.boot().plugins == {}                              # a fresh layout
+    assert all((t.path / "plugins").is_dir() for t in paths.TREES)
     plugin(paths.BUNDLED.path / "plugins", "clock", "@capability('time')", "def now(self, sdk): return 1")
     plugin(paths.INSTALLED.path / "plugins", "notes", "requires = ['time']", "def on_load(self, sdk): sdk.time.now()")
     plugin(paths.WORKSPACE.path / "plugins", "clock")           # the agent's copy wins over bundled

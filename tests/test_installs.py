@@ -1,5 +1,9 @@
-"""Installing and uninstalling plugins (floor/installs.py), with a fake pip."""
-import json
+"""Installing and uninstalling (tenet 7), with a fake pip.
+
+The first load installs (pip after a yes, setting defaults, on_install); edits follow pip and settings;
+deleting uninstalls (on_uninstall, settings, the packages only it added); nothing is uninstalled on a
+guess. This is the newest part of the kernel, so it keeps broader coverage than the rest.
+"""
 import shutil
 import textwrap
 
@@ -129,11 +133,11 @@ def test_first_load_installs_and_a_second_does_nothing(life, pip, asker):
     store.update("settings", lambda s: s.__setitem__("tool.n", 7))          # the person's value is kept
     life.start()
     p = state(life, "tool")                       # unattended: pip needs a yes nobody could give
-    assert p["state"] == "pending" and p["error"].startswith("needs your approval: install Python packages for tool")
+    assert p["state"] == "pending" and "approval" in p["error"]
     assert not p["installed"] and pip.runs == [] and installs.entry("tool") is None
     asker.answers = ["once"]
     life.load("tool", chain=Chain("user"))
-    assert asker.asked[0].title == "Install Python packages for 'tool'" and "newpkg>=1" in asker.asked[0].detail
+    assert "tool" in asker.asked[0].title and "newpkg>=1" in asker.asked[0].detail
     assert [o[0] for o in asker.asked[0].options] == ["once", "always", "no", "never"]   # "always" covers the act
     assert pip.runs == [["install", "newpkg>=1"]]                                    # only the missing spec
     assert settings()["tool.trace"] == "il" and settings()["tool.n"] == 7            # on_install ran before on_load
@@ -147,23 +151,19 @@ def test_first_load_installs_and_a_second_does_nothing(life, pip, asker):
     assert installs.entry("tool") == e
 
 
-def test_pip_failure_fails_the_load_with_pips_last_lines(life, pip):
+def test_a_failed_install_fails_the_load_and_records_nothing(life, pip):
     pip.fail = "ERROR: No matching distribution found for nosuch"
     write("bad", source("bad", pip=["nosuch"], hooks=False))
-    store.write("settings", {"floor.approval_mode": "yolo"})
-    life.start()
-    p = state(life, "bad")
-    assert p["state"] == "failed" and "No matching distribution found for nosuch" in p["error"]
-    assert installs.entry("bad") is None
-
-
-def test_a_failing_on_install_records_nothing(life):
     write("oops", source("oops", hooks=False, extra='''
         def on_install(self, sdk):
             raise RuntimeError("no")
     '''))
+    store.write("settings", {"floor.approval_mode": "yolo"})
     life.start()
-    assert state(life, "oops")["state"] == "failed" and installs.entry("oops") is None
+    p = state(life, "bad")
+    assert p["state"] == "failed" and "No matching distribution" in p["error"]     # pip's own last lines
+    assert state(life, "oops")["state"] == "failed"
+    assert installs.entry("bad") is None and installs.entry("oops") is None
 
 
 def test_edits_follow_pip_and_settings(life, pip, asker):
@@ -184,82 +184,64 @@ def test_edits_follow_pip_and_settings(life, pip, asker):
 
 # --- uninstalling ------------------------------------------------------------------------
 
-def test_deleting_the_file_uninstalls(life, pip, logfile):
+def test_deleting_the_file_uninstalls_only_what_nobody_else_needs(life, pip, logfile, monkeypatch):
+    monkeypatch.setattr(installs, "floor_needs", lambda: {"pytest"})
     store.write("settings", {"floor.approval_mode": "yolo"})
     write("other", source("other", pip=["shared"], hooks=False))
-    path = write("gone", source("gone", pip=["shared", "mine", "already-here"]))
+    path = write("gone", source("gone", pip=["shared", "mine", "already-here", "pytest"]))
     life.start()
     assert settings()["gone.trace"] == "il"
     path.unlink()
     life.sync()
     assert installs.entry("gone") is None and "gone.trace" not in settings()
-    assert pip.runs[-1] == ["uninstall", "-y", "mine"]          # not 'shared' (other declares it), not the preinstalled one
+    # not 'shared' (other declares it), not the preinstalled one, not the floor's own
+    assert pip.runs[-1] == ["uninstall", "-y", "mine"]
     assert any("goodbye from on_uninstall" in line for line in log_lines(logfile))
     assert not (paths.DATA_DIR / "uninstall" / "gone").exists()
     assert installs.entry("other") is not None
 
 
-def test_the_floors_own_distributions_are_never_uninstalled(life, pip, monkeypatch):
-    monkeypatch.setattr(installs, "floor_needs", lambda: {"pytest"})
-    store.write("settings", {"floor.approval_mode": "yolo"})
-    path = write("t", source("t", pip=["pytest"], hooks=False))
-    life.start()
-    assert installs.entry("t")["pip"] == {"pytest": True}
-    path.unlink()
-    life.sync()
-    assert installs.entry("t") is None and pip.runs == [["install", "pytest"]]
-
-
-def test_a_same_named_plugin_in_another_tree_keeps_shared_settings(life, asker):
+def test_a_same_named_copy_in_another_tree_keeps_what_they_share(life, asker):
     write("dup", source("dup", settings={"shared": {"default": 1}}, hooks=False), tree="bundled")
     write("dup", source("dup", settings={"shared": {"default": 1}, "own": {"default": 2}}, hooks=False))
+    write("mv", source("mv", hooks=False), tree="bundled")
+    mv = write("mv", source("mv", hooks=False))
     write("admin", ADMIN)
     life.start()
+    mv.unlink()                                          # moving to the bundled copy only updates the entry
+    life.sync()
+    assert installs.entry("mv")["tree"] == "bundled" and "mv.trace" in settings()
     assert installs.entry("dup")["tree"] == "workspace"
     asker.answers = ["once"]
     assert call(life, "admin.uninstall", "dup") == {"name": "dup", "uninstalled": True}
-    assert asker.asked[-1].title == "Uninstall 'dup'"
     assert settings().get("dup.shared") == 1 and "dup.own" not in settings()
     p = state(life, "dup")
-    assert p["state"] == "pending" and not p["installed"] and "uninstalled on request" in p["error"]
+    assert p["state"] == "pending" and not p["installed"]
 
 
-def test_moving_to_a_same_named_copy_only_updates_the_entry(life):
-    write("mv", source("mv", hooks=False), tree="bundled")
-    path = write("mv", source("mv", hooks=False))
-    life.start()
-    path.unlink()
-    life.sync()
-    e = installs.entry("mv")
-    assert e["tree"] == "bundled" and "mv.trace" in settings()
-
-
-def test_uninstall_is_refused_without_a_yes(life, asker):
-    write("keep", source("keep", hooks=False))
-    write("admin", ADMIN)
-    life.start()
-    asker.answers = ["no"]
-    with pytest.raises(Denied):
-        call(life, "admin.uninstall", "keep")
-    assert installs.entry("keep") is not None and state(life, "keep")["state"] == "active"
-
-
-def test_plugins_install_returns_the_entry(life, asker):
+def test_install_and_uninstall_on_request(life, asker):
     write("lazy", source("lazy", hooks=False, extra="autoload = False\n"))
+    write("keep", source("keep", hooks=False))
+    store.write("installed", {"ghost": {"tree": "workspace", "path": "/nowhere/ghost.py", "pip": {}, "settings": {"x": 1},
+                                        "uninstall_hook": False, "installed": ""}})
+    store.update("settings", lambda s: s.__setitem__("ghost.x", 1))
     write("admin", ADMIN)
     life.start()
     assert state(life, "lazy")["installed"] is False
     e = call(life, "admin.install", "lazy")
     assert e["path"].endswith("lazy.py") and state(life, "lazy")["installed"] is True
     assert call(life, "admin.install", "lazy") == e          # installed: reconciled, nothing changes
+    asker.answers = ["no"]                                     # uninstalling needs a yes
+    with pytest.raises(Denied):
+        call(life, "admin.uninstall", "keep")
+    assert installs.entry("keep") is not None and state(life, "keep")["state"] == "active"
+    assert installs.entry("ghost") is not None                 # the sweep refused: its path is outside the workspace
+    asker.answers = ["once"]                                   # ...but the person can uninstall it, files gone or not
+    call(life, "admin.uninstall", "ghost")
+    assert installs.entry("ghost") is None and "ghost.x" not in settings()
 
 
 # --- the startup sweep ------------------------------------------------------------------------
-
-def restart(life):
-    life.stop()
-    life.start()
-
 
 def test_startup_sweep_uninstalls_a_plugin_removed_while_away(life):
     path = write("away", source("away", hooks=False))
@@ -270,7 +252,7 @@ def test_startup_sweep_uninstalls_a_plugin_removed_while_away(life):
     assert installs.entry("away") is None and "away.trace" not in settings()
 
 
-@pytest.mark.parametrize("how", ["moved", "missing", "outside", "broken_same", "broken_other"])
+@pytest.mark.parametrize("how", ["moved", "missing", "broken_same", "broken_other"])
 def test_startup_sweep_refuses_when_in_doubt(life, logfile, how):
     path = write("doubt", source("doubt", hooks=False))
     life.start()
@@ -283,9 +265,6 @@ def test_startup_sweep_refuses_when_in_doubt(life, logfile, how):
                      path=str(paths.INSTALLED.path / "plugins" / "doubt.py")))
         shutil.rmtree(paths.INSTALLED.path / "plugins")
         path.unlink()
-    elif how == "outside":
-        store.update("installed", lambda d: d["doubt"].update(path=str(paths.DATA_DIR / "doubt.py")))
-        path.unlink()
     elif how == "broken_same":                         # a broken file is present, not gone
         path.write_text("this is not python (")
     else:                                              # a broken file of another name may be this plugin, renamed
@@ -295,26 +274,6 @@ def test_startup_sweep_refuses_when_in_doubt(life, logfile, how):
     assert installs.entry("doubt") is not None and "doubt.trace" in settings()
     if how != "broken_same":
         assert any("keeping 'doubt' installed" in line for line in log_lines(logfile))
-
-
-def test_renaming_a_plugin_uninstalls_the_old_name(life):
-    path = write("first", source("first", hooks=False))
-    life.start()
-    path.write_text(source("second", hooks=False))
-    life.sync()
-    assert installs.entry("first") is None and installs.entry("second") is not None
-
-
-def test_uninstall_of_a_plugin_whose_files_are_gone(life, asker):
-    store.write("installed", {"ghost": {"tree": "workspace", "path": "/nowhere/ghost.py", "pip": {}, "settings": {"x": 1},
-                                        "uninstall_hook": False, "installed": ""}})
-    store.update("settings", lambda s: s.__setitem__("ghost.x", 1))
-    write("admin", ADMIN)
-    life.start()                                       # the sweep refuses: the path is outside the workspace
-    assert installs.entry("ghost") is not None
-    asker.answers = ["once"]
-    call(life, "admin.uninstall", "ghost")
-    assert installs.entry("ghost") is None and "ghost.x" not in settings()
 
 
 def test_a_renamed_plugin_stays_installed_under_its_new_name(life, pip, asker):

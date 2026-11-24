@@ -8,7 +8,7 @@ events `publish` sends (model tokens, tool progress), never stored.
 
 Kinds defined here:
   hook      `def h(self, sdk, event)` with points=[...] (action kinds, or
-            before_prompt, before_model, before_tool, turn_ending) and order.
+            before_model, before_tool, turn_ending) and order.
   frontend  closed; `show(self, sdk, event)`: where a notice goes. A front end that follows a
             conversation is "showing" it (see showing()); when a turn ends in a conversation no
             front end is showing, every front end gets one {"type": "notice"} event — never the
@@ -23,7 +23,7 @@ from secondbrain import Plugin, capability
 from . import dag
 from .actions import KINDS, derive, make
 
-AGENT_POINTS = ("before_prompt", "before_model", "before_tool", "turn_ending")
+AGENT_POINTS = ("before_model", "before_tool", "turn_ending")
 POINTS = KINDS + AGENT_POINTS
 KEEP = 1000                      # ephemeral items kept per conversation for slow followers
 NOTICE_TEXT = 500                # characters of a turn's final text a notice carries
@@ -42,7 +42,7 @@ class Conversations(Plugin):
     kinds = {
         "hook": {
             "description": "Runs when a conversation changes: def h(self, sdk, event) with points=[...] naming "
-                           "action kinds (UserSaid, TurnEnded...) or before_prompt, before_model, before_tool, "
+                           "action kinds (UserSaid, TurnEnded...) or before_model, before_tool, "
                            "turn_ending; event is {point, conversation, node, phase} for an action, or what the "
                            "agent sends. Runs in 'order', then by name; a handler that raises is logged and skipped.",
             "params": ["event"],
@@ -105,12 +105,14 @@ class Conversations(Plugin):
         time; the agent's actions (ModelSaid, ToolCalled, ToolAnswered, TurnEnded,
         ApprovalAsked) only while a turn is open and from the caller that opened
         it; TurnBegan only while no turn is open; Compacted and Forked between
-        turns; ToolAnswered only for a pending call_id.
+        turns; ToolAnswered only for a pending call_id. ContextNoted (the facts
+        the model is told, e.g. the date) at any time, and mid-turn only from
+        the caller that opened the turn.
 
         Args:
             conversation: The conversation's id.
             kind: The action kind: UserSaid, ModelSaid, ToolCalled, ToolAnswered, CommandRun, FormStep,
-                ApprovalAsked, ApprovalAnswered, Compacted, Forked, SubagentSpawned, SubagentReturned,
+                ApprovalAsked, ApprovalAnswered, Compacted, ContextNoted, Forked, SubagentSpawned, SubagentReturned,
                 TurnBegan, TurnEnded.
             body: The action's body, e.g. {"text": "hello"} for UserSaid.
 
@@ -342,13 +344,13 @@ class Conversations(Plugin):
     def fire(self, sdk, point: str, event: dict) -> list:
         """Run every hook member registered for a point, in order, then by name.
 
-        The agent fires before_prompt, before_model, before_tool and
-        turn_ending; act() fires every action kind itself. A member naming an
-        unknown point is logged once and skipped; a handler that raises is
-        logged and skipped.
+        The agent fires before_model, before_tool and turn_ending; act() fires
+        every action kind itself. (What goes into the prompt comes from members
+        of the kind 'prompt', not from a hook.) A member naming an unknown point
+        is logged once and skipped; a handler that raises is logged and skipped.
 
         Args:
-            point: An action kind or one of before_prompt, before_model, before_tool, turn_ending.
+            point: An action kind or one of before_model, before_tool, turn_ending.
             event: What the handlers get, with "point" added; its "conversation" (or the call's context)
                 scopes the calls.
 

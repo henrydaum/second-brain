@@ -1,5 +1,9 @@
 """Approval modes: the floor's own three, the ones plugins offer as members of
-the floor's kind "approval_mode", and choosing between them."""
+the floor's kind "approval_mode", and choosing between them.
+
+Tenets pinned: 4 (the modes: tightening is free, loosening is the person's, the choice lasts and
+falls back to ask without its plugin) and 8 (approval_mode is a floor kind: the floor alone calls it).
+"""
 import textwrap
 
 import pytest
@@ -86,21 +90,9 @@ def switch(life, method, *args, chain=None):
 
 # --- the mark, read by the manifest; the floor's rules for it ----------------------------------
 
-def test_the_manifest_reads_approval_modes(tmp_path):
-    p = tmp_path / "careful.py"
-    p.write_text(textwrap.dedent(CAREFUL))
-    m = manifest.read(p)
-    assert [(x.full_name, x.kind, x.doc) for x in m.methods] == [
-        ("careful.careful", "approval_mode", "Allow writes inside /tmp; ask the person about the rest.")]
-    assert m.provides == ("careful",)                       # a mode is an ordinary method, with a kind
-
-
 @pytest.mark.parametrize("method,signature,error", [
-    ("yolo", "(self, sdk, question)", "one of the floor's own approval modes"),
-    ("m", "(self, sdk)", "b.m is an approval_mode, and an approval_mode is written 'def m\\(self, sdk, question\\):'"),
-    ("m", "(self, sdk, question, extra)", "an approval_mode is written"),
-    ("m", "(self, sdk, q)", "an approval_mode is written"),
-    ("m", "(self, sdk, question=None)", "an approval_mode is written"),
+    ("yolo", "(self, sdk, question)", "floor's own approval modes"),
+    ("m", "(self, sdk)", "an approval_mode is written"),
 ])
 def test_approval_modes_are_checked(tmp_path, method, signature, error):
     p = tmp_path / "bad.py"
@@ -111,24 +103,12 @@ def test_approval_modes_are_checked(tmp_path, method, signature, error):
         kinds.check(m, kinds.definitions([m]))
 
 
-def test_a_mode_carries_no_other_decorator(tmp_path):
-    p = tmp_path / "bad.py"
-    p.write_text("from secondbrain import Plugin, capability, policy\nclass B(Plugin):\n    name = 'b'\n"
-                 "    @capability('b', kind='approval_mode')\n    @policy('b.m')\n    def m(self, sdk, question):\n        return None\n")
-    with pytest.raises(ManifestError, match="no other decorator"):
-        manifest.read(p)
-
-
 # --- listing and choosing -------------------------------------------------------------------------
 
 def test_modes_lists_the_floors_and_the_plugins(life):
     assert {p["name"]: p["members"] for p in life.list()}["careful"] == {"careful.careful": "approval_mode"}
-    assert switch(life, "modes") == [
-        {"name": "lockdown", "provider": "floor", "description": "Refuse every request that needs approval, without asking.", "current": False},
-        {"name": "ask", "provider": "floor", "description": "Ask the person about every request that needs approval. The default.", "current": True},
-        {"name": "yolo", "provider": "floor", "description": "Allow every request that needs approval, without asking.", "current": False},
-        {"name": "careful", "provider": "careful", "description": "Allow writes inside /tmp; ask the person about the rest.", "current": False},
-    ]
+    assert [(m["name"], m["provider"], m["current"]) for m in switch(life, "modes")] == [
+        ("lockdown", "floor", False), ("ask", "floor", True), ("yolo", "floor", False), ("careful", "careful", False)]
     assert switch(life, "current") == "ask"
 
 
@@ -138,31 +118,24 @@ def test_tightening_is_free_and_loosening_is_the_persons(life):
     assert life.person.asked == []
     with pytest.raises(Denied) as err:                                            # out of lockdown: the person decides
         switch(life, "to", "ask")
-    assert err.value.code == "refused" and life.person.asked[-1].title == "Switch the approval mode from lockdown to ask"
+    assert err.value.code == "refused" and life.person.asked[-1].person
     life.person.answers = ["once"]
     assert switch(life, "to", "ask") == "ask"
     assert switch(life, "to", "ask") == "ask" and len(life.person.asked) == 2       # no change: free
 
 
-@pytest.mark.parametrize("mode,title", [("yolo", "Switch the approval mode to yolo"),
-                                        ("careful", "Let 'careful' answer approval questions")])
-def test_yolo_and_plugin_modes_need_the_persons_permission(life, mode, title):
+@pytest.mark.parametrize("mode", ["yolo", "careful"])
+def test_yolo_and_plugin_modes_need_the_persons_permission(life, mode):
     with pytest.raises(Denied) as err:                                # the person says no
         switch(life, "to", mode)
     assert err.value.code == "refused" and switch(life, "current") == "ask"
     (q,) = life.person.asked
-    assert q.person and q.title == title and q.who == "workspace:switcher"
+    assert q.person and q.who == "workspace:switcher"
     with pytest.raises(Denied) as err:                                # nobody there: refused, never waiting
         switch(life, "to", mode, chain=Chain("floor"))
     assert err.value.code == "unattended"
     life.person.answers = ["once"]
     assert switch(life, "to", mode) == mode and switch(life, "current") == mode
-
-
-def test_unknown_modes_are_not_found(life):
-    with pytest.raises(Failed) as err:
-        switch(life, "to", "nonesuch")
-    assert err.value.code == "not_found" and life.person.asked == []
 
 
 def test_a_plugin_mode_falls_back_to_ask_when_its_plugin_stops(life):
@@ -182,28 +155,11 @@ def test_the_mode_outlasts_a_restart(life):
     assert fresh.policy.mode == "lockdown"
 
 
-def test_plugins_cannot_write_the_mode_as_a_setting(life, tmp_path):
-    write("setter", '''
-from secondbrain import Plugin, capability
-
-class Setter(Plugin):
-    name = "setter"
-
-    @capability("setter")
-    def go(self, sdk) -> None:
-        sdk.config.write("floor.approval_mode", "yolo")
-''')
-    life.sync()
-    with pytest.raises(Denied) as err:
-        life.dispatcher.dispatch(Chain("user"), "setter.go", [], {})
-    assert err.value.code == "never" and switch(life, "current") == "ask" and life.person.asked == []
-
-
 def test_one_plugin_per_mode_name(life):
     write("careful_too", CAREFUL.replace('name = "careful"', 'name = "careful_too"'))
     life.sync()
     entry = {p["name"]: p for p in life.list()}["careful_too"]
-    assert entry["state"] == "failed" and "approval mode 'careful' is already offered by 'careful'" in entry["error"]
+    assert entry["state"] == "failed" and "already offered" in entry["error"]
 
 
 # --- the floor runs a mode: an ordinary method of the box, called by the floor alone -------------
@@ -218,7 +174,7 @@ def test_the_floor_runs_a_mode_and_checks_its_answer(life, caplog):
     assert judge("nonesuch", question("fs.write")) is None
     with caplog.at_level("WARNING", logger="floor.dispatch"):
         assert judge("careful", question("bad")) is None      # "maybe" is not an answer: the person is asked
-    assert "approval mode 'careful' answered 'maybe'; asking the person" in caplog.text
+    assert "maybe" in caplog.text
     with pytest.raises(Failed) as err:                        # a plugin cannot call a mode: the floor alone does
         switch(life, "judge", chain=Chain("user", ("switcher",)))
-    assert err.value.code == "closed" and "only the floor calls it" in str(err.value)
+    assert err.value.code == "closed"

@@ -68,6 +68,12 @@ def tool_call(event):
     return one_line(f"* {tool_name(event.get('name', '?'))}({shown})", 2 * SHORT)
 
 
+def reasoning(text):
+    """'thinking... first line of it' for the model's reasoning, to be shown dimmed on one line."""
+    first = one_line(text)
+    return f"thinking... {first}" if first else "thinking..."
+
+
 def tool_result(event):
     """'  -> first line of the result' or '  x the error' for a tool_result event."""
     if event.get("error") is not None:

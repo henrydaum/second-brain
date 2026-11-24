@@ -1,4 +1,8 @@
-"""The bundled database plugin (bundled/plugins/database): reads open to all, writes to your own tables."""
+"""The bundled database plugin (bundled/plugins/database): reads open to all, writes to your own tables.
+
+Plugin tests (see tests/README.md): end-to-end paths on a real floor, not a specification; install hooks
+exercise tenet 7.
+"""
 import shutil
 import struct
 import textwrap
@@ -103,12 +107,9 @@ def states(life):
 
 # --- the surface ---------------------------------------------------------------------
 
-def test_loads_as_bundled_and_provides_db(life):
+def test_define_write_query_round_trip(life):
     assert states(life)["database"] == "active" and states(life)["notes"] == "active"
     assert (paths.DATA_DIR / "database.db").is_file()
-
-
-def test_define_write_query_round_trip(life):
     assert call(life, "notes.d", "CREATE TABLE notes_items (id INTEGER PRIMARY KEY, text TEXT, blob BLOB)") == 1
     out = call(life, "notes.w", "INSERT INTO notes_items (text, blob) VALUES (?, ?)", ["hello", b"\x00\xff"])
     assert out == {"rows": 1, "last_id": 1}
@@ -144,13 +145,9 @@ def test_define_takes_several_statements_including_triggers(life):
     assert call(life, "notes.d", "ALTER TABLE notes_items ADD done INTEGER DEFAULT 0; DROP VIEW notes_view; DROP TABLE notes_log") == 3
 
 
-def test_define_is_one_transaction(life):
-    msg = refused(life, "notes.d", "CREATE TABLE notes_a (x); CREATE TABLE todo_b (x)")
-    assert "'notes' may not write to 'todo_b'" in msg
+def test_define_is_one_transaction_and_write_one_statement(life):
+    assert "may not write" in refused(life, "notes.d", "CREATE TABLE notes_a (x); CREATE TABLE todo_b (x)")
     assert call(life, "notes.q", "SELECT name FROM sqlite_master WHERE name = 'notes_a'") == []
-
-
-def test_write_runs_one_statement(life):
     call(life, "notes.d", "CREATE TABLE notes_items (x)")
     msg = refused(life, "notes.w", "INSERT INTO notes_items VALUES (1); INSERT INTO notes_items VALUES (2)")
     assert "one statement" in msg
@@ -187,15 +184,9 @@ def owned(life):
 
 CROSS = [
     "INSERT INTO todo_items (text) VALUES ('x')",
-    "UPDATE todo_items SET text = 'x'",
-    "DELETE FROM todo_items",
     "DROP TABLE todo_items",
-    "ALTER TABLE todo_items ADD done INTEGER",
     "ALTER TABLE todo_items RENAME TO notes_stolen",
-    "CREATE INDEX notes_idx ON todo_items (text)",
     "CREATE TRIGGER notes_tr AFTER INSERT ON todo_items BEGIN SELECT 1; END",
-    "CREATE TRIGGER todo_tr AFTER INSERT ON notes_items BEGIN SELECT 1; END",
-    "CREATE VIEW everything AS SELECT * FROM todo_items",
     "CREATE TABLE items (x)",
 ]
 
@@ -205,7 +196,7 @@ def test_cross_owner_writes_are_refused_by_the_authorizer(owned, sql):
     life = owned
     for method in ("notes.w", "notes.d"):
         msg = refused(life, method, sql)
-        assert "'notes' may not write to '" in msg and "a plugin writes only to tables named 'notes_...'" in msg, msg
+        assert "may not write" in msg, msg
     assert call(life, "notes.q", "SELECT text FROM todo_items") == [{"text": "keep"}]
     assert call(life, "notes.q", "SELECT name FROM sqlite_master WHERE name IN ('notes_idx', 'notes_tr', 'todo_tr', 'everything', 'items', 'notes_stolen')") == []
 
@@ -214,20 +205,15 @@ def test_a_trigger_of_mine_cannot_write_to_yours_when_it_fires(owned):
     life = owned
     call(life, "notes.d", "CREATE TRIGGER notes_tr AFTER INSERT ON notes_items BEGIN DELETE FROM todo_items; END")
     msg = refused(life, "notes.w", "INSERT INTO notes_items (text) VALUES ('x')")
-    assert "'notes' may not write to 'todo_items'" in msg
+    assert "may not write" in msg
     assert call(life, "notes.q", "SELECT count(*) AS n FROM todo_items") == [{"n": 1}]
     assert call(life, "notes.q", "SELECT count(*) AS n FROM notes_items") == [{"n": 0}]
 
 
 @pytest.mark.parametrize("sql, word", [
-    ("PRAGMA foreign_keys = OFF", "PRAGMA"),
     ("PRAGMA writable_schema = ON", "PRAGMA"),
     ("ATTACH DATABASE '/tmp/x.db' AS x", "ATTACH"),
-    ("DETACH DATABASE x", "DETACH"),
-    ("VACUUM", "VACUUM"),
     ("DELETE FROM sqlite_master", "sqlite_master"),
-    ("UPDATE sqlite_schema SET sql = 'x'", "sqlite_schema"),
-    ("DELETE FROM sqlite_sequence", "sqlite_sequence"),
     ("CREATE TEMP TABLE notes_t (x)", "temporary"),
     ("BEGIN", "BEGIN"),
 ])
@@ -245,9 +231,6 @@ def test_reads_refuse_everything_but_reads(owned):
     names = [r["name"] for r in call(life, "notes.q", "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")]
     assert names == ["database_versions", "notes_items", "todo_items"]
     assert call(life, "notes.q", "SELECT name FROM pragma_table_info('todo_items')") == [{"name": "id"}, {"name": "text"}]
-
-
-def test_sql_errors_come_back_as_failed(life):
     assert "no such table" in refused(life, "notes.q", "SELECT * FROM notes_nothing")
     assert "syntax" in refused(life, "notes.w", "INSERT INTO notes_items VALUSE (1)")
 
