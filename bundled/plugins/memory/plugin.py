@@ -204,6 +204,8 @@ def note_name(sdk, topic) -> str:
         text = text[:-3]
     text = text.replace("'", "")
     slug = re.sub(r"[^a-z0-9]+", "-", text).strip("-")[:60].strip("-")
+    if re.fullmatch(r"con|prn|aux|nul|com[1-9]|lpt[1-9]", slug):    # a device name on Windows: not a file name
+        slug += "-"
     if not slug:
         raise sdk.Failed("topic must name the note in a few words, e.g. \"Henry's preferences\"", "invalid_argument")
     return slug + ".md"

@@ -141,6 +141,16 @@ def test_dispatcher_close_ends_started_processes(d, proc):
     wait_for(lambda: not alive(child))
 
 
+def test_closing_on_windows_does_not_ask_for_process_groups(monkeypatch):
+    """Windows has no killpg: a finished process is judged by poll() (pretending to be Windows)."""
+    import subprocess
+    done = subprocess.Popen(["true"])
+    done.wait()
+    monkeypatch.setattr(proc_module, "WINDOWS", True)
+    monkeypatch.delattr(os, "killpg")
+    assert proc_module._group_alive(done) is False
+
+
 RUNNER = '''
 from secondbrain import Plugin, capability
 

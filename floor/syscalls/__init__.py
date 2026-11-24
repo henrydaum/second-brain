@@ -27,6 +27,7 @@ if TYPE_CHECKING:
 
 # Capabilities the floor provides through other machinery (floor/handles.py).
 RESERVED = ("stream",)
+WINDOWS = os.name == "nt"
 
 
 @dataclass(frozen=True)
@@ -49,11 +50,17 @@ def resolve_path(path: Any, base: Path | None = None, link: bool = False) -> Pat
     from secondbrain.sdk import Failed
     if not isinstance(path, str) or not path or "\x00" in path:
         raise Failed(f"{path!r} is not a path", "invalid_argument")
+    if WINDOWS and path.startswith("\\\\?\\"):   # Windows: the '\\?\' spelling names the same file; judge the plain one
+        path = "\\\\" + path[8:] if path[4:8].upper() == "UNC\\" else path[4:]
     p = Path(os.path.expanduser(path))
     if not p.is_absolute():
         p = (base or paths.WORKSPACE.path) / p
     p = Path(os.path.normpath(p))
     if link:
+        if WINDOWS and p.name[-1:] in ". ":      # Windows drops a trailing dot or space: a second spelling of any name
+            raise Failed(f"{path!r} ends in a dot or a space", "invalid_argument")
+        if WINDOWS and os.path.lexists(p) and not (os.path.islink(p) or os.path.isjunction(p)):
+            return Path(os.path.realpath(p))              # a short name (SETTIN~1.JSO) is judged by its real name
         return Path(os.path.realpath(p.parent)) / p.name
     return Path(os.path.realpath(p))
 

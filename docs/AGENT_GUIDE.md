@@ -20,7 +20,9 @@ too. What exists today:
   provides them, and unloads when they go away.
 
 The repo is the folder this file is in (`docs/..`). You need Python 3.12+
-and nothing else: `python3 -m venv .venv && .venv/bin/pip install -e .[dev]`.
+and nothing else: `python3 -m venv .venv && .venv/bin/pip install -e .[dev]`
+(Windows: `py -3 -m venv .venv && .venv\Scripts\pip install -e .[dev]`, and `.venv\Scripts\python`
+wherever this guide says `.venv/bin/python`).
 
 ## 2. Where things go
 
@@ -28,7 +30,7 @@ Everything you write goes in the **data folder**, never in the repo:
 
 | what | where |
 |---|---|
-| the data folder | `$SECOND_BRAIN_DATA`, else `~/.local/share/second-brain` |
+| the data folder | `$SECOND_BRAIN_DATA`, else `~/.local/share/second-brain` (Linux), `~/Library/Application Support/Second Brain` (macOS), `%LOCALAPPDATA%\Second Brain` (Windows) |
 | your plugins | `<data>/workspace/plugins/<name>.py` |
 | your scripts | `<data>/workspace/scripts/<name>.py`, or `<name>/main.py` with helpers beside it |
 | files your plugins may write freely | anywhere under `<data>/workspace/` |
@@ -154,6 +156,7 @@ There is no front end yet, so you drive the floor from a few lines of Python.
 Save this as `try.py` and run it with the repo on the path and the same data
 folder as in §2:
 `SECOND_BRAIN_DATA=/tmp/sb-play PYTHONPATH=/path/to/second-brain /path/to/second-brain/.venv/bin/python try.py`
+(on Windows, cmd.exe sets variables first: `set SECOND_BRAIN_DATA=%TEMP%\sb-play`, `set PYTHONPATH=C:\path\to\second-brain`, then `C:\path\to\second-brain\.venv\Scripts\python try.py`)
 
 ```python
 from floor import log, paths
@@ -227,7 +230,8 @@ Things to know about this harness:
 - `python main.py` also runs the floor, until Ctrl-C or `kill`, and logs
   to the terminal — handy for watching plugins load while you edit them. Run
   it from the repo with the same data folder:
-  `cd /path/to/second-brain && SECOND_BRAIN_DATA=/tmp/sb-play .venv/bin/python main.py`.
+  `cd /path/to/second-brain && SECOND_BRAIN_DATA=/tmp/sb-play .venv/bin/python main.py`
+  (Windows: `set SECOND_BRAIN_DATA=%TEMP%\sb-play` first, then `.venv\Scripts\python main.py`).
   It has nobody to answer questions, so anything that asks is refused.
 
 ## 5. The loop: write, check, fix

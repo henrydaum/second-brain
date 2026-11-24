@@ -38,9 +38,9 @@ the same `dispatch()`, and JSON-normalise every value — with the same size
 limit and errors — so a plugin behaves identically wherever it runs.
 
 **What a process box buys** (measured and tested): a crash, a memory leak or a
-runaway loop stays inside it; it can be killed (threads can't); a hung call
-times out; C-library output can't corrupt the floor; it starts with a clean
-environment (no API keys in `os.environ`) and can't import floor code by
+runaway loop stays inside it (the memory ceiling, `memory_mb`, is applied on
+Linux only); it can be killed (threads can't); a hung call times out;
+C-library output can't corrupt the floor; it starts with a clean environment (no API keys in `os.environ`) and can't import floor code by
 default. Cost: ~150 µs per call (inline ~12 µs), ~100 ms to start plus its own
 imports, ~20 MB idle.
 

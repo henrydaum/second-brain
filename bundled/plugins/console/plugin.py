@@ -17,6 +17,7 @@ Kind defined here:
             to show. meta: usage (shown by /help), show_to_model (whether the agent sees the CommandRun).
 """
 
+import time
 from threading import Lock
 
 from secondbrain import Plugin, capability
@@ -30,7 +31,7 @@ class Console(Plugin):
     requires = ["conversations"]
     settings = {
         "current": {"default": "", "description": "The conversation the console shows; it returns to it at the next start."},
-        "color": {"default": True, "description": "Dim tool lines with terminal colour codes."},
+        "color": {"default": True, "description": "Dim tool lines with terminal colour codes (never on Windows: its classic console shows them as text)."},
         "show_usage": {"default": True, "description": "After each turn, one dim line with the tokens it used and how many came from the prompt cache."},
     }
     kinds = {
@@ -55,6 +56,8 @@ class Console(Plugin):
         self._quit = False
         self._dialogs = set()                # dialog ids being asked here
         self._context = None                 # set while run() holds the terminal
+        # The classic Windows console shows colour codes as "<-[2m" unless a program turns them on: no colour there.
+        self._windows = sdk.paths.get("platform") == "win32"
 
     # --- the REPL ---------------------------------------------------------------------------------
 
@@ -67,6 +70,7 @@ class Console(Plugin):
         self.go_to(sdk, self._start_conversation(sdk))
         self.write(sdk, f"Second Brain - {render.short(self.title_of(sdk, self.current), render.LIST_TITLE)}. "
                         "/help lists the commands.")
+        sdk.threading.start("_ask_to_load", {})         # on the person's chain, so a load can ask them
         while not self._quit:
             self._prompt = self._prompt_for(sdk)
             self._reading = True
@@ -266,6 +270,34 @@ class Console(Plugin):
         except sdk.Failed:
             return False
 
+    def _ask_to_load(self, sdk):
+        """While the REPL runs: a plugin the floor could not load on its own for want of the person's
+        yes (code it can't see inside - libraries nobody has allowed yet) is loaded from here, on the
+        person's chain, so the approval is put to them. Asked again only after the floor has tried
+        on its own once more (the plugin was edited, or Second Brain restarted)."""
+        seen = {}
+        while not self._quit and self._context:
+            time.sleep(2)
+            if not self._reading:                        # a question asked before the main loop's read would
+                continue                                 # lose its answer to it (the newest read gets the line)
+            for p in sdk.plugins.list():
+                why = p.get("error") or ""
+                fresh = p["state"] == "pending" and why.endswith("nobody was there to give it") and seen.get(p["name"]) != why
+                seen[p["name"]] = why
+                if fresh:
+                    try:
+                        sdk.plugins.load(p["name"])
+                        self._say(sdk, f"(loaded the plugin '{p['name']}')")
+                    except sdk.Failed as exc:
+                        self._say(sdk, f"(the plugin '{p['name']}' is not loaded: {exc}; /plugins load {p['name']} asks again)")
+
+    def _say(self, sdk, text):
+        """A line of the console's own between prompts."""
+        self.write(sdk, ("\n" if self._midline or self._reading else "") + text)   # a prompt may be showing
+        if self._reading and not self._busy():
+            self.write(sdk, self._prompt, end="")
+            self._midline = True
+
     # --- the floor's dialogs, and notices -----------------------------------------------------------
 
     @capability("console", kind="dialog")
@@ -355,9 +387,9 @@ class Console(Plugin):
         """Show the approval mode, or change it."""
         return commands.mode(self, sdk, conversation, args)
 
-    @capability("console", kind="command", show_to_model=False)
+    @capability("console", kind="command", usage="[load <name>]", show_to_model=False)
     def plugins(self, sdk, conversation, args):
-        """What is loaded, and why anything isn't."""
+        """What is loaded, and why anything isn't; 'load <name>' tries one again (and asks you if it needs to)."""
         return commands.plugins(self, sdk, conversation, args)
 
     @capability("console", kind="command", show_to_model=False)
@@ -387,4 +419,4 @@ class Console(Plugin):
         self._midline = not (text + end).endswith("\n")
 
     def _color(self):
-        return bool(self.settings.get("color", True))
+        return bool(self.settings.get("color", True)) and not getattr(self, "_windows", False)

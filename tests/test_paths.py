@@ -22,3 +22,13 @@ def test_trees_in_precedence_order(data_dir):
     paths.ensure_layout()
     for d in [paths.LOGS, paths.TEMP] + [t.path / r for t in paths.TREES for r in paths.ROOTS]:
         assert d.is_dir(), d
+
+
+def test_an_empty_or_relative_xdg_data_home_is_ignored(monkeypatch):
+    monkeypatch.setattr(paths.sys, "platform", "linux")
+    monkeypatch.delenv("SECOND_BRAIN_DATA", raising=False)
+    for value in ("", "relative/place"):
+        monkeypatch.setenv("XDG_DATA_HOME", value)
+        assert paths.default_data_dir() == Path.home() / ".local" / "share" / "second-brain"
+    monkeypatch.setenv("XDG_DATA_HOME", "/srv/data")
+    assert paths.default_data_dir() == Path("/srv/data/second-brain")

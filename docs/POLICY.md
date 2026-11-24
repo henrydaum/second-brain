@@ -248,8 +248,9 @@ another offers a mode of the same name, the newcomer is not consulted —
 requests are asked — until you choose it yourself.
 
 `sdk.dialog.approve(reason)` is an approval like any other — the mode
-answers it — that grants nothing; `sdk.dialog.ask` under lockdown is
-refused (`lockdown`).
+answers it — that grants nothing. `sdk.dialog.ask` is an ordinary question,
+not an approval: the person's lockdown mode leaves it alone, and only a
+plugin's lockdown refuses it (`lockdown`).
 
 A plugin's mode method runs on the floor's own chain, with a 30-second limit
 and the asker's clocks paused; it is never asked about its own plugin's

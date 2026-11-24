@@ -13,7 +13,7 @@ at the end.)
 | a plugin's `on_load` | 60 s, or the plugin's own `timeout` when that is longer, up to 10 minutes | `LOAD_TIMEOUT`, `LOAD_TIMEOUT_MAX`, floor/boxes.py |
 | a box starting up (import and answer "ready") | 60 s | `START_TIMEOUT`, floor/boxes.py |
 | stopping: calls in flight, then `on_unload`, then exit | 5 s each | `STOP_GRACE`, floor/boxes.py |
-| memory for a plugin in its own process | 4096 MB, unless it sets `memory_mb` (64 to 16384) | `MEMORY_MB`, floor/boxes.py; `MAX_MEMORY_MB`, secondbrain/plugin.py |
+| memory for a plugin in its own process | 4096 MB, unless it sets `memory_mb` (64 to 16384); applied on Linux only (macOS and Windows ignore it) | `MEMORY_MB`, floor/boxes.py; `MAX_MEMORY_MB`, secondbrain/plugin.py |
 | requests one process may have waiting at once | 64 | `MAX_REQUESTS`, floor/boxes.py |
 | calls one plugin may be running at once | 128; more get `busy` | `MAX_CALLS`, floor/boxes.py |
 | stack reserved per call thread in a process box | 2 MB | `THREAD_STACK`, secondbrain/box.py |
@@ -85,6 +85,8 @@ at the end.)
 | output kept from `proc.run` | the last 1 MB of each stream | `OUTPUT_CAP`, floor/syscalls/proc.py |
 | finished processes remembered | 64 | `KEEP`, floor/syscalls/proc.py |
 | between stop and kill | 3 s | `GRACE`, floor/syscalls/proc.py |
+
+On Windows, `proc.stop` and shutdown end a command's tree only while the command itself is still running: the grandchildren of one that has already finished may outlive it.
 
 ## The floor itself
 

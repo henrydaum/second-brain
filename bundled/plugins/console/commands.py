@@ -128,6 +128,10 @@ def mode(console, sdk, conversation, args):
 
 
 def plugins(console, sdk, conversation, args):
+    what, _, name = args.partition(" ")
+    if what == "load" and name.strip():
+        p = sdk.plugins.load(name.strip())
+        return f"{p['name']}: {p['state']}" + (f"  {p['error']}" if p.get("error") else "")
     lines = []
     for p in sdk.plugins.list():
         why = f"  {p['error']}" if p.get("error") else ""

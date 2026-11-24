@@ -5,6 +5,7 @@ folder, with a workspace plugin standing in for the agent as the definer of 'too
 Plugin tests (see tests/README.md): each tool's main path end to end, called through the kind 'tool'
 (tenet 8); the read-before-write gate keys on the conversation tag set with sdk.scope (tenet 9).
 """
+import os
 import textwrap
 
 import pytest
@@ -180,6 +181,10 @@ def test_edit_file_replaces_exactly_one_match_or_all_when_asked(life):
     assert call(life, "tools.edit_file", "notes/c.txt", "x", "w", replace_all=True).startswith(
         "edited notes/c.txt: replaced 3 occurrence(s)")
     assert (paths.WORKSPACE.path / "notes/c.txt").read_text() == "w = 1\ny = w\nz = w\n"
+    # a file with Windows line endings: 'old' comes with plain newlines (read_file hides the \r) and still matches
+    (paths.WORKSPACE.path / "notes/d.txt").write_bytes(b"one\r\ntwo\r\nthree\r\n")
+    assert call(life, "tools.edit_file", "notes/d.txt", "one\ntwo\n", "uno\ndos\n").startswith("edited notes/d.txt")
+    assert (paths.WORKSPACE.path / "notes/d.txt").read_bytes() == b"uno\r\ndos\r\nthree\r\n"
     with pytest.raises(Failed) as err:                                   # copied from a numbered read_file
         call(life, "tools.edit_file", "notes/c.txt", "   2| y = w\n   3| z = w", "q")
     assert err.value.code == "not_found" and "line numbers" in str(err.value)
@@ -210,6 +215,7 @@ def test_list_and_search_files(life):
 
 # --- programs --------------------------------------------------------------------------------
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX programs and sh quoting")
 def test_run_command_answers_exit_code_and_capped_output(life):
     out = via_kind(life, "tools.run_command", command=["printf", "hi\\n"])
     assert out == "$ printf 'hi\\n'\nexit code: 0\nstdout:\nhi"

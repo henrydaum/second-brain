@@ -18,6 +18,7 @@ import os
 import re
 import secrets
 import shlex
+import shutil
 import signal
 import subprocess
 import threading
@@ -211,8 +212,11 @@ KEEP_PREFIXES = ("LC_", "XDG_")                # the locale; the freedesktop ses
 
 def _env() -> dict[str, str]:
     """The floor's environment without anything that looks like a credential."""
-    return {k: v for k, v in os.environ.items()
-            if k in KEEP_ENV or k.startswith(KEEP_PREFIXES) or not CREDENTIAL_RE.search(k)}
+    env = {k: v for k, v in os.environ.items()
+           if k in KEEP_ENV or k.startswith(KEEP_PREFIXES) or not CREDENTIAL_RE.search(k)}
+    if WINDOWS:                                    # else cmd.exe runs a git.bat the agent wrote in the workspace as 'git'
+        env["NoDefaultCurrentDirectoryInExePath"] = "1"
+    return env
 
 
 def _folder(cwd: Any) -> Path:
@@ -227,6 +231,8 @@ def _folder(cwd: Any) -> Path:
 
 def _popen(cmd: list[str] | str, folder: Path, **streams: Any) -> subprocess.Popen:
     program = cmd if isinstance(cmd, str) else cmd[0]
+    if WINDOWS and isinstance(cmd, list):          # Popen finds only .exe by itself; npm is npm.cmd
+        cmd = [shutil.which(cmd[0]) or cmd[0], *cmd[1:]]
     try:
         return subprocess.Popen(cmd, cwd=folder, shell=isinstance(cmd, str), stdin=subprocess.DEVNULL,
                                 env=_env(), **streams, **GROUP)
@@ -315,6 +321,8 @@ def _signal(popens: list[subprocess.Popen], sig: int) -> None:
 
 
 def _group_alive(p: subprocess.Popen) -> bool:
+    if WINDOWS:                                    # no process groups to ask: the process itself
+        return p.poll() is None
     try:
         os.killpg(p.pid, 0)
         return True

@@ -183,6 +183,8 @@ def skill_name(sdk, name) -> str:
         text = text[:-len("/skill.md")]
     text = text.replace("'", "")
     slug = re.sub(r"[^a-z0-9]+", "-", text).strip("-")[:60].strip("-")
+    if re.fullmatch(r"con|prn|aux|nul|com[1-9]|lpt[1-9]", slug):    # a device name on Windows: not a file name
+        slug += "-"
     if not slug:
         raise sdk.Failed('name must name the skill in a few words, e.g. "release-notes"', "invalid_argument")
     return slug

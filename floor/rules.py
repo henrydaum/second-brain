@@ -47,10 +47,10 @@ def write_verdict(path: Any, standing: dict, link: bool = False) -> Verdict:
         return Never(f"{target} belongs to Second Brain itself")
     for entry in standing.get("deny", []):
         place = _folder(entry)
-        if place is not None and target.is_relative_to(place):
+        if place is not None and paths.fold(target).is_relative_to(paths.fold(place)):
             return Refused(f"you chose to always deny writing in {place}")
     free_places = [paths.WORKSPACE.path, paths.TEMP, *map(_folder, standing.get("allow", []))]
-    if any(target.is_relative_to(place) for place in free_places if place is not None):
+    if any(paths.fold(target).is_relative_to(paths.fold(place)) for place in free_places if place is not None):
         return FREE
     folder = target if target.is_dir() else target.parent
     offer = (str(folder),) if folder != Path(folder.anchor) else None

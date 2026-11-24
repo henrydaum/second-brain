@@ -25,6 +25,7 @@ from secondbrain import Plugin, capability
 
 WHERE = ("system", "context")
 PLATFORMS = {"linux": "Linux", "darwin": "macOS", "win32": "Windows"}
+SHELLS = {"win32": "cmd.exe"}        # what a run_command shell line runs in; /bin/sh everywhere else
 FALLBACK = "You are Second Brain, a careful assistant working in the person's workspace."
 
 
@@ -86,13 +87,14 @@ class Prompt(Plugin):
         """Where the agent works: the workspace, its plugins and scripts folders, the guides, the platform."""
         workspace = sdk.paths.get("workspace")
         platform = sdk.paths.get("platform")
-        docs = posixpath.join(posixpath.dirname(sdk.paths.get("bundled")), "docs")
+        docs = posixpath.join(posixpath.dirname(sdk.paths.get("bundled").replace("\\", "/")), "docs")   # Windows: "\" paths
         return "\n".join([
             f"Workspace: {workspace}",
             f"Plugins you write go in {sdk.paths.get('plugins')}; scripts in {sdk.paths.get('scripts')}.",
             f"Guides: {posixpath.join(docs, 'AGENT_GUIDE.md')} (start here) and {posixpath.join(docs, 'SDK.md')} "
             "(every sdk call).",
-            f"Platform: {PLATFORMS.get(platform, platform)}",
+            f"Platform: {PLATFORMS.get(platform, platform)}; a run_command string runs in "
+            f"{SHELLS.get(platform, '/bin/sh')}, so write its commands for that shell.",
         ])
 
     def _members(self, sdk):

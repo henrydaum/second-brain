@@ -1,7 +1,7 @@
 """The approval mode at work: lockdown refuses, ask asks, yolo allows, a
 plugin's mode answers; a plugin that declares lockdown = True puts everything
 beneath it in the chain in lockdown; the person's standing answers outrank
-both; dialog.approve follows the mode.
+both; dialog.approve follows the mode, and dialog.ask (no approval) only a plugin's lockdown stops.
 
 Tenet pinned: 4 (approval modes — lockdown, ask, yolo, a plugin's mode — answer; a plugin's lockdown
 refuses what would ask; "always deny" then "always allow" come first; some questions are the person's
@@ -239,13 +239,12 @@ def test_dialog_approve_follows_the_mode(life):
     assert q.call == "dialog.approve" and q.title == "Send it?" and q.who == "workspace:writer"
     call(life, "writer.to", "lockdown")
     assert call(life, "writer.approve", "Send it?") is False and len(life.person.asked) == 2
-    with pytest.raises(Denied) as err:
-        call(life, "writer.ask", "Name?")
-    assert err.value.code == "lockdown"
+    life.person.answers = ["Ann"]                                    # an ordinary question is no approval:
+    assert call(life, "writer.ask", "Name?") == "Ann"                # the person's lockdown leaves it alone
     life.person.answers = ["once", "once"]
     call(life, "writer.to", "ask")
     call(life, "writer.to", "yolo")
-    assert call(life, "writer.approve", "Send it?") is True and len(life.person.asked) == 4   # the two switches asked
+    assert call(life, "writer.approve", "Send it?") is True and len(life.person.asked) == 5   # the two switches asked
 
 
 # --- what the review found ------------------------------------------------------------------------

@@ -27,7 +27,7 @@ def menu() -> str:
 
 def docs_folder(sdk) -> str:
     """The docs folder: beside the bundled plugins folder, in the app's own folder."""
-    return posixpath.join(posixpath.dirname(sdk.paths.get("bundled").rstrip("/\\")), "docs")
+    return posixpath.join(posixpath.dirname(sdk.paths.get("bundled").replace("\\", "/").rstrip("/")), "docs")
 
 
 def markdown(sdk, path: str, title: str, name: str, ask: str, limit: int) -> str:
@@ -65,7 +65,7 @@ def doc_files(sdk) -> list[str]:
         out.append(readme)
     if sdk.fs.exists(folder):
         found = sdk.fs.list(folder, glob="*.md", files_only=True)
-        out += [e["path"] if isinstance(e, dict) else e for e in found["entries"]]
+        out += [str(e["path"] if isinstance(e, dict) else e).replace("\\", "/") for e in found["entries"]]   # Windows: "\" paths
     return out
 
 

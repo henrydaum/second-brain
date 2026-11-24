@@ -29,14 +29,23 @@ class Tree:
 
 
 ROOTS = ("plugins", "scripts")
+FOLD_CASE = os.name == "nt" or sys.platform == "darwin"    # the disk ignores case, so a second spelling names the same file
+
+
+def fold(p: Path) -> Path:
+    """'p' as compared: case-folded where the disk ignores case."""
+    return Path(str(p).casefold()) if FOLD_CASE else p
 
 
 def default_data_dir() -> Path:
+    def base(var: str, default: Path) -> Path:       # an empty or relative value is ignored, as the XDG spec says
+        value = os.environ.get(var, "")
+        return Path(value) if os.path.isabs(value) else default
     if sys.platform == "win32":
-        return Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "Second Brain"
+        return base("LOCALAPPDATA", Path.home() / "AppData" / "Local") / "Second Brain"
     if sys.platform == "darwin":
         return Path.home() / "Library" / "Application Support" / "Second Brain"
-    return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "second-brain"
+    return base("XDG_DATA_HOME", Path.home() / ".local" / "share") / "second-brain"
 
 
 # Everything below is (re)bound by relocate(); see the rule above.
@@ -73,7 +82,8 @@ def use_workspace(folder: str | Path | None) -> bool:
     if path == WORKSPACE.path:
         return False
     for own in (DATA_DIR, ROOT_DIR):                 # the workspace is written freely: keep Second Brain's own out of it
-        if path != DATA_DIR / "workspace" and (path == own or own in path.parents or path in own.parents):
+        p, o = fold(path), fold(own)
+        if path != DATA_DIR / "workspace" and (p == o or o in p.parents or p in o.parents):
             raise OSError(f"{path} would put Second Brain's own files ({own}) inside the workspace")
     WORKSPACE = Tree("workspace", path)
     TREES = (WORKSPACE, INSTALLED, BUNDLED)

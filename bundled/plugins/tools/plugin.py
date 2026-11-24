@@ -155,6 +155,9 @@ class Tools(Plugin):
         self._gate(sdk, path, "edit it")
         text = sdk.fs.read(path)
         hits = text.count(old)
+        if hits == 0 and "\r\n" in text and "\r" not in old:    # a CRLF file: read_file showed it without the \r
+            old, new = old.replace("\n", "\r\n"), new.replace("\n", "\r\n")
+            hits = text.count(old)
         if hits == 0:
             if pasted_prefixes(old):
                 raise sdk.Failed(f"{path}: the text to replace was not found. Its lines begin with line "

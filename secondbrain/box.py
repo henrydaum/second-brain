@@ -14,6 +14,7 @@ import inspect
 import io
 import itertools
 import os
+import signal
 import sys
 import threading
 import traceback
@@ -395,5 +396,6 @@ def _claim_wire():
 
 
 def main() -> None:
+    signal.signal(signal.SIGINT, signal.SIG_IGN)     # a Ctrl-C at the terminal is the floor's to handle; it stops the box
     rin, wout = _claim_wire()
     Child(rin, wout).run()

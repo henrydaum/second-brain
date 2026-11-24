@@ -48,7 +48,8 @@ STOP_GRACE = 5.0           # seconds for calls in flight to finish, then for on_
 MEMORY_MB = 4096           # memory ceiling for a process box (Linux)
 MAX_REQUESTS = 64          # requests one process box may have waiting on the floor at once
 MAX_CALLS = 128            # calls one box may be running at once; more are refused as 'busy'
-ENV_KEEP = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "SYSTEMROOT")   # nothing else is passed on
+ENV_KEEP = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE",                 # nothing else is passed on
+            "SYSTEMROOT", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PATHEXT", "COMSPEC", "WINDIR")   # Windows
 
 _numbers = itertools.count(1)
 _naming = threading.Lock()          # naming a script's box and enlisting it are one step (two runs of one script at once)
@@ -216,7 +217,7 @@ class ProcessBox(Box):
         here = str(paths.ROOT_DIR)
         boot = (f"import sys; sys.path.insert(0, {here!r}); import secondbrain.box as b; "
                 f"sys.path.remove({here!r}); b.main()")
-        self.proc = subprocess.Popen([sys.executable, "-I", "-c", boot], stdin=subprocess.PIPE,
+        self.proc = subprocess.Popen([sys.executable, "-I", "-X", "utf8", "-c", boot], stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=self.cwd, env=env)
         for target in (self._read, self._drain_stderr):
             t = threading.Thread(target=target, name=f"{self.package}-{target.__name__}", daemon=True)

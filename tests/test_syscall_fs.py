@@ -137,3 +137,16 @@ def test_from_a_plugin(d):
     assert out == {"text": "a needle here", "blob": b"\x00\x01", "listed": 2,
                    "hits": ["t.txt:1: a needle here"], "exists": True}
     assert box.call("filer.missing") == "not_found"
+
+
+def test_windows_spellings_of_a_path_are_judged_by_the_plain_name(tmp_path, monkeypatch):
+    """On Windows, a '\\\\?\\' prefix, a trailing dot or space and a short name all name the same
+    file as the plain spelling; the floor judges the plain one (pretending to be Windows here)."""
+    from floor import syscalls
+    from floor.syscalls import resolve_path
+    monkeypatch.setattr(syscalls, "WINDOWS", True)
+    assert resolve_path("\\\\?\\" + str(tmp_path / "x")) == resolve_path(str(tmp_path / "x"))
+    for odd in ("settings.json.", "logs "):
+        assert code(lambda: resolve_path(str(tmp_path / odd), link=True)) == "invalid_argument"
+    (tmp_path / "real.txt").write_text("x")
+    assert resolve_path(str(tmp_path / "real.txt"), link=True) == (tmp_path / "real.txt").resolve()

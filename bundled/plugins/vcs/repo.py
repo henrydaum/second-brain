@@ -12,8 +12,11 @@ NAME = "vcs.git"
 
 CONFIG = """[core]
 \trepositoryformatversion = 0
-\tfilemode = true
+\tfilemode = {filemode}
 \tbare = false
+\tautocrlf = false
+\tignorecase = {ignorecase}
+\tsymlinks = {symlinks}
 \tworktree = {worktree}
 [user]
 \tname = Second Brain
@@ -38,7 +41,11 @@ def make(sdk, gitdir, workspace, excludes):
     for sub in ("objects", "refs", "info"):
         sdk.fs.mkdir(posixpath.join(gitdir, sub))
     sdk.fs.write(posixpath.join(gitdir, "HEAD"), "ref: refs/heads/main\n")
-    sdk.fs.write(posixpath.join(gitdir, "config"), CONFIG.format(worktree=quoted(workspace)))
+    platform = sdk.paths.get("platform")      # what "git init" would pick per platform
+    windows = platform == "win32"
+    sdk.fs.write(posixpath.join(gitdir, "config"), CONFIG.format(
+        worktree=quoted(workspace), filemode=str(not windows).lower(), symlinks=str(not windows).lower(),
+        ignorecase=str(windows or platform == "darwin").lower()))
     lines = [FOLDER + "/"] + [p for p in excludes if p and p != FOLDER + "/"]
     sdk.fs.write(posixpath.join(gitdir, "info", "exclude"), "\n".join(lines) + "\n")
 
@@ -60,11 +67,11 @@ def big_files(sdk, workspace, limit_bytes):
     except Exception as exc:  # noqa: BLE001 — a scan that fails excludes nothing
         sdk.log.warning(f"vcs: could not scan the workspace for big files: {exc}")
         return found
-    root = str(listing.get("root") or workspace).rstrip("/") + "/"
+    root = str(listing.get("root") or workspace).replace("\\", "/").rstrip("/") + "/"   # Windows: "\" paths
     for entry in listing.get("entries", []):
         if not isinstance(entry, dict) or entry.get("size", 0) < limit_bytes:
             continue
-        path = str(entry.get("path", ""))
+        path = str(entry.get("path", "")).replace("\\", "/")
         rel = path[len(root):] if path.startswith(root) else path
         if rel and not rel.startswith(FOLDER + "/"):
             found.append("/" + rel)

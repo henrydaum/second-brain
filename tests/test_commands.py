@@ -4,6 +4,8 @@ Tenets pinned: 4 (the policy decides by arguments: free, ask or never; standing 
 grant) and 10 (commands: what is safe runs, the rest asks). A tripwire per principle, not a
 catalogue of parser cases: a wrong "ask" gets noticed, a wrong "free" does not.
 """
+import os
+
 import pytest
 
 from floor import commands, paths, policy, rules
@@ -121,6 +123,7 @@ def test_interpreters_can_never_be_always_allowed(run):
     assert offered(run("make && python build.py", "default")) is None   # always is all or nothing
 
 
+@pytest.mark.skipif(os.name == "nt", reason="symlinks need rights on Windows; sh splitting")
 def test_a_command_naming_second_brains_own_files_always_asks(run, tmp_path):
     """What fs refuses must not have a cheaper door through a command."""
     settings = paths.DATA_DIR / "settings.json"

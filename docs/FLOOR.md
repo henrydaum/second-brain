@@ -207,7 +207,7 @@ second-brain/        the checkout — code only, never written at run time
   secondbrain/       what plugins import (stdlib only; the only code inside a process box)
     plugin.py  sdk.py  manifest.py  wire.py  loader.py  box.py
   bundled/           plugins and scripts that ship with the app
-  templates/         a worked example plugin
+  templates/         a worked example plugin and script
   tests/  docs/
 
 data folder (~/.local/share/second-brain, or $SECOND_BRAIN_DATA) — everything mutable

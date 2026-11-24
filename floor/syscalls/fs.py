@@ -326,8 +326,8 @@ def _writable(path: str, link: bool = False) -> Path:
     p = resolve_path(path, link=link)
     if (why := _protected(p, follow=not link)):
         raise Failed(f"{path} can't be changed: {why}", "protected")
-    home = Path(os.path.realpath(paths.DATA_DIR))
-    if p == home or p in home.parents:            # deleting or moving the data folder takes the records with it
+    home = paths.fold(Path(os.path.realpath(paths.DATA_DIR)))
+    if paths.fold(p) == home or paths.fold(p) in home.parents:    # deleting or moving the data folder takes the records with it
         raise Failed(f"{path} can't be changed: it holds the floor's own records", "protected")
     return p
 

@@ -6,8 +6,9 @@
 
 The question goes to whoever answers the person's dialogs — the front end, or a
 plugin with a member of the kind "dialog" (floor/dialogs.py) — and the first answer wins.
-Asking is free, but it needs someone there: with nobody to answer, or under
-lockdown, it is refused, never left waiting. dialog.approve is an approval
+Asking is free, but it needs someone there: with nobody to answer, or under a
+plugin's lockdown, it is refused, never left waiting (the person's own lockdown
+mode is about approvals; it leaves ordinary questions alone). dialog.approve is an approval
 like any other — the mode in force decides how it is answered — but it grants
 nothing: it is the plugin's own question, answered yes or no.
 """
@@ -99,9 +100,9 @@ class DialogSyscall:
     @staticmethod
     def _ask(caller: Caller, dialog: Dialog) -> Any:
         dialogs = caller.dispatcher.dialogs
-        if (why := caller.dispatcher.policy.locked(caller.chain)):
-            raise Denied(f"'{caller.name}' asked you \"{dialog.title}\", and the approval mode is lockdown "
-                         f"({why}): nothing is asked", "lockdown")
+        if caller.chain.locked:                     # a plugin's lockdown; the person's own governs approvals only
+            raise Denied(f"'{caller.name}' asked you \"{dialog.title}\", and '{caller.chain.locked}' runs its work "
+                         "in lockdown: nothing is asked", "lockdown")
         if not caller.chain.attended or not dialogs.can_answer(caller.chain):
             raise Denied(f"'{caller.name}' asked you \"{dialog.title}\", and nobody was there to answer",
                          "unattended")

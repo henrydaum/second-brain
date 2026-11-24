@@ -1,7 +1,7 @@
 # The Second Brain SDK
 
 *How to write plugins and scripts for Second Brain. Read this before writing
-one; then copy `templates/plugin.py`.*
+one; then copy `templates/plugin.py` or `templates/script.py`.*
 
 ## The model, in one paragraph
 
@@ -968,8 +968,9 @@ the approval mode in force answers it: ask puts it to the person (True for
 Allow, False for Deny), lockdown is False without asking, yolo is True — but
 it grants nothing: a call that needs approval still asks for itself. Asking
 is free but needs someone there: with nobody to answer (startup, no front
-end) it raises `sdk.Denied` with code `unattended` at once, and under
-lockdown `dialog.ask` raises `lockdown`.
+end) it raises `sdk.Denied` with code `unattended` at once. `dialog.ask` is
+not an approval, so the person's lockdown mode leaves it alone; under a
+plugin's `lockdown = True` it raises `lockdown`.
 
 ## Objects: handles and streams
 
