@@ -96,7 +96,7 @@ def call(life, method, *args, **kwargs):
 
 
 def tick(life, now):
-    return life.dispatcher.dispatch(Chain("plugin"), "timekeeper.tick", [], {"now": now})
+    return life.dispatcher.boxes["timekeeper"].call("own:_tick", [], {"now": now}, Chain("plugin"))   # as the timer does
 
 
 def jobs(life):

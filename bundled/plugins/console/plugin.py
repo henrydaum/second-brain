@@ -17,8 +17,7 @@ Kind defined here:
             to show. meta: usage (shown by /help), show_to_model (whether the agent sees the CommandRun).
 """
 
-import contextvars
-from threading import Lock, Thread
+from threading import Lock
 
 from secondbrain import Plugin, capability
 
@@ -49,19 +48,20 @@ class Console(Plugin):
         self._lock = Lock()
         self._turning = set()                # conversations with a turn thread of ours
         self._following = None               # the conversation the follower thread reads
+        self._followed = None                # its follow stream; closing it ends that thread's read
         self._reading = False                # the main loop waits at its prompt
         self._prompt = ""
         self._midline = False                # the last thing written did not end a line
         self._quit = False
         self._dialogs = set()                # dialog ids being asked here
-        self._context = None                 # the person's chain, for the plugin's own threads
+        self._context = None                 # set while run() holds the terminal
 
     # --- the REPL ---------------------------------------------------------------------------------
 
     @capability("console", kind="repl")
     def run(self, sdk):
         """The terminal's main loop: plain lines go to the agent, /lines are commands, until /quit or end of input."""
-        self._context = contextvars.copy_context()     # so the threads started here act for the person
+        self._context = True
         self._quit = False
         self.current = None                            # (run again after a reload: start following afresh)
         self.go_to(sdk, self._start_conversation(sdk))
@@ -84,8 +84,7 @@ class Console(Plugin):
                     self.handle(sdk, line)
                 except sdk.Failed as exc:                 # one line going wrong never ends the session
                     self.write(sdk, f"({exc})")
-        self._following = None
-        self._wake(sdk, self.current)
+        self._follow(sdk, None)
 
     def handle(self, sdk, line):
         """One line: a /command, or words for the agent."""
@@ -143,8 +142,6 @@ class Console(Plugin):
         sdk.config.write("current", conversation)
         if conversation != old:
             self._follow(sdk, conversation)
-            if old is not None:
-                self._wake(sdk, old)
 
     def _prompt_for(self, sdk):
         return render.prompt(self.title_of(sdk, self.current))
@@ -161,7 +158,12 @@ class Console(Plugin):
             if c in self._turning:
                 return
             self._turning.add(c)
-        self._spawn(self._turns, sdk, c)
+        try:
+            sdk.threading.start("_turns", {"c": c})
+        except sdk.Failed:                             # no thread to be had: say so, and let the next line try again
+            with self._lock:
+                self._turning.discard(c)
+            raise
 
     def _turns(self, sdk, c):
         try:
@@ -200,13 +202,23 @@ class Console(Plugin):
     # --- showing the current conversation ---------------------------------------------------------
 
     def _follow(self, sdk, c):
-        self._following = c
-        self._spawn(self._show, sdk, c)
+        """Show conversation c from now on (None: none); whoever followed the one before stops at once."""
+        with self._lock:
+            old, self._followed, self._following = self._followed, None, c
+        if old is not None:
+            old.close()                               # its follower thread's read ends
+        if c is not None:
+            sdk.threading.start("_show", {"c": c})
 
     def _show(self, sdk, c):
         thinking = []                                 # the model's reasoning so far, shown as one line once it ends
         try:
-            for item in sdk.conversations.follow(c):
+            stream = sdk.conversations.follow(c)
+            with self._lock:                          # still the one to show, and nobody shows it yet? then it is ours
+                if self._following != c or self._followed is not None:
+                    return stream.close()
+                self._followed = stream
+            for item in stream:
                 if self._following != c:
                     break
                 kind = item.get("type")
@@ -223,6 +235,8 @@ class Console(Plugin):
                     self.write(sdk, render.dim(render.tool_call(item), self._color()))
                 elif kind == "tool_result":
                     self.write(sdk, render.dim(render.tool_result(item), self._color()))
+                elif kind == "hook_failed":
+                    self.write(sdk, ("\n" if self._midline else "") + render.dim(render.hook_failed(item), self._color()))
                 elif kind == "done":
                     self._done(sdk, item)
         except BaseException as exc:  # noqa: BLE001 - the follower ends; the console goes on (or has stopped)
@@ -251,13 +265,6 @@ class Console(Plugin):
             return bool(sdk.config.read("show_usage"))
         except sdk.Failed:
             return False
-
-    def _wake(self, sdk, c):
-        """An event to a conversation no longer shown, so its follower sees it and stops."""
-        try:
-            sdk.conversations.publish(c, {"type": "console_wake"})
-        except sdk.Failed:
-            pass
 
     # --- the floor's dialogs, and notices -----------------------------------------------------------
 
@@ -381,8 +388,3 @@ class Console(Plugin):
 
     def _color(self):
         return bool(self.settings.get("color", True))
-
-    def _spawn(self, fn, sdk, c):
-        """A daemon thread of ours that acts for the person (the chain run() was called on)."""
-        ctx = (self._context or contextvars.copy_context()).copy()
-        Thread(target=ctx.run, args=(fn, sdk, c), name=f"console-{fn.__name__.strip('_')}-{c}", daemon=True).start()

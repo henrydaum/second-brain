@@ -80,7 +80,7 @@ FRONT = '''
                     return items
 '''
 
-# A hook with a misspelt point: logged once and skipped, never called.
+# A hook with a misspelt point: logged once and skipped, never called. And one that raises.
 MISSPELT = '''
     from secondbrain import Plugin, capability
 
@@ -91,6 +91,10 @@ MISSPELT = '''
         @capability("badhook", kind="hook", points=["UserSad"])
         def on_event(self, sdk, event):
             raise RuntimeError("never")
+
+        @capability("badhook", kind="hook", points=["before_tool"])
+        def broken(self, sdk, event):
+            raise RuntimeError("boom")
 '''
 
 
@@ -243,7 +247,10 @@ def test_hooks_fire_after_the_append_under_the_conversation_scope(life, logfile)
         ("UserSaid", "UserSaid", c, 1), ("TurnEnded", "TurnEnded", c, 3)]
     out = call(life, "conversations.fire", "before_model", {"conversation": c, "messages": []})
     assert [o for o in out if o is not None] == ["recorder saw before_model"]   # other hooks (the agent's) answer None
-    assert call(life, "conversations.fire", "before_tool", {"conversation": c}) == []
+    reader, got = watching(life, "recorder", c, "hook_failed")
+    assert call(life, "conversations.fire", "before_tool", {"conversation": c}) == []    # a hook that raises breaks nothing,
+    reader.join(15)                                                                       # and the followers are told
+    assert got["items"][-1]["hook"] == "badhook.broken" and "boom" in got["items"][-1]["error"]
     assert illegal(life, "conversations.fire", "before_lunch", {}).code == "invalid_argument"
     warned = [l for l in log_lines(logfile) if "badhook.on_event" in l and "UserSad" in l]
     assert len(warned) == 1, warned                                                       # logged once, skipped
@@ -304,7 +311,7 @@ def test_follow_streams_nodes_and_published_events(life):
     got = {}
 
     def read():
-        got["batch"] = call(life, "stream.next", handle, max_items=64)
+        got["batch"] = call(life, "stream.next", handle)
     t = threading.Thread(target=read)
     t.start()
     time.sleep(0.3)
@@ -313,15 +320,16 @@ def test_follow_streams_nodes_and_published_events(life):
     t.join(5)
     assert got["batch"]["items"] == [node] and not got["batch"]["done"]
     assert call(life, "conversations.publish", c, {"type": "delta", "text": "He"}) == 1
-    batch = call(life, "stream.next", handle, max_items=64)
+    batch = call(life, "stream.next", handle)
     assert batch["items"] == [{"type": "delta", "text": "He", "conversation": c}]
     assert illegal(life, "conversations.publish", c, {"text": "no type"}).code == "invalid_argument"
+    t = threading.Thread(target=read)
+    t.start()
+    time.sleep(0.3)                                                                      # a read is waiting, in silence
     call(life, "stream.close", handle)
-    for _ in range(150):                                                                 # the generator's finally ran
-        if call(life, "conversations.publish", c, {"type": "delta", "text": "llo"}) == 0:
-            break
-        time.sleep(0.1)
-    assert call(life, "conversations.publish", c, {"type": "delta", "text": "!"}) == 0
+    t.join(5)
+    assert got["batch"] == {"items": [], "done": True}                                   # the close woke it at once
+    assert call(life, "conversations.publish", c, {"type": "delta", "text": "!"}) == 0   # and the follow is over
     # follow(after=...) replays the backlog, then waits
     c = call(life, "conversations.create")
     first = call(life, "conversations.act", c, "UserSaid", {"text": "one"})
@@ -330,13 +338,13 @@ def test_follow_streams_nodes_and_published_events(life):
     handle = call(life, "conversations.follow", c, after=first["id"])
     items = []
     while len(items) < 2:
-        items += call(life, "stream.next", handle, max_items=64)["items"]
+        items += call(life, "stream.next", handle)["items"]
     assert items == [second, third]
     fourth = call(life, "conversations.act", c, "UserSaid", {"text": "four"})
-    assert call(life, "stream.next", handle, max_items=64)["items"] == [fourth]
+    assert call(life, "stream.next", handle)["items"] == [fourth]
     call(life, "stream.close", handle)
     handle = call(life, "conversations.follow", c, after="n-nowhere")                 # a stream fails on its first read
-    assert illegal(life, "stream.next", handle, max_items=64).code == "not_found"
+    assert illegal(life, "stream.next", handle).code == "not_found"
 
 
 # --- which conversation is the person's: showing and the one notice -----------------------------
@@ -386,10 +394,6 @@ def test_a_turn_nobody_shows_raises_one_notice_and_one_a_front_end_shows_none(li
     reader.join(15)
     assert got["items"][-1] == ended                                                    # it saw the turn on its stream
     assert len(call(life, "front.shown_events")) == 1                                   # and got no new notice
-    deadline = time.monotonic() + 15
-    while call(life, "conversations.showing", c):                                       # a ping wakes the follow it left
-        call(life, "conversations.publish", c, {"type": "ping"})
-        assert time.monotonic() < deadline, "the front end never stopped following"
-        time.sleep(0.1)
+    assert call(life, "conversations.showing", c) is False                              # its follow ended with its loop
     a_turn(life, c, "later")
     assert [e["type"] for e in call(life, "front.shown_events")] == ["notice", "notice"]

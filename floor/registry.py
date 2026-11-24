@@ -1,26 +1,16 @@
 """The registry: what the floor knows about every plugin.
 
-One record per plugin name: where it lives, its manifest (files and hashes,
-provides, requires, settings, grants), its state, its box while it runs, its
-last error, and — while ACTIVE — which plugin it loaded against for each
-capability it requires. It answers the two questions that order loading and
-unloading: who provides a capability, and who depends on a plugin.
+One record per plugin name: where it lives, its manifest, its state, its box
+while it runs, its last error, and — while ACTIVE — which plugin it loaded
+against for each capability it requires. It answers the two questions that
+order loading and unloading: who provides a capability, and who depends on a
+plugin. It lives in memory and is rebuilt from the plugin folders at every
+start: the folders are the truth. The registry never loads or stops anything;
+only the lifecycle (floor/lifecycle.py) changes a record's state.
 
-It lives in memory and is rebuilt from the plugin folders at every start: the
-folders are the truth. The registry never loads or stops anything; only the
-lifecycle (floor/lifecycle.py) changes a record's state.
-
-States, after Cordis:
-
-  PENDING    known, not running: waiting for a requirement, for the user's
-             approval to run its code, or held back (on request, or because
-             it says autoload = False)
-  LOADING    its box is starting and on_load is running
-  ACTIVE     callable; its capabilities are in the SDK
-  UNLOADING  withdrawn; calls in flight finish, on_unload runs, the box stops
-  FAILED     the file is not a loadable plugin, or its last load failed; left
-             alone until the file changes or someone asks to load it again
-  DISPOSED   the file is gone; the record is dropped
+The states, after Cordis (docs/FLOOR.md §5): PENDING (known, not running),
+LOADING, ACTIVE, UNLOADING, FAILED (left alone until the file changes or
+someone asks again), DISPOSED (the file is gone; the record is dropped).
 """
 from __future__ import annotations
 
@@ -29,7 +19,7 @@ from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from floor import discovery, kinds, paths, policy, store, syscalls
+from floor import discovery, kinds, paths, store, syscalls
 from secondbrain.manifest import Manifest
 
 if TYPE_CHECKING:
@@ -189,7 +179,7 @@ class Registry:
                 "notes": kinds.notes(m, self.definitions()) if m else [],
                 "policies": [p.method for p in m.policies] if m else [],       # the methods it has its own rules for
                 "autoload": m.autoload if m else True,
-                "min_approval_mode": m.min_approval_mode if m else "",
+                "lockdown": bool(m and m.lockdown),
                 "where": box.where if box else None,
                 "installed": record.name in (installed if installed is not None else store.read("installed")),
                 "error": self.waiting(record) if record.state is State.PENDING else record.error}

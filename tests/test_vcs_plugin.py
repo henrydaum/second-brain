@@ -11,7 +11,9 @@ import textwrap
 
 import pytest
 
-from floor import installs, paths, store
+from conftest import log_lines
+
+from floor import installs, paths, policy, store
 from floor.dispatch import Dispatcher
 from floor.lifecycle import Lifecycle
 from floor.policy import Chain
@@ -38,6 +40,21 @@ AGENT = '''
         @capability("driver")
         def say(self, sdk, conversation, text):
             return sdk.conversations.act(conversation, "UserSaid", {"text": text})
+'''
+
+
+# A helper's runner in miniature: everything beneath it in the chain is in lockdown.
+HELPER = '''
+    from secondbrain import Plugin, capability
+
+    class P(Plugin):
+        name = "helper"
+        requires = ["driver"]
+        lockdown = True
+
+        @capability("helper")
+        def turn(self, sdk, conversation):
+            return sdk.driver.turn(conversation)
 '''
 
 
@@ -133,6 +150,20 @@ def test_no_change_means_no_commit(life):
     call(life, "driver.turn", c)
     assert len(call(life, "vcs.history")) == 1
     assert git("log", "--format=%s").strip().count("\n") == 0
+
+
+def test_a_turn_in_lockdown_checkpoints_only_once_git_is_always_allowed(life, logfile):
+    put("helper", HELPER)
+    life.sync()
+    c = call(life, "conversations.create", "helping")
+    write("a.txt", "a\n")
+    call(life, "helper.turn", c)                                       # git add would ask: skipped, and quietly
+    assert call(life, "vcs.history") == []
+    said = [line for line in log_lines(logfile) if "git add" in line]
+    assert len(said) == 1 and "no checkpoint for this turn" in said[0], said     # one debug line, no warning
+    policy.remember("proc.run", ["git add", "git commit"])             # the person's "Always allow"
+    call(life, "helper.turn", c)
+    assert [h["message"] for h in call(life, "vcs.history")] == ["helping, turn 2"]
 
 
 def test_revert_checks_out_commits_anew_and_saves_your_edits_first(life):

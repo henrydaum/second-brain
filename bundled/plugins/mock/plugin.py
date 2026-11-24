@@ -17,7 +17,7 @@ shares with an earlier one, so a prompt whose start stays the same shows up as c
 Nothing here reaches the network.
 """
 
-import threading
+from threading import Lock
 
 from secondbrain import Plugin, capability
 
@@ -31,7 +31,7 @@ class Mock(Plugin):
     description = "A pretend model for tests: scripted replies, tool calls and errors, no network."
 
     def on_load(self, sdk):
-        self._lock = threading.Lock()
+        self._lock = Lock()
         self._seen = []                        # earlier requests' prompt texts, newest last
         self._failed = set()                   # requests whose asked-for error was already raised
 

@@ -14,10 +14,12 @@ class Paths:
 
     @capability("paths", label="look up a folder")
     def get(self, caller: Caller, name: str) -> str:
-        """workspace, scripts, plugins (the agent's), temp, data, installed,
-        bundled, python (the interpreter running Second Brain — use it for pip),
+        """self (the calling plugin's own folder), workspace, scripts, plugins (the
+        agent's), temp, data, installed, bundled, python (the interpreter running Second Brain — use it for pip),
         platform (sys.platform)."""
+        box = caller.dispatcher.boxes.get(caller.name)
         known = {
+            **({"self": box.root} if box is not None else {}),     # a plugin's own folder (a single-file plugin: the one it is in)
             "workspace": paths.WORKSPACE.path,
             "scripts": paths.WORKSPACE.path / "scripts",
             "plugins": paths.WORKSPACE.path / "plugins",

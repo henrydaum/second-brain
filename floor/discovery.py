@@ -26,16 +26,6 @@ class Discovery:
     trusted: dict[str, bool] = field(default_factory=dict)         # plugin name -> the validator trusts its code
     hidden: dict[str, Manifest] = field(default_factory=dict)      # plugin name -> a good plugin a broken file of that name hides
 
-    def providers(self) -> dict[str, list[str]]:
-        """capability -> names of the plugins that provide it (more than one = a conflict
-        the plugin manager must resolve: only one provider of a capability can be active)."""
-        out: dict[str, list[str]] = {}
-        for m in self.plugins.values():
-            for cap in m.provides:
-                out.setdefault(cap, []).append(m.name)
-        return out
-
-
 def discover(plugin_dirs: list[Path]) -> Discovery:
     found = Discovery()
     broken_in: dict[str, int] = {}                     # a broken file's name -> the first tree it is in (0 = most specific)

@@ -162,8 +162,8 @@ from floor.run import Floor
 
 
 def ask(dialog):                         # stands in for the user: every question reaches this
-    if dialog.kind == "approval":        # an approval: dialog.question has the details
-        print(dialog.question.describe())
+    if dialog.kind == "approval":        # an approval: dialog.detail has the whole request as data
+        print(dialog.title, dialog.body, sep="\n")
         return "once"                    # or "always" (adds to the user's allow-list), "never", or "no"
     print(dialog.title)                  # a plugin's own question (sdk.dialog.ask): answer in its type
     return dialog.default
@@ -186,7 +186,7 @@ try:
     print(call("todo.add", "write the guide"))
     print(call("todo.done", 1))
     print(call("todo.list", open_only=True))
-    print(call("scripts.run", "summary.py", title="Today"))
+    print(call("scripts.run", "summary.py", title="Today")["value"])   # {"value": ..., "printed": what it printed}
     print(call("todo.export", "/tmp/todo.md"))     # outside the workspace: the plugin's write asks
 finally:
     floor.stop()                         # unloads everything
@@ -253,8 +253,10 @@ Things to know about this harness:
    here too, and a kind another plugin already defines is an error ("would
    fail to load: the kind 'x' is already defined by 'y'").
 4. `sdk.log.info(...)` lands in the log file as `plugin.<name>: ...`;
-   anything you `print`, and tracebacks, as `box.<name>: ...` (for a script,
-   `script.<name>` and `box.script.<name>`).
+   anything a plugin `print`s, and tracebacks, as `box.<name>: ...`. What a
+   script prints comes back to whoever ran it, as `"printed"` in the answer
+   of `scripts.run`; only a failed run's print goes to the log
+   (`box.script.<name>`; its `sdk.log` lines are `script.<name>`).
 
 A call either returns its value or raises **`sdk.Failed`** (`exc.error` is
 the message, `exc.code` a short reason such as `not_found`,
@@ -276,15 +278,16 @@ The full reference, with every parameter, is **docs/SDK.md**. In short:
 | `sdk.fs` | read, read_bytes, write, write_bytes, list, search, stat, exists, move, delete, mkdir, temp | reading is free anywhere except Second Brain's own records; writing is free in the workspace and the temp folder |
 | `sdk.net` | http | one call for everything: `sdk.net.http(url, method="GET", headers=, params=, json=, parse="json", to_file=, timeout=)` → `{status, body, headers}`; a 404 is an answer, not an error; `stream=True` gives a stream instead: `{status, headers}`, then each line as it arrives |
 | `sdk.proc` | run, start, status, stop | `sdk.proc.run(["git", "status"])` → `{code, stdout, stderr}` |
-| `sdk.scripts` | run, list | `sdk.scripts.run("summary.py", title="Today")` waits and returns the script's value; a folder script (`scripts/tidy/main.py` + helpers) runs as `run("tidy")` |
+| `sdk.scripts` | run, run_code, list | `sdk.scripts.run("summary.py", title="Today")` waits and returns `{"value": the script's value, "printed": what it printed}`; `run_code(source, ...)` does the same for source text; a folder script (`scripts/tidy/main.py` + helpers) runs as `run("tidy")` |
 | `sdk.caller`, `sdk.context`, `sdk.scope` | (attributes) | `sdk.caller` is the plugin that called you; `with sdk.scope(conversation="c12"):` tags every call made inside the block, and `sdk.context` reads the tags (docs/SDK.md, "Who called, and for what") |
-| `sdk.timers` | every, cancel, list | `every(60, "mail.poll", {"folder": "inbox"})` has the floor call one of your own methods every 60 s (1 to 86400), as if from a thread of your own; cancelled when you unload |
+| `sdk.timers` | every, cancel, list | `every(60, "mail.poll", {"folder": "inbox"})` has the floor call one of your own methods every 60 s (1 to 86400) — any method of your class by name, `"_poll"` too; cancelled when you unload |
+| `sdk.threading` | start, join | `id = start("_fetch", {"url": u})` runs one of your own methods (private ones too) on a thread, on the chain of the call that started it; `join(ids, timeout=None)` → their results in order, or None if the time ran out; at most 32 running at once (docs/SDK.md, "Threads") |
 | `sdk.config`, `sdk.secrets` | read, write; reveal | your settings; names starting `secret_` are credentials (§8) |
 | `sdk.plugins` | list, describe, validate, load, unload, reload, install, uninstall | `describe(name)` lists a plugin's methods and parameters |
 | `sdk.log` | debug, info, warning, error | |
 | `sdk.paths` | get | `workspace`, `plugins`, `scripts`, `temp`, `python`… |
 | `sdk.info` | list, describe | every method you can call now, built in or from a plugin; `describe("fs.read")` gives its parameters and docs |
-| `sdk.approvals` | modes, mode, set_mode, in_force | the approval mode; `in_force()` lists the modes governing your own work right now; a plugin can offer a mode as a member of the kind `approval_mode` (docs/SDK.md, "Kinds") |
+| `sdk.approvals` | modes, mode, set_mode | the approval mode; a plugin can offer a mode as a member of the kind `approval_mode` (docs/SDK.md, "Kinds") |
 | `sdk.kinds` | list, call, defined | kinds: `list("tool")` names every running member of a kind, `call("tool", name, args)` calls one chosen at run time, `defined()` names the kinds (§9) |
 | `sdk.dialog` | ask, approve | ask the person something: `ask(title, body, type="text"\|"choice"\|"boolean"\|"number"\|"integer", options=, default=)` → the answer or None; it waits until answered, with no time limit; `approve(reason)` → True/False, answered as the approval mode says |
 | `sdk.app` | shutdown, restart | always asks |
@@ -315,9 +318,9 @@ The floor judges every call your plugin makes, from its real arguments:
   (reading them is free); shutting down. The approval mode decides how:
   **ask** (the default) puts it to the user, **lockdown** refuses without
   asking, **yolo** allows without asking, and a plugin's own mode decides for
-  itself. Modes only get stricter along a chain of calls: a plugin with
-  `min_approval_mode = "lockdown"` in its class runs everything it starts
-  under lockdown as well. The user's answers are Allow once, Deny once,
+  itself. A plugin with `lockdown = True` in its class runs everything
+  it starts in lockdown whatever the mode: what would ask is refused, unless
+  the user always allowed it. The user's answers are Allow once, Deny once,
   Always allow and Always deny — the "always" ones about a capability
   method (`calculator.add`) or a grant within it (`proc.run: git push`, a
   folder for `fs.write`, a site for `net.http`), for every plugin from then on.
@@ -370,15 +373,17 @@ settings = {
 }
 ```
 
-`self.settings["city"]` holds the value as of load (changing a setting does
-not reload the plugin); `sdk.config.read("city")` reads it live;
-`sdk.config.write("city", "Oslo")` changes it. From the
+`self.settings["city"]` holds the value and is kept current: a write
+changes it at once, without a reload. `sdk.config.read("city")` reads the
+same from the floor; `sdk.config.write("city", "Oslo")` changes it. From the
 harness, `call("config.write", "weather.city", "Oslo")` sets another
 plugin's.
 
-A setting named `secret_...` never comes back as text:
-`sdk.config.read("secret_api_key")` gives a handle,
-`"<secret:weather.secret_api_key>"`. Put the handle in a header, the query
+A setting named `secret_...` never comes back from `config.read` as text
+(your own `self.settings` does hold the secret itself, so keep it out of
+logs and results): `sdk.config.read("secret_api_key")` gives a handle,
+`"<secret:weather.secret_api_key>"` (or `""` while it is unset, so
+`if not sdk.config.read("secret_api_key")` tells you to ask for it). Put the handle in a header, the query
 or the body of `sdk.net.http` and the floor swaps in the real value on the
 way out. Only the plugin that declared a secret may use it: another plugin
 can read the handle's text, but sending it or revealing it is refused
@@ -392,16 +397,16 @@ can read the handle's text, but sending it or revealing it is refused
   A script does the same as `scripts/todo/main.py` + helpers.
 - **Polling:** `sdk.timers.every(300, "todo.sweep")` has the floor call one
   of your own methods every five minutes; no thread needed. The first run is
-  after the first period; ticks never overlap; the timer goes when the plugin
+  after the first period; a tick still running when the next is due is skipped; the timer goes when the plugin
   unloads (docs/SDK.md, "Timers").
 - **Live objects** (an open document, a client) stay in your process: return
   `handle(obj)` and callers get a reference they pass back to your methods.
   **A method that `yield`s is a stream** the caller iterates. Both are shown
-  in docs/SDK.md. Items arrive as they are ready (a read waits for one, then
-  takes what is queued, up to 64); the provider runs up to 256 items ahead
-  of its reader, so don't give each item a side effect. From the harness a
-  stream arrives as a handle: read it with
-  `call("stream.next", h, max_items=64)` → `{"items": [...], "done": bool}`
+  in docs/SDK.md. The generator runs only while its reader asks, one item
+  per read and nothing ahead; a read has no time limit, and a generator
+  that waits uses `when_closed` to stop when its reader leaves. From the
+  harness a stream arrives as a handle: read it with
+  `call("stream.next", h)` → `{"items": [the next item], "done": bool}`
   and end it early with `call("stream.close", h)`.
 - **Time limits:** a call into a plugin may run five minutes (set
   `timeout = 60` on the class to change it, up to an hour), `on_load` the

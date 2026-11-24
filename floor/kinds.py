@@ -1,19 +1,15 @@
 """Kinds: what a capability method is for.
 
 A method marked @capability("weather", kind="tool") is a member of the kind
-"tool". A kind is defined by one plugin's 'kinds' declaration (secondbrain.plugin
-.Plugin.kinds) or, for "dialog", "approval_mode" and "repl", by the floor on its own
-syscall classes. The definition says what shape a member has (its parameter
-names, or the several methods it is made of), which keywords a member may carry,
-and whether the kind is closed — only its definer may list and call members.
+"tool". A kind is defined by one plugin's 'kinds' declaration or, for "dialog",
+"approval_mode" and "repl", by the floor on its own syscall classes: the shape
+a member has, the keywords it may carry, and whether only the definer may list
+and call members (closed). docs/SDK.md, "Kinds".
 
-The floor keeps no table of its own. Definitions are read from the manifests on
-disk (every plugin discovered, running or not), so a member loading before its
-definer is still checked, and a closed kind stays closed while its definer is
-away — but not once its definer is gone from disk: a kind nobody defines any
-more is undefined, and its members are ordinary open methods again. Members
-are read from the manifests of the running boxes. The built-in
-capability "kinds" (floor/syscalls/kinds.py) lists and calls them.
+The floor keeps no table. Definitions are read from the manifests on disk
+(running or not), so a member loading before its definer is still checked and
+a closed kind stays closed while its definer is away; a kind nobody defines any
+more is undefined. Members are read from the running boxes' manifests.
 """
 from __future__ import annotations
 
@@ -22,7 +18,7 @@ import difflib
 import re
 from typing import TYPE_CHECKING, Iterable
 
-from secondbrain.manifest import Manifest, ManifestError, Method
+from secondbrain.manifest import Manifest, ManifestError, Method, _dotted
 from secondbrain.plugin import BUILTIN_MODES
 
 if TYPE_CHECKING:
@@ -280,11 +276,3 @@ def _optional(left: dict, right: dict) -> dict:
     if "enum" in other:
         return {"enum": other["enum"] + [None] * (None not in other["enum"])}
     return {}
-
-
-def _dotted(node: ast.AST) -> str:
-    if isinstance(node, ast.Name):
-        return node.id
-    if isinstance(node, ast.Attribute):
-        return f"{_dotted(node.value)}.{node.attr}"
-    return ""

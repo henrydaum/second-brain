@@ -94,15 +94,28 @@ class Notes(Plugin):
     @capability("notes")
     def reveal(self, sdk, key: str):
         return sdk.secrets.reveal(key)
+
+    @capability("notes")
+    def freeze(self, sdk) -> None:
+        self.settings = tuple(self.settings)                 # a plugin that replaced its dict with something else
+
+    @capability("notes")
+    def home(self, sdk) -> str:
+        return sdk.paths.get("self")
 '''
 
 
-def test_settings_read_write_and_secrets(d):
+@pytest.mark.parametrize("where", ("process", "inline"))
+def test_settings_read_write_and_secrets(d, where):
     store.write("settings", {"notes.max_results": 3})
-    box = open_plugin(plugin("notes", SETTINGS), d, where="process")
+    box = open_plugin(plugin("notes", SETTINGS), d, where=where)
     assert box.call("notes.limit") == 3                                          # stored settings reach the plugin
-    assert box.call("notes.read") == {"max_results": 3, "secret_api_key": "<secret:notes.secret_api_key>"}
+    assert box.call("notes.read") == {"max_results": 3, "secret_api_key": ""}    # an unset secret reads as empty
     box.call("notes.write", ["max_results", 25])
+    assert box.call("notes.limit") == 25                                         # self.settings follows a write, no reload
+    with pytest.raises(Failed) as err:                                           # a value is of its default's type
+        box.call("notes.write", ["max_results", "many"])
+    assert err.value.code == "invalid_argument"
     box.call("notes.write", ["secret_api_key", "hunter2"])
     assert box.call("notes.read", ["notes.max_results"]) == 25
     assert box.call("notes.read", ["secret_api_key"]) == "<secret:notes.secret_api_key>"   # never the value
@@ -111,6 +124,10 @@ def test_settings_read_write_and_secrets(d):
     with pytest.raises(Failed) as err:
         box.call("notes.reveal", ["max_results"])                                # only secrets are revealed
     assert err.value.code == "invalid_argument"
+    assert box.call("notes.home") == str(paths.BUNDLED.path / "plugins")        # its own folder (a single file's: where it is)
+    box.call("notes.freeze")
+    box.call("notes.write", ["max_results", 7])                                  # the write stands, and the plugin lives,
+    assert box.call("notes.read", ["max_results"]) == 7                          # though its own copy could not follow
 
 
 VAULT = '''
@@ -154,7 +171,7 @@ def test_plugins_and_app_syscalls(d):
     listed = {p["name"]: p for p in d.dispatch(Chain("floor"), "plugins.list", [], {})}
     assert listed["notes"]["running"] and not listed["idle"]["running"]
     desc = d.dispatch(Chain("floor"), "plugins.describe", ["notes"], {})
-    assert desc["grants"] == ["config.read", "config.write", "secrets.reveal"]
+    assert desc["grants"] == ["config.read", "config.write", "paths.get", "secrets.reveal"]
     bad = paths.WORKSPACE.path / "plugins" / "bad.py"
     bad.write_text("from secondbrain import Plugin\nclass B(Plugin):\n    name = 'bad'\n    def on_load(self, sdk):\n        eval('1')\n")
     assert d.dispatch(Chain("floor"), "plugins.validate", ["bad.py"], {})["ok"] is False
@@ -178,7 +195,7 @@ class Runner(Plugin):
 
     @capability("runner")
     def go(self, sdk, path: str, **kwargs):
-        return sdk.scripts.run(path, **kwargs)
+        return sdk.scripts.run(path, **kwargs)["value"]
 '''
 
 

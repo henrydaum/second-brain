@@ -9,7 +9,6 @@ docs/BOXES.md for boxes.
 
     python3 -m venv .venv && .venv/bin/pip install -e .[dev]
     .venv/bin/python main.py          # loads every plugin, watches the plugin folders, runs until Ctrl-C
-    .venv/bin/python main.py --check  # only reports what is in the plugin folders
     .venv/bin/python -m pytest        # tests
 
 ## Layout

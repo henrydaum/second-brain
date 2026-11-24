@@ -23,7 +23,7 @@ d = Dispatcher(answerer=ask_the_user)                # answerer(Dialog) -> "once
 box = open_plugin(manifest.read(path), d)            # start, on_load, then its capabilities are callable
 box.call("hello.greet", ["Henry"], chain=Chain("user"))
 box.stop()                                           # hide, let calls finish, on_unload, end
-run_script(path, d, n=21)                            # main(sdk, n=21) in a fresh process, returns its value
+run_script(path, d, kwargs={"n": 21})                # main(sdk, n=21) in a fresh process: {"value": ..., "printed": ...}
 ```
 
 ## 2. Two kinds, one interface
@@ -103,8 +103,9 @@ plugins inline too.
   default) count everything a call does, including the plugins it calls, except
   time spent waiting for the user to answer a dialog — which has no time limit. A process box
   that runs over is killed; an inline call can only be abandoned (it keeps its
-  thread). Reading a stream is held to the provider's per-call limit for each
-  read, and closing one to the same limit.
+  thread). Reading a stream has no limit (§5: a stream may be quiet for as
+  long as its reader will wait); closing one is held to the provider's
+  per-call limit.
 - Errors cross unchanged: `Denied` stays `Denied`, with its code, through any
   number of boxes. A plugin exception becomes `Failed` (code `error`) and the
   box stays up. A crashed box answers everything in flight with `box_exited`
@@ -125,18 +126,42 @@ Live objects never cross; data and references do.
   can't forge or borrow one. Handles die with their owner; one owner may have
   1000 open at once.
 - **Streams**: a method that `yield`s. The caller just iterates
-  (`for chunk in sdk.llm.stream(req)`). Items arrive as they are ready: each
-  read waits for one item, then takes what is queued, up to 64. The provider's
-  generator runs on a thread of its own in the provider's box, at most 256
-  items ahead of its reader (`QUEUE`, secondbrain/box.py); it starts at the
-  first read, so a stream never read runs nothing. Breaking out of the loop
-  closes it and the provider's `finally` runs. Items produced before an error
-  still arrive. The provider's code runs as part of the caller's chain: an SDK
-  call the generator makes between yields waits for the reader's next read and
-  runs under that read's chain and clocks, so a generator that calls the SDK
-  for every item moves one item per read. The floor's own streams
-  (`net.http(stream=True)`) are owned by the floor and work the same way.
-  Streams a plugin still holds when it stops are closed.
+  (`for chunk in sdk.llm.stream(req)`). Each read is one call into the
+  provider's box that runs its generator to the next `yield`, on that call's
+  own thread, and brings back the one item. Between reads the generator
+  rests at its `yield`: nothing runs ahead of the reader, a stream never
+  read runs nothing, and there is no thread or queue per stream. So the
+  generator's SDK calls are the reader's by construction — part of the read
+  that is running it, on its chain and clocks (an `sdk.scope` block the
+  generator holds open stays the generator's own across its yields).
+  - **A read has no time limit.** A stream may be quiet for as long as its
+    reader will wait (a follower between events, a model thinking); the
+    reader decides when to give up, by closing. `net.http` keeps its own
+    limit on a silent connection.
+  - **Closing** (`break`, or `stream.close()`) runs the generator's `finally`
+    before the close returns. If a read is inside the generator just then
+    (the close came from another thread, or the reader's box stopped), the
+    generator cannot be interrupted: the close calls what the generator
+    registered with `when_closed(fn)` — its way to stop waiting — and
+    returns, and that read closes the stream when the generator next
+    yields; its reader is told the stream is done.
+  - **Closing cascades.** A stream being read inside another stream's
+    generator is closed with it: closing a turn closes the model's stream,
+    the backend's and the socket in one go.
+  - **One read at a time**: a second read while one is in the generator is
+    refused (`in_use`); the first reader still gets every item.
+  - Items produced before an error still arrive, then the error.
+  - Streams a plugin still holds when it stops, or when its process dies,
+    are closed. The streams a plugin provides are closed just before it
+    stops, so each `finally` runs while the SDK still works; their readers
+    get `unknown_handle` — from the read they are inside, if they are in
+    one: a stream cut short by its provider is an error, never a clean end.
+  - The floor's own streams (`net.http(stream=True)`) are owned by the floor
+    and work the same way.
+
+  A read costs what a call costs (thousands a second, not millions): ample
+  for tokens and events; bulk data is better returned as a list, or yielded
+  in chunks.
 
 So an LLM backend is an ordinary plugin: it imports its provider library (so it
 runs in a process), keeps the client in `on_load`, and provides
@@ -150,7 +175,11 @@ function whose first parameter is `sdk` can be the entry), or a folder
 `scripts/<name>/main.py` with helper files beside it, read exactly as a
 plugin folder is (every file hashed and validated; `from .helper import x`).
 `run_script` reads and validates it, runs it in a fresh process box (named
-`script:<name>`), and returns what the function returns — the old Second Brain's contract. Its grants are found the
+`script:<name>`), and returns `{"value": what the function returned,
+"printed": what it printed}` — whoever ran a script wants its output, so a
+script's `print` comes back to the caller (a plugin's still goes to the
+log); if the script fails, the end of what it printed rides on the error. `scripts.run_code` runs source text the same way, from a file the
+floor keeps in its temp folder for the length of the run. Its grants are found the
 same way as a plugin's. Whether its code may run is judged like a plugin's
 (POLICY.md §3), with the caller's chain.
 

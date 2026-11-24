@@ -34,7 +34,7 @@ class HealthTracker(Plugin):
     def summary(self, sdk, days: int = 7) -> str:
         rows = sdk.db.query(table="health", limit=days)
         try:
-            chart = sdk.call("charts.draw", rows=rows)
+            chart = sdk.charts.draw(rows=rows)
         except sdk.Failed:
             chart = ""
         return chart
@@ -91,7 +91,6 @@ def test_manifest_reads_declarations_without_importing(tmp_path):
     assert m.defaults() == {"units": "metric"} and m.hooks == ("on_load",)
     # the SDK calls it makes are read from the code; one inside try/except is optional
     assert m.grants == ("charts.draw", "db.define", "db.insert", "db.query")
-    assert m.optional == ("charts",)
 
 
 def test_manifest_matches_the_imported_class(tmp_path):
@@ -101,7 +100,6 @@ def test_manifest_matches_the_imported_class(tmp_path):
     exec(compile(path.read_text(), str(path), "exec"), ns)
     m = manifest.read(path)
     assert list(ns["HealthTracker"].methods()) == [x.full_name for x in m.methods]
-    assert ns["HealthTracker"].provides() == list(m.provides)
 
 
 def test_grants_of_the_old_clear_command(tmp_path):
@@ -177,7 +175,7 @@ def test_a_plugin_cannot_reach_files_outside_itself(tmp_path):
     ("class X(Plugin):\n    name = 'x'\n    @capability('a')\n    async def go(self, sdk): pass", 5, "def go(self, sdk"),
     # an SDK use the floor cannot see through
     ("class X(Plugin):\n    name = 'x'\n    def on_load(self, sdk):\n        db = sdk.db\n        db.insert()", 5, "sdk.db.<method>"),
-    ("class X(Plugin):\n    name = 'x'\n    def on_load(self, sdk):\n        n = 'db.insert'\n        sdk.call(n)", 6, "literal"),
+    ("class X(Plugin):\n    name = 'x'\n    def on_load(self, sdk):\n        n = 'db.insert'\n        sdk.call(n)", 6, "sdk.<capability>.<method>"),
 ])
 def test_a_broken_plugin_is_refused_with_file_line_and_what_to_write(tmp_path, text, line, hint):
     with pytest.raises(ManifestError) as err:
@@ -191,7 +189,7 @@ def test_a_broken_plugin_is_refused_with_file_line_and_what_to_write(tmp_path, t
 def test_template_is_a_valid_plugin():
     from pathlib import Path
     m = manifest.read(Path(__file__).resolve().parent.parent / "templates" / "plugin.py")
-    assert m.provides == ("greet",) and m.grants == ("clock.now", "log.info") and m.optional == ("clock", "log")
+    assert m.provides == ("greet",) and m.grants == ("clock.now", "log.info")
 
 
 def test_read_script(tmp_path):
@@ -210,12 +208,12 @@ def local_sdk(name, table):
         if method not in table:
             raise Failed(f"'{method}' is not available to '{name}'", "unavailable")
         return table[method](*args, **kwargs)
-    return SDK(name, transport, table)
+    return SDK(name, transport)
 
 
 def test_sdk_sends_every_call_through_its_transport():
     seen = []
-    sdk = SDK("consumer", lambda m, a, k: seen.append((m, a, k)) or "ok", ["clock.now"])
+    sdk = SDK("consumer", lambda m, a, k: seen.append((m, a, k)) or "ok")
     assert sdk.clock.now() == "ok"
     assert sdk.notes.search("q", limit=2) == "ok"
     assert sdk.call("x.y", 1) == "ok"

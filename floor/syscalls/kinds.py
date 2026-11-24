@@ -5,12 +5,11 @@ which kinds are defined.
     sdk.kinds.list("tool")                                -> [{name, plugin, label, doc, params, schema, ...}]
     sdk.kinds.call("tool", "weather.forecast", {"city": "Paris"})
 
-A kind (floor/kinds.py) is a label on capability methods: @capability("weather",
-kind="tool"). kinds.call is the one way to call a method whose name is chosen at
-run time, and it reaches only members of the kind named — which is a literal in
-the caller's code, recorded as the grant "kind:tool". The call is then the
-caller's own: the member's policy, label, standing answers and timeouts apply
-as for sdk.weather.forecast(...). A closed kind answers to its definer alone.
+kinds.call is the one way to call a method whose name is chosen at run time. It
+reaches only members of the kind named — a literal in the caller's code,
+recorded as the grant "kind:tool" (kinds.list takes any name: listing reaches
+nothing) — and the call is then the caller's own, judged as
+sdk.weather.forecast(...) would be. A closed kind answers to its definer alone.
 """
 from __future__ import annotations
 

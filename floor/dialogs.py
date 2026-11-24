@@ -1,31 +1,15 @@
 """Dialogs: questions the floor puts to the person, and who may answer them.
 
-A dialog is one question with a typed answer — an approval ("may 'cleaner'
-delete these files?"), or something a plugin asks through sdk.dialog ("Which
-folder?"). The floor does not draw dialogs itself. It hands each one to every
-answerer at once and takes the first valid answer:
+A dialog is one question with a typed answer: an approval, or something a
+plugin asks through sdk.dialog. The floor draws nothing itself: it hands each
+dialog to every answerer at once — the callables a front end gave it, and every
+running plugin with a member of the kind "dialog" (its own asker included: it
+may be the very channel the person uses) — and takes the first valid answer;
+the others hear it was answered (.cancel(id), or {"kind": "cancel", "id"}).
 
-  native answerers   callables the front end gives the floor (the terminal's
-                     prompt, a test's script). answer(dialog) -> answer or None.
-                     One with a .cancel(id) attribute hears when another
-                     answerer got there first.
-  plugin answerers   running plugins with a method of the kind "dialog"
-                     (@capability("screen", kind="dialog")). The method gets the
-                     dialog as plain data (Dialog.data) and returns the answer,
-                     or None to leave it to the others; when another answerer
-                     got there first it is called again with
-                     {"kind": "cancel", "id": ...}, so it can take the question
-                     off the screen.
-
-An answerer that raises, returns None or returns an answer that does not fit
-the dialog's type is passed over. A dialog waits until it is answered: there is
-no time limit (a front end that wants one imposes it itself). If nobody can
-answer at all, every answerer passes, or the floor stops first, the answer is
-None — for an approval, that is a no.
-
-Every running dialog plugin is asked, including one whose own work raised the
-question — it may be the very channel the person is using. Installing one is
-trusting it with the person's questions, approvals among them.
+An answerer that raises, returns None or answers off-type is passed over. A
+dialog has no time limit. If nobody can answer, or the floor stops first, the
+answer is None — for an approval, a no. docs/SDK.md, "Asking the person".
 """
 from __future__ import annotations
 
@@ -49,7 +33,6 @@ logger = logging.getLogger("floor.dialogs")
 CANCEL_TIMEOUT = 10.0      # seconds a dialog plugin may take to hear a dialog was cancelled
 POLL = 0.5                 # seconds between looks at whether the floor is stopping or a dialog plugin went away
 MAX_TEXT = 100_000         # longest text answer
-KINDS = ("approval", "input")
 TYPES = ("choice", "boolean", "text", "number", "integer")
 
 _ids = itertools.count(1)
@@ -59,19 +42,12 @@ Answerer = Callable[["Dialog"], Any]
 
 @dataclass
 class Dialog:
-    """One question for the person.
-
-    kind      "approval" (the floor asks leave for a call) or "input" (a plugin asks)
-    title     one line: what is being asked
-    body      more words, or ""
-    type      what kind of answer: "choice" (one of options), "boolean",
-              "text", "number" or "integer"
-    options   for a choice: [{"answer": ..., "label": ...}], in order
-    default   the answer to suggest, or None
-    detail    for an approval, the whole request as plain data (Question.data);
-              for input, who asks: {"who", "chain"}
-    question  for an approval, the Question itself (native answerers only)
-    """
+    """One question for the person. 'kind' is "approval" (the floor asks leave
+    for a call) or "input" (a plugin asks); 'type' is the answer's: "choice" (one
+    of 'options': [{"answer", "label"}]), "boolean", "text", "number", "integer".
+    'detail' is the whole request as plain data for an approval (Question.data),
+    and who asks for input ({"who", "chain"}); 'question' is the Question itself
+    (native answerers only)."""
     title: str
     body: str = ""
     type: str = "text"
@@ -129,15 +105,8 @@ class Dialogs:
         floor stopped). Time spent here does not count against the callers'
         timeouts."""
         chain = chain or Chain()
-        clocks = list(chain.clocks)
-        for clock in clocks:
-            clock.pause()
-        try:
-            with self._lock:
-                return self._broadcast(dialog, chain)
-        finally:
-            for clock in clocks:
-                clock.resume()
+        with chain.paused(), self._lock:
+            return self._broadcast(dialog, chain)
 
     def close(self) -> None:
         """The floor is stopping: every open dialog ends now, unanswered."""

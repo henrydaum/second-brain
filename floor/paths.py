@@ -1,33 +1,15 @@
 """Where things live. The one place a path is spelled out.
 
-Two places on disk:
+ROOT_DIR is the checkout (code and bundled plugins; never written at run time).
+DATA_DIR is everything mutable, never inside the checkout: the platform's
+app-data folder, or $SECOND_BRAIN_DATA. Three *trees* hold extension code —
+workspace (DATA_DIR/workspace, the agent's), installed (DATA_DIR/installed, the
+plugin store's), bundled (ROOT_DIR/bundled) — each with the same *roots*
+inside: plugins (scanned) and scripts (run by name). The most specific tree
+wins, workspace > installed > bundled; everything reads TREES in that order.
 
-  ROOT_DIR  the checkout: code and bundled plugins. Never written at run time.
-  DATA_DIR  everything mutable. Never inside the checkout. Defaults to the
-            platform app-data folder — ~/.local/share/second-brain on Linux,
-            ~/Library/Application Support/Second Brain on macOS,
-            %LOCALAPPDATA%/Second Brain on Windows — or $SECOND_BRAIN_DATA.
-
-Three *trees* hold extension code, each with the same *roots* (folders) inside:
-
-  tree        where                 who writes it
-  workspace   DATA_DIR/workspace    the agent
-  installed   DATA_DIR/installed    the plugin store
-  bundled     ROOT_DIR/bundled      ships with the app
-
-  root        what is in it
-  plugins     one plugin per .py file, found by scanning; subfolders are helpers, not scanned
-  scripts     .py files run by name, never scanned (same contract as the old Second Brain)
-
-Precedence is workspace > installed > bundled: the most specific tree wins,
-so the agent's draft overrides the package it is a draft of. Everything reads
-TREES in that one order.
-
-Rules that keep this file useful for the life of the project:
-  * Import the module, not the names: 'from floor import paths; paths.TEMP'.
-    relocate() rebinds the names (tests do this), and a copied name goes stale.
-  * A new folder gets a name here before any code uses it.
-  * A root is listed only if the floor itself routes files in it.
+Import the module, not the names ('from floor import paths; paths.TEMP'):
+relocate() rebinds them, and a copied name goes stale.
 """
 from __future__ import annotations
 
@@ -44,7 +26,6 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 class Tree:
     name: str          # "workspace" | "installed" | "bundled"
     path: Path
-    writer: str        # who puts files here: "agent" | "store" | "app"
 
 
 ROOTS = ("plugins", "scripts")
@@ -75,9 +56,9 @@ def relocate(data_dir: str | Path | None = None, bundled: str | Path | None = No
     DATA_DIR = Path(data_dir or os.environ.get("SECOND_BRAIN_DATA") or default_data_dir()).resolve()
     LOGS = DATA_DIR / "logs"
     TEMP = DATA_DIR / "temp"
-    WORKSPACE = Tree("workspace", DATA_DIR / "workspace", "agent")
-    INSTALLED = Tree("installed", DATA_DIR / "installed", "store")
-    BUNDLED = Tree("bundled", Path(bundled).resolve() if bundled else ROOT_DIR / "bundled", "app")
+    WORKSPACE = Tree("workspace", DATA_DIR / "workspace")
+    INSTALLED = Tree("installed", DATA_DIR / "installed")
+    BUNDLED = Tree("bundled", Path(bundled).resolve() if bundled else ROOT_DIR / "bundled")
     TREES = (WORKSPACE, INSTALLED, BUNDLED)
 
 
@@ -94,7 +75,7 @@ def use_workspace(folder: str | Path | None) -> bool:
     for own in (DATA_DIR, ROOT_DIR):                 # the workspace is written freely: keep Second Brain's own out of it
         if path != DATA_DIR / "workspace" and (path == own or own in path.parents or path in own.parents):
             raise OSError(f"{path} would put Second Brain's own files ({own}) inside the workspace")
-    WORKSPACE = Tree("workspace", path, "agent")
+    WORKSPACE = Tree("workspace", path)
     TREES = (WORKSPACE, INSTALLED, BUNDLED)
     for r in ROOTS:
         (path / r).mkdir(parents=True, exist_ok=True)

@@ -71,7 +71,7 @@ class Top(Plugin):
     @capability("top")
     def script(self, sdk) -> dict:
         with sdk.scope(job="j1"):
-            return sdk.scripts.run("ctx.py")
+            return sdk.scripts.run("ctx.py")["value"]
 
     @capability("top")
     def read(self, sdk) -> list:

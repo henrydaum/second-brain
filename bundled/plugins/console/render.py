@@ -91,6 +91,11 @@ def tool_result(event):
     return "  -> " + one_line(event.get("result"))
 
 
+def hook_failed(event):
+    """'(hook memory.remember failed: the reason)' for a hook_failed event."""
+    return one_line(f"(hook {event.get('hook', '?')} failed: {event.get('error', '')}", 2 * SHORT) + ")"
+
+
 def short(title, limit=TITLE):
     """A title cut to 'limit' characters ("..." at the end when cut)."""
     title = " ".join(str(title or "").split()) or "New conversation"

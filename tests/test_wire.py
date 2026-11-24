@@ -21,7 +21,7 @@ def test_json_and_bytes_cross_and_nothing_else():
 
 def test_messages_are_framed_checked_and_capped(monkeypatch):
     buf = io.BytesIO()
-    wire.write(buf, {"k": "call", "id": 1, "method": "a.b", "args": [b"raw"], "kwargs": {}})
+    buf.write(wire.pack({"k": "call", "id": 1, "method": "a.b", "args": [b"raw"], "kwargs": {}}))
     buf.seek(0)
     assert wire.read(buf) == {"k": "call", "id": 1, "method": "a.b", "args": [b"raw"], "kwargs": {}}
     assert wire.read(buf) is None

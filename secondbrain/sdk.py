@@ -8,15 +8,8 @@ which plugin provides the method, whether this plugin may call it, whether to
 ask the user. Plugin code cannot tell which kind of box it is in.
 
 Anything missing — a capability nobody provides right now, or a method it does
-not have — raises Failed when called, so optional use is just try/except:
-
-    try:
-        chart = sdk.charts.draw(rows=rows)
-    except sdk.Failed:
-        chart = ""
-
-The method list the floor gave this box (available()) is for introspection;
-the floor, not the SDK, is the authority on what may be called.
+not have — raises Failed when called, so optional use is just try/except
+sdk.Failed. The floor, not the SDK, is the authority on what may be called.
 """
 from __future__ import annotations
 
@@ -26,7 +19,7 @@ import math
 import re
 import threading
 from dataclasses import dataclass
-from typing import Any, Callable, Iterable
+from typing import Any, Callable
 
 Transport = Callable[[str, list, dict], Any]     # (method, args, kwargs) -> value
 
@@ -92,11 +85,30 @@ def handle(obj: Any) -> Kept:
     return Kept(obj)
 
 
+_feeding = threading.local()    # .feed: the stream whose body this thread is running, if any (secondbrain/box.py sets it)
+
+
+def when_closed(fn: Callable[[], None]) -> None:
+    """From inside a stream's body, once, before it waits for something: if
+    the stream is closed from another thread while the body is busy (blocked
+    in a wait or a read), that thread calls fn, so the body can give up at
+    once. Called at once if the stream is closed already. The body then ends
+    at its next yield, as a closed stream's does. Harmless anywhere else."""
+    feed = getattr(_feeding, "feed", None)
+    if feed is None:
+        return
+    with feed.lock:
+        if fn not in feed.hooks:                    # the same one again (a loop): once is enough
+            feed.hooks.append(fn)
+        late = feed.closed
+    if late:
+        fn()
+
+
 class Stream:
     """What a caller gets from a method that yields: iterate it like any iterator.
-    Items arrive in batches; stopping early (break) tells the provider to stop."""
-
-    BATCH = 64
+    Each step asks the provider for its next item and waits for it, however
+    long; stopping early (break) closes the stream, and the provider's finally runs."""
 
     def __init__(self, sdk: "SDK", handle: Handle) -> None:
         self._sdk, self.handle = sdk, handle
@@ -106,12 +118,28 @@ class Stream:
         done = False
         try:
             while not done:
-                batch = self._sdk._transport("stream.next", [self.handle], {"max_items": self.BATCH})
+                batch = self._read()
                 done = batch["done"]
                 yield from batch["items"]
+        except Failed as e:
+            done = e.code == "in_use"               # another reader is inside it: theirs to finish or close, not ours
+            raise
         finally:
             if not done:
                 self.close()
+
+    def _read(self) -> dict:
+        feed = getattr(_feeding, "feed", None)
+        when_closed(self.close)                     # read inside another stream's body: closing that one closes this one
+        try:
+            return self._sdk._transport("stream.next", [self.handle], {})
+        except Failed:
+            if not self._closed:
+                raise
+            return {"items": [], "done": True}      # closed under us, from another thread: the stream just ends
+        finally:
+            if feed is not None:
+                feed.hooks.remove(self.close)
 
     def close(self) -> None:
         if not self._closed:
@@ -152,7 +180,7 @@ class Namespace:
         return sorted(c[len(p):] for c in self._sdk.available() if c.startswith(p))
 
     def __repr__(self) -> str:
-        return f"<sdk.{self._capability}: {', '.join(dir(self)) or 'nothing available'}>"
+        return f"<sdk.{self._capability}>"
 
 
 MAX_TAGS = 16             # context tags on one chain of calls
@@ -182,12 +210,10 @@ class SDK:
     Failed = Failed      # so plugin code can write 'except sdk.Failed'
     Denied = Denied
 
-    def __init__(self, plugin: str, transport: Transport, available: Iterable[str] = ()) -> None:
+    def __init__(self, plugin: str, transport: Transport) -> None:
         self.plugin = plugin
         self._transport = transport
-        self._available: tuple[str, ...] = ()
         self._here = threading.local()    # the call this thread is serving: .caller, .tags; .scoped by scope()
-        self.update(available)
 
     # --- the call now running -----------------------------------------------------------
     @property
@@ -227,18 +253,10 @@ class SDK:
             here.scoped = scoped
         return before
 
-    def update(self, available: Iterable[str]) -> None:
-        """Replace the list of available methods (the floor sends it on change)."""
-        names = tuple(sorted(available))
-        for name in names:
-            parts = name.split(".")
-            if len(parts) != 2 or not all(_PART.match(p) for p in parts):
-                raise ValueError(f"method name must be 'capability.method': {name!r}")
-        self._available = names
-
     def available(self) -> list[str]:
-        """Names of the methods this plugin can call right now."""
-        return list(self._available)
+        """Names of the methods that can be called right now, sorted: the floor's
+        answer at this moment (sdk.info.list() has the same, with what each does)."""
+        return sorted(m["name"] for m in self._transport("info.list", [], {}))
 
     # --- a policy's answers (see secondbrain.plugin.policy) ----------------------------
     @staticmethod
@@ -267,4 +285,4 @@ class SDK:
         return Namespace(self, capability)
 
     def __repr__(self) -> str:
-        return f"<SDK for {self.plugin}: {', '.join(self._available) or 'nothing available'}>"
+        return f"<SDK for {self.plugin}>"

@@ -35,8 +35,6 @@ NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 CAPABILITY_MARK = "__capability__"
 POLICY_MARK = "__policy__"
 LABEL_MARK = "__label__"
-KIND_MARK = "__kind__"
-META_MARK = "__meta__"
 MAX_LABEL = 80                 # characters in a capability method's human-readable label
 MAX_TIMEOUT = 3600.0           # the longest 'timeout' a plugin may declare, in seconds
 MAX_MEMORY_MB = 16384          # the most 'memory_mb' a plugin may declare
@@ -76,8 +74,6 @@ def capability(name: str, label: str = "", kind: str = "", **meta: Any) -> Calla
     def mark(method: Callable) -> Callable:
         setattr(method, CAPABILITY_MARK, name)
         setattr(method, LABEL_MARK, label)
-        setattr(method, KIND_MARK, kind)
-        setattr(method, META_MARK, dict(meta))
         return method
     return mark
 
@@ -128,11 +124,8 @@ class Plugin:
       subprocess   True: always run in its own process, even if it ships with the app
       timeout      seconds one call into it may run (default 300, at most 3600)
       memory_mb    its memory ceiling when it runs in its own process (default 4096, at most 16384)
-      min_approval_mode  an approval mode its work also runs under, besides the person's
-                   choice: "lockdown" (never ask the person; refuse what needs approval),
-                   "ask" (never allow without asking) or a mode a plugin offers. It can only
-                   tighten: every mode in force answers a request and the strictest answer
-                   wins. "" = none
+      lockdown     True: its work never asks the person and is never waved through by an
+                   approval mode — what needs approval is refused, unless always allowed
       kinds        the kinds of method this plugin defines — what a member is for, and
                    what shape it has. Other plugins mark members with
                    @capability("x", kind="parser", ...); this plugin lists and calls them
@@ -178,7 +171,7 @@ class Plugin:
     subprocess: bool = False
     timeout: float = 300.0
     memory_mb: int = 4096
-    min_approval_mode: str = ""
+    lockdown: bool = False
     kinds: dict[str, dict[str, Any]] = {}
 
     def __init__(self, settings: dict[str, Any] | None = None) -> None:
@@ -206,7 +199,3 @@ class Plugin:
         """method name ("notes.delete") -> function, for every @policy on this class."""
         return {getattr(fn, POLICY_MARK): fn for fn in vars(cls).values()
                 if callable(fn) and getattr(fn, POLICY_MARK, None)}
-
-    @classmethod
-    def provides(cls) -> list[str]:
-        return list(dict.fromkeys(m.split(".")[0] for m in cls.methods()))

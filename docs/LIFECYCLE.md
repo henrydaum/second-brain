@@ -54,7 +54,7 @@ settles.
   capability, needing the user's approval to run its code (POLICY.md §3), or
   unloaded on request.
 - **LOADING** — its box is starting and `on_load` is running.
-- **ACTIVE** — callable; its capabilities are in every box's SDK table.
+- **ACTIVE** — callable; its capabilities answer in every plugin's SDK.
 - **UNLOADING** — withdrawn; calls in flight finish; `on_unload` runs; the
   box stops. Then PENDING again.
 - **FAILED** — not a loadable plugin, its load threw, or its box died. Left

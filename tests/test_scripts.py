@@ -1,8 +1,9 @@
-"""Scripts: the limits a script declares for itself, scripts.run and scripts.list.
+"""Scripts: the limits a script declares for itself, scripts.run, scripts.run_code and scripts.list.
 
 Tenet 10 (scripts): a script is judged call by call, as part of its caller's chain. Tenet 1 as
 scripts see it: a script's limits and helpers are read from its source, and a bad one is refused
-with the file and line. Tenet 5: a script runs in its own process and is held to its own clock.
+with the file and line. Tenet 5: a script runs in its own process and is held to its own clock; what comes back is its
+value and what it printed.
 """
 import pytest
 
@@ -34,6 +35,11 @@ def call(d, method, *args, chain=USER, **kwargs):
     return d.dispatch(chain, method, list(args), kwargs)
 
 
+def value(d, *args, **kwargs):
+    """What the script's function returned (scripts.run answers {"value", "printed"})."""
+    return call(d, "scripts.run", *args, **kwargs)["value"]
+
+
 def script_boxes(d):
     return [name for name in d.boxes if name.startswith("script:")]
 
@@ -59,7 +65,7 @@ def test_a_script_gets_the_time_and_memory_it_declares(d, monkeypatch):
     start = boxes.ProcessBox.start
     monkeypatch.setattr(boxes.ProcessBox, "start", lambda box: (seen.append(box.memory_mb), start(box))[1])
     script("small.py", "memory_mb = 512\n\ndef main(sdk):\n    return 'ran'\n")
-    assert call(d, "scripts.run", "small.py") == "ran" and seen == [512]
+    assert value(d, "small.py") == "ran" and seen == [512]
     script("short.py", "timeout = 1\n" + NAP)
     with pytest.raises(Failed) as err:
         call(d, "scripts.run", "short.py", seconds=4)                    # 4 s of work against its own 1 s
@@ -73,10 +79,32 @@ def test_a_script_is_judged_as_part_of_the_callers_chain(d, tmp_path):
     outside = tmp_path / "elsewhere" / "a.md"
     outside.parent.mkdir()
     script("write.py", "def main(sdk, path):\n    return sdk.fs.write(path, 'hi')['bytes']\n")
-    assert call(d, "scripts.run", "write.py", path=str(paths.WORKSPACE.path / "a.md")) == 2
+    assert value(d, "write.py", path=str(paths.WORKSPACE.path / "a.md")) == 2
     with pytest.raises(Denied) as err:
         call(d, "scripts.run", "write.py", path=str(outside))
     assert err.value.code == "unattended" and not outside.exists()
+
+
+def test_a_script_returns_its_value_and_what_it_printed_and_source_text_runs_the_same_way(d, tmp_path):
+    script("talk.py", "def main(sdk, n=1):\n    print('hello', n)\n    print('twice')\n    return n + 1\n")
+    assert call(d, "scripts.run", "talk.py", n=4) == {"value": 5, "printed": "hello 4\ntwice\n"}
+    source = "def main(sdk, path):\n    print(sdk.fs.exists(path))\n    return sdk.fs.write(path, 'hi')['bytes']\n"
+    inside, outside = str(paths.WORKSPACE.path / "b.md"), tmp_path / "b.md"
+    assert call(d, "scripts.run_code", source, path=inside) == {"value": 2, "printed": "False\n"}
+    with pytest.raises(Denied) as err:                                   # the same judging, on the caller's chain
+        call(d, "scripts.run_code", source, path=str(outside))
+    assert err.value.code == "unattended" and not outside.exists()
+    with pytest.raises(Failed) as err:                                   # the same validator
+        call(d, "scripts.run_code", "import os\n\ndef main(sdk):\n    return os.getcwd()\n")
+    assert err.value.code == "invalid" and "code.py:1" in str(err.value)
+    with pytest.raises(Failed) as err:                                   # text that cannot be a file is invalid too
+        call(d, "scripts.run_code", "def main(sdk):\n    return '\udc80'\n")
+    assert err.value.code == "invalid"
+    with pytest.raises(Failed) as err:                                   # a failure carries what was printed before it
+        call(d, "scripts.run_code", "def main(sdk):\n    print('got this far')\n    return 1 / 0\n")
+    assert "ZeroDivisionError" in str(err.value) and "got this far" in str(err.value)
+    assert not script_boxes(d) and not list(paths.TEMP.glob("code_*"))   # nothing left running, no file left behind
+    assert not list((paths.WORKSPACE.path / "scripts").glob("*code*"))   # and none was put among the person's scripts
 
 
 # --- scripts.list and folder scripts ------------------------------------------------
@@ -101,10 +129,10 @@ def test_a_folder_script_runs_with_its_helpers_and_a_bad_helper_is_refused(d):
     sm = manifest.read_script(folder)
     assert (sm.entry, list(sm.files)) == ("main.py", ["main.py", "words.py", "more/deep.py"])
     for how in ("tidy", "tidy/main.py"):
-        assert call(d, "scripts.run", how, word="yo") == "YO!", how
+        assert value(d, how, word="yo") == "YO!", how
     (folder / "words.py").write_text(TIDY["words.py"].replace("upper", "lower"))
     assert manifest.read_script(folder).digest != sm.digest                 # a helper's edit changes the hash
-    assert call(d, "scripts.run", "tidy", word="YO") == "yo!"
+    assert value(d, "tidy", word="YO") == "yo!"
     folder_script("tidy", {**TIDY, "words.py": "import os\n\ndef shout(sdk, word):\n    return os.getcwd()\n"})
     with pytest.raises(Failed) as err:
         call(d, "scripts.run", "tidy")
@@ -125,4 +153,4 @@ def test_list_names_every_script_and_what_is_wrong_with_it(d):
     assert (tidy["functions"], tidy["doc"], tidy["error"]) == (["main", "dry_run"], "Tidy the notes folder.", "")
     assert "broken.py:1" in listed[("workspace", "broken.py")]["error"]
     assert listed[("workspace", "empty")]["error"] and listed[("workspace", "helped")]["error"] == ""
-    assert call(d, "scripts.run", listed[("bundled", "report.py")]["path"]) == "bundled"   # a listed path is one run() takes
+    assert value(d, listed[("bundled", "report.py")]["path"]) == "bundled"   # a listed path is one run() takes

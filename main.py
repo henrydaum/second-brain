@@ -4,7 +4,6 @@ until asked to stop.
 Run:  python main.py           load plugins and keep running (Ctrl-C to stop); on a
                                terminal, lend it to the plugin with a "repl" member
       python main.py --no-repl don't: run headless, as a service does
-      python main.py --check   only report what is in the plugin folders, then exit
 (data folder: see floor/paths.py, or set $SECOND_BRAIN_DATA)
 """
 from __future__ import annotations
@@ -16,7 +15,7 @@ import sys
 import threading
 import time
 
-from floor import discovery, kinds, log, paths
+from floor import kinds, log, paths
 from floor.policy import Chain
 from floor.run import Floor
 from floor.syscalls import terminal
@@ -24,37 +23,6 @@ from floor.syscalls import terminal
 logger = logging.getLogger("floor.main")
 
 REPL_WAIT = 5.0            # seconds after start for a plugin with a "repl" member to be running
-
-
-def boot(console: bool = True) -> discovery.Discovery:
-    """Set up the folders and logging, and report what the plugin folders hold."""
-    paths.ensure_layout()
-    log.setup(console=console)
-    logger.info("starting; data folder %s", paths.DATA_DIR)
-    found = discovery.discover(paths.dirs("plugins"))
-    logger.info("found %d plugin(s): %s", len(found.plugins), ", ".join(found.plugins) or "none")
-    for cap, names in found.providers().items():
-        if len(names) > 1:
-            logger.warning("capability '%s' is provided by more than one plugin: %s", cap, ", ".join(names))
-    for loser, winner in found.shadowed:
-        logger.info("%s is shadowed by %s", loser.path, winner.path)
-    for name, warnings in found.warnings.items():
-        for w in warnings:
-            logger.warning("%s: %s", name, w)
-    for e in found.errors:
-        logger.error("%s", e)
-    return found
-
-
-def check() -> int:
-    found = boot()
-    print(f"data: {paths.DATA_DIR}")
-    print(f"log: {log.log_file()}")
-    print(f"plugins: {len(found.plugins)}")
-    for m in found.plugins.values():
-        print(f"  {m.name}  ({m.path})")
-        print(f"      provides {list(m.provides)}  requires {list(m.requires)}  grants {list(m.grants)}")
-    return 0
 
 
 def hand_over(floor: Floor) -> None:
@@ -118,8 +86,7 @@ def run(argv: list[str] = ()) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    argv = sys.argv[1:] if argv is None else argv
-    return check() if "--check" in argv else run(argv)
+    return run(sys.argv[1:] if argv is None else argv)
 
 
 if __name__ == "__main__":

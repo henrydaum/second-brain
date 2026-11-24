@@ -148,6 +148,12 @@ def test_stopping_early_closes_the_connection(d, sdk, server):
     while time.monotonic() < deadline and "hung up" not in SENT.get("/stall", []):
         time.sleep(0.05)
     assert "hung up" in SENT["/stall"]
+    stream = sdk.net.http(f"{server}/stall", stream=True)
+    items = iter(stream)
+    assert [next(items)["status"], next(items)] == [200, "one\n"]      # the next read waits 2 s for 'two'
+    threading.Timer(0.3, stream.close).start()                        # closed from another thread meanwhile
+    start = time.monotonic()
+    assert list(items) == [] and time.monotonic() - start < 1.5       # the waiting read ends there and then
 
 
 FETCHER = '''

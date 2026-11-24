@@ -132,7 +132,15 @@ def test_a_command_naming_second_brains_own_files_always_asks(run, tmp_path):
     for argv, cwd in ((["cat", str(settings)], None), (["cat", "alias.txt"], here),
                       (["rm", str(paths.ROOT_DIR / "floor" / "policy.py")], None)):
         assert offered(run(argv, cwd=cwd)) is None, argv
+    policy.remember("proc.run", ["head", "grep", "cp"])                  # nor through a word the shell expands
+    for line, cwd in (("head -n 5 ../s*", None), ("head s*", str(paths.DATA_DIR)), ("grep KEY ../*", None),
+                      ("cp ../{settings,x}.json .", None), ("head p*/../../settings.json", None)):
+        assert offered(run(line, "default", cwd=cwd)) is None, line
+    assert run("head n*", "default", cwd=here) is FREE                   # a glob that matches none of ours
     assert run(["rm", "settings.json"], cwd=here) is FREE                # a file of that name elsewhere is not ours
+    (paths.DATA_DIR / "notes.txt").write_text("hello")                   # nor is the rest of the data folder:
+    assert run(["cat", "notes.txt"], cwd=str(paths.DATA_DIR)) is FREE    # a file a plugin keeps there is like any other
+    assert offered(run(["cat", "installed.json"], cwd=str(paths.DATA_DIR))) is None
 
 
 def test_the_rule_asks_and_never_refuses_on_its_own(run):

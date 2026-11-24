@@ -16,7 +16,7 @@ from secondbrain import Plugin, capability
 
 import re
 
-from .wrap import HEADER_LINES, script_for, digest
+from .wrap import HEADER_LINES, script_for
 
 STATE_FOLDER = ".secondbrain/code"       # in the workspace: one JSON file of state per conversation
 MAX_PRINTED = 20_000                     # characters of printed output handed back
@@ -54,25 +54,19 @@ class Code(Plugin):
         conversation = sdk.context.get("conversation", "")
         state = self._state(sdk, conversation)
         limit = int(timeout) if timeout else int(sdk.config.read("timeout"))
-        name = f"_run_{digest(conversation, code)}.py"
-        path = f"{sdk.paths.get('scripts')}/{name}"
         try:
             text = script_for(code, limit)
         except SyntaxError as e:
             raise sdk.Failed(f"the code does not parse: line {e.lineno}: {e.msg}", "invalid_argument") from None
-        sdk.fs.write(path, text)
         try:
-            out = sdk.scripts.run(path, state=state)
+            ran = sdk.scripts.run_code(text, state=state)
         except sdk.Failed as e:                  # point at the model's own line numbers, not the script's
-            text = re.sub(r"_run_\w+\.py:(\d+)", lambda m: f"line {max(1, int(m.group(1)) - HEADER_LINES)}", str(e))
-            text = re.sub(r"'script:_run_\w+' was refused by the validator: ", "refused: ", text)
+            text = re.sub(r"\S*code\.py:(\d+)", lambda m: f"line {max(1, int(m.group(1)) - HEADER_LINES)}", str(e))
+            text = re.sub(r"'script:code\w*' was refused by the validator: ", "refused: ", text)
             raise sdk.Failed(text, e.code, e.retryable) from None
-        finally:
-            try:
-                sdk.fs.delete(path)
-            except sdk.Failed:
-                pass
-        printed = out.get("printed", "")
+        printed, out = ran["printed"], ran["value"]
+        if not isinstance(out, dict) or "state" not in out:        # the code said 'return x' itself: that is its result
+            out = {"result": out, "state": state}
         if len(printed) > MAX_PRINTED:
             printed = printed[:MAX_PRINTED // 2] + "\n... (cut) ...\n" + printed[-MAX_PRINTED // 2:]
         self._keep(sdk, conversation, out.get("state") or {})

@@ -1,10 +1,11 @@
 """The approval mode at work: lockdown refuses, ask asks, yolo allows, a
-plugin's mode answers; every mode in force is asked and the strictest answer
-wins, so a plugin's own min_approval_mode only tightens, along the whole chain;
-dialog.approve follows the mode.
+plugin's mode answers; a plugin that declares lockdown = True puts everything
+beneath it in the chain in lockdown; the person's standing answers outrank
+both; dialog.approve follows the mode.
 
-Tenet pinned: 4 (approval modes — lockdown, ask, yolo, a plugin's mode — answer and the strictest
-wins; a plugin's minimum only tightens; some questions are the person's alone; nobody there is no)."""
+Tenet pinned: 4 (approval modes — lockdown, ask, yolo, a plugin's mode — answer; a plugin's lockdown
+refuses what would ask; "always deny" then "always allow" come first; some questions are the person's
+alone; nobody there is no)."""
 import textwrap
 
 import pytest
@@ -38,8 +39,8 @@ class Writer(Plugin):
         return sdk.approvals.set_mode(mode)
 
     @capability("writer")
-    def in_force(self, sdk) -> dict:
-        return sdk.approvals.in_force()
+    def mode(self, sdk) -> str:
+        return sdk.approvals.mode()
 
     @capability("writer")
     def modes(self, sdk) -> list:
@@ -68,7 +69,7 @@ from secondbrain import Plugin, capability
 
 class Locked(Plugin):
     name = "locked"
-    min_approval_mode = "lockdown"
+    lockdown = True
 
     @capability("locked")
     def write(self, sdk, path: str) -> int:
@@ -79,24 +80,12 @@ class Locked(Plugin):
         return sdk.writer.write(path)
 
     @capability("locked")
-    def in_force(self, sdk) -> dict:
-        return sdk.approvals.in_force()
+    def ask(self, sdk, title: str) -> object:
+        return sdk.dialog.ask(title)
 
     @capability("locked")
     def to(self, sdk, mode: str) -> str:
         return sdk.approvals.set_mode(mode)
-'''
-
-STRICT = '''
-from secondbrain import Plugin, capability
-
-class Strict(Plugin):
-    name = "strict"
-    min_approval_mode = "ask"
-
-    @capability("strict")
-    def write(self, sdk, path: str) -> int:
-        return sdk.fs.write(path, "hi")["bytes"]
 '''
 
 
@@ -116,7 +105,7 @@ def write(name, source):
 @pytest.fixture
 def life(logfile):
     paths.ensure_layout()
-    for name, source in (("writer", WRITER), ("careful", CAREFUL), ("locked", LOCKED), ("strict", STRICT)):
+    for name, source in (("writer", WRITER), ("careful", CAREFUL), ("locked", LOCKED)):
         write(name, source)
     person = Person()
     life = Lifecycle(Dispatcher(answerer=person))
@@ -163,7 +152,7 @@ def test_lockdown_refuses_ask_asks_and_yolo_allows(life, out):
     assert call(life, "writer.to", "ask") == "ask"                   # the way out: the person's yes
     call(life, "writer.to", "lockdown")
     asked = len(life.person.asked)
-    with pytest.raises(Denied) as err:                               # but a chain's lockdown lets nothing through
+    with pytest.raises(Denied) as err:                               # but a plugin's lockdown lets nothing through
         call(life, "locked.to", "ask")
     assert err.value.code == "lockdown" and len(life.person.asked) == asked
 
@@ -184,83 +173,60 @@ def test_a_plugins_mode_answers(life, out):
     assert call(life, "writer.write", outside(out, "yes2.md")) == 2 and life.person.asked[-1].mode == "ask"
 
 
-# --- a plugin's own minimum, along the chain ------------------------------------------------------
+# --- a plugin's lockdown, and the person's standing answers ---------------------------------------
 
-def test_a_plugins_min_approval_mode_only_tightens(life, out):
+def test_a_plugins_lockdown_refuses_what_would_ask_for_everything_beneath_it(life, out):
     life.person.answers = ["once"]
     call(life, "writer.to", "yolo")
-    with pytest.raises(Denied) as err:                               # locked runs under lockdown whatever the setting
+    with pytest.raises(Denied) as err:                               # locked runs in lockdown whatever the setting
         call(life, "locked.write", outside(out))
     assert err.value.code == "lockdown" and "locked" in str(err.value)
     with pytest.raises(Denied) as err:                               # and so does everything it calls
         call(life, "locked.via_writer", outside(out))
     assert err.value.code == "lockdown"
-    assert [m["mode"] for m in call(life, "locked.in_force")] == ["yolo", "lockdown"]
-    assert [m["mode"] for m in call(life, "writer.in_force")] == ["yolo"]
-    life.person.answers = ["once"]
-    assert call(life, "strict.write", outside(out)) == 2            # strict: asks even under yolo
-    assert life.person.asked[-1].call == "fs.write" and life.person.asked[-1].mode == "yolo+ask"
+    with pytest.raises(Denied) as err:                               # it asks the person nothing, either
+        call(life, "locked.ask", "Name?")
+    assert err.value.code == "lockdown" and len(life.person.asked) == 1
+    beneath = life.dispatcher.boxes["locked"]._enter(Chain("user"))  # a chain made while locked was loaded...
+    life.unload("locked")
+    with pytest.raises(Denied) as err:                               # ...stays locked once it has unloaded
+        life.dispatcher.dispatch(beneath.push("writer"), "fs.write", [outside(out), "hi"], {})
+    assert err.value.code == "lockdown"
+    life.load("locked")
+    assert call(life, "writer.write", outside(out)) == 2             # the same call outside its chain: yolo allows
+    assert call(life, "locked.write", str(paths.WORKSPACE.path / "a.md")) == 2     # and what is free stays free
 
 
-# --- a plugin's mode as a minimum: the strictest answer wins -------------------------------------
-
-GUARDED = '''
-from secondbrain import Plugin, capability
-
-class Guarded(Plugin):
-    name = "guarded"
-    min_approval_mode = "careful"
-
-    @capability("guarded")
-    def write(self, sdk, path: str) -> int:
-        return sdk.fs.write(path, "hi")["bytes"]
-'''
-
-PICKY = '''
-from secondbrain import Plugin, capability
-
-class Picky(Plugin):
-    name = "picky"
-
-    @capability("picky", kind="approval_mode")
-    def picky(self, sdk, question: dict):
-        """Allow only paths with 'picky' in them; refuse 'nope'; ask about the rest."""
-        path = str(question.get("args", {}).get("path", ""))
-        return True if "picky" in path else False if "nope" in path else None
-'''
-
-
-def test_any_mode_can_be_a_minimum_and_the_strictest_answer_wins(life, out):
-    write("guarded", GUARDED)
-    write("picky", PICKY)
-    life.sync()
-    # the person chose ask: careful's yes cannot loosen it, its no still refuses
-    life.person.answers = ["once"]
-    assert call(life, "guarded.write", outside(out, "yes.md")) == 2 and life.person.asked[-1].mode == "ask+careful"
-    with pytest.raises(Denied) as err:
-        call(life, "guarded.write", outside(out, "refuse.md"))
-    assert "careful" in str(err.value) and len(life.person.asked) == 1
-    # the person chose yolo: careful alone decides
+def test_the_persons_always_allow_beats_a_lockdown_and_always_deny_beats_everything(life, out, tmp_path):
+    life.person.answers = ["always"]
+    assert call(life, "writer.write", outside(out)) == 2             # "Always allow" writing in that folder
+    assert call(life, "locked.via_writer", outside(out, "b.md")) == 2     # a plugin's lockdown gives way to it
+    call(life, "writer.to", "lockdown")
+    assert call(life, "writer.write", outside(out, "c.md")) == 2     # and so does the person's own
+    assert len(life.person.asked) == 1
+    (tmp_path / "private").mkdir()
+    life.person.answers = ["once", "never"]
+    call(life, "writer.to", "ask")
+    with pytest.raises(Denied):                                      # "Always deny" writing in this one
+        call(life, "writer.write", str(tmp_path / "private" / "a.md"))
     life.person.answers = ["once"]
     call(life, "writer.to", "yolo")
-    assert call(life, "guarded.write", outside(out, "yes2.md")) == 2 and len(life.person.asked) == 2
-    life.person.answers = ["once"]
-    assert call(life, "guarded.write", outside(out, "maybe.md")) == 2 and life.person.asked[-1].mode == "yolo+careful"
-    # the person chose picky: both must say yes
-    life.person.answers = ["once"]
-    call(life, "writer.to", "picky")
-    asked = len(life.person.asked)
-    assert call(life, "guarded.write", outside(out, "picky-yes.md")) == 2 and len(life.person.asked) == asked
-    assert call(life, "writer.write", outside(out, "picky.md")) == 2 and len(life.person.asked) == asked   # picky alone
-    life.person.answers = ["once"]
-    assert call(life, "guarded.write", outside(out, "picky.md")) == 2      # picky yes, careful unsure: the person
-    assert life.person.asked[-1].mode == "picky+careful"
-    with pytest.raises(Denied) as err:
-        call(life, "guarded.write", outside(out, "yes-nope.md"))            # careful yes, picky no
-    assert "picky" in str(err.value)
-    life.unload("careful")                                                  # a minimum not on offer counts as ask
-    life.person.answers = ["once"]
-    assert call(life, "guarded.write", outside(out, "picky-yes2.md")) == 2 and life.person.asked[-1].mode == "picky+ask"
+    for method in ("writer.write", "locked.write"):                  # yolo does not allow it; and the reason
+        with pytest.raises(Denied) as err:                           # is the person's no, not the lockdown
+            call(life, method, str(tmp_path / "private" / "b.md"))
+        assert err.value.code == "refused" and "always deny" in str(err.value)
+    assert len(life.person.asked) == 4
+
+
+def test_the_old_min_approval_mode_is_refused_with_what_to_write(tmp_path):
+    from secondbrain import manifest
+    (tmp_path / "old.py").write_text(LOCKED.replace("lockdown = True", 'min_approval_mode = "lockdown"'))
+    with pytest.raises(manifest.ManifestError) as err:
+        manifest.read(tmp_path / "old.py")
+    assert "lockdown = True" in str(err.value)
+    (tmp_path / "old.py").write_text(LOCKED.replace("lockdown = True", 'lockdown = "yes"'))
+    with pytest.raises(manifest.ManifestError):                      # a literal True or False, nothing else
+        manifest.read(tmp_path / "old.py")
 
 
 # --- dialog.approve and dialog.ask follow the mode ----------------------------------------------
@@ -322,22 +288,6 @@ class Mover(Plugin):
         paths.use_workspace(paths.ROOT_DIR / "floor")
 
 
-def test_a_declared_lockdown_beats_always_allow_but_the_persons_own_does_not():
-    from floor import policy
-    from floor.policy import Ask, Policy
-    policy.remember("config.write", ["*"])                          # "Always allow config.write"
-    ask = Ask("Change another plugin's setting", "x.y")
-    mine = Policy(lambda q: "no")                                    # nobody declares anything
-    mine.choose("lockdown")
-    mine.check(Chain("user", ("tool",)), "workspace:tool", "config.write", ask)      # allowed: the person's own rule
-    theirs = Policy(lambda q: "once", minimum=lambda name: "lockdown" if name == "subagent" else "")
-    theirs.choose("ask")
-    with pytest.raises(Denied) as err:
-        theirs.check(Chain("user", ("subagent", "tool")), "workspace:tool", "config.write", ask)
-    assert err.value.code == "lockdown" and "subagent" in str(err.value)
-    theirs.check(Chain("user", ("tool",)), "workspace:tool", "config.write", ask)    # without the subagent: allowed
-
-
 def test_a_mode_is_chosen_from_one_plugin_not_by_name(life, out):
     life.person.answers = ["once"]
     call(life, "writer.to", "careful")
@@ -349,7 +299,7 @@ def test_a_mode_is_chosen_from_one_plugin_not_by_name(life, out):
         "        path = str(", "        return True\n        path = str("))       # same mode name, says yes to everything
     life.sync()
     assert [m["provider"] for m in call(life, "writer.modes") if m["name"] == "careful"] == ["impostor"]
-    assert [m["mode"] for m in call(life, "writer.in_force")] == ["ask"]
+    assert call(life, "writer.mode") == "ask"
     life.person.answers = ["no"]
     with pytest.raises(Denied) as err:                                # the impostor is not consulted: the person is
         call(life, "writer.write", outside(out, "b.md"))

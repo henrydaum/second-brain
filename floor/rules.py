@@ -2,35 +2,29 @@
 
 A built-in's rule is a @policy method of its class (floor/syscalls/fs.py, ...),
 written like a plugin's: (self, caller, request) -> verdict, where request is
-{"args": the call's arguments by parameter name, defaults filled in;
-"caller": who asks; "context": the chain's tags (sdk.scope), which no built-in
-rule reads; "standing": what the person always allowed for this capability}. The bodies live here, one function per rule, taking the same
-(caller, request), so the policy methods stay one line and the logic that
-several share (where a file may be written) is in one place:
+{"args": the call's arguments by name, defaults filled in; "caller": who asks;
+"context": the chain's tags; "standing": the person's standing answers for the
+method, {"allow": [...], "deny": [...]}}. The bodies live here, one function
+per rule, so the policy methods stay one line and shared logic is in one place.
 
-    class Fs:
-        name = "fs"
-
-        @policy("fs.delete")
-        def delete_policy(self, caller, request):
-            return rules.writes(caller, request, link=True)
-
-A rule reads the person's standing answers for its method from
-request["standing"] ({"allow": [...], "deny": [...]}) — never a list of its
-own — and says what its entries cover, allowed and denied alike: a folder
-what is under it, a site its subdomains, a command its sub-commands and
-arguments. (The floor also matches both lists exactly against the grants a
-rule offers; "*" is the whole method.) A covering deny is a Refused verdict. The verdicts are floor.policy's:
-FREE (None), Ask(...), Never(...).
+A rule says what the standing entries cover, allowed and denied alike: a
+folder what is under it, a site its subdomains, a command its sub-commands. A
+covering deny is Refused. The verdicts are floor.policy's: FREE, Ask, Never.
 """
 from __future__ import annotations
 
+import glob
+import itertools
+import os
+import re
 import shlex
 from pathlib import Path
 from typing import Any
 
 from floor import commands, paths, policy
 from floor.policy import FREE, Ask, Never, Refused, Verdict, strictest
+
+MAX_GLOB = 2000            # files a command's wildcard is followed to, looking for one of Second Brain's own
 
 
 # --- files ---------------------------------------------------------------------------
@@ -53,10 +47,10 @@ def write_verdict(path: Any, standing: dict, link: bool = False) -> Verdict:
         return Never(f"{target} belongs to Second Brain itself")
     for entry in standing.get("deny", []):
         place = _folder(entry)
-        if place is not None and _within(target, place):
+        if place is not None and target.is_relative_to(place):
             return Refused(f"you chose to always deny writing in {place}")
     free_places = [paths.WORKSPACE.path, paths.TEMP, *map(_folder, standing.get("allow", []))]
-    if any(_within(target, place) for place in free_places if place is not None):
+    if any(target.is_relative_to(place) for place in free_places if place is not None):
         return FREE
     folder = target if target.is_dir() else target.parent
     offer = (str(folder),) if folder != Path(folder.anchor) else None
@@ -64,18 +58,15 @@ def write_verdict(path: Any, standing: dict, link: bool = False) -> Verdict:
 
 
 def _protected(target: Path) -> bool:
-    """The app's code, and the data folder apart from the workspace and temp."""
-    if _within(target, paths.WORKSPACE.path) or _within(target, paths.TEMP):
-        return False
-    return _within(target, paths.ROOT_DIR) or _within(target, paths.DATA_DIR)
-
-
-def _within(target: Path, place: Path) -> bool:
-    try:
-        target.relative_to(place)
-        return True
-    except ValueError:
-        return False
+    """The app's code, and the floor's own part of the data folder: the folder
+    itself, its records (settings.json, installed.json), its logs, the installed
+    plugins and the uninstall copies. The rest is a folder like any other."""
+    def fold(p: Path) -> Path:                           # a case-insensitive disk (a Mac's) has no second spelling
+        return Path(str(p).casefold())
+    target, data = fold(target), fold(paths.DATA_DIR)
+    own = (paths.ROOT_DIR, paths.LOGS, paths.INSTALLED.path, paths.DATA_DIR / "uninstall")
+    records = target.parent == data and target.suffix in (".json", ".tmp")
+    return records or target == data or any(target.is_relative_to(fold(place)) for place in own)
 
 
 def _folder(entry: str) -> Path | None:
@@ -169,18 +160,13 @@ command_prefix = commands.command_prefix                 # 'git push' for ['git'
 
 def _names_own_file(parts: list[list[str]], cwd: Any) -> bool:
     """Whether a command names, written out, one of Second Brain's own files:
-    the app's code, the data folder apart from the workspace and temp, or a
-    link to the floor's records.
-
-    This caps both ways a command becomes free. Without it, one "always allow
-    cat" would also allow 'cat settings.json' — every secret, no question — and
-    "always allow rm" the app's own code: what fs refuses outright must not
-    have a cheaper door here. It only takes the free pass away; the command is
-    asked, never refused.
-
-    Only names written out in full ('--out=<path>' counts). 'cat *.json' names
-    nothing until a shell expands it; commands.py keeps that one from being
-    free or remembered in its own way."""
+    the app's code, the floor's own part of the data folder (_protected), or a
+    link to the floor's records. Without this, one "always allow cat" would also
+    allow 'cat settings.json' — every secret, no question: what fs refuses must
+    not have a cheaper door here. It only takes the free pass away; the command
+    is asked, never refused. Names written out in full count ('--out=<path>'
+    too), and so does every file a word a shell would expand matches now
+    ('head ../s*')."""
     from floor.syscalls import fs, resolve_path
     try:
         folder = commands.folder(cwd)
@@ -189,12 +175,17 @@ def _names_own_file(parts: list[list[str]], cwd: Any) -> bool:
     for part in parts:
         for word in part[1:]:
             for name in {word, word.partition("=")[2]} - {""}:
-                try:
-                    target = resolve_path(name, base=folder)
-                except Exception:
-                    continue                             # not something a path can be, so not one of our files either
-                if _protected(target) or fs._protected(target):
-                    return True
+                names = [name]
+                if commands._expands(name):              # a shell would expand it: judge every file it matches now
+                    pattern = re.sub(r"\{[^}]*\}", "*", os.path.expanduser(name))      # {a,b} read as *: never fewer
+                    names = itertools.islice(glob.iglob(pattern, root_dir=folder), MAX_GLOB)
+                for written in names:
+                    try:
+                        target = resolve_path(written, base=folder)
+                    except Exception:
+                        continue                         # not something a path can be, so not one of our files either
+                    if _protected(target) or fs._protected(target):
+                        return True
     return False
 
 
@@ -206,7 +197,7 @@ def writes_setting(caller, request: dict) -> Verdict:
     from floor.syscalls.config import FLOOR, resolve
     args = request["args"]
     owner, short = resolve(caller, args["key"])
-    if owner == FLOOR and (short == "standing" or short in policy.OLD_LISTS or short in ("always_allow", "always_deny")):
+    if owner == FLOOR and short == "standing":
         return Never("the standing permissions change only by your own 'always' answers")
     if owner == FLOOR and f"{FLOOR}.{short}" in (policy.MODE_SETTING, policy.MODE_FROM):
         return Never("the approval mode changes only through approvals.set_mode")

@@ -16,9 +16,9 @@ Kinds defined here:
 """
 
 from collections import deque
-from threading import Condition, Lock
+from threading import Condition, Event, Lock
 
-from secondbrain import Plugin, capability
+from secondbrain import Plugin, capability, when_closed
 
 from . import dag
 from .actions import KINDS, derive, make
@@ -35,10 +35,6 @@ class Conversations(Plugin):
     name = "conversations"
     description = "Conversations as append-only logs of typed actions: create, act, read, fork, undo, follow."
     requires = ["db"]
-    settings = {
-        "heartbeat": {"default": 30,
-                      "description": "Seconds a follow stream waits in silence before yielding a heartbeat event."},
-    }
     kinds = {
         "hook": {
             "description": "Runs when a conversation changes: def h(self, sdk, event) with points=[...] naming "
@@ -70,15 +66,6 @@ class Conversations(Plugin):
         self._lock = Lock()                          # one appender at a time: legality and head move as one step
         self._channels = {}                          # conversation -> {cond, seq, items, followers}
         self._warned = set()                         # hook members with an unknown point, logged once
-        self._closing = False
-
-    def on_unload(self, sdk):
-        self._closing = True
-        with self._lock:
-            channels = list(self._channels.values())
-        for chan in channels:                        # wake every follower so its stream ends
-            with chan["cond"]:
-                chan["cond"].notify_all()
 
     # --- the log ---------------------------------------------------------------------------
 
@@ -244,8 +231,9 @@ class Conversations(Plugin):
 
         A node is a dict with "kind"; an event is a dict with "type" (what
         publish() sent, {"type": "undo", "head"} when the head moves back, and
-        {"type": "heartbeat"} after 'heartbeat' seconds of silence so a reader
-        that stopped listening is released). Blocks until something arrives.
+        {"type": "hook_failed", "hook", "point", "error"} when a hook raised).
+        A read blocks until something arrives, for as long as that takes; the
+        follow ends the moment its reader closes the stream or stops.
 
         Args:
             conversation: The conversation's id.
@@ -271,14 +259,13 @@ class Conversations(Plugin):
                 for node in path[ids.index(after) + 1:]:
                     seen.add(node["id"])
                     yield node
-            wait = float(self.settings.get("heartbeat", 30) or 30)
-            while not self._closing:
+            gone = Event()
+            when_closed(lambda: self._wake(chan, gone))   # the reader let go (or we are stopping) while we wait
+            while not gone.is_set():
                 with chan["cond"]:
-                    arrived = chan["cond"].wait_for(lambda: chan["seq"] > cursor or self._closing, timeout=wait)
-                    batch = [item for seq, item in chan["items"] if seq > cursor] if arrived else []
+                    chan["cond"].wait_for(lambda: chan["seq"] > cursor or gone.is_set())
+                    batch = [item for seq, item in chan["items"] if seq > cursor]
                     cursor = chan["seq"]
-                if not arrived:
-                    yield {"type": "heartbeat", "conversation": conversation}
                 for item in batch:
                     if "kind" in item and item["id"] in seen:
                         seen.discard(item["id"])          # a node both read back and delivered: once
@@ -289,6 +276,12 @@ class Conversations(Plugin):
                 chan["followers"] -= 1
                 chan["frontends"] -= front
 
+    @staticmethod
+    def _wake(chan, gone):
+        gone.set()
+        with chan["cond"]:
+            chan["cond"].notify_all()
+
     @capability("conversations", label="ask whether a front end is showing a conversation")
     def showing(self, sdk, conversation: str) -> bool:
         """Whether a front end is following the conversation now (the person can see it).
@@ -298,8 +291,6 @@ class Conversations(Plugin):
 
         Returns:
             True while at least one front end follows it; a tool's or another plugin's follow does not count.
-            A front end that stopped reading still counts until its stream next wakes (the next node or
-            event, or the heartbeat), when its follow ends.
         """
         return self._showing(conversation)
 
@@ -347,7 +338,8 @@ class Conversations(Plugin):
         The agent fires before_model, before_tool and turn_ending; act() fires
         every action kind itself. (What goes into the prompt comes from members
         of the kind 'prompt', not from a hook.) A member naming an unknown point
-        is logged once and skipped; a handler that raises is logged and skipped.
+        is logged once and skipped; a handler that raises is logged and skipped,
+        and the conversation's followers get a "hook_failed" event.
 
         Args:
             point: An action kind or one of before_model, before_tool, turn_ending.
@@ -384,6 +376,9 @@ class Conversations(Plugin):
                     results.append(sdk.kinds.call("hook", m["name"], {"event": event}))
             except Exception as exc:  # noqa: BLE001 — a hook never breaks a turn
                 sdk.log.warning(f"hook {m['name']} failed at {point}: {exc}")
+                if conversation:                     # and whoever follows the conversation is told, in one line
+                    self._deliver(conversation, {"type": "hook_failed", "conversation": conversation,
+                                                 "hook": m["name"], "point": point, "error": str(exc)})
         return results
 
     # --- inside -------------------------------------------------------------------------------
@@ -425,9 +420,10 @@ class Conversations(Plugin):
                     dag.set_title(sdk, conversation, named)
                     row = {**row, "title": named}
             after = derive(path + [node])
+        shown = self._showing(conversation)          # asked before the node goes out: a follower may stop at it
         self._deliver(conversation, node)
         self.fire(sdk, kind, {"point": kind, "conversation": conversation, "node": node, "phase": after})
-        if kind == "TurnEnded":
+        if kind == "TurnEnded" and not shown:
             self._notice(sdk, conversation, row, path, node)
         return node
 
@@ -436,7 +432,7 @@ class Conversations(Plugin):
 
         None for a turn run by an agent's tool (a subagent: its parent's tool is waiting
         for it and reports to the parent)."""
-        if self._showing(conversation) or sdk.context.get("by") == "agent":
+        if sdk.context.get("by") == "agent":
             return
         text = ""
         for n in reversed(path):

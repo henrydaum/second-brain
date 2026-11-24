@@ -1,23 +1,15 @@
 """The watcher: notices that the plugin folders changed, and says so.
 
 It decides nothing. Once a second it takes a full look at each tree's plugins
-folder and notes, for every plugin — a file, or a folder with everything in
-it — the size and time of each of its files. (The floor's settings file is
-watched the same way: it names the active workspace.) A plugin is reported
-only when it differs from what was last reported *and* looked the same on two
-looks in a row, so nothing half-written is picked up; each plugin is judged
-by itself, so one that keeps changing never holds up the others. The report
-says what was added, changed and removed, and which plugins are still
-changing; the lifecycle then reads the quiet ones and works out what to do
-(floor/lifecycle.py: sync). A save that leaves the bytes as they were makes a
-report, and the lifecycle, comparing hashes, does nothing.
+folder (and the floor's settings file, which names the workspace) and notes the
+size and time of every file. A plugin is reported only when it differs from
+what was last reported *and* looked the same twice in a row, so nothing
+half-written is picked up; each is judged by itself. The lifecycle reads the
+quiet ones and, comparing hashes, works out what to do (sync).
 
-Polling, not operating-system notifications: standard library only, the same
-on every platform, and it cannot miss an event — each look is a full look, so
-a change is seen on the next one whatever happened in between. One blind spot
-remains in sizes and times: bytes that change while both stay the same (a copy
-that keeps the old time, a clock too coarse to tell two saves apart). So every
-RESYNC looks the lifecycle is asked to compare hashes anyway.
+Polling, not OS notifications: standard library only, the same everywhere, and
+a full look cannot miss an event. Its one blind spot — bytes that change while
+size and time stay the same — is why every RESYNC looks hashes are compared anyway.
 """
 from __future__ import annotations
 

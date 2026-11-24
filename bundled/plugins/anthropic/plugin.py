@@ -37,9 +37,10 @@ class Anthropic(Plugin):
         return (override or sdk.config.read("base_url") or "https://api.anthropic.com").rstrip("/")
 
     def _headers(self, sdk):
-        if not sdk.secrets.reveal("secret_api_key"):
+        key = sdk.config.read("secret_api_key")             # a handle; empty when no key is set
+        if not key:
             raise sdk.Failed("no Anthropic API key: set anthropic.secret_api_key", "auth")
-        return {"x-api-key": sdk.config.read("secret_api_key"), "anthropic-version": VERSION,
+        return {"x-api-key": key, "anthropic-version": VERSION,
                 "content-type": "application/json"}
 
     def _number(self, sdk, key, fallback):
@@ -95,7 +96,7 @@ class Anthropic(Plugin):
         Returns:
             [{"id", "context", "provider": "anthropic", "label": display name}]; [] when no key is set.
         """
-        if not sdk.secrets.reveal("secret_api_key"):
+        if not sdk.config.read("secret_api_key"):
             return []
         with self.lock:
             if self.cache["rows"] and time.time() - self.cache["at"] < CACHE_SECONDS:
@@ -134,7 +135,7 @@ class Anthropic(Plugin):
         Returns:
             {"anthropic": True or False}; never the key itself.
         """
-        return {"anthropic": bool(sdk.secrets.reveal("secret_api_key"))}
+        return {"anthropic": bool(sdk.config.read("secret_api_key"))}
 
     @capability("anthropic", label="change the Anthropic API key")
     def set_key(self, sdk, provider: str, key: str) -> bool:

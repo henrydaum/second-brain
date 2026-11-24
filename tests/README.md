@@ -19,8 +19,9 @@ A test earns its place if breaking it would mean Second Brain broke a promise be
    (or the kind it reaches through), the chain records who called whom, and it is bounded in depth.
 4. **The policy decides: free, ask or never.** Built-in rules judge by arguments (folders, sites,
    commands, settings); a plugin's own @policy can only tighten; standing answers ("always") are kept
-   per method and grant; approval modes (lockdown, ask, yolo, a plugin's mode) answer, the strictest
-   wins; nobody there to answer means no.
+   per method and grant; the approval mode (lockdown, ask, yolo, a plugin's mode) answers, after the
+   person's "always deny" and "always allow"; a plugin's lockdown refuses what would ask beneath it;
+   nobody there to answer means no.
 5. **Boxes keep plugins apart and alike.** Process and inline boxes behave the same; only JSON crosses
    the wall; generators become streams and objects become handles owned by their maker; a crash or an
    overrun fails the call, not the floor; a call's clock stops while the person is being asked.
@@ -38,8 +39,8 @@ A test earns its place if breaking it would mean Second Brain broke a promise be
 10. **The built-in calls keep their rules.** Files: the workspace is free, elsewhere asks, Second
     Brain's own files never. Network: a new site asks; secrets travel as handles only the declaring
     plugin can reveal. Commands: what is safe runs, the rest asks. Settings: your own are free, another's
-    ask, the floor's protected ones never. Scripts: judged call by call. Timers: your own methods only.
-    Terminal: only its holder.
+    ask, the floor's protected ones never. Scripts: judged call by call. Timers and threads: your own
+    methods only; a thread keeps the chain of the call that started it. Terminal: only its holder.
 11. **Dialogs reach every answerer, and the first answer wins**; they wait until answered and are
     cancelled when the app stops.
 

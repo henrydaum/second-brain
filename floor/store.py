@@ -47,12 +47,6 @@ def write(name: str, data: dict[str, Any]) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps(data, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
     with _lock:
-        try:
-            if os.stat(target).st_nlink > 1:              # someone linked to it: don't leave them the old contents
-                with open(target, "r+b") as old:
-                    old.truncate(0)
-        except FileNotFoundError:
-            pass
         fd, tmp = tempfile.mkstemp(prefix=f".{name}.", suffix=".tmp", dir=target.parent)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:

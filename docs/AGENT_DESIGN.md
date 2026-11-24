@@ -54,7 +54,7 @@ Tried end to end in the REPL with the mock model: run_python with state across c
 Honestly: good. Five plugins were written by sub-agents and one by me in about an hour, none needed the kernel changed, and the pieces composed without wiring:
 
 - **Kinds carry the design.** A tool, a console command, a prompt section and a hook are each one decorator on a method; the agent, the console and the prompt plugin find them by themselves. The timekeeper's author summed it up: "tools, a console command and a prompt note are three decorators, and the other plugins pick them up with no wiring."
-- **Safety costs plugin authors nothing.** Every effect goes through the SDK, so a tool's code is just its logic; approvals, standing answers and secret handles happen around it. `min_approval_mode = "lockdown"` made helpers and scheduled jobs safe in one line.
+- **Safety costs plugin authors nothing.** Every effect goes through the SDK, so a tool's code is just its logic; approvals, standing answers and secret handles happen around it. `lockdown = True` made helpers and scheduled jobs safe in one line.
 - **Tags on the chain earned their keep immediately.** run_python keeps state per conversation, the read-before-write gate is per conversation, the timekeeper's prompt section knows it is in a scheduled run, /model knows the person is at the console — all from `sdk.context`, with no parameter threaded anywhere.
 - **The validator's messages teach.** Every refusal said what to write instead, and fixes were immediate.
 

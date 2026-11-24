@@ -200,7 +200,6 @@ class Llm(Plugin):
             known = ", ".join(sorted(profiles)) or "none"
             raise sdk.Failed(f"no profile {profile!r}; the profiles are: {known}", "invalid_argument")
         sdk.config.write("default_profile", profile)
-        self.settings["default_profile"] = profile
         return self.profiles(sdk)
 
 

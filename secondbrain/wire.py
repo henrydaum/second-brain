@@ -13,14 +13,15 @@ so several can be in flight at once and nested calls work.
 
   floor -> box
     start   {mode: "plugin"|"script", name, package, root, files, entry,
-             class_name, methods, settings, available, memory_mb}
+             class_name, methods, settings, memory_mb}
     call    {id, caller, tags, method, args, kwargs}   'caller' and 'tags': who
                                             called, and the chain's context tags.
                                             A provided method, on_load/on_unload,
-                                            a script function, or the floor's
+                                            a script function, own:<method> (a
+                                            thread or a timer's tick), or the floor's
                                             __stream_next__ / __release__
     result  {id, ok, value | error}         answer to one of the box's requests
-    table   {available}                     the SDK's method list changed
+    setting {key, value}                    one of the plugin's settings was written
   box -> floor
     ready   {ok, methods | error}           after loading and checking the code
     request {id, call, tags, method, args, kwargs}  plugin code used the SDK;
@@ -122,11 +123,6 @@ def pack(message: dict) -> bytes:
         raise Failed(f"message of {len(data)} bytes is over the {MAX_MESSAGE} byte limit; "
                      "send large data as a file path", "too_large")
     return data
-
-
-def write(stream: BinaryIO, message: dict) -> None:
-    stream.write(pack(message))
-    stream.flush()
 
 
 def read(stream: BinaryIO) -> dict | None:

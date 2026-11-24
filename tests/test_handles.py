@@ -3,6 +3,8 @@
 Tenet 5: generators become streams and objects become handles owned by their maker, the same
 whichever box each side is in; a handle is good only while its owner lives, and cannot be made up.
 """
+import time
+
 import pytest
 
 from conftest import log_lines
@@ -112,7 +114,7 @@ def test_handles_and_streams_cross_between_boxes(d, logfile, a, b):
     reader = open_plugin(plugin("reader", USER), d, where=b)
     relay = open_plugin(plugin("relay", THIRD), d, where=b)
     assert reader.call("reader.length_of", ["hello world"]) == 11                 # the handle went back to its owner
-    assert reader.call("reader.all_numbers", [150]) == list(range(150))         # in order, across batches
+    assert reader.call("reader.all_numbers", [150]) == list(range(150))         # in order
     doc = reader.call("reader.keep", ["four"])                                  # the floor, as caller, now holds it
     assert isinstance(doc, Handle) and relay.call("relay.measure", [doc]) == 4  # and can pass it on
     assert reader.call("reader.first_words", ["a b c d e f", 2]) == ["a", "b"]
@@ -142,37 +144,12 @@ def test_a_stopped_holders_streams_are_closed(d, logfile, where):
     assert "plugin.docs: words stream closed" in log_lines(logfile, "plugin.docs")
 
 
-STALLS = '''
-import time
-from secondbrain import Plugin, capability
-
-class Stalls(Plugin):
-    name = "stalls"
-    timeout = 1
-
-    @capability("stalls")
-    def ticks(self, sdk):
-        yield 1
-        time.sleep(10)                                   # hangs half way through the stream
-        yield 2
-'''
-
-TICKS = '''
-from secondbrain import Plugin, capability
-
-class Counter(Plugin):
-    name = "counter"
-
-    @capability("counter")
-    def read_all(self, sdk) -> list:
-        return list(sdk.stalls.ticks())
-'''
-
-
-
-def test_a_stream_that_hangs_is_cut_off_at_its_providers_timeout(d):
-    open_plugin(plugin("stalls", STALLS), d, where="process")
-    counter = open_plugin(plugin("counter", TICKS), d, where="inline")
-    with pytest.raises(Failed) as err:
-        counter.call("counter.read_all")
-    assert err.value.code == "timeout"
+def test_a_holder_that_dies_has_its_streams_closed_too(d, logfile):
+    open_plugin(plugin("docs", OWNER), d, where="inline")
+    reader = open_plugin(plugin("reader", USER), d, where="process")
+    assert reader.call("reader.start_stream", ["one two three"]) == "one"
+    reader.proc.kill()
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and "plugin.docs: words stream closed" not in log_lines(logfile, "plugin.docs"):
+        time.sleep(0.05)
+    assert "plugin.docs: words stream closed" in log_lines(logfile, "plugin.docs")

@@ -1,18 +1,17 @@
 """Subagents: the tools that hand work to helpers - one (spawn_subagent) or several at once (delegate).
 
-Its own plugin so that one rule holds for everything a helper does: min_approval_mode is
-lockdown, and this plugin is in the chain of every call the child's turn makes, so whatever
-would need the person's approval there is refused instead of asked. Nobody is watching a
-helper; its parent's tool is waiting for its report.
+Its own plugin so that one rule holds for everything a helper does: it declares
+lockdown = True, and this plugin is in the chain of every call the child's turn makes, so whatever
+would need the person's approval there is refused instead of asked (what the person has always
+allowed still runs). Nobody is watching a helper; its parent's tool is waiting for its report.
 
-delegate runs its helpers on threads of this plugin. Each thread starts in a copy of the
-calling tool's context, so the helpers' calls carry the same chain (person -> agent ->
+delegate runs its helpers on threads of this plugin (sdk.threading). Each thread runs on the
+calling tool's chain, so the helpers' calls carry the same chain (person -> agent ->
 subagents) as spawn_subagent's do, not a chain of their own. While they run, the parent's
 turn is watched: stopping it stops the helpers.
 """
 
-import contextvars
-from threading import Lock, Thread
+from threading import Lock
 
 from secondbrain import Plugin, capability
 
@@ -25,7 +24,7 @@ class Subagents(Plugin):
     name = "subagents"
     description = "Hands tasks to helpers (subagents) that work on their own and report back: one, or several at once."
     requires = ["agent", "conversations"]
-    min_approval_mode = "lockdown"
+    lockdown = True
     timeout = 1800                  # one call may run 30 minutes: helpers doing real research take minutes, not 300 s
 
     def on_load(self, sdk):
@@ -133,23 +132,25 @@ class Subagents(Plugin):
 
     def _run_all(self, sdk, parent, jobs):
         """Run the helpers' turns, each on a thread of its own; stop them if the parent's turn is stopped."""
-        threads = []
-        for i, job in enumerate(jobs):
-            ctx = contextvars.copy_context()                  # the calling tool's chain, one copy per thread
-            t = Thread(target=ctx.run, args=(self._run_job, sdk, parent, job), name=f"subagent-{i + 1}", daemon=True)
-            threads.append(t)
-            t.start()
-        stopped = False
-        while any(t.is_alive() for t in threads):
-            for t in threads:
-                t.join(WATCH_EVERY / max(1, len(threads)))
-            if not stopped and _stopping(sdk, parent):
+        ids, threaded = [], []
+        for job in jobs:
+            try:
+                ids.append(sdk.threading.start("_run_job", {"parent": parent, "job": job}))
+                threaded.append(job)
+            except sdk.Failed:                          # no thread to be had: this helper runs here, before the wait
+                job.update(self._run_job(sdk, parent, job))
+        stopped, done = False, None
+        while done is None:
+            done = sdk.threading.join(ids, WATCH_EVERY)
+            if done is None and not stopped and _stopping(sdk, parent):
                 stopped = True
                 for job in jobs:
                     try:
                         sdk.agent.stop(job["child"])
                     except (sdk.Failed, sdk.Denied):
                         pass
+        for job, result in zip(threaded, done):
+            job.update(result)
 
     def _run_job(self, sdk, parent, job):
         """One helper, on its thread: its turn, then SubagentReturned on the parent. Never raises."""
@@ -167,6 +168,7 @@ class Subagents(Plugin):
                 sdk.conversations.act(parent, "SubagentReturned", body)
         except (sdk.Failed, sdk.Denied) as exc:
             sdk.log.warning(f"could not note the helper's return on the parent: {exc}")
+        return {"report": job["report"], "failed": job["failed"]}
 
     def _fork_before_turn(self, sdk, parent):
         """Fork the parent at the last node before its open turn, so the child starts between turns."""

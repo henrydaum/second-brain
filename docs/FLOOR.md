@@ -67,7 +67,7 @@ class HealthTracker(Plugin):
 
 The SDK arrives as an argument — Henry's choice, so an agent writing a plugin
 can see where it comes from. Helpers that need it are handed it:
-`save(sdk, row)`, or `Thread(target=self.tick, args=(sdk,))`.
+`save(sdk, row)`. A method run on a thread (`sdk.threading.start("_poll")`) is handed it too.
 
 The floor reads all of this by parsing — it never imports plugin code outside a
 box. `secondbrain.manifest.read(path)` gives `requires`; `provides` (from the
@@ -101,8 +101,7 @@ Rules, each refused with a message naming the file and line:
 5. Hooks are `def on_load(self, sdk)` / `def on_unload(self, sdk)`. Provided
    methods start `(self, sdk, ...)`; no other decorators, no `*args`, not async
    (yet), defaults are JSON literals (arguments cross as JSON; `**kwargs` is fine).
-6. The SDK is the name `sdk`: `sdk.<capability>.<method>(...)`,
-   `sdk.call("cap.method", ...)` with a literal name, `sdk.Failed` /
+6. The SDK is the name `sdk`: `sdk.<capability>.<method>(...)`, `sdk.Failed` /
    `sdk.Denied` / `sdk.available()`, or handed to a function. It can't be
    stored, assigned or renamed, and there is no `self.sdk` — each would hide a
    call from the grants list.
@@ -121,8 +120,7 @@ when it is opened.
 
 ## 3. The SDK and the syscalls
 
-`sdk.db.insert(...)` is sugar for `sdk.call("db.insert", ...)`, which sends the
-call to the floor (see BOXES.md for how) and returns its result or raises.
+`sdk.db.insert(...)` sends the call "db.insert" to the floor (see BOXES.md for how) and returns its result or raises.
 Arguments may be positional or keyword. A method that `yield`s returns a stream
 the caller iterates; `handle(obj)` returns a reference (BOXES.md §5).
 
@@ -133,12 +131,16 @@ the same name. Each receives a **Caller** from the floor (who is asking, and
 through which chain), so a plugin can't act under another's name. They are
 the only doors to the outside world: `log`, `fs`, `net.http`, `proc`,
 `scripts`, `config` / `secrets`, `paths.get`, `plugins`, `app.shutdown` / `restart`, `info`,
-`approvals`, `dialog`, `kinds`, `timers` — plus `stream.next / close`, which the SDK calls itself. The reference:
+`approvals`, `dialog`, `kinds`, `timers`, `threading` — plus `stream.next / close`, which the SDK calls itself. The reference:
 [SDK.md](SDK.md).
-`timers` is the floor's clock: `sdk.timers.every(seconds, "mail.poll")` has
-one floor thread call one of the plugin's own methods every so often, each
-tick on its own thread through the dispatcher under the chain "plugin → name",
-as a thread of the plugin's own would; a plugin's timers go when it unloads.
+`timers` is the floor's clock: `sdk.timers.every(seconds, "_poll")` has
+one floor thread call one of the plugin's own methods (private ones included)
+every so often, each tick a call into its box on a thread of its own under
+the chain "plugin → name"; a plugin's timers go when it unloads.
+`threading` runs a plugin's own methods on floor threads:
+`sdk.threading.start("_fetch", {...})` is one more call into the plugin's
+box on the chain of the call that started it, and `join(ids)` collects the
+results; a plugin's threads are forgotten when it unloads.
 A syscall that yields (`net.http(stream=True)`) answers a stream the floor
 itself owns.
 Everything else (the database, conversations) is a plugin,
@@ -154,12 +156,12 @@ on the allowed-imports list, or the user is asked). Nothing is remembered but
 the user's standing answers: one table keyed by capability method, each
 with an allow and a deny list (the whole method, or grants within it —
 folders, sites, commands, libraries, or what a plugin's own policy offered). An
-"ask" is answered by the approval modes in force — lockdown says no, ask
+"ask" is answered by the approval mode the user chose — lockdown says no, ask
 puts it to the person as a dialog (any plugin may raise one; only the
 floor's own work may not), yolo says yes, a plugin's mode (a member of the
-floor's kind `approval_mode`) decides — and
-when several apply (the user's setting, and the `min_approval_mode` of each
-plugin in the chain) the strictest answer wins.
+floor's kind `approval_mode`) decides. A plugin that declares
+`lockdown = True` puts everything beneath it in the chain in lockdown
+whatever the setting; the user's "always allow" outranks both.
 
 ## 5. Loading and unloading plugins (floor/registry.py, watcher.py, lifecycle.py)
 
@@ -186,7 +188,7 @@ only what installation did, from the record written at checkpoint 3.
 
 ```
 second-brain/        the checkout — code only, never written at run time
-  main.py            start the floor and run until stopped (--check: only report)
+  main.py            start the floor and run until stopped
   floor/             the kernel — never imported by plugins
     paths.py         every path, in one table (trees, roots, locate)
     log.py           logging setup        store.py      the floor's JSON files
@@ -195,7 +197,7 @@ second-brain/        the checkout — code only, never written at run time
     lifecycle.py     the only thing that loads and unloads    run.py    the three started together
     validator.py     the bouncer
     syscalls/        the built-in SDK: log, fs, net, proc, scripts, config, secrets, paths, plugins, app,
-                     info, approvals, dialog, kinds, timers
+                     info, approvals, dialog, kinds, timers, threading
     kinds.py         kind definitions (the floor's and the plugins'), the checks, the members
     boxes.py         process and inline boxes; open_plugin, run_script
     dispatch.py      the one call path    policy.py     verdicts, modes, the chain

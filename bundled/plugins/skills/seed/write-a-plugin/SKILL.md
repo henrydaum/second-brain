@@ -58,11 +58,16 @@ What matters:
   do the job, with a message that says what to do instead.
 - State that changes at run time is set up in on_load, not __init__; guard it with
   `from threading import Lock` - calls can arrive at the same time.
+- To do several things at once, or keep working after a call returns, run your own methods on
+  threads: id = sdk.threading.start("_fetch", {"url": url}), then sdk.threading.join(ids) for
+  the results. Never threading.Thread (it makes the plugin untrusted). To poll on a clock:
+  sdk.timers.every(60, "_poll").
 
 ## 4. Validate, and check that it is active
 
 1. validate(path="<name>.py") (or "<name>/"). It says whether it passes, whether it is trusted,
-   and the plugin's state. Fix and save again until it passes.
+   and the plugin's state. Fix and save again until it passes. A "note: nobody defines the kind
+   'tol'" means a misspelt kind: the method loaded, but it is not a tool.
 2. Give it a second or two, then info(topic="plugins", name="<name>"): the state must be
    "active". "failed" comes with the reason; "pending" says what it waits for.
 3. Only then rely on it.
@@ -81,7 +86,7 @@ When validating or loading:
   subprocess, socket, requests, open()): use sdk.fs, sdk.paths, sdk.proc, sdk.net instead; the
   message names the SDK call to use.
 - "self.sdk", "x = sdk", "db = sdk.db": pass sdk as an argument and write calls out in full.
-- A call with a computed name (sdk.call(name)), or sdk.kinds.call with a kind that is not in
+- A call with a computed name (sdk.call(...)), or sdk.kinds.call with a kind that is not in
   quotes: the floor must see in the code what the plugin calls.
 - "__init__", "def on_load(self)", a @capability method without sdk: see section 3.
 - "is already defined by": another plugin defines that kind; use a different kind name.

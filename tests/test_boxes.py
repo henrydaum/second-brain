@@ -509,8 +509,8 @@ def test_a_script_runs_in_a_fresh_process(dispatcher, logfile):
     script.parent.mkdir(parents=True, exist_ok=True)
     script.write_text("from platform import os\n\ndef main(sdk, n=1):\n    sdk.log.info(f'doubling {n}')\n    return {'pid': os.getpid(), 'n': n * 2}\n")
     policy.remember("code", ["platform"])                           # the test's stand-in for a foreign library
-    first = run_script(script, dispatcher, kwargs={"n": 21})
-    second = run_script(script, dispatcher, kwargs={"n": 1})
+    first = run_script(script, dispatcher, kwargs={"n": 21})["value"]
+    second = run_script(script, dispatcher, kwargs={"n": 1})["value"]
     assert first["n"] == 42 and second["n"] == 2 and first["pid"] != second["pid"] != os.getpid()
     assert "script.double: doubling 21" in log_lines(logfile, "script.double")
     assert not [n for n in dispatcher.boxes if n.startswith("script:")]      # nothing left running

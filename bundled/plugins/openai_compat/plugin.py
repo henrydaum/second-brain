@@ -58,7 +58,7 @@ class OpenaiCompat(Plugin):
 
     def _has_key(self, sdk, preset):
         key = preset["key_setting"]
-        return bool(key) and bool(sdk.secrets.reveal(key))
+        return bool(key) and bool(sdk.config.read(key))     # an unset secret reads as empty, a set one as its handle
 
     def _headers(self, sdk, preset):
         headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}

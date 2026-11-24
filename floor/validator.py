@@ -1,26 +1,16 @@
 """The validator: reads a plugin's or script's files with ast, never imports
-them, and decides three things — whether the code may run at all, whether it
-can be trusted (every effect it has goes through the SDK), and what to tell the
-author when it can't.
+them, and decides whether the code may run at all, whether it can be trusted,
+and what to tell the author when it can't (docs/SDK.md, "What gets refused").
 
-  error      will not load. The code reaches the outside world directly where
-             the SDK has a way to do it (open, os, subprocess, socket ...), or
-             reaches into the interpreter (eval, ctypes, __globals__ ...). Every
-             error says what to use instead.
-  warning    loads, but is not trusted: a library outside the standard library,
-             a standard-library module the validator can't vouch for (sqlite3,
-             zipfile, threading ...), or code it can't see through (a getattr
-             with a computed name). It runs in its own process, and what it
-             does is not covered by the SDK's checks.
-  trusted    neither: only the modules on PURE_MODULES, the plugin API and its
-             own files. Everything such code does to the outside world goes
-             through the SDK, so the floor sees and judges every effect.
+An error — reaching the outside world where the SDK has a way, or into the
+interpreter — will not load, and says what to use instead. A warning — a
+library or module it can't vouch for, code it can't see through — loads
+untrusted, in its own process. Trusted is neither: PURE_MODULES, the plugin API
+and its own files, so the floor sees and judges every effect.
 
-It is an allow-list, like the old Second Brain validator it replaces: a module
-is trusted only if it is on the list, never because it is missing from a list
-of dangerous ones. It is a linter for honest code written in a hurry — someone
-determined to hide what their code does from static analysis can; the process
-box and the floor's dispatch-time checks are what limit that.
+It is an allow-list: a module is trusted only if it is on the list. It is a
+linter for honest code written in a hurry; the process box and the floor's
+dispatch-time checks are what limit someone determined to hide things.
 """
 from __future__ import annotations
 
@@ -99,7 +89,7 @@ UNMEDIATED = {
     "gzip": "reads and writes files directly", "bz2": "reads and writes files directly",
     "lzma": "reads and writes files directly",
     "asyncio": "runs its own event loop, sockets and subprocesses",
-    "threading": "starts threads the floor can't see",
+    "threading": "starts threads the floor can't see (sdk.threading.start runs your own methods on threads it can)",
     "concurrent": "starts threads or processes the floor can't see",
     "sched": "runs its own scheduler", "selectors": "waits on sockets and files directly",
     "select": "waits on sockets and files directly", "mmap": "maps files directly",
@@ -126,9 +116,10 @@ IMPURE_NAMES = {
     ("shlex", "shlex"): "shlex.split", ("uuid", "getnode"): "uuid.uuid4", ("uuid", "uuid1"): "uuid.uuid4",
     ("codecs", "register"): "codecs.lookup of an existing codec", ("codecs", "unregister"): "nothing",
     # posixpath builds paths; these look at the disk, the environment or the working folder
+    # (relpath is allowed: between two absolute paths, as sdk.paths and sdk.fs give them, it reads nothing)
     **{("posixpath", n): "sdk.fs.exists / sdk.fs.stat, or posixpath's pure functions (join, split, normpath ...)"
        for n in ("exists", "lexists", "isfile", "isdir", "islink", "ismount", "getsize", "getmtime", "getatime",
-                 "getctime", "samefile", "sameopenfile", "samestat", "realpath", "abspath", "relpath",
+                 "getctime", "samefile", "sameopenfile", "samestat", "realpath", "abspath",
                  "expanduser", "expandvars")},
 }
 

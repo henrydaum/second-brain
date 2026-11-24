@@ -214,6 +214,25 @@ def test_stop_cuts_the_model_short(life):
     assert call(life, "agent.stop", c) is False                                    # nothing runs now
 
 
+def test_a_reader_that_lets_go_mid_answer_ends_the_turn_there(life):
+    c = call(life, "driver.say", "say " + " ".join(f"w{i}" for i in range(40)))
+    turn = call(life, "agent.turn", c)
+    while call(life, "stream.next", turn)["items"][0]["type"] != "text":
+        pass
+    call(life, "stream.close", turn)                                               # the turn's finally runs in this call
+    assert call(life, "agent.status", c)["running"] is False
+    last = call(life, "conversations.read", c)[-1]
+    assert last["kind"] == "TurnEnded" and last["body"]["reason"] == "cancelled"
+
+
+def test_forty_tools_at_once_are_all_answered(life):
+    many = " and ".join(["use tools__list_files args {}"] * 40)                    # more than the floor's threads per plugin
+    events = call(life, "driver.run", call(life, "driver.say", many))
+    results = [e for e in events if e["type"] == "tool_result"]
+    assert len(results) == 40 and not [r for r in results if r.get("error")], results[:2]
+    assert events[-1]["reason"] in ("completed", "blocked")                        # the turn went on (two steps allowed here)
+
+
 def test_one_turn_at_a_time_but_the_person_can_type_during_it(life):
     c = call(life, "driver.say", "say one two three")
     out = call(life, "driver.busy", c)
@@ -306,7 +325,7 @@ def asking(tmp_path, logfile, monkeypatch):
     d.close()
 
 
-def test_a_subagent_is_refused_what_its_parent_is_asked(asking):
+def test_a_subagent_is_refused_what_its_parent_is_asked(asking, tmp_path):
     command = '{"command": ["python3", "-c", "print(41 + 1)"]}'
     asking.person.answers = ["once"]
     c = call(asking, "driver.say", "use tools__run_command args " + command)
@@ -324,3 +343,11 @@ def test_a_subagent_is_refused_what_its_parent_is_asked(asking):
     assert answered and answered[0]["body"]["error"].startswith("refused:"), answered
     assert "lockdown" in answered[0]["body"]["error"] and "blocked" in report
     assert len(asked()) == 1                                                       # the child's was never put to the person
+    # two tools at once in a helper's turn run on threads of the agent's: they are the helper's calls all the same
+    writes = " and ".join("use tools__write_file args " + json.dumps({"path": str(tmp_path / f"out{i}"), "text": "x"}) for i in (1, 2))
+    c = call(asking, "driver.say", "use subagents__spawn_subagent args " + json.dumps({"prompt": writes}))
+    call(asking, "driver.run", c)
+    child = [n for n in call(asking, "conversations.read", c) if n["kind"] == "SubagentReturned"][0]["body"]["child"]
+    answered = [n for n in call(asking, "conversations.read", child) if n["kind"] == "ToolAnswered"]
+    assert len(answered) == 2 and all("lockdown" in n["body"].get("error", "") for n in answered), answered
+    assert not [q for q in asking.person.asked if "out1" in q.detail or "out2" in q.detail]

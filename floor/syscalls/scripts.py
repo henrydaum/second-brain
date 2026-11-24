@@ -1,11 +1,16 @@
 """scripts — run a file of SDK code in a fresh process box.
 
-run() waits for the script and returns its value; list() says what there is to
-run. A script's calls carry the chain of the call that ran it, so the security
-policy judges each one as part of that chain.
+run() waits for the script and returns {"value": what its function returned,
+"printed": what it printed}; run_code() does the same for source text, with no
+file of the caller's; list() says what there is to run. A script's calls carry
+the chain of the call that ran it, so the security policy judges each one as
+part of that chain.
 """
 from __future__ import annotations
 
+import shutil
+import tempfile
+from pathlib import Path
 from typing import Any
 
 from floor import paths, validator
@@ -23,7 +28,8 @@ class Scripts:
         """Run entry(sdk, **kwargs) from the script at 'path' — a .py file in a
         scripts folder, or a folder there holding main.py and its helpers (name
         it as "tidy.py", "tidy/" or "tidy/main.py"; relative paths are in the
-        workspace's scripts folder) — and return what it returns.
+        workspace's scripts folder) — and return {"value": what it returns,
+        "printed": what it printed}.
         Everything the script does through its SDK is checked on its own, as part
         of the caller's chain. The script's own 'timeout = ...' line says how long
         it may run (60 s if it has none).
@@ -46,6 +52,26 @@ class Scripts:
             return run_script(target, caller.dispatcher, entry=entry, chain=caller.chain, kwargs=kwargs)
         except ManifestError as e:
             raise Failed(str(e), "invalid") from None
+
+    @capability("scripts", label="run code")
+    def run_code(self, caller: Caller, source: str, /, entry: str = "main", **kwargs: Any) -> Any:
+        """Run source text as a script, with no file of the caller's: the same
+        contract as run() — it defines entry(sdk, **kwargs), may say 'timeout = ...',
+        is read by the same validator, judged on the caller's chain, and answers
+        {"value", "printed"}. (The floor keeps the text in its temp folder for the run.)"""
+        from floor.boxes import run_script
+        if not isinstance(source, str):
+            raise Failed("source must be the script's text", "invalid_argument")
+        paths.TEMP.mkdir(parents=True, exist_ok=True)
+        folder = Path(tempfile.mkdtemp(prefix="code_", dir=paths.TEMP))
+        try:
+            (folder / "code.py").write_text(source, encoding="utf-8")
+            return run_script(folder / "code.py", caller.dispatcher, entry=entry, chain=caller.chain, kwargs=kwargs,
+                              shown="Python code")
+        except (ManifestError, UnicodeError) as e:         # UnicodeError: text that cannot be saved (a lone surrogate)
+            raise Failed(str(e), "invalid") from None
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
 
     @capability("scripts", label="list the scripts")
     def list(self, caller: Caller) -> list[dict]:

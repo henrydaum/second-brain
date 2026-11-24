@@ -1,26 +1,13 @@
 """The lifecycle: the only part of the floor that changes a plugin's state.
 
 One worker thread takes orders from a queue, one at a time, so transitions
-never race:
-
-  start()    scan the folders, register every plugin, load what is ready
-  sync()     the folders changed (the watcher says so): register what was
-             added, reload what was edited, dispose what was removed
-  load / unload / reload(name)    on request
-  stop()     unload everything, dependents first
-
-After every order it settles, by the rule borrowed from Cordis: a plugin runs
-only while every capability it requires is provided by an ACTIVE plugin.
-
-  * every PENDING plugin whose requirements are met loads — providers before
-    the plugins that need them, because the others are not ready until then
-  * every ACTIVE plugin whose provider went away or was replaced unloads —
-    and before any plugin stops, the plugins that loaded against it stop
-  * repeat until nothing moves
-
-An edit is an unload and a load of one plugin; the plugins that depend on it
-follow, because the provider they loaded against is gone. Whenever the set of
-capabilities changes, every running box is sent the new SDK table.
+never race: start(), sync() (the folders changed), load / unload / reload(name),
+stop(). After every order it settles, by the rule borrowed from Cordis: a
+plugin runs only while every capability it requires is provided by an ACTIVE
+plugin. PENDING plugins whose requirements are met load, providers first;
+ACTIVE ones whose provider went away or was replaced unload, after the plugins
+that loaded against them; repeat until nothing moves. An edit is an unload and
+a load of one plugin, and its dependents follow. docs/LIFECYCLE.md.
 """
 from __future__ import annotations
 
@@ -286,7 +273,6 @@ class Lifecycle:
                 record.state, record.box, record.against = State.FAILED, None, {}
                 record.error = box._stopped() if hasattr(box, "_stopped") else f"'{record.name}' stopped"
                 logger.warning("%s: %s", record.name, record.error)
-                self._tables()
                 self._settle()
 
     def _unload_all(self) -> None:
@@ -341,7 +327,6 @@ class Lifecycle:
             record.state, record.error, record.against = State.FAILED, f"{type(e).__name__}: {e}", {}
         finally:
             self._hook = None
-        self._tables()
 
     def _unload(self, record: Record) -> None:
         """ACTIVE -> UNLOADING -> PENDING; the plugins that loaded against it go first."""
@@ -359,16 +344,6 @@ class Lifecycle:
             self._hook = None
         record.box, record.against, record.state = None, {}, State.PENDING
         logger.info("unloaded %s", record.name)
-        self._tables()
-
-    def _tables(self) -> None:
-        """Send every running box the SDK's current method list."""
-        available = self.dispatcher.available()
-        for box in list(self.dispatcher.boxes.values()):
-            try:
-                box.refresh(available)
-            except Exception:  # noqa: BLE001
-                logger.exception("could not update %s's SDK", box.name)
 
 
 def _verdict(record: Record) -> str:

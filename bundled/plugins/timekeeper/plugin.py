@@ -8,8 +8,8 @@ the final answer is kept as the job's last result. The conversations plugin send
 end a notice when a turn ends in a conversation nobody is showing, which is how the person
 hears about a job's result.
 
-Nobody is there while a job runs, so this plugin's min_approval_mode is lockdown: whatever a job
-would need approval for is refused, never asked. Jobs live in the table timekeeper_jobs (created
+Nobody is there while a job runs, so this plugin declares lockdown = True: whatever a job
+would need approval for is refused, never asked (what the person has always allowed still runs). Jobs live in the table timekeeper_jobs (created
 on install, dropped on uninstall). Times are the computer's local time; when.py reads schedules.
 
 A job's next run is worked out and stored before its turn starts, so a turn that crashes or
@@ -45,7 +45,7 @@ class Timekeeper(Plugin):
     name = "timekeeper"
     description = "Runs agent work on a schedule, each job in a conversation of its own; unattended, so nothing it does asks."
     requires = ["db", "agent", "conversations"]
-    min_approval_mode = "lockdown"               # decided with Henry: unattended work is refused approvals, never asks
+    lockdown = True                              # decided with Henry: unattended work is refused approvals, never asks
     timeout = 3600                               # a tick runs whole agent turns
 
     def on_install(self, sdk):
@@ -57,7 +57,7 @@ class Timekeeper(Plugin):
     def on_load(self, sdk):
         self._lock = Lock()                      # title checks and inserts as one step
         self._ticking = Lock()                   # one tick at a time, the timer's or anyone's
-        sdk.timers.every(TICK, "timekeeper.tick")
+        sdk.timers.every(TICK, "_tick")
 
     # --- the tools --------------------------------------------------------------------------------
 
@@ -179,8 +179,7 @@ class Timekeeper(Plugin):
 
     # --- the timer ---------------------------------------------------------------------------------
 
-    @capability("timekeeper", label="run the scheduled jobs that are due")
-    def tick(self, sdk, now: float = 0) -> list:
+    def _tick(self, sdk, now: float = 0) -> list:
         """Run every enabled job whose next run has come, one after another. The timer calls this.
 
         Args:

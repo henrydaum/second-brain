@@ -57,16 +57,10 @@ class Terminal:
                 self._reader.start()
             self._changed.notify_all()
         self.write(caller, prompt, end="")
-        for clock in caller.chain.clocks:
-            clock.pause()
-        try:
-            with self._changed:
-                self._changed.wait_for(lambda: me["line"] is not None or me["dropped"] or self._closed)
-                self._reads.remove(me)
-                older = self._waiting()[-1]["prompt"] if self._waiting() and me["line"] is not None else ""
-        finally:
-            for clock in caller.chain.clocks:
-                clock.resume()
+        with caller.chain.paused(), self._changed:
+            self._changed.wait_for(lambda: me["line"] is not None or me["dropped"] or self._closed)
+            self._reads.remove(me)
+            older = self._waiting()[-1]["prompt"] if self._waiting() and me["line"] is not None else ""
         if me["line"] is None:
             raise Failed("the terminal is closed", "closed")
         self.write(caller, older, end="")

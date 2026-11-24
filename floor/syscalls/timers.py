@@ -1,17 +1,16 @@
 """timers — run one of your own methods every so often.
 
 A plugin that must poll (a mailbox, a folder, a feed) asks the floor to call
-one of its own capability methods every N seconds instead of keeping a thread
-of its own: sdk.timers.every(60, "mail.poll"). The floor keeps one scheduler
-thread; each tick runs on a thread of its own through the dispatcher, exactly
-as a call the plugin made from a thread of its own would — inside the plugin
-the chain is Chain("plugin", (name,)) — so what a tick does is judged call by
-call when it runs, and a tick may ask the person only if someone is there to answer.
+one of its own methods every N seconds instead of keeping a thread of its own:
+sdk.timers.every(60, "_poll"). Any method of its class will do, private ones
+included, as for sdk.threading (a capability's full name, "mail.poll", works
+too). The floor keeps one scheduler thread; each tick is one more call into
+the plugin's box, started by nobody — the chain is Chain("plugin", (name,)) —
+so what a tick does is judged call by call when it runs.
 
-A tick still running when the next is due is skipped (ticks never overlap). A
-tick that fails is noted in the timer's last_error and logged; the timer
-keeps going. A plugin's timers are cancelled when it unloads, dies or reloads
-(dispatch.withdraw), and the scheduler stops with the floor.
+A tick still running when the next is due is skipped (ticks do not overlap); one
+that fails is noted in last_error and logged, and the timer keeps going. A
+plugin's timers are cancelled when it unloads, dies or reloads.
 """
 from __future__ import annotations
 
@@ -21,9 +20,10 @@ import threading
 import time
 from typing import Any
 
-from floor import kinds
+from floor.handles import call_limit
 from floor.policy import Chain
 from floor.syscalls import Caller
+from secondbrain.box import OWN
 from secondbrain.plugin import capability
 from secondbrain.sdk import Failed
 
@@ -46,30 +46,23 @@ class Timers:
 
     @capability("timers", label="run one of your methods every so often")
     def every(self, caller: Caller, seconds: float, method: str, args: dict | None = None) -> str:
-        """Call one of your own methods ('mail.poll') every 'seconds' (1 to 86400), with
-        'args' as keyword arguments, starting after the first period; returns the timer's
-        id. A tick runs as if you called the method from a thread of your own, judged
-        when it runs; a tick still running when the next is due is skipped."""
+        """Call one of your own methods ('_poll': self._poll(sdk, **args)) every 'seconds'
+        (1 to 86400), starting after the first period; returns the timer's id. What a tick
+        does is judged when it runs, as the plugin's own work; a tick still running when
+        the next is due is skipped, and one that fails is noted in list()'s last_error."""
         if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not MIN_SECONDS <= seconds <= MAX_SECONDS:
             raise Failed(f"seconds must be a number from {MIN_SECONDS:g} to {MAX_SECONDS:g}", "invalid_argument")
         box = caller.dispatcher.boxes.get(caller.name)
-        own = tuple(box.methods) if box is not None else ()
-        if not isinstance(method, str) or method not in own:
-            raise Failed(f"timers run your own methods: {method!r} is not one of '{caller.name}'s"
-                         f" ({', '.join(own) if own else 'it provides none'})", "invalid_argument")
-        member = next((m for m in box.manifest.methods if m.full_name == method), None) if box.manifest else None
-        if member is not None and member.kind:           # a tick could never run a member of a closed kind
-            known = kinds.definitions_of(caller.dispatcher)
-            why = kinds.closed_to(caller.name, member.kind, known)
-            if why:
-                raise Failed(f"'{method}' is a member of {kinds.closed_phrase(member.kind, known)}; {why}", "closed")
+        name = method.rpartition(".")[2] if box is not None and method in box.methods else method   # "mail.poll": poll
+        if box is None or not isinstance(name, str) or not name.isidentifier() or name.startswith("__"):
+            raise Failed(f"timers run your own methods by name, like '_poll'; not {method!r}", "invalid_argument")
         if args is None:
             args = {}
         if not isinstance(args, dict):
             raise Failed("args must be a dict of keyword arguments, e.g. {'folder': 'inbox'}", "invalid_argument")
         entry = {"id": secrets.token_urlsafe(12), "owner": caller.key, "method": method,
                  "seconds": float(seconds), "args": args, "runs": 0, "last_started": None, "last_error": None,
-                 "running": False, "due": time.monotonic() + seconds, "dispatcher": caller.dispatcher}
+                 "running": False, "due": time.monotonic() + seconds, "call": (box, OWN + name)}
         with self._lock:
             if sum(1 for e in self._timers.values() if e["owner"] == caller.key) >= MAX_TIMERS:
                 raise Failed(f"'{caller.name}' already has {MAX_TIMERS} timers; cancel one first", "too_many")
@@ -144,8 +137,9 @@ class Timers:
     def _tick(self, entry: dict) -> None:
         try:
             # Chain("plugin"): the box adds its own name, so inside the plugin the tick's chain is
-            # "plugin → name", exactly what a thread of its own sees (floor/boxes.py, _serve).
-            entry["dispatcher"].dispatch(Chain("plugin"), entry["method"], [], dict(entry["args"]))
+            # "plugin → name": work nobody started (floor/boxes.py, _serve).
+            box, method = entry["call"]
+            box.call(method, [], dict(entry["args"]), Chain("plugin"), timeout=call_limit(box))
             error = None
         except Exception as e:  # noqa: BLE001 — a failing tick is noted; the timer keeps going
             error = str(e)

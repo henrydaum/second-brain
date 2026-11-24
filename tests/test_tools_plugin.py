@@ -81,7 +81,8 @@ def life(tmp_path, logfile, monkeypatch):
     put("notes/deep", "b.txt", "beta again\n")
     put("scripts", "count.py", "def main(sdk, path, title='count'):\n"
                                "    return {'title': title, 'lines': len(sdk.fs.read(path).splitlines())}\n"
-                               "def hello(sdk):\n    return 'hi'\n")
+                               "def hello(sdk):\n    return 'hi'\n"
+                               "def chatty(sdk):\n    print('working')\n    return 'done'\n")
     d = Dispatcher()
     life = Lifecycle(d)
     life.start()
@@ -233,6 +234,7 @@ def test_run_script_passes_args_and_returns_text(life):
     answer = via_kind(life, "tools.run_script", name="count.py", args={"path": "notes/a.md", "title": "notes"})
     assert answer == '{\n  "title": "notes",\n  "lines": 3\n}'
     assert call(life, "tools.run_script", "count.py", entry="hello") == "hi"
+    assert call(life, "tools.run_script", "count.py", entry="chatty") == "working\ndone"   # what it printed, then its answer
     with pytest.raises(Failed) as err:
         call(life, "tools.run_script", "count.py", args=["notes/a.md"])
     assert err.value.code == "invalid_argument"

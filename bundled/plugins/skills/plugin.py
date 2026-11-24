@@ -165,17 +165,8 @@ class Skills(Plugin):
 
     def _seed_folder(self, sdk):
         """This plugin's seed/ folder, in whichever tree the running copy came from."""
-        try:
-            for p in sdk.plugins.list():
-                if p.get("name") == self.name and p.get("path"):
-                    path = p["path"].replace("\\", "/")
-                    folder = posixpath.dirname(path) if path.endswith(".py") else path
-                    if sdk.fs.exists(f"{folder}/seed"):
-                        return f"{folder}/seed"
-        except sdk.Failed:
-            pass
-        fallback = posixpath.join(sdk.paths.get("bundled"), "plugins", "skills", "seed")
-        return fallback if sdk.fs.exists(fallback) else ""
+        folder = sdk.paths.get("self").replace("\\", "/") + "/seed"
+        return folder if sdk.fs.exists(folder) else ""
 
 
 def skill_name(sdk, name) -> str:

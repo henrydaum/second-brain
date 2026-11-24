@@ -274,7 +274,7 @@ class Tools(Plugin):
 
     @capability("tools", kind="tool", label="run a script")
     def run_script(self, sdk, name: str, entry: str = "main", args: dict = {}) -> str:
-        """Run one of the workspace's scripts and return what it answers.
+        """Run one of the workspace's scripts and return what it printed, then what it answers.
 
         Args:
             name: The script: a file ("count.py") or a folder script ("count") in the scripts folder.
@@ -283,10 +283,12 @@ class Tools(Plugin):
         """
         if not isinstance(args, dict):
             raise sdk.Failed("args must be an object of keyword arguments", "invalid_argument")
-        result = sdk.scripts.run(name, entry=entry, **args)
-        if isinstance(result, str):
-            return result
-        return json.dumps(result, indent=2, ensure_ascii=False, default=str)
+        ran = sdk.scripts.run(name, entry=entry, **args)
+        result, printed = ran["value"], ran["printed"]
+        text = result if isinstance(result, str) else json.dumps(result, indent=2, ensure_ascii=False, default=str)
+        if not printed:
+            return text
+        return printed if result is None else printed.rstrip("\n") + "\n" + text
 
     # --- looking things up ----------------------------------------------------------------
 
@@ -364,7 +366,7 @@ class Tools(Plugin):
             lines.append(f"The plugin '{name}' is waiting: {entry.get('error') or 'for what it requires'}.")
         else:
             lines.append(f"The plugin '{name}' is {entry['state']}; check again in a second or two.")
-        for note in (entry or {}).get("notes") or []:
+        for note in report.get("notes") or []:             # such as a kind nobody defines (a misspelt one)
             lines.append(f"note: {note}")
         return "\n".join(lines)
 

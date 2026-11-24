@@ -77,7 +77,8 @@ def until(check, seconds: float = 10) -> None:
 
 
 def main() -> int:
-    paths.relocate(tempfile.mkdtemp(prefix="sb-demo-"))
+    data = tempfile.mkdtemp(prefix="sb-demo-")
+    paths.relocate(data, bundled=Path(data) / "no-bundled")        # only the demo's own plugins, none of the app's
     paths.ensure_layout()
     log.setup(console=True)
     logging.getLogger("floor.run").setLevel(logging.WARNING)

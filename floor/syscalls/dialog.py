@@ -46,8 +46,8 @@ class DialogSyscall:
 
     @capability("dialog", label="ask for your yes or no")
     def approve(self, caller: Caller, reason: str) -> bool:
-        """Ask for a yes or no, as an approval: the approval modes in force
-        decide how (lockdown: False without asking; ask: the person answers;
+        """Ask for a yes or no, as an approval: the approval mode
+        decides how (lockdown: False without asking; ask: the person answers;
         yolo: True; a plugin's mode: its answer). No answer is False. It offers
         no "always": each question a plugin asks is a new one. It grants
         nothing: it is the plugin's own question."""
@@ -99,10 +99,9 @@ class DialogSyscall:
     @staticmethod
     def _ask(caller: Caller, dialog: Dialog) -> Any:
         dialogs = caller.dispatcher.dialogs
-        for m in caller.dispatcher.policy.in_force(caller.chain):
-            if m.mode == "lockdown":
-                raise Denied(f"'{caller.name}' asked you \"{dialog.title}\", and the approval mode is lockdown "
-                             f"({m.why}): nothing is asked", "lockdown")
+        if (why := caller.dispatcher.policy.locked(caller.chain)):
+            raise Denied(f"'{caller.name}' asked you \"{dialog.title}\", and the approval mode is lockdown "
+                         f"({why}): nothing is asked", "lockdown")
         if not caller.chain.attended or not dialogs.can_answer(caller.chain):
             raise Denied(f"'{caller.name}' asked you \"{dialog.title}\", and nobody was there to answer",
                          "unattended")

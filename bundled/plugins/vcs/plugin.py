@@ -8,10 +8,10 @@ found at that moment are committed first as "your edits". Nothing is ever
 reset hard or cleaned; untracked files are left alone.
 
 Where the repository lives. The design asked for a git dir under the data
-folder, but the floor asks the person about every command that names one of
-Second Brain's own files (the data folder included) with no "always" answer
-on offer, and a command run from a folder there has every bare word ("-A")
-read as a path under it. So the git dir is a hidden folder inside the
+folder; when this was written the floor asked about every command naming
+anything there, with no "always" answer on offer. (It now keeps only its own
+records, logs and installed plugins that way, so the repository could move
+there.) The git dir is a hidden folder inside the
 workspace, `<workspace>/.secondbrain/vcs.git`, excluded from its own
 tracking; it is not a `.git`, so the person's folder does not become a
 repository and a repository of their own there is untouched. Every git call
@@ -93,10 +93,16 @@ class Vcs(Plugin):
         conversation = (event or {}).get("conversation") or node.get("conversation")
         if not node_id:
             return None
-        if sdk.context.get("by") in ("agent", "timekeeper"):
-            return None        # a helper's or a scheduled run: it may not run git (it never asks); the
-                               # next checkpoint of the person's own turn takes in what it changed
-        return self._commit(sdk, self._describe(sdk, node_id, conversation), node_id, conversation)
+        try:
+            return self._commit(sdk, self._describe(sdk, node_id, conversation), node_id, conversation)
+        except sdk.Denied as exc:
+            # A helper's or a scheduled turn runs in lockdown, with nobody to ask: it checkpoints only
+            # once the person has always-allowed git add and git commit. Until then it is skipped
+            # quietly, and the next checkpoint of the person's own turn takes in what it changed.
+            if exc.code not in ("lockdown", "unattended"):
+                raise
+            sdk.log.debug(f"vcs: no checkpoint for this turn: {exc}")
+            return None
 
     # --- the capability ------------------------------------------------------------------------
 

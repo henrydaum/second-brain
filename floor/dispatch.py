@@ -1,15 +1,11 @@
 """Dispatch: the one path every SDK call takes.
 
-Whether it comes down a pipe from a process box or straight from an inline
-box, a call arrives here as (chain, "capability.method", args, kwargs) and goes:
-
-  1. find who provides it — the floor's syscalls, or the box of the plugin
-     that provides that capability (one provider per capability)
-  2. ask the security policy (floor/policy.py) — may the caller do this? A
-     syscall is judged by its @policy on its real arguments; a
-     plugin's method by whether its code may run (policy.code)
-  3. run it — the syscall, handed a Caller saying who is asking, or a call
-     into the provider's box, which extends the chain with the provider's name
+From a process box's pipe or straight from an inline box, a call arrives as
+(chain, "capability.method", args, kwargs) and goes: find who provides it (a
+syscall, or the one box providing that capability); ask the security policy
+(floor/policy.py) — a syscall is judged by its @policy on its real arguments,
+a plugin's method by whether its code may run; run it, handing a syscall a
+Caller, or calling into the provider's box with the chain one name longer.
 
 Errors come back as sdk.Failed / sdk.Denied with a code, unchanged however
 many boxes they pass through.
@@ -42,7 +38,7 @@ POLICY_TIMEOUT = 10.0      # seconds a plugin's @policy may take over one reques
 # requests, dialogs, or calls into other plugins.
 READ_ONLY = frozenset({"fs.read", "fs.read_bytes", "fs.list", "fs.search", "fs.stat", "fs.exists", "config.read",
                        "paths.get", "info.list", "info.describe", "plugins.list", "plugins.describe",
-                       "approvals.mode", "approvals.in_force", "log.debug", "log.info", "log.warning", "log.error"})
+                       "approvals.mode", "log.debug", "log.info", "log.warning", "log.error"})
 JUDGE_TIMEOUT = 30.0       # seconds a plugin's approval mode may take over one question
 
 
@@ -56,7 +52,7 @@ class Dispatcher:
         self.dialogs = Dialogs(self)
         if answerer is not None:
             self.dialogs.add(answerer)
-        self.policy = Policy(self._approve, self.dialogs.can_answer, self._judge, self._minimum,
+        self.policy = Policy(self._approve, self.dialogs.can_answer, self._judge,
                              lambda mode: getattr(self.mode_owner(mode), "name", ""))
         self.reserved = set(syscalls.names(self.syscall_objects))
         self.on_stop = None                        # set by whoever runs the app: on_stop(restart: bool)
@@ -140,25 +136,15 @@ class Dispatcher:
         if member is None or member[0].name in question.chain.links:      # a mode never judges its own work
             return None
         box, method = member
-        for clock in question.chain.clocks:                     # the judge's time is not the asker's
-            clock.pause()
         try:
-            answer = box.call(method.full_name, [question.data()], chain=Chain("floor"), timeout=JUDGE_TIMEOUT)
+            with question.chain.paused():                       # the judge's time is not the asker's
+                answer = box.call(method.full_name, [question.data()], chain=Chain("floor"), timeout=JUDGE_TIMEOUT)
         except Failed as e:
             logger.warning("approval mode '%s' failed on %s: %s", mode, question.call, e)
             return None
-        finally:
-            for clock in question.chain.clocks:
-                clock.resume()
         if not isinstance(answer, bool) and answer is not None:
             logger.warning("approval mode '%s' answered %r; asking the person", mode, answer)
         return answer if isinstance(answer, bool) else None
-
-    def _minimum(self, name: str) -> str:
-        """A running plugin's own 'min_approval_mode' (the strictest it runs under), or ''."""
-        box = self.boxes.get(name)
-        manifest = getattr(box, "manifest", None) if box is not None else None
-        return manifest.min_approval_mode if manifest else ""
 
     # --- approval modes offered by plugins (see floor/syscalls/approvals.py) --------
     # A mode is a method of the kind "approval_mode"; the mode's name is the method's.
@@ -186,14 +172,6 @@ class Dispatcher:
             if self.boxes.get(box.name) is box:
                 del self.boxes[box.name]
         self.handles.drop(box)
-
-    def available(self) -> list[str]:
-        """What may be called now — less the members of closed kinds, which answer to their definer alone."""
-        with self._lock:
-            boxes = set(self.providers.values())
-        known = kinds.definitions_of(self)
-        provided = [m for b in boxes for m in b.methods if not kinds.hidden(_method_of(b, m), known)]
-        return sorted([*self.syscalls, *Handles.METHODS, *provided])
 
     # --- the path -------------------------------------------------------------
     def dispatch(self, chain: Chain, method: str, args: list, kwargs: dict, via: str = "") -> Any:
@@ -254,24 +232,17 @@ class Dispatcher:
         and turn its answer into a verdict. A policy that fails, takes too long
         or answers nonsense leaves the question to the person (never a silent
         allow, never a silent refusal)."""
-        asker = self.boxes.get(chain.caller)
-        request = {"args": {k: v for k, v in named.items()}, "standing": policy.standing(method),
-                   "caller": {**(facts(asker) if asker else {"name": chain.caller}), "chain": str(chain)},
-                "context": dict(chain.tags)}
-        for clock in chain.clocks:                    # the policy's time is not the asker's
-            clock.pause()
+        request = self._request(chain, method, dict(named))     # a copy: a policy can't change the call it judges
         try:
-            answer = box.call(f"policy:{method}", [request], chain=Chain("floor", read_only=True),
-                              timeout=POLICY_TIMEOUT)
+            with chain.paused():                      # the policy's time is not the asker's
+                answer = box.call(f"policy:{method}", [request], chain=Chain("floor", read_only=True),
+                                  timeout=POLICY_TIMEOUT)
         except (Failed, Denied) as e:
             logger.warning("%s: its policy for %s failed: %s", box.name, method, e)
             stopped = box.dead or self.providers.get(method.partition(".")[0]) is not box
             if stopped:                               # a process box that overran was stopped: nothing to allow now
                 raise Failed(f"'{box.name}' could not judge this request and was stopped: {e}", "unavailable") from None
             return policy.Ask(f"'{box.name}' could not judge this request", f"{method}: its policy failed ({e})")
-        finally:
-            for clock in chain.clocks:
-                clock.resume()
         verdict = policy.from_data(answer)
         if verdict is policy.INVALID:
             logger.warning("%s: its policy for %s answered %r", box.name, method, answer)

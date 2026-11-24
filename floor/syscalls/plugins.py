@@ -54,13 +54,17 @@ class Plugins:
     @capability("plugins", label="check a plugin's code")
     def validate(self, caller: Caller, path: str) -> dict:
         """Check a plugin file or folder the way the floor will before loading it.
-        Changes nothing. Relative paths are in the workspace's plugins folder."""
+        Changes nothing. Relative paths are in the workspace's plugins folder.
+        'warnings' include a member whose kind nobody defines (a misspelt kind)."""
         target = resolve_path(path, base=paths.WORKSPACE.path / "plugins")
+        if target.name == manifest.ENTRY and target.parent not in paths.dirs("plugins"):
+            target = target.parent                            # a folder plugin, named by its entry file
         if _protected(target):
             raise Failed(f"{path} is one of the floor's own records, not a plugin", "protected")
         known = kinds.definitions_of(caller.dispatcher)       # the kinds its members must fit
         try:
             m = manifest.read(target)
+            known = {**kinds.definitions([m]), **known}       # the kinds it defines itself count before it has loaded
             kinds.check(m, known)
         except ManifestError as e:
             return {"ok": False, "errors": [str(e)], "warnings": []}
@@ -70,9 +74,13 @@ class Plugins:
                 return {"ok": False, "errors": [f"{m.path}: would fail to load: the kind '{kind}' is already defined by '{definer}'"],
                         "warnings": []}
         report = validator.validate({rel: m.root / rel for rel in m.files})
-        return {"ok": report.ok, "trusted": report.trusted, "verdict": report.render(),
-                "errors": [str(f) for f in report.errors], "warnings": [str(f) for f in report.warnings],
-                "needs_process": report.needs_process, **_describe(m, known)}
+        located = paths.locate(m.path, resolve=False)
+        shipped = report.ok and located is not None and located.tree.name == "bundled"    # loads inline and trusted as it is
+        return {"ok": report.ok, "trusted": report.trusted or shipped,
+                "verdict": "Passes: trusted (it ships with the app)." if shipped else report.render(),
+                "errors": [str(f) for f in report.errors],         # (what ships is trusted whatever the validator would warn of)
+                "warnings": ([] if shipped else [str(f) for f in report.warnings]) + kinds.notes(m, known),
+                "needs_process": report.needs_process and not shipped, **_describe(m, known)}
 
     @capability("plugins", label="load a plugin")
     def load(self, caller: Caller, name: str) -> dict:

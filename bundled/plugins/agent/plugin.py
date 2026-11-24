@@ -8,21 +8,15 @@ between steps and between tools; a turn is never left open (TurnEnded always lan
 The prompt comes from the prompt plugin: its system text is the system message at every step,
 and its context text (the date, the approval mode...) lands as a ContextNoted node when it changes.
 
-One thing to know about the stream: a generator's SDK calls run only while its reader is asking
-for the next item, and the floor lets the generator keep making calls under the same read as long
-as it is quick about it — so a loop like this one would run whole steps ahead of its reader
-(stop() would come too late). A time.sleep(0) after each yield hands the item over first.
-
 Kind defined here:
   tool   Any capability method the model may call. Its docstring and Args: become the schema;
          meta: exclusive (run alone, never alongside another tool), prompt (static text added to
          the system prompt), schema (a JSON schema of its own, when the annotations cannot say).
 """
 
-import time
-from threading import Lock, Thread
+from threading import Lock
 
-from secondbrain import Plugin, capability
+from secondbrain import Plugin, capability, when_closed
 
 from . import compose
 
@@ -72,19 +66,14 @@ class Agent(Plugin):
         Returns:
             A stream of event dicts. Raises Failed "busy" at its first read when a turn is already open.
         """
-        inner = self._turn(sdk, conversation, profile)
-        try:
-            for event in inner:
-                yield event
-                time.sleep(0)            # let the reader take the item before the next SDK call (see the module doc)
-        finally:
-            inner.close()
+        yield from self._turn(sdk, conversation, profile)
 
     def _turn(self, sdk, conversation, profile):
         """The turn itself: open, loop, close — whatever happens."""
         with sdk.scope(conversation=conversation):
             began = self._begin(sdk, conversation)
         state = self._open(conversation, began["id"])
+        when_closed(lambda: self.stop(sdk, conversation))     # the reader let go mid-step: what has not started does not
         try:
             with sdk.scope(conversation=conversation, turn=began["id"]):
                 yield {"type": "node", "node": began}
@@ -256,6 +245,7 @@ class Agent(Plugin):
                 done = event
         if interrupted:
             stream.close()
+        interrupted = interrupted or done is None      # no last word: the stream was closed under us, with the turn
         full, reasoning, model, stop = "".join(text), "".join(thought), "", ""
         if done is not None and not interrupted:
             full, calls, usage = done.get("text") or full, done.get("tool_calls") or calls, done.get("usage") or {}
@@ -272,17 +262,25 @@ class Agent(Plugin):
     def _tools(self, sdk, conversation, calls, names, state):
         """Step 4: append ToolCalled for each call, veto through before_tool, run the batch, append ToolAnswered."""
         planned = []                                   # (call, address or None, args, error or None)
-        for call in calls:
-            node = sdk.conversations.act(conversation, "ToolCalled",
-                                         {"call_id": call["id"], "tool": call["name"], "args": call["args"]})
-            yield {"type": "node", "node": node}
-            planned.append(self._vet(sdk, conversation, call, names))
-        exclusive = self._exclusive(sdk)
-        answers = self._run_batch(sdk, conversation, planned, exclusive, state)
-        for call, answer in zip(calls, answers):
-            node, event = self._answer(sdk, conversation, call, answer)
-            yield {"type": "node", "node": node}
-            yield event
+        called, answers, answered = 0, [], 0
+        try:
+            for call in calls:
+                node = sdk.conversations.act(conversation, "ToolCalled",
+                                             {"call_id": call["id"], "tool": call["name"], "args": call["args"]})
+                called += 1
+                yield {"type": "node", "node": node}
+                planned.append(self._vet(sdk, conversation, call, names))
+            exclusive = self._exclusive(sdk)
+            answers = self._run_batch(sdk, conversation, planned, exclusive, state)
+            for call, answer in zip(calls, answers):
+                node, event = self._answer(sdk, conversation, call, answer)
+                answered += 1
+                yield {"type": "node", "node": node}
+                yield event
+        finally:                                       # ending early (the reader left, or something failed):
+            for i in range(answered, called):          # no call is left in the log without its answer
+                self._answer(sdk, conversation, calls[i], answers[i] if i < len(answers) else
+                             {"error": "cancelled: the turn ended before this tool ran"})
 
     def _vet(self, sdk, conversation, call, names):
         """Resolve a call's tool and let before_tool hooks change its args or deny it."""
@@ -325,11 +323,22 @@ class Agent(Plugin):
         if len(parallel) == 1:
             run(parallel[0])
         elif parallel:
-            threads = [Thread(target=run, args=(i,), name=f"tool-{planned[i][0]['id']}", daemon=True) for i in parallel]
-            for t in threads:
-                t.start()
-            for t in threads:
-                t.join()
+            ids = {}
+            for i in parallel:
+                if planned[i][3] is None and not state["stop"]:
+                    try:
+                        ids[i] = sdk.threading.start("_call_tool", {"conversation": conversation, "turn": turn,
+                                                                    "address": planned[i][1], "args": planned[i][2]})
+                    except sdk.Failed:               # no thread to be had (too many at once): it runs here, below
+                        pass
+            for i, thread in ids.items():
+                try:
+                    answers[i] = sdk.threading.join([thread])[0]
+                except sdk.Failed as exc:            # the answer could not be carried back: that tool's error, not the turn's
+                    answers[i] = {"error": f"failed ({exc.code}): {exc}"}
+            for i in parallel:
+                if answers[i] is None:
+                    run(i)
         for i in alone:
             run(i)
         return answers
@@ -338,7 +347,10 @@ class Agent(Plugin):
         """One tool call under the turn's scope; a failure becomes an error text."""
         try:
             with sdk.scope(conversation=conversation, turn=turn):
-                return {"result": sdk.kinds.call("tool", address, args)}
+                result = sdk.kinds.call("tool", address, args)
+                if hasattr(result, "handle") and hasattr(result, "__iter__"):
+                    result = list(result)                # a tool that yields: its items (reading to the end closes it)
+                return {"result": result}
         except sdk.Denied as exc:
             return {"error": f"refused: {exc}"}
         except sdk.Failed as exc:

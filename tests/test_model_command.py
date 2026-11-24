@@ -227,6 +227,7 @@ def test_only_the_person_at_the_console_sets_a_key_and_it_shows_nowhere(life, lo
         worker = threading.Thread(target=lambda: result.append(_try(life, method, "groq", KEY)))
         worker.start()
         assert waits_for(lambda: "Change the API key for Groq" in person.screen[start:]), person.screen
+        assert waits_for(lambda: "leave it) > " in person.screen[start:])   # the dialog is reading: the line is its own
         pick(person, "Deny")
         worker.join(20)
         assert isinstance(result[0], Denied), result

@@ -1,7 +1,7 @@
 """timers: a plugin's periodic calls to its own methods (floor/syscalls/timers.py).
 
-Tenet 10 (timers): a timer runs your own methods only, and only you can see or cancel it.
-Tenet 3/4: a tick is the plugin's own work through the one dispatcher, asked or refused like any call.
+Tenet 10 (timers): a timer runs your own methods only (by name, private ones included), and only you
+can see or cancel it. Tenet 3/4: a tick is the plugin's own work, its calls asked or refused like any.
 Timers end with their plugin and with the floor.
 """
 import time
@@ -44,6 +44,9 @@ class Ticker(Plugin):
         self.seen.append(tag)
         time.sleep(hold)
 
+    def _quiet(self, sdk) -> None:
+        self.seen.append("private")
+
     @capability("ticker")
     def ticks(self, sdk) -> list:
         return list(self.seen)
@@ -70,21 +73,6 @@ class Other(Plugin):
     @capability("other")
     def timers(self, sdk) -> list:
         return sdk.timers.list()
-'''
-
-SHOWER = '''
-from secondbrain import Plugin, capability
-
-class Shower(Plugin):
-    name = "shower"
-
-    @capability("shower")
-    def start(self, sdk, method: str) -> str:
-        return sdk.timers.every(1, method)
-
-    @capability("shower", kind="dialog")
-    def show(self, sdk, dialog):
-        return None
 '''
 
 
@@ -143,28 +131,28 @@ def test_every_list_cancel(d):
 def test_timers_run_your_own_methods_only(d):
     open_plugin(plugin("ticker", TICKER), d)
     open_plugin(plugin("other", OTHER), d)
-    for method in ("fs.read", "other.timers", "ticker.nothing"):
+    for method in ("fs.read", "other.timers", "ticker.nothing", "__init__"):
         with pytest.raises(Failed) as err:
             call(d, "ticker.start", 1, method)
         assert err.value.code == "invalid_argument", method
-    with pytest.raises(Failed) as err:                                  # the floor itself provides none
+    with pytest.raises(Failed) as err:                                  # the floor itself has none
         d.dispatch(Chain("floor"), "timers.every", [1, "ticker.tick"], {})
     assert err.value.code == "invalid_argument"
-    open_plugin(plugin("shower", SHOWER), d)
-    with pytest.raises(Failed) as err:                                  # its own, but only the floor may call it
-        call(d, "shower.start", "shower.show")
-    assert err.value.code == "closed"
+    call(d, "ticker.start", 0.1, "_quiet")                              # a private method of its own: no capability needed
+    assert waits_for(lambda: "private" in call(d, "ticker.ticks"))
+    call(d, "ticker.start", 0.1, "_missing")                            # a name it does not have: each tick says so
+    assert waits_for(lambda: "_missing" in (call(d, "ticker.timers")[-1]["last_error"] or ""))
     tid = call(d, "ticker.start", 1)
     with pytest.raises(Failed) as err:                                  # someone else's looks like no one's
         call(d, "other.cancel", tid)
     assert err.value.code == "not_found"
-    assert call(d, "other.timers") == [] and len(call(d, "ticker.timers")) == 1
+    assert call(d, "other.timers") == [] and len(call(d, "ticker.timers")) == 3
 
 
 def test_a_tick_is_the_plugins_own_work(d):
-    """A tick runs through the dispatcher as a call from the plugin's own thread:
-    chain root 'plugin'; it may ask the person when someone is there, and is
-    refused 'unattended' when nobody is."""
+    """A tick is a call into the plugin that nobody started: chain root 'plugin';
+    what it does may ask the person when someone is there, and is refused
+    'unattended' when nobody is."""
     open_plugin(plugin("ticker", TICKER), d)
     call(d, "ticker.start", 0.1, "ticker.risky")
     assert waits_for(lambda: call(d, "ticker.timers")[0]["last_error"])
@@ -179,9 +167,12 @@ def test_a_tick_is_the_plugins_own_work(d):
 
 def test_timers_end_with_their_plugin_and_with_the_floor(d):
     box = open_plugin(plugin("ticker", TICKER), d)
-    call(d, "ticker.start", 0.1)
+    call(d, "ticker.start", 0.1, "ticker.tick", {"hold": 1.0})
     call(d, "ticker.start", 1000)
+    assert waits_for(lambda: call(d, "ticker.ticks"))                   # a tick is under way, for a second
+    began = time.monotonic()
     box.stop()
+    assert time.monotonic() - began > 0.5                               # stopping waited for it, as for any call in flight
     assert timers_of(d)._timers == {}
     again = open_plugin(plugin("ticker", TICKER), d, where="process")   # a fresh start has none
     assert call(d, "ticker.timers") == []

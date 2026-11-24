@@ -127,37 +127,6 @@ def test_a_policys_refusal_is_refused_without_asking_under_any_mode(data_dir):
     assert policy.strictest(Refused("r"), Never("n")) == Never("n")
 
 
-FS_METHODS = ("fs.write", "fs.write_bytes", "fs.mkdir", "fs.move", "fs.delete")
-
-
-def test_the_four_old_lists_migrate_to_their_methods(data_dir):
-    """A settings file from before the table: writable_folders, allowed_hosts,
-    allowed_commands, allowed_imports."""
-    store.path("settings").parent.mkdir(parents=True, exist_ok=True)
-    store.path("settings").write_text(json.dumps({
-        "floor.writable_folders": ["/srv/out"], "floor.allowed_hosts": ["example.com"],
-        "floor.allowed_commands": ["git push", "make"], "floor.allowed_imports": ["PIL"],
-        "floor.approval_mode": "ask", "notes.colour": "red"}))
-    for method in FS_METHODS:
-        assert policy.standing(method) == {"allow": ["/srv/out"], "deny": []}, method
-    assert policy.standing("net.http") == {"allow": ["example.com"], "deny": []}
-    assert policy.standing("proc.run") == policy.standing("proc.start") == {"allow": ["git push", "make"], "deny": []}
-    assert policy.standing("code") == {"allow": ["PIL"], "deny": []}
-    assert policy.standing("fs") == policy.standing("net") == {"allow": [], "deny": []}   # the old names are not keys
-    policy.remember("proc.run", ["rm"], kind="deny")                               # the first write moves them into the table
-    settings = store.read("settings")
-    assert not [k for k in settings if k.removeprefix("floor.") in policy.OLD_LISTS]
-    assert settings["floor.approval_mode"] == "ask" and settings["notes.colour"] == "red"    # the rest untouched
-    table = settings["floor.standing"]
-    assert {m: table[m]["allow"] for m in FS_METHODS} == {m: ["/srv/out"] for m in FS_METHODS}
-    assert table["net.http"]["allow"] == ["example.com"] and table["code"]["allow"] == ["PIL"]
-    assert table["proc.run"] == {"allow": ["git push", "make"], "deny": ["rm"]}
-    assert table["proc.start"]["allow"] == ["git push", "make"]
-    assert policy.standing("fs.delete") == {"allow": ["/srv/out"], "deny": []}
-
-
-# --- the rules beside the syscalls ----------------------------------------------------------
-
 @pytest.fixture
 def caller(data_dir):
     paths.ensure_layout()
@@ -184,7 +153,14 @@ def test_writes(caller, tmp_path):
         refused = rule({"path": str(tmp_path / "elsewhere" / path)})
         assert isinstance(refused, Refused) and str(tmp_path / "elsewhere" / "deep") in refused.reason, path
     assert rule({"path": str(tmp_path / "elsewhere" / "x.md")}) is FREE                # the folder above: still allowed
-    for own in (paths.DATA_DIR / "settings.json", paths.LOGS / "x.log", paths.ROOT_DIR / "floor" / "policy.py"):
+    # The data folder: only the floor's own part is out of reach; the rest is a folder like any other.
+    kept = rule({"path": str(paths.DATA_DIR / "vcs" / "HEAD")})
+    assert isinstance(kept, Ask) and kept.grant == (str(paths.DATA_DIR / "vcs"),)
+    policy.remember("fs.write", [str(paths.DATA_DIR)])                               # even "always allow" the whole of it
+    assert rule({"path": str(paths.DATA_DIR / "database.db")}) is FREE
+    for own in (paths.DATA_DIR, paths.DATA_DIR / "settings.json", paths.DATA_DIR / "installed.json",
+                paths.DATA_DIR / ".settings.x.tmp", paths.DATA_DIR / "Settings.JSON", paths.LOGS / "x.log", paths.INSTALLED.path / "p" / "plugin.py",
+                paths.DATA_DIR / "uninstall" / "p.py", paths.ROOT_DIR / "floor" / "policy.py"):
         assert isinstance(rule({"path": str(own)}), Never), own
     (paths.WORKSPACE.path / "link").symlink_to(paths.DATA_DIR / "settings.json")
     assert isinstance(rule({"path": "link"}), Never)                              # judged where it really points
@@ -225,7 +201,7 @@ def test_settings_and_secrets(caller):
     assert rule({"key": "max_results"}) is FREE                                     # its own
     assert isinstance(rule({"key": "mail.smtp_host"}), Ask)
     assert isinstance(rule({"key": "floor.max_download_mb"}), Ask)
-    for name in ("standing", "always_allow", "always_deny", "approval_mode", *policy.OLD_LISTS):
+    for name in ("standing", "approval_mode"):
         assert isinstance(rule({"key": f"floor.{name}"}), Never)
     def reveal(args):
         return rules.reveals_secret(caller, request("secrets.reveal", args))

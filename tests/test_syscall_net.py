@@ -22,7 +22,7 @@ from floor.boxes import open_plugin
 from floor.dispatch import Dispatcher
 from floor.policy import Chain
 from floor.syscalls import net
-from secondbrain import Denied, Failed
+from secondbrain import Failed
 from test_boxes import plugin
 
 BIG = 3 * 1024 * 1024
@@ -185,17 +185,12 @@ def test_the_host_judged_is_the_host_connected_to(http, server):
 
 # --- secrets ------------------------------------------------------------------------------------
 
-def test_a_secret_handle_is_revealed_on_the_way_out_for_its_owner_only(d, http, server):
+def test_a_secret_handle_is_revealed_on_the_way_out(d, http, server):
     d.boxes["svc"] = SimpleNamespace(name="svc", key="bundled:svc", tree="bundled", report=None, provides=(),
                                      declared={"secret_k": {"default": ""}}, stop=lambda: None)   # what net's policy is told of it
     store.write("settings", {"svc.secret_k": "hunter2"})
     auth = {"Authorization": "Bearer <secret:svc.secret_k>"}
-    with pytest.raises(Denied) as err:                        # a stranger's request may not carry svc's secret
-        http(f"{server}/headers", headers=auth)
-    assert err.value.code == "never"
-    with pytest.raises(Denied) as err:                        # nor may a plugin svc calls
-        d.dispatch(Chain("floor", ("svc", "tester")), "net.http", [f"{server}/headers"], {"headers": auth})
-    assert err.value.code == "never"
+    # (that only its owner may send it is the policy's rule, switched off here: test_policy.py, test_reaches)
     http = lambda url, **kw: d.dispatch(Chain("floor", ("svc",)), "net.http", [url], kw)   # svc's own request: fine
     assert http(f"{server}/headers", headers=auth, parse="json")["body"]["authorization"] == "Bearer hunter2"
     a = http(f"{server}/query?u=<secret:svc.secret_k>", params={"k": ["<secret:svc.secret_k>"]}, parse="json")

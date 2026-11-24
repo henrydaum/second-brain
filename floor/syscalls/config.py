@@ -2,17 +2,16 @@
 
 A setting is declared by its owner — a plugin in its 'settings', the floor in
 FLOOR_SETTINGS below — and its value lives in the floor's settings.json
-(floor/store.py), falling back to the declared default.
-
-Names: 'max_results' is the caller's own setting; 'notes.max_results' is the
-plugin notes's; 'floor.max_download_mb' is the floor's.
+(floor/store.py), falling back to the declared default. 'max_results' is the
+caller's own setting; 'notes.max_results' the plugin notes's;
+'floor.max_download_mb' the floor's.
 
 A setting whose name starts with 'secret_' is a credential. config.read never
-returns its value: it returns a handle, '<secret:owner.secret_key>', which
-net.http swaps for the real value on the way out — so a plugin can use a
-credential it never holds. secrets.reveal hands over the plaintext, for
-libraries that open their own connections. (A plugin receives its own
-settings, secrets included, as self.settings when it loads.)
+returns its value but a handle, '<secret:owner.secret_key>', which net.http
+swaps for the real value on the way out — so a plugin can use a credential it
+never holds. secrets.reveal hands over the plaintext, for libraries that open
+their own connections. (A plugin receives its own settings, secrets included,
+as self.settings when it loads, and they are kept current.)
 """
 from __future__ import annotations
 
@@ -72,12 +71,14 @@ class Config:
         except (TypeError, ValueError):
             raise Failed(f"a setting's value must be JSON data, not {type(value).__name__}", "invalid_argument") from None
         default = spec.get("default")
-        if owner == FLOOR and default is not None and type(value) is not type(default) \
+        if default is not None and type(value) is not type(default) \
                 and not (isinstance(default, float) and type(value) is int):
-            raise Failed(f"floor.{short} takes a {type(default).__name__}, like {default!r}", "invalid_argument")
+            raise Failed(f"{owner}.{short} takes a {type(default).__name__}, like {default!r}", "invalid_argument")
         if owner == FLOOR and "min" in spec and value < spec["min"]:
             raise Failed(f"floor.{short} must be at least {spec['min']}", "invalid_argument")
         store.update("settings", lambda s: s.__setitem__(f"{owner}.{short}", value))
+        if owner in caller.dispatcher.boxes:             # its running plugin: self.settings follows, without a reload
+            caller.dispatcher.boxes[owner].setting(short, value)
 
     @policy("config.write")
     def write_policy(self, caller: Caller, request: dict) -> Verdict:
@@ -87,7 +88,7 @@ class Config:
 
     @staticmethod
     def _visible(owner: str, short: str, value: Any) -> Any:
-        return f"<secret:{owner}.{short}>" if short.startswith("secret_") else value
+        return f"<secret:{owner}.{short}>" if short.startswith("secret_") and value else value   # unset: no handle
 
 
 class Secrets:

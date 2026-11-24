@@ -3,20 +3,13 @@
 Ported from the old Second Brain's sandbox/shell.py. Nothing here decides
 whether a command is *safe* — no program can decide that about another — so
 everything is asked by default, and this module only finds reasons not to ask:
+segments() splits a line into its commands, command_prefix() names one
+("git push"), read_only() knows the look-don't-touch ones. The rule for
+sdk.proc (floor/rules.py, runs) puts them together; docs/POLICY.md §2.
 
-  segments(argv, shell)    the separate commands a line runs ("a && b | c" is
-                           three), or None when that can't be known for sure
-  command_prefix(argv)     the name one command is remembered by ("git push"),
-                           or "" when no honest name exists
-  read_only(argv, ...)     whether one command is a known look-don't-touch one
-
-The rule for sdk.proc (floor/rules.py, runs) puts them together: a line is free
-when every one of its commands is read-only or named on the person's allowed
-list; otherwise it asks, offering to remember the names that are missing.
-
-Every function here can only say "I recognise this" or stay silent. A mistake
-in the silent direction costs the person a question; that is the direction all
-the doubtful cases below are pushed in.
+Every function can only say "I recognise this" or stay silent. A mistake in
+the silent direction costs the person a question; every doubtful case below
+is pushed that way.
 """
 from __future__ import annotations
 
@@ -70,22 +63,12 @@ QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"")
 def _sh_segments(line: str) -> list[list[str]] | None:
     """Split a /bin/sh line at && || ; | & into its commands, or None.
 
-    Refused outright, because in each case what happens is not in any command's
-    name, so no "always allow" could honestly describe it:
-      * redirection — "echo x > file" writes a file; allowing "echo" would
-        allow writing anywhere. fs.write is the door for that: it asks about the path.
-      * $VAR, $(...), backticks — the line that runs is not the line that was read.
-      * subshells and grouping, and a VAR=1 prefix (the first word is not the program).
-      * anything the lexer can't read, such as an unbalanced quote.
-
-    shlex does the splitting, since it knows the && in 'git commit -m "fix && ship"'
-    is inside a quote. It differs from sh in four places, and each is refused
-    up front rather than worked around:
-      * a backslash — shlex and sh agree on quotes only when nothing is escaped
-      * a newline — to sh it ends a command; to shlex it is a space
-      * a # outside quotes — shlex and sh disagree on where a comment starts
-      * a quoted operator on its own ("|", ';') — shlex hands it back looking
-        exactly like a real one
+    None when what happens is not in any command's name, so no "always allow"
+    could honestly describe it: redirection (fs.write is the door for writing),
+    $VAR / $(...) / backticks, subshells, a VAR=1 prefix, an unbalanced quote.
+    shlex does the splitting (it knows a quoted && from a real one); where it
+    and sh disagree — a backslash, a newline, a # outside quotes, a quoted
+    operator on its own — the line is refused up front, not worked around.
     """
     if not line.strip() or set(line) & set("\\\n\r$`"):
         return None
@@ -141,21 +124,13 @@ RUNS_ANYTHING = frozenset({
 
 def command_prefix(argv: list[str]) -> str:
     """The name one command is allowed by: 'git push' for git push --force, 'rm'
-    for rm -rf x; '' when it has no honest name.
-
-    The same function names what an "always allow" answer stores and what a
-    later command is matched by, so the two can't drift apart. The unit is
-    (program, sub-command) and never a piece of the raw line: "git push" is
-    also how "git push && rm -rf /" starts.
+    for rm -rf x; '' when it has no honest name. It names both what an "always
+    allow" stores and what a later command is matched by, so the two can't drift.
 
     No name for: a program given by path (/tmp/x/git is not the git the person
-    meant, and telling which it is means trusting PATH), a program the shell
-    would pick by pattern ("*", "~/tool"), a program that runs anything
-    (RUNS_ANYTHING), or a word with a shell character in it.
-
-    A second word that names a file is not a sub-command: 'pytest test_x.py'
-    is 'pytest', because 'pytest test_x.py' would read like permission for one
-    known file while allowing whatever that file says tomorrow.
+    meant), one the shell picks by pattern, one that runs anything
+    (RUNS_ANYTHING), or a word with a shell character. A second word that
+    names a file is not a sub-command: 'pytest test_x.py' is 'pytest'.
     """
     if not argv or any(METACHARACTERS & set(word) for word in argv):
         return ""

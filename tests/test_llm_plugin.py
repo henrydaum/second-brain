@@ -17,6 +17,7 @@ from secondbrain import Failed
 
 # A workspace plugin that calls llm the way the agent will, and hands the stream back as a list.
 CLIENT = '''
+    import time
     from secondbrain import Plugin, capability
 
     class P(Plugin):
@@ -26,6 +27,11 @@ CLIENT = '''
         @capability("client")
         def chat(self, sdk, messages, tools=None, profile=""):
             return list(sdk.llm.chat(messages, tools=tools or [], profile=profile))
+
+        @capability("client")
+        def times(self, sdk, messages):
+            start = time.monotonic()
+            return [time.monotonic() - start for event in sdk.llm.chat(messages)]
 
         @capability("client")
         def first(self, sdk, messages):
@@ -128,6 +134,12 @@ def test_chat_streams_text_and_tool_calls_through_the_default_profile(life):
     assert kinds["llm_backend"]["definer"] == "llm"
     assert kinds["llm_backend"]["methods"] == {"chat": ["request"], "models": []}
     assert kinds["llm_backend"]["required"] == ["chat"]
+
+
+def test_tokens_reach_the_caller_as_the_backend_produces_them(life):
+    times = call(life, "client.times", user("say " + " ".join(f"w{i}" for i in range(20))))   # the mock: 20 ms a word
+    assert len(times) == 21 and times[0] < 0.1                 # the first word at once,
+    assert times[10] < times[-1] - 0.15                         # and the rest as they come: not in one lump at the end
 
 
 def test_the_reader_may_stop_early(life):

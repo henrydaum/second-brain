@@ -3,15 +3,14 @@
 A plugin's method may return a live object wrapped in handle(obj), or be a
 generator (a stream). The object stays in the provider's box; the box hands
 the floor a *local* id, and the floor gives callers a token of its own —
-unguessable, meaningful only here. When a token comes back as an argument to
-the plugin that owns it, the floor swaps it for the local id again, and the box
-passes its method the real object.
+unguessable, meaningful only here — and swaps it back for the local id when it
+returns as an argument to its owner. Streams are read through two core methods
+the SDK calls for you: stream.next(handle) -> {"items": [the next item],
+"done": bool} and stream.close(handle) (the provider's finally runs).
 
-Streams are read through two core methods the SDK calls for you:
-  stream.next(handle, max_items) -> {"items": [...], "done": bool}
-  stream.close(handle)                            (the provider's finally runs)
 A token dies when its owner stops. Streams a plugin still holds when it stops
-are closed.
+are closed, and so are those it was providing (first, so their finally can
+still use the SDK). docs/BOXES.md §5.
 """
 from __future__ import annotations
 
@@ -50,7 +49,7 @@ class Floor:
     def call(self, method: str, args: list, kwargs: dict | None = None, chain: Any = None,
              timeout: float | None = None) -> Any:
         if method == STREAM_NEXT:
-            return self.owned.next(args[0].token, (kwargs or {}).get("max_items", 64))
+            return self.owned.next(args[0].token)
         return self.owned.release(args[0].token)
 
 
@@ -99,19 +98,22 @@ class Handles:
         return wire.walk(value, swap)
 
     def call(self, chain: "Chain", method: str, args: list, kwargs: dict) -> Any:
-        """stream.next(handle, max_items=64) / stream.close(handle), for the last
+        """stream.next(handle) / stream.close(handle), for the last
         plugin in 'chain'. The provider's generator runs as part of that chain."""
         fn = self.next if method == "stream.next" else self.close
         check_arguments(fn, [chain, *args], kwargs, method)
         return fn(chain, *args, **kwargs)
 
-    def next(self, chain: "Chain", handle: Any, max_items: int = 64) -> dict:
-        """The next batch of a stream's items: {items, done}. (Iterating a stream does this for you.)"""
+    def next(self, chain: "Chain", handle: Any) -> dict:
+        """A stream's next item: {items: [it], done}. (Iterating a stream does this for you.)
+        The provider's generator runs to its next yield inside this call, with
+        no time limit: a stream may be quiet for as long as its reader will wait."""
         entry = self._use(handle, chain.caller)
         if not entry.stream:
             raise Failed("that handle is not a stream", "invalid_argument")
-        batch = entry.owner.call(STREAM_NEXT, [Handle(entry.local, True)], {"max_items": max_items}, chain,
-                                 timeout=_limit(entry.owner))
+        batch = entry.owner.call(STREAM_NEXT, [Handle(entry.local, True)], {}, chain)
+        if chain.caller not in entry.holders:             # its provider (or this reader) stopped while the read was inside
+            raise Failed(f"the stream was cut: '{entry.owner.name}' or its reader stopped", "unknown_handle")
         if batch.get("done"):
             self._forget(handle.token)
         batch["items"] = self.export(entry.owner, batch["items"], chain.caller)
@@ -122,7 +124,7 @@ class Handles:
         entry = self._use(handle, chain.caller)
         self._forget(handle.token)
         if not entry.owner.dead:
-            entry.owner.call(RELEASE, [Handle(entry.local, entry.stream)], {}, chain, timeout=_limit(entry.owner))
+            entry.owner.call(RELEASE, [Handle(entry.local, entry.stream)], {}, chain, timeout=call_limit(entry.owner))
 
     def drop(self, box: "Box") -> None:
         """A box stopped: its own tokens die; streams it was the only holder of are closed."""
@@ -140,9 +142,27 @@ class Handles:
         for _, e in orphaned:
             if not e.owner.dead:
                 try:
-                    e.owner.call(RELEASE, [Handle(e.local, e.stream)], timeout=_limit(e.owner))
+                    e.owner.call(RELEASE, [Handle(e.local, e.stream)], timeout=call_limit(e.owner))
                 except Failed:
                     pass
+
+    def end(self, box: "Box", timeout: float) -> None:
+        """A box is about to stop: close the streams it provides while it still
+        runs, so each one's finally runs and a body that is waiting is woken
+        (when_closed). Their readers get unknown_handle: at the next read, or
+        from the read they are inside (not a clean end: the stream was cut).
+        The streams only it was reading are closed too, or a call of its own
+        inside a quiet read would hold the stop up."""
+        with self._lock:
+            streams = [(t, e) for t, e in self._entries.items() if e.stream and (e.owner is box or e.holders == {box.name})]
+            for t, e in streams:
+                del self._entries[t]
+                e.holders.clear()
+        for _, e in streams:
+            try:
+                e.owner.call(RELEASE, [Handle(e.local, True)], timeout=timeout if e.owner is box else call_limit(e.owner))
+            except Failed:
+                pass
 
     def _use(self, handle: Any, caller: str) -> _Entry:
         token = handle.token if isinstance(handle, Handle) else None
@@ -162,8 +182,8 @@ class Handles:
             self._entries.pop(token, None)
 
 
-def _limit(box: "Box") -> float:
-    """How long one batch (or closing) may take: the provider's own per-call
-    limit, as for any call into it — a stream that hangs half way is cut off too."""
+def call_limit(box: "Box") -> float:
+    """How long closing a stream, or a timer's tick, may take: the box's own
+    per-call limit, as for any call into it. (A stream's read has none.)"""
     from floor.dispatch import CALL_TIMEOUT
     return box.timeout or CALL_TIMEOUT

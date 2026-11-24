@@ -2,19 +2,14 @@
 
 A plugin in a folder is only found; it is installed once the floor has put in
 its pip packages, written its settings' defaults and run its on_install. The
-record is installed.json in the data folder (floor/store.py), one entry per
-plugin name:
+record is installed.json in the data folder, one entry per plugin name:
+{"tree", "path", "pip": {spec: True if this install put it there},
+"settings": {key: default at install}, "uninstall_hook": bool, "installed": iso time}.
 
-  {"tree", "path", "pip": {spec: True if this install put it there},
-   "settings": {key: default at install}, "uninstall_hook": bool, "installed": iso time}
-
-The lifecycle installs a plugin when it loads and is not in the record
-(prepare() before its box starts, on_install inside open_plugin, record()
-after), reconciles an installed one with its manifest at every load (edits),
-and uninstalls when its files are gone — seen by the watcher, or by the sweep
-after startup. Nothing is uninstalled on a guess: see unsafe(). Uninstalling is
-cleanup, each step best-effort; it removes only what an install put there and
-nothing else still needs.
+The lifecycle installs a plugin at its first load, reconciles it with its
+manifest at every later one, and uninstalls when its files are gone. Nothing
+is uninstalled on a guess (unsafe()); uninstalling removes only what an install
+put there and nothing else still needs. docs/LIFECYCLE.md.
 """
 from __future__ import annotations
 

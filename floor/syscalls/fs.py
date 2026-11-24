@@ -20,7 +20,7 @@ import stat as stat_module
 import tempfile
 from pathlib import Path
 
-from floor import paths, store
+from floor import paths
 from floor import rules
 from floor.policy import Verdict
 from floor.syscalls import Caller, resolve_path
@@ -35,7 +35,7 @@ MAX_SCAN = 20_000                                    # entries one walk may visi
 MAX_HITS = 500
 IGNORED_DIRS = frozenset({".git", ".hg", ".svn", "node_modules", "__pycache__", ".venv", "venv", ".tox",
                           ".eggs", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".cache", "dist", "build", ".idea"})
-STORE_FILES = ("settings", "plugins", "pending")     # floor/store.py's files
+STORE_FILES = ("settings", "installed")     # floor/store.py's files: never read or written through fs
 
 
 class Fs:
@@ -292,24 +292,12 @@ class Fs:
 
 def _protected(p: Path, follow: bool = True) -> str | None:
     """Why the floor keeps this file to itself, or None: one of its own records,
-    by real path or (for hard links) by identity. follow=False judges a link
-    itself rather than what it points at."""
-    why = "it is one of the floor's own records"
+    by real path. follow=False judges a link itself rather than what it points at."""
     home = Path(os.path.realpath(paths.DATA_DIR))
     real = Path(os.path.realpath(p)) if follow else Path(os.path.realpath(p.parent)) / p.name
-    if real.parent == home and any(real.name == f"{n}.json" or real.name.startswith(f".{n}.") for n in STORE_FILES):
-        return why
-    try:
-        ident = os.stat(real, follow_symlinks=follow)
-    except OSError:
-        return None
-    for name in STORE_FILES:
-        try:
-            own = os.stat(store.path(name))
-        except OSError:
-            continue
-        if (ident.st_dev, ident.st_ino) == (own.st_dev, own.st_ino):
-            return why
+    folder, name = str(real.parent).casefold(), real.name.casefold()    # folded: a Mac's disk ignores case
+    if folder == str(home).casefold() and any(name == f"{n}.json" or name.startswith(f".{n}.") for n in STORE_FILES):
+        return "it is one of the floor's own records"
     return None
 
 

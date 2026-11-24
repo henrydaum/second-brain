@@ -1,20 +1,16 @@
 """Syscalls: the SDK methods the floor itself provides to every plugin.
 
 A plugin reaches anything outside itself — files, the network, processes, the
-floor's settings — only through these. They look exactly like methods other
-plugins provide (sdk.fs.read(...) vs sdk.notes.search(...)), but they are
-always there, no plugin may provide one of the same name, and the floor
-implements them itself, so the security policy sees every door to the world.
+floor's settings — only through these. They look like methods other plugins
+provide, but they are always there, no plugin may provide one of the same
+name, and the floor implements them itself, so the policy sees every door.
 
 Each capability is one class in its own module, written the way a plugin is:
 a 'name', one @capability("fs") method per SDK method, and beside a method
-that needs judging a @policy("fs.write") method — its rule, (self, caller,
-request) -> verdict, fed the same request a plugin's policy gets (see
-floor/rules.py). A method with no policy is free; a method without the
-@capability mark is a helper, not part of the SDK.
-Every method receives a Caller first — who is asking, filled in by the floor,
-never by the plugin — then what the plugin passed. The reference for every
-method is docs/SDK.md.
+that needs judging a @policy("fs.write") method — its rule (floor/rules.py). A
+method with no policy is free; one without the @capability mark is a helper.
+Every method receives a Caller first — who is asking, filled in by the floor —
+then what the plugin passed. The reference for every method is docs/SDK.md.
 """
 from __future__ import annotations
 
@@ -78,9 +74,10 @@ def standard() -> tuple:
     from floor.syscalls.dialog import DialogSyscall
     from floor.syscalls.kinds import Kinds
     from floor.syscalls.terminal import Terminal
+    from floor.syscalls.threads import Threading
     from floor.syscalls.timers import Timers
     return (Log(), Fs(), Net(), Proc(), Scripts(), Config(), Secrets(), Paths(), Plugins(), App(), Info(), Approvals(),
-            DialogSyscall(), Kinds(), Timers(), Terminal())
+            DialogSyscall(), Kinds(), Timers(), Threading(), Terminal())
 
 
 def methods(objects) -> dict[str, tuple[Callable[..., Any], Callable | None]]:
@@ -113,4 +110,4 @@ def names(objects) -> tuple[str, ...]:
 
 # Every name a standard floor provides — what discovery refuses in plugins.
 NAMES = ("log", "fs", "net", "proc", "scripts", "config", "secrets", "paths", "plugins", "app", "info", "approvals", "dialog",
-         "kinds", "timers", "terminal") + RESERVED
+         "kinds", "timers", "threading", "terminal") + RESERVED

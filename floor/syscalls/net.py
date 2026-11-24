@@ -23,9 +23,8 @@ from floor import rules
 from floor.policy import Verdict
 from floor.syscalls import Caller, resolve_path
 from floor.syscalls.config import FLOOR, FLOOR_SETTINGS, HANDLE_RE, reveal_handles, values
-from secondbrain.box import when_closed
 from secondbrain.plugin import capability, policy
-from secondbrain.sdk import Denied, Failed
+from secondbrain.sdk import Failed, when_closed
 
 TIMEOUT = 30.0                      # seconds, for connecting and for each read, unless the call says timeout=
 MAX_TIMEOUT = 600.0                 # the most a call may ask for
@@ -123,7 +122,6 @@ class Net:
             raise Failed(f"to_file {str(dest)!r} is a folder; name the file to create", "invalid_argument")
 
         shown = _with_params(url, params)       # as the plugin wrote it: safe to hand back
-        _own_secrets(caller, (url, headers, params, body, json))
         revealed = _revealed((url, headers, params, body, json), caller.dispatcher)   # value -> handle
         secret = bool(revealed)
         target = _with_params(reveal_handles(url, caller.dispatcher), reveal_handles(params, caller.dispatcher))
@@ -190,16 +188,6 @@ def _ceiling(max_bytes: int | None) -> int:
 
 
 # --- talking to the server -------------------------------------------------------------
-
-def _own_secrets(caller: Caller, values) -> None:
-    """A secret handle may be used only by its owner, not by a plugin the owner called
-    (the same rule as secrets.reveal): the handle's text is no secret, the value is."""
-    for v in values:
-        for m in HANDLE_RE.finditer(repr(v)):
-            owner = m.group(1)
-            if owner != caller.name:
-                raise Denied(f"the secret {owner}.{m.group(2)} belongs to '{owner}'; '{caller.name}' may not send it", "never")
-
 
 def _revealed(values, dispatcher) -> dict[str, str]:
     """value -> handle for every secret handle used in the request."""

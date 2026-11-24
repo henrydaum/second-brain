@@ -55,9 +55,8 @@ def step(title: str) -> None:
 
 def approver(dialog) -> str:
     """The user's side of an approval: shows the floor's question, returns the answer."""
-    question = dialog.question
     print("\n\033[1;33m┌ APPROVAL NEEDED ───────────────────────────────\033[0m")
-    for line in question.describe().splitlines():
+    for line in (dialog.title, *dialog.body.splitlines(), "  ".join(f"[{o['label']}]" for o in dialog.options)):
         print(f"\033[1;33m│\033[0m {line}")
     print("\033[1;33m└────────────────────────────────────────────────\033[0m", flush=True)
     if AUTO:

@@ -34,6 +34,10 @@ class Agent(Plugin):
         return sdk.kinds.list("tool")
 
     @capability("agent")
+    def members(self, sdk, kind: str) -> list:
+        return sdk.kinds.list(kind)
+
+    @capability("agent")
     def defined(self, sdk) -> list:
         return sdk.kinds.defined()
 
@@ -183,10 +187,11 @@ def test_the_reader_reads_kinds_and_members_from_the_source(tmp_path):
     (tmp_path / "agent.py").write_text(textwrap.dedent(AGENT))
     m = manifest.read(tmp_path / "agent.py")
     assert set(m.kinds) == {"tool"}
-    # calling through a kind is a grant of the kind, named by a literal, positionally or by keyword
+    # calling through a kind is a grant of the kind, named by a literal, positionally or by keyword;
+    # listing is no grant, so its kind may be worked out at run time
     assert "kind:tool" in m.grants and {"kinds.call", "kinds.list", "kinds.defined"} <= set(m.grants)
-    m = read(tmp_path, '    def on_load(self, sdk):\n        sdk.kinds.list(kind="tool")\n        sdk.call("kinds.call", "parser", "a.b")\n')
-    assert set(m.grants) == {"kinds.list", "kinds.call", "kind:tool", "kind:parser"}
+    m = read(tmp_path, '    def on_load(self, sdk):\n        sdk.kinds.list(self.kind)\n        sdk.kinds.call(kind="parser", name="a.b")\n')
+    assert set(m.grants) == {"kinds.list", "kinds.call", "kind:parser"}
 
 
 @pytest.mark.parametrize("body,error", [
@@ -295,6 +300,39 @@ class Draft(Plugin):
     assert report["ok"] is False and "'dangerous'" in report["errors"][0]
 
 
+def test_plugins_validate_says_what_a_plugins_author_needs_to_hear(life):
+    source = '''
+from secondbrain import Plugin, capability
+
+class Typo(Plugin):
+    name = "typo"
+
+    @capability("typo", kind="tol")
+    def go(self, sdk) -> str:
+        import PIL
+        return "loaded"
+'''
+    report = call(life, "plugins.validate", str(write("typo", source)))
+    assert report["ok"] and any("'tol'" in w for w in report["warnings"])        # a misspelt kind is a warning
+    folder = paths.WORKSPACE.path / "plugins" / "typo2"                           # a folder plugin, by its entry file
+    folder.mkdir()
+    (folder / "plugin.py").write_text(textwrap.dedent(source).replace("typo", "typo2"))
+    assert call(life, "plugins.validate", "typo2/plugin.py")["name"] == "typo2"
+    assert call(life, "plugins.validate", "typo2/plugin.py")["trusted"] is False  # PIL: its own process, your yes
+    shipped = call(life, "plugins.validate", str(write("typo3", source.replace("typo", "typo3"), tree="bundled")))
+    assert shipped["trusted"] is True and shipped["needs_process"] is False       # what ships with the app is trusted,
+    assert all("'tol'" in w for w in shipped["warnings"])                         # with no warning that says otherwise
+    # a wrong declaration is named with its line; a script's module-level limit in a plugin, with where it goes
+    wrong = call(life, "plugins.validate", str(write("typo", source.replace('"typo"\n', '"typo"\n    timeout = "long"\n'))))
+    assert wrong["ok"] is False and "typo.py:6: 'timeout'" in wrong["errors"][0]
+    wrong = call(life, "plugins.validate", str(write("typo", source.replace("\nclass", "timeout: int = 900\n\nclass"))))
+    assert wrong["ok"] is False and "typo.py:3:" in wrong["errors"][0] and "inside class Typo" in wrong["errors"][0]
+    wrong = call(life, "plugins.validate", str(write("typo", source.replace('"typo"\n', '"typo"\n    lock_down = True\n'))))
+    assert wrong["ok"] is False and "'lockdown'" in wrong["errors"][0]    # a near-miss of a declaration is not ignored
+    own = source.replace('"typo"\n', '"typo"\n    kinds = {"tol": {"description": "x"}}\n')
+    assert not any("'tol'" in w for w in call(life, "plugins.validate", str(write("typo", own)))["warnings"])   # its own kind
+
+
 # --- closed kinds ------------------------------------------------------------------------------
 
 def test_a_closed_kind_answers_to_its_definer_alone(life):
@@ -364,6 +402,10 @@ def test_list_describes_every_member(life):
     with pytest.raises(Failed) as err:
         call(life, "kinds.list", "tol")
     assert err.value.code == "not_found"
+    assert call(life, "agent.members", "tool") == call(life, "agent.tools")     # listing takes a computed kind
+    with pytest.raises(Failed) as err:                                           # and keeps a closed kind closed
+        call(life, "agent.members", "frontend")
+    assert err.value.code == "closed"
 
 
 @pytest.mark.parametrize("annotation,schema", [

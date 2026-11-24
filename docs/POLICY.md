@@ -46,8 +46,8 @@ rather than in a box with the 10-second limit — the only differences.
 
 | syscall | free | ask | never |
 |---|---|---|---|
-| fs.read / read_bytes / stat / exists / list / search / temp, log.\*, paths.get, plugins.\* (list, describe, validate, load, unload, reload), info.\*, kinds.\* (list, call, defined — the call itself is then judged as the member's own), config.read, proc.status / stop, scripts.run / list, timers.\* (every, cancel, list — each tick is then judged as a call of the plugin's own) | always | | |
-| fs.write / write_bytes / mkdir / delete / move | in the workspace, the temp folder, or a writable folder | elsewhere (offer: always allow this folder) | the data folder's own files (settings, logs, installed tree) and the app's code |
+| fs.read / read_bytes / stat / exists / list / search / temp, log.\*, paths.get, plugins.\* (list, describe, validate, load, unload, reload), info.\*, kinds.\* (list, call, defined — the call itself is then judged as the member's own), config.read, proc.status / stop, scripts.run / run_code / list, timers.\* (every, cancel, list — each tick is then judged as a call of the plugin's own), threading.\* (start, join — what a thread does is judged call by call, on its starter's chain) | always | | |
+| fs.write / write_bytes / mkdir / delete / move | in the workspace, the temp folder, or a writable folder | elsewhere (offer: always allow this folder) | the app's code, and the floor's own part of the data folder: the folder itself, the record files directly in it (settings.json, installed.json — any `*.json` or `*.tmp`), `logs/`, `installed/`, `uninstall/`. The rest of the data folder (a plugin's database, a repository) is a folder like any other: it asks, and may be always allowed |
 | net.http | host on the allowed list (covers subdomains) | any other host (offer: always allow it); to_file judged as a write | |
 | proc.run / start | every command on the line only reads (git status, git log, ls, cat of a file fs.read would return, wc, head, …) or is on the allowed list ("git push", or "git" for all of git) | anything else (offer: always allow the commands not yet covered — all of them together, or no offer if one has no name); always asks, with no offer, when the command names one of Second Brain's own files | |
 | config.write | your own settings | anyone else's; floor.workspace only the person | the standing answers (§4), floor.approval_mode |
@@ -70,7 +70,7 @@ sub-command, flags): an unknown flag asks, and nothing that runs other code
 not against a hostile checkout.
 
 Paths are resolved first (symlinks followed), so the rule judges what the act
-really touches. scripts.run is free as a call; running the script's code is
+really touches. scripts.run (and run_code) is free as a call; running the script's code is
 judged in `run_script` (§3).
 
 ## 3. Running code: judged like a script (`policy.code`)
@@ -123,9 +123,6 @@ and each method has an allow list and a deny list:
   its subfolders, a site its subdomains, `git` covers `git push`.
 - The fs methods are separate keys: allowing writes into a folder does not
   allow deleting there.
-- Older settings files are read into the table: writable_folders → the
-  five fs methods, allowed_hosts → net.http, allowed_commands → proc.run
-  and proc.start, allowed_imports → code.
 
 A plugin's **grants** in its manifest are a different thing: the calls its
 code shows, which the person's approval of the plugin covers, for as long as
@@ -152,8 +149,8 @@ standing answers, the modes and the dialog, under the key `notes.delete`. A
 policy can only tighten: the code question (§3) is judged first and
 separately. It runs **read-only** — on a chain where only the reading
 built-ins answer (fs.read / read_bytes / list / search / stat / exists,
-config.read, paths.get, info, plugins.list / describe, approvals.mode /
-in_force, log); a write, even in the workspace, a command, a request, a
+config.read, paths.get, info, plugins.list / describe, approvals.mode,
+log); a write, even in the workspace, a command, a request, a
 dialog or a call into another plugin is refused (`read_only`). It has 10
 seconds. One that fails, is late or answers nonsense leaves the request to
 the person: "'notes' could not judge this request", with the four answers.
@@ -184,18 +181,19 @@ down. Every dialog plugin is trusted with this, wherever it came from (Henry,
 
 Both "always" answers only touch requests that need approval — what is free
 stays free. The order in `Policy.check`: a standing deny first; then a
-lockdown that a plugin in the chain declared, which lets nothing through;
-then a standing allow, which outranks every other mode — your own lockdown
-included, since it is your own rule. No "always" is offered when nothing can
+standing allow, which outranks every mode and every plugin — a lockdown
+included, a plugin's or your own, since it is your own rule; then lockdown;
+then the mode you chose. No "always" is offered when nothing can
 stand for the request (a command line with no name, a plugin's own
 `dialog.approve` question, code the validator can't follow) or when only the
 person may answer (switching modes, stopping the app, moving the
 workspace).
 
-**Who may ask.** Every plugin: on the person's behalf, from a thread of its
-own, or from a tick of one of its timers (`sdk.timers.every`) — a tick runs
-under the chain "plugin → name", `Chain("plugin", (name,))`, exactly as a
-thread of the plugin's own would. Only the floor's own work — loading plugins
+**Who may ask.** Every plugin: on the person's behalf, from a thread it
+started (`sdk.threading`: a thread acts on the chain of the call that
+started it), or from a tick of one of its timers (`sdk.timers.every`) — a
+tick runs under the chain "plugin → name", `Chain("plugin", (name,))`: work
+nobody started. Only the floor's own work — loading plugins
 at startup, `Chain("floor")` — may not; what it would have to ask about waits
 instead ("needs your approval"). If nobody can answer, the call is refused
 (`unattended`) at once, never left waiting. Once asked, a question has no
@@ -211,7 +209,7 @@ ways — no, ask the person, yes:
 
 | mode | its answer |
 |---|---|
-| lockdown | no, always (`lockdown`). One exception: when the lockdown is the person's own setting, a question only the person may answer (switching the mode) still reaches them, so they can always switch it off from any front end; a lockdown a plugin asked for lets nothing through |
+| lockdown | no, always (`lockdown`). One exception: when the lockdown is the person's own setting, a question only the person may answer (switching the mode) still reaches them, so they can always switch it off from any front end; a plugin's lockdown (below) lets no question through |
 | ask | ask the person (§5); the default |
 | yolo | yes, always — except `Ask(person=True)` questions (switching to yolo or to a plugin's mode, stopping the app, moving the workspace), which no mode answers |
 | a plugin's mode | whatever its method of the kind `approval_mode` returns: True yes, False no, None ask the person (and anything else counts as None) |
@@ -230,33 +228,27 @@ running plugin per mode name (the second to load fails). The method gets
 closed: only the floor calls these methods (`closed` for anyone else), and
 `approvals.modes()` lists them from the running members.
 
-**The modes in force** for one request (`Policy.in_force`) are the person's
-choice and the `min_approval_mode` of every plugin in the chain. Each is
-asked, and the strictest *answer* wins: a no refuses, otherwise an "ask"
-puts it to the person, and the request goes ahead alone only if every mode
-says yes. No mode is ranked against another, so `min_approval_mode` may
-name any mode — "lockdown" (a silent plugin, a subagent runner), "ask", or a
-plugin's own — and declaring one can never loosen anything:
+**A plugin's lockdown.** A plugin that declares `lockdown = True` in its
+class (a subagent runner, a scheduler: work nobody is watching) puts its own
+work, and everything it calls, in lockdown whatever mode the person chose:
+`Policy.locked(chain)` finds it among the plugins in the chain. What would
+ask is refused (`lockdown`), and nothing reaches the person — not even a
+question only they may answer. What is free stays free, and what the person
+has always allowed still runs: to let unattended work do something, answer
+"Always allow" to it once in a turn of your own. Because it is the chain, a
+plugin further down cannot loosen it; and because it is the chain, work
+handed off through a queue or a timer starts afresh without it (accepted:
+the policy guards against mistakes, not attacks).
 
-| the person chose | a plugin in the chain declares | result |
-|---|---|---|
-| ask | auto | auto's no refuses; everything else is asked |
-| yolo | auto | auto alone decides |
-| auto | nothing | auto decides, for the whole chain |
-| auto | careful | both are asked; alone only if both say yes |
+One mode answers a request: the one you chose. A plugin's mode that is not
+on offer just now (its plugin is not running) counts as ask. Your chosen
+mode is remembered together with the plugin you chose it from
+(`floor.approval_mode_from`, the floor's own note): if that plugin goes and
+another offers a mode of the same name, the newcomer is not consulted —
+requests are asked — until you choose it yourself.
 
-A mode that is not on offer just now (its plugin is not running) counts as
-ask. Your chosen mode is remembered together with the plugin you chose it
-from (`floor.approval_mode_from`, the floor's own note): if that plugin goes
-and another offers a mode of the same name, the newcomer is not consulted —
-requests are asked — until you choose it yourself. Because the whole chain counts, a plugin later in the chain cannot
-loosen what an earlier one set; and because it is the chain, work handed off
-through a queue or a timer starts afresh without it (accepted: the policy
-guards against mistakes, not attacks). `sdk.approvals.in_force()` tells a
-plugin the modes governing its own work and where each comes from.
-
-`sdk.dialog.approve(reason)` is an approval like any other — the modes in
-force answer it — that grants nothing; `sdk.dialog.ask` under lockdown is
+`sdk.dialog.approve(reason)` is an approval like any other — the mode
+answers it — that grants nothing; `sdk.dialog.ask` under lockdown is
 refused (`lockdown`).
 
 A plugin's mode method runs on the floor's own chain, with a 30-second limit
