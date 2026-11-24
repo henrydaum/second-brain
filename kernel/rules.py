@@ -1,6 +1,6 @@
 """The rules beside the built-in syscalls: may this call happen, judged from its arguments.
 
-A built-in's rule is a @policy method of its class (floor/syscalls/fs.py, ...),
+A built-in's rule is a @policy method of its class (kernel/syscalls/fs.py, ...),
 written like a plugin's: (self, caller, request) -> verdict, where request is
 {"args": the call's arguments by name, defaults filled in; "caller": who asks;
 "context": the chain's tags; "standing": the person's standing answers for the
@@ -9,7 +9,7 @@ per rule, so the policy methods stay one line and shared logic is in one place.
 
 A rule says what the standing entries cover, allowed and denied alike: a
 folder what is under it, a site its subdomains, a command its sub-commands. A
-covering deny is Refused. The verdicts are floor.policy's: FREE, Ask, Never.
+covering deny is Refused. The verdicts are kernel.security's: FREE, Ask, Never.
 """
 from __future__ import annotations
 
@@ -21,8 +21,8 @@ import shlex
 from pathlib import Path
 from typing import Any
 
-from floor import commands, paths, policy
-from floor.policy import FREE, Ask, Never, Refused, Verdict, strictest
+from kernel import commands, paths, security
+from kernel.security import FREE, Ask, Never, Refused, Verdict, strictest
 
 MAX_GLOB = 2000            # files a command's wildcard is followed to, looking for one of Second Brain's own
 
@@ -32,7 +32,7 @@ MAX_GLOB = 2000            # files a command's wildcard is followed to, looking 
 def writes(caller, request: dict, link: bool = False) -> Verdict:
     """fs.write, write_bytes, mkdir, delete: the path is written. Free inside the
     workspace, the temp folder and the folders you always allowed; never the
-    floor's own files or the app's code; otherwise ask."""
+    kernel's own files or the app's code; otherwise ask."""
     path = request["args"].get("path")
     return write_verdict(path, request["standing"], link) if path is not None else FREE
 
@@ -41,7 +41,7 @@ def write_verdict(path: Any, standing: dict, link: bool = False) -> Verdict:
     """The verdict on writing one path, 'standing' being the person's standing
     answers for the method: folders always allowed (and everything under them)
     and folders always denied (likewise)."""
-    from floor.syscalls import resolve_path
+    from kernel.syscalls import resolve_path
     target = resolve_path(path, link=link)
     if _protected(target):
         return Never(f"{target} belongs to Second Brain itself")
@@ -58,7 +58,7 @@ def write_verdict(path: Any, standing: dict, link: bool = False) -> Verdict:
 
 
 def _protected(target: Path) -> bool:
-    """The app's code, and the floor's own part of the data folder: the folder
+    """The app's code, and the kernel's own part of the data folder: the folder
     itself, its records (settings.json, installed.json), its logs, the installed
     plugins and the uninstall copies. The rest is a folder like any other."""
     def fold(p: Path) -> Path:                           # a case-insensitive disk (a Mac's) has no second spelling
@@ -70,7 +70,7 @@ def _protected(target: Path) -> bool:
 
 
 def _folder(entry: str) -> Path | None:
-    from floor.syscalls import resolve_path
+    from kernel.syscalls import resolve_path
     try:
         return resolve_path(entry)
     except Exception:
@@ -89,7 +89,7 @@ def move(caller, request: dict) -> Verdict:
 def reaches(caller, request: dict) -> Verdict:
     """net.http: free for a host on your allowed sites (a site covers its subdomains);
     otherwise ask. A download (to_file) must also be a free write."""
-    from floor.syscalls.net import host_of
+    from kernel.syscalls.net import host_of
     args = request["args"]
     host = host_of(args["url"])
     allowed = [h.lower().lstrip(".") for h in request["standing"]["allow"]]
@@ -103,14 +103,14 @@ def reaches(caller, request: dict) -> Verdict:
     # A download is a write too: fs.write's rule judges it, with fs.write's standing
     # answers (the request carries net.http's), so a folder always allowed for
     # writing counts here as well.
-    download = write_verdict(to_file, policy.standing("fs.write")) if to_file is not None else FREE
+    download = write_verdict(to_file, security.standing("fs.write")) if to_file is not None else FREE
     return strictest(_own_secrets(caller, args), reach, download)
 
 
 def _own_secrets(caller, args: dict) -> Verdict:
     """A secret handle in a request may be used only by the plugin that declared the
     secret — not by a plugin it called — the same rule as secrets.reveal."""
-    from floor.syscalls.config import HANDLE_RE
+    from kernel.syscalls.config import HANDLE_RE
     for m in HANDLE_RE.finditer(repr(args)):
         owner = m.group(1)
         if owner != caller.name:
@@ -123,7 +123,7 @@ def _own_secrets(caller, args: dict) -> Verdict:
 def runs(caller, request: dict) -> Verdict:
     """proc.run, proc.start: free when every command on the line only reads
     ('git status', 'ls') or is among the commands you always allowed; otherwise
-    ask, offering to always allow the ones that aren't. floor/commands.py splits
+    ask, offering to always allow the ones that aren't. kernel/commands.py splits
     the line ('a && b | c' is three commands), names each one and knows the
     read-only ones.
 
@@ -160,14 +160,14 @@ command_prefix = commands.command_prefix                 # 'git push' for ['git'
 
 def _names_own_file(parts: list[list[str]], cwd: Any) -> bool:
     """Whether a command names, written out, one of Second Brain's own files:
-    the app's code, the floor's own part of the data folder (_protected), or a
-    link to the floor's records. Without this, one "always allow cat" would also
+    the app's code, the kernel's own part of the data folder (_protected), or a
+    link to the kernel's records. Without this, one "always allow cat" would also
     allow 'cat settings.json' — every secret, no question: what fs refuses must
     not have a cheaper door here. It only takes the free pass away; the command
     is asked, never refused. Names written out in full count ('--out=<path>'
     too), and so does every file a word a shell would expand matches now
     ('head ../s*')."""
-    from floor.syscalls import fs, resolve_path
+    from kernel.syscalls import fs, resolve_path
     try:
         folder = commands.folder(cwd)
     except Exception:
@@ -194,14 +194,14 @@ def _names_own_file(parts: list[list[str]], cwd: Any) -> bool:
 def writes_setting(caller, request: dict) -> Verdict:
     """config.write: your own settings are free; another's ask; the standing
     permissions, never."""
-    from floor.syscalls.config import FLOOR, resolve
+    from kernel.syscalls.config import KERNEL, resolve
     args = request["args"]
     owner, short = resolve(caller, args["key"])
-    if owner == FLOOR and short == "standing":
+    if owner == KERNEL and short == "standing":
         return Never("the standing permissions change only by your own 'always' answers")
-    if owner == FLOOR and f"{FLOOR}.{short}" in (policy.MODE_SETTING, policy.MODE_FROM):
+    if owner == KERNEL and f"{KERNEL}.{short}" in (security.MODE_SETTING, security.MODE_FROM):
         return Never("the approval mode changes only through approvals.set_mode")
-    if owner == FLOOR and short == "workspace":
+    if owner == KERNEL and short == "workspace":
         return Ask(f"Move the workspace to {args.get('value')!r}", "everything in that folder could then be "
                    "changed without asking; only you may decide this", person=True)
     if owner == caller.name:
@@ -212,7 +212,7 @@ def writes_setting(caller, request: dict) -> Verdict:
 def reveals_secret(caller, request: dict) -> Verdict:
     """secrets.reveal: a secret's plaintext goes only to the plugin that declared
     it — not to a plugin it calls, which would then hold the credential itself."""
-    from floor.syscalls.config import resolve
+    from kernel.syscalls.config import resolve
     owner, short = resolve(caller, request["args"]["key"])
     if owner == caller.name:
         return FREE

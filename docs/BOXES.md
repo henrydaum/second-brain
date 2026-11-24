@@ -1,11 +1,11 @@
 # Boxes
 
 A **box** is where one plugin (or one script run) executes, with an SDK, so
-that everything its code does through the SDK comes back to the floor as a call
-the floor can check. Built at checkpoint 2. Code: `floor/boxes.py` (the
-floor's side), `secondbrain/box.py` (the inside), `secondbrain/wire.py`
-(the messages between them, described in its docstring), `secondbrain/loader.py`,
-`floor/dispatch.py`, `floor/handles.py`, `floor/validator.py`.
+that everything its code does through the SDK comes back to the kernel as a call
+the kernel can check. Built at checkpoint 2. Code: `kernel/boxes.py` (the
+kernel's side), `kernel/sandbox.py` (the inside), `kernel/wire.py`
+(the messages between them, described in its docstring), `kernel/loader.py`,
+`kernel/dispatch.py`, `kernel/handles.py`, `kernel/validator.py`.
 
 Background research (old code, measurements): `~/research/box-lifecycle.md`,
 `box-wire.md`, `box-objects.md`; the verifiers' reports: `verify-wall.md`,
@@ -14,10 +14,10 @@ Background research (old code, measurements): `~/research/box-lifecycle.md`,
 ## 1. Using them
 
 ```python
-from floor.boxes import open_plugin, run_script
-from floor.dispatch import Dispatcher
-from floor.policy import Chain
-from secondbrain import manifest
+from kernel.boxes import open_plugin, run_script
+from kernel.dispatch import Dispatcher
+from kernel.security import Chain
+from kernel import manifest
 
 d = Dispatcher(answerer=ask_the_user)                # answerer(Dialog) -> "once" | "always" | "never" | "no" (dialog.question has the details)
 box = open_plugin(manifest.read(path), d)            # start, on_load, then its capabilities are callable
@@ -31,7 +31,7 @@ run_script(path, d, kwargs={"n": 21})                # main(sdk, n=21) in a fres
 | kind | what | used for |
 |---|---|---|
 | process | a child `python -I` talking JSON lines over pipes | everything the app didn't ship; any code the validator says needs one; every script |
-| inline | the same loader and SDK in the floor's own process | every plugin in the app's own `bundled/` tree: bundled code is trusted as it is, whatever it imports (the trusted/untrusted split is for the workspace and installed trees) |
+| inline | the same loader and SDK in the kernel's own process | every plugin in the app's own `bundled/` tree: bundled code is trusted as it is, whatever it imports (the trusted/untrusted split is for the workspace and installed trees) |
 
 Both run the same loader, give the code the same SDK, send every call through
 the same `dispatch()`, and JSON-normalise every value — with the same size
@@ -40,13 +40,13 @@ limit and errors — so a plugin behaves identically wherever it runs.
 **What a process box buys** (measured and tested): a crash, a memory leak or a
 runaway loop stays inside it (the memory ceiling, `memory_mb`, is applied on
 Linux only); it can be killed (threads can't); a hung call times out;
-C-library output can't corrupt the floor; it starts with a clean environment (no API keys in `os.environ`) and can't import floor code by
+C-library output can't corrupt the kernel; it starts with a clean environment (no API keys in `os.environ`) and can't import kernel code by
 default. Cost: ~150 µs per call (inline ~12 µs), ~100 ms to start plus its own
 imports, ~20 MB idle.
 
 **What it does not buy, by design: a security wall.** The child runs as the
-same user; a determined plugin can read the floor's environment from
-`/proc`, write to the data folder and re-import floor code (a verifier did all
+same user; a determined plugin can read the kernel's environment from
+`/proc`, write to the data folder and re-import kernel code (a verifier did all
 three). Henry, 2026-11-20: boxes "are there to provide system resource
 containerization, not prevent filesystem access. The entire role of that goes
 to the security policy" — fine-grained rules on every SDK call, rather than
@@ -54,7 +54,7 @@ one broad OS container as DeepSeek does.
 
 Without that wall, trust in `bundled/` is only as good as that folder's
 write permissions: a verifier's workspace plugin wrote a new file into
-`bundled/plugins/`, which the floor then loaded inline and trusted. That write
+`bundled/plugins/`, which the kernel then loaded inline and trusted. That write
 went around the SDK: the plugin called `open()` itself, which the validator
 then only warned about (it is now refused: see §3). Code that does its own
 I/O now needs approval before it runs, as the old design did for scripts with
@@ -63,8 +63,8 @@ foreign imports (POLICY.md §3).
 A timeout kills the provider's whole process, so one caller's runaway call
 stops that plugin for every caller; it then steps aside and can be reopened.
 
-**Inline means trusted.** Inline code shares the floor's memory; a verifier
-showed a validator-clean inline plugin can reach the floor's objects (through
+**Inline means trusted.** Inline code shares the kernel's memory; a verifier
+showed a validator-clean inline plugin can reach the kernel's objects (through
 stack frames) and run a shell (`posix.system`). So inline is only for code
 that ships with the app. That changes the table agreed earlier, which had store
 plugins inline too.
@@ -95,7 +95,7 @@ plugins inline too.
 
 - Every SDK call — a syscall, another plugin's capability, reading a stream —
   arrives at `Dispatcher.dispatch(chain, method, args, kwargs)`. The chain says
-  who started it and which plugins it passed through; the floor sets it,
+  who started it and which plugins it passed through; the kernel sets it,
   never the box.
 - Calls carry ids, so one box serves several at once and A → B → A works.
 - Timeouts (plugin-to-plugin calls: 300 s, or the plugin's own `timeout`; `on_load`: the
@@ -111,7 +111,7 @@ plugins inline too.
   box stays up. A crashed box answers everything in flight with `box_exited`
   — saying its exit code and last output — and steps aside, so callers then
   get `unavailable` and it can be opened again.
-- A box may have at most 64 requests waiting on the floor; more are refused
+- A box may have at most 64 requests waiting on the kernel; more are refused
   (`busy`) rather than queued.
 
 ## 5. Objects: handles and streams
@@ -122,7 +122,7 @@ Live objects never cross; data and references do.
   bigger belongs in a file, passed by path.
 - **Handles**: a method returns `handle(obj)`; callers get a `Handle` and pass
   it back to the owner's own methods (`sdk.pdf.page_text(doc, 3)`), where the
-  owner's code receives the real object. The floor mints the token; a box
+  owner's code receives the real object. The kernel mints the token; a box
   can't forge or borrow one. Handles die with their owner; one owner may have
   1000 open at once.
 - **Streams**: a method that `yield`s. The caller just iterates
@@ -156,7 +156,7 @@ Live objects never cross; data and references do.
     stops, so each `finally` runs while the SDK still works; their readers
     get `unknown_handle` — from the read they are inside, if they are in
     one: a stream cut short by its provider is an error, never a clean end.
-  - The floor's own streams (`net.http(stream=True)`) are owned by the floor
+  - The kernel's own streams (`net.http(stream=True)`) are owned by the kernel
     and work the same way.
 
   A read costs what a call costs (thousands a second, not millions): ample
@@ -179,7 +179,7 @@ plugin folder is (every file hashed and validated; `from .helper import x`).
 "printed": what it printed}` — whoever ran a script wants its output, so a
 script's `print` comes back to the caller (a plugin's still goes to the
 log); if the script fails, the end of what it printed rides on the error. `scripts.run_code` runs source text the same way, from a file the
-floor keeps in its temp folder for the length of the run. Its grants are found the
+kernel keeps in its temp folder for the length of the run. Its grants are found the
 same way as a plugin's. Whether its code may run is judged like a plugin's
 (POLICY.md §3), with the caller's chain.
 

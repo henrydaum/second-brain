@@ -1,11 +1,11 @@
 """The inside of a box: loading the code, running its methods, keeping objects.
 
-Two users. A process box runs this module as its whole program: the floor
+Two users. A process box runs this module as its whole program: the kernel
 starts 'python -I -c <boot>', which calls main(), and from then on the box
-talks to the floor only through the wire (secondbrain/wire.py, where the
+talks to the kernel only through the wire (kernel/wire.py, where the
 messages are described) on private copies of stdin/stdout. Anything the plugin
-or a library prints goes to stderr, which the floor copies into its log. An
-inline box (floor/boxes.py) uses prepare(), invoke() and Owned from here
+or a library prints goes to stderr, which the kernel copies into its log. An
+inline box (kernel/boxes.py) uses prepare(), invoke() and Owned from here
 directly, so both kinds load and run code the same way.
 """
 from __future__ import annotations
@@ -20,11 +20,11 @@ import threading
 import traceback
 from typing import Any, Callable
 
-from secondbrain import loader, wire
-from secondbrain.plugin import Plugin
-from secondbrain.sdk import SDK, Failed, Handle, Kept, Terminated, _feeding
+from kernel import loader, wire
+from kernel.plugin import Plugin
+from kernel.sdk import SDK, Failed, Handle, Kept, Terminated, _feeding
 
-# Methods the floor calls on a box for streams and handles (never plugin methods:
+# Methods the kernel calls on a box for streams and handles (never plugin methods:
 # those always look like 'capability.method').
 STREAM_NEXT = "__stream_next__"
 RELEASE = "__release__"
@@ -49,7 +49,7 @@ class _Feed:
 
 class Owned:
     """Objects a box keeps and hands out by reference: streams (a method that
-    yields) and handle(obj). Other plugins see a Handle; the floor swaps it for
+    yields) and handle(obj). Other plugins see a Handle; the kernel swaps it for
     this box's local id ('local:N') when the Handle comes back here.
 
     A stream's generator runs only while its reader asks: next() resumes it on
@@ -60,7 +60,7 @@ class Owned:
     is busy (from another thread) calls its when_closed hooks, and the read
     that is in the body closes it when the body next yields. 'here' is the
     SDK's per-thread state, so the body keeps its open sdk.scope() blocks
-    (the floor's own streams have no SDK; any per-thread object will do)."""
+    (the kernel's own streams have no SDK; any per-thread object will do)."""
 
     def __init__(self) -> None:
         self.objects: dict[str, Any] = {}
@@ -161,7 +161,7 @@ def prepare(box, module, msg: dict) -> None:
     box.instance = cls(msg.get("settings") or {})
 
 
-def invoke(box, method: str, args: list, kwargs: dict, caller: str = "floor", tags: dict | None = None) -> Any:
+def invoke(box, method: str, args: list, kwargs: dict, caller: str = "kernel", tags: dict | None = None) -> Any:
     """Run one method with the SDK and return its result ready to cross (kept
     objects exported as Handles). 'box' has .mode, .module, .instance,
     .functions, .sdk and .owned. 'caller' and 'tags' are the chain's, for
@@ -222,7 +222,7 @@ def _invoke(box, method: str, args: list, kwargs: dict) -> Any:
 
 def is_policy_answer(answer: Any) -> bool:
     """Is this what a policy may answer: None, or a dict as sdk.ask() / sdk.never()
-    build them? The floor judges by the same rule (floor.policy.from_data);
+    build them? The kernel judges by the same rule (kernel.security.from_data);
     checking here too means a plugin hears about a bad answer where it was made."""
     if answer is None:
         return True
@@ -345,7 +345,7 @@ class Child:
         try:
             answer = {"k": "return", "id": msg["id"], "ok": True,
                       "value": invoke(self, msg["method"], msg.get("args") or [], msg.get("kwargs") or {},
-                                      msg.get("caller") or "floor", msg.get("tags"))}
+                                      msg.get("caller") or "kernel", msg.get("tags"))}
             wire.pack(answer)                            # can it cross? if not, say so instead
         except Terminated:
             return
@@ -396,6 +396,6 @@ def _claim_wire():
 
 
 def main() -> None:
-    signal.signal(signal.SIGINT, signal.SIG_IGN)     # a Ctrl-C at the terminal is the floor's to handle; it stops the box
+    signal.signal(signal.SIGINT, signal.SIG_IGN)     # a Ctrl-C at the terminal is the kernel's to handle; it stops the box
     rin, wout = _claim_wire()
     Child(rin, wout).run()

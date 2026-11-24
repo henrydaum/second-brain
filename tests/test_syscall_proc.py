@@ -3,7 +3,7 @@
 Tenet 10 (commands): what is safe runs, the rest asks, and a command denied for good refuses
 every line that runs it. Also the call's own promises: commands never see credentials, a timeout
 or a stop reaches the whole process group, a caller sees and touches only its own processes, and
-the floor's shutdown ends them all.
+the kernel's shutdown ends them all.
 """
 import os
 import re
@@ -12,12 +12,12 @@ import time
 
 import pytest
 
-from floor import paths, policy
-from floor.boxes import open_plugin
-from floor.dispatch import Dispatcher
-from floor.policy import Chain
-from floor.syscalls import proc as proc_module
-from secondbrain import Denied, Failed
+from kernel import paths, security
+from kernel.boxes import open_plugin
+from kernel.dispatch import Dispatcher
+from kernel.security import Chain
+from kernel.syscalls import proc as proc_module
+from kernel import Denied, Failed
 from test_boxes import plugin
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="POSIX process groups and signals")
@@ -35,7 +35,7 @@ def d(data_dir):
 
 def caller(d, name="tester"):
     def call(method, *args, **kwargs):
-        return d.dispatch(Chain("floor", (name,)), f"proc.{method}", list(args), kwargs)
+        return d.dispatch(Chain("kernel", (name,)), f"proc.{method}", list(args), kwargs)
     return call
 
 
@@ -152,7 +152,7 @@ def test_closing_on_windows_does_not_ask_for_process_groups(monkeypatch):
 
 
 RUNNER = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Runner(Plugin):
     name = "runner"
@@ -181,13 +181,13 @@ class Runner(Plugin):
 
 
 def test_a_plugin_runs_and_stops_a_command(d):
-    policy.remember("proc.run", ["echo", "no-such-program-here", "sleep"])   # else each would ask
+    security.remember("proc.run", ["echo", "no-such-program-here", "sleep"])   # else each would ask
     box = open_plugin(plugin("runner", RUNNER), d, where="process")
     assert box.call("runner.shout", ["over the wire"]) == "over the wire\n"
     with pytest.raises(Denied) as err:                                   # starting is a method of its own
         box.call("runner.serve")
     assert err.value.code == "unattended"
-    policy.remember("proc.start", ["sleep"])
+    security.remember("proc.start", ["sleep"])
     started, listed, stopped = box.call("runner.serve")
     assert [p["id"] for p in listed] == [started["id"]]
     assert stopped["stopped"] and not alive(started["pid"])
@@ -211,8 +211,8 @@ def test_a_denied_command_refuses_every_line_that_runs_it(data_dir):
     person = Person()
     d = Dispatcher(answerer=person)
     try:
-        policy.remember("proc.run", ["echo"])
-        policy.remember("proc.run", ["rm", "git"], kind="deny")
+        security.remember("proc.run", ["echo"])
+        security.remember("proc.run", ["rm", "git"], kind="deny")
         box = open_plugin(plugin("runner", RUNNER), d)
         user = Chain("user")
         assert box.call("runner.line", ["echo hi"], chain=user) == "hi\n"

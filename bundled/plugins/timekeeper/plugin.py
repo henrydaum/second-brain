@@ -22,7 +22,7 @@ import json
 import time
 from threading import Lock
 
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 from .when import ScheduleError, describe, first_run, next_run, parse
 

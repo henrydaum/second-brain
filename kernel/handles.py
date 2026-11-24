@@ -2,7 +2,7 @@
 
 A plugin's method may return a live object wrapped in handle(obj), or be a
 generator (a stream). The object stays in the provider's box; the box hands
-the floor a *local* id, and the floor gives callers a token of its own —
+the kernel a *local* id, and the kernel gives callers a token of its own —
 unguessable, meaningful only here — and swaps it back for the local id when it
 returns as an argument to its owner. Streams are read through two core methods
 the SDK calls for you: stream.next(handle) -> {"items": [the next item],
@@ -19,13 +19,13 @@ import threading
 from dataclasses import dataclass, field
 from typing import Any, TYPE_CHECKING
 
-from secondbrain import wire
-from secondbrain.box import RELEASE, STREAM_NEXT, Owned, check_arguments
-from secondbrain.sdk import Failed, Handle
+from kernel import wire
+from kernel.sandbox import RELEASE, STREAM_NEXT, Owned, check_arguments
+from kernel.sdk import Failed, Handle
 
 if TYPE_CHECKING:
-    from floor.boxes import Box
-    from floor.policy import Chain
+    from kernel.boxes import Box
+    from kernel.security import Chain
 
 
 @dataclass
@@ -36,10 +36,10 @@ class _Entry:
     holders: set[str] = field(default_factory=set)
 
 
-class Floor:
-    """The floor as an owner: a built-in that yields (net.http with stream=True)
+class Kernel:
+    """The kernel as an owner: a built-in that yields (net.http with stream=True)
     keeps its generator here, and reads go to it as they would to a box."""
-    name = "floor"
+    name = "kernel"
     dead = False
     timeout = None
 
@@ -60,15 +60,15 @@ class Handles:
     def __init__(self) -> None:
         self._entries: dict[str, _Entry] = {}
         self._lock = threading.Lock()
-        self.floor = Floor()
+        self.kernel = Kernel()
 
     def keep(self, generator, holder: str) -> Handle:
-        """A stream from a built-in: kept by the floor, handed to 'holder'."""
-        return self.export(self.floor, self.floor.owned.export(generator), holder)
+        """A stream from a built-in: kept by the kernel, handed to 'holder'."""
+        return self.export(self.kernel, self.kernel.owned.export(generator), holder)
 
     def export(self, owner: "Box", value: Any, holder: str) -> Any:
-        """Replace the local Handles in a value returned by 'owner' with floor tokens
-        held by 'holder'. A floor token 'owner' was given and passes on makes
+        """Replace the local Handles in a value returned by 'owner' with kernel tokens
+        held by 'holder'. A kernel token 'owner' was given and passes on makes
         'holder' a holder too."""
         def mint(h: Handle) -> Handle:
             if not h.token.startswith("local:"):
@@ -185,5 +185,5 @@ class Handles:
 def call_limit(box: "Box") -> float:
     """How long closing a stream, or a timer's tick, may take: the box's own
     per-call limit, as for any call into it. (A stream's read has none.)"""
-    from floor.dispatch import CALL_TIMEOUT
+    from kernel.dispatch import CALL_TIMEOUT
     return box.timeout or CALL_TIMEOUT

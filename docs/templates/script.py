@@ -5,7 +5,7 @@ needs helper files, to <workspace>/scripts/<name>/main.py with the helpers besid
 Run it with sdk.scripts.run("<name>.py", path="notes.md") (a folder script by its
 name: "<name>"): the keyword arguments go to main, and the answer is {"value": what main returns, "printed": what it printed}.
 Every run is a fresh process; nothing is kept between runs. Everything the script
-does goes through 'sdk', where the floor judges each call on its own (docs/SDK.md).
+does goes through 'sdk', where the kernel judges each call on its own (docs/SDK.md).
 """
 
 timeout = 60          # seconds one run may take (at most 3600); plain numbers only

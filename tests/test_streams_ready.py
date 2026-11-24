@@ -11,14 +11,14 @@ import time
 import pytest
 
 from conftest import log_lines
-from floor.boxes import open_plugin
-from floor.dispatch import Dispatcher
-from floor.policy import Chain
-from secondbrain import Failed, Handle
-from secondbrain.box import Owned
-from secondbrain.sdk import SDK, Stream
+from kernel.boxes import open_plugin
+from kernel.dispatch import Dispatcher
+from kernel.security import Chain
+from kernel import Failed, Handle
+from kernel.sandbox import Owned
+from kernel.sdk import SDK, Stream
 from test_boxes import WHERE, Asker, Danger, plugin
-from floor.syscalls.log import Log
+from kernel.syscalls.log import Log
 
 
 @pytest.fixture
@@ -42,7 +42,7 @@ def guarded(logfile):
 SOURCE = '''
 import time
 from threading import Event
-from secondbrain import Plugin, capability, when_closed
+from kernel import Plugin, capability, when_closed
 
 class Source(Plugin):
     name = "source"
@@ -96,7 +96,7 @@ class Source(Plugin):
 '''
 
 READER = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Reader(Plugin):
     name = "reader"
@@ -126,7 +126,7 @@ class Reader(Plugin):
 
 
 def read(d, handle):
-    return d.dispatch(Chain("floor"), "stream.next", [handle], {})
+    return d.dispatch(Chain("kernel"), "stream.next", [handle], {})
 
 
 def blocked_read(d, handle):
@@ -176,7 +176,7 @@ def test_closing_wakes_a_waiting_body_and_a_second_read_meanwhile_is_refused(d, 
     with pytest.raises(Failed) as err:
         read(d, handle)
     assert err.value.code == "in_use"
-    d.dispatch(Chain("floor"), "stream.close", [handle], {})          # from another thread than the read
+    d.dispatch(Chain("kernel"), "stream.close", [handle], {})          # from another thread than the read
     thread.join(3)
     assert got == {"items": [], "done": True} and closed_soon(logfile)
 
@@ -186,7 +186,7 @@ def test_closing_a_stream_closes_the_stream_its_body_is_reading(d, logfile, oute
     open_plugin(plugin("source", SOURCE), d, where=inner)
     handle = open_plugin(plugin("reader", READER), d, where=outer).call("reader.relay")
     thread, got = blocked_read(d, handle)
-    d.dispatch(Chain("floor"), "stream.close", [handle], {})
+    d.dispatch(Chain("kernel"), "stream.close", [handle], {})
     thread.join(3)
     assert got == {"items": [], "done": True} and closed_soon(logfile)
     assert d.handles._entries == {}

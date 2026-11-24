@@ -1,4 +1,4 @@
-"""The registry: what the floor knows about every plugin.
+"""The registry: what the kernel knows about every plugin.
 
 One record per plugin name: where it lives, its manifest, its state, its box
 while it runs, its last error, and — while ACTIVE — which plugin it loaded
@@ -6,9 +6,9 @@ against for each capability it requires. It answers the two questions that
 order loading and unloading: who provides a capability, and who depends on a
 plugin. It lives in memory and is rebuilt from the plugin folders at every
 start: the folders are the truth. The registry never loads or stops anything;
-only the lifecycle (floor/lifecycle.py) changes a record's state.
+only the lifecycle (kernel/lifecycle.py) changes a record's state.
 
-The states, after Cordis (docs/FLOOR.md §5): PENDING (known, not running),
+The states, after Cordis (docs/KERNEL.md §5): PENDING (known, not running),
 LOADING, ACTIVE, UNLOADING, FAILED (left alone until the file changes or
 someone asks again), DISPOSED (the file is gone; the record is dropped).
 """
@@ -19,11 +19,11 @@ from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from floor import discovery, kinds, paths, store, syscalls
-from secondbrain.manifest import Manifest
+from kernel import discovery, kinds, paths, store, syscalls
+from kernel.manifest import Manifest
 
 if TYPE_CHECKING:
-    from floor.boxes import Box
+    from kernel.boxes import Box
 
 NOT_AUTOLOADED = "not loaded at startup (it says autoload = False); load it with plugins.load"
 
@@ -124,7 +124,7 @@ class Registry:
         return None
 
     def missing(self, record: Record) -> list[str]:
-        """The capabilities a plugin requires that nothing ACTIVE provides (the floor's own always are)."""
+        """The capabilities a plugin requires that nothing ACTIVE provides (the kernel's own always are)."""
         return [cap for cap in record.requires if cap not in syscalls.NAMES and self.provider(cap) is None]
 
     def dependents(self, record: Record) -> list[Record]:
@@ -164,7 +164,7 @@ class Registry:
         return "waiting for " + ", ".join(parts) if parts else record.error
 
     def definitions(self, running=()) -> dict[str, dict]:
-        """Every kind defined by a plugin on disk, or by the floor (floor/kinds.py);
+        """Every kind defined by a plugin on disk, or by the kernel (kernel/kinds.py);
         'running' are the manifests of the plugins on offer now, whose kinds stay theirs."""
         return kinds.definitions((r.manifest for r in self.records.values() if r.manifest), running)
 

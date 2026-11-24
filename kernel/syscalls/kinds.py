@@ -15,10 +15,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from floor import kinds
-from floor.syscalls import Caller
-from secondbrain.plugin import capability
-from secondbrain.sdk import Failed
+from kernel import kinds
+from kernel.syscalls import Caller
+from kernel.plugin import capability
+from kernel.sdk import Failed
 
 
 class Kinds:
@@ -28,7 +28,7 @@ class Kinds:
     def defined(self, caller: Caller) -> list[dict]:
         """Every kind defined, by name: {name, definer, description, params or
         methods (+ required), meta, closed}. 'definer' is a plugin's name, or
-        "floor" for its own two."""
+        "kernel" for its own two."""
         known = kinds.definitions_of(caller.dispatcher)
         return [{"name": name, **spec} for name, spec in sorted(known.items())]
 
@@ -62,6 +62,6 @@ class Kinds:
             raise Failed(f"no kind '{kind}'; kinds.defined() names them", "not_found")
         why = kinds.closed_to(caller.name, kind, known)
         if why:
-            what = "the floor's own" if known[kind]["definer"] == kinds.FLOOR else "closed"
+            what = "the kernel's own" if known[kind]["definer"] == kinds.KERNEL else "closed"
             raise Failed(f"the kind '{kind}' is {what}; {why}", "closed")
         return known

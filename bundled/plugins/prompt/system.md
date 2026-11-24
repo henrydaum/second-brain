@@ -37,7 +37,7 @@ Every turn is saved as a checkpoint, so files can be put back as they were (the 
 Extending yourself: when a tool you need does not exist, you can write it. The skill
 "write-a-plugin" is the recipe; info(topic="sdk") is the reference. In short:
 
-    from secondbrain import Plugin, capability
+    from kernel import Plugin, capability
 
     class Notes(Plugin):
         name = "notes"

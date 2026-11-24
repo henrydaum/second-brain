@@ -1,15 +1,15 @@
-"""Syscalls: the SDK methods the floor itself provides to every plugin.
+"""Syscalls: the SDK methods the kernel itself provides to every plugin.
 
 A plugin reaches anything outside itself — files, the network, processes, the
-floor's settings — only through these. They look like methods other plugins
+kernel's settings — only through these. They look like methods other plugins
 provide, but they are always there, no plugin may provide one of the same
-name, and the floor implements them itself, so the policy sees every door.
+name, and the kernel implements them itself, so the policy sees every door.
 
 Each capability is one class in its own module, written the way a plugin is:
 a 'name', one @capability("fs") method per SDK method, and beside a method
-that needs judging a @policy("fs.write") method — its rule (floor/rules.py). A
+that needs judging a @policy("fs.write") method — its rule (kernel/rules.py). A
 method with no policy is free; one without the @capability mark is a helper.
-Every method receives a Caller first — who is asking, filled in by the floor —
+Every method receives a Caller first — who is asking, filled in by the kernel —
 then what the plugin passed. The reference for every method is docs/SDK.md.
 """
 from __future__ import annotations
@@ -19,13 +19,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, TYPE_CHECKING
 
-from secondbrain.plugin import CAPABILITY_MARK, POLICY_MARK
+from kernel.plugin import CAPABILITY_MARK, POLICY_MARK
 
 if TYPE_CHECKING:
-    from floor.dispatch import Dispatcher
-    from floor.policy import Chain
+    from kernel.dispatch import Dispatcher
+    from kernel.security import Chain
 
-# Capabilities the floor provides through other machinery (floor/handles.py).
+# Capabilities the kernel provides through other machinery (kernel/handles.py).
 RESERVED = ("stream",)
 WINDOWS = os.name == "nt"
 
@@ -33,9 +33,9 @@ WINDOWS = os.name == "nt"
 @dataclass(frozen=True)
 class Caller:
     """Who is making a syscall. Built by dispatch from the call chain."""
-    name: str                  # the plugin's name, 'script:<stem>', or 'floor'
+    name: str                  # the plugin's name, 'script:<stem>', or 'kernel'
     key: str                   # '<tree>:<name>' — who it is to the policy
-    tree: str                  # 'bundled' | 'installed' | 'workspace' | 'floor' | ...
+    tree: str                  # 'bundled' | 'installed' | 'workspace' | 'kernel' | ...
     chain: "Chain"
     dispatcher: "Dispatcher"
 
@@ -46,8 +46,8 @@ def resolve_path(path: Any, base: Path | None = None, link: bool = False) -> Pat
     folder), and symlinks followed, so what the policy judges is what the act
     touches. link=True keeps the last part unresolved, for acts on a link
     itself (delete it, move it)."""
-    from floor import paths
-    from secondbrain.sdk import Failed
+    from kernel import paths
+    from kernel.sdk import Failed
     if not isinstance(path, str) or not path or "\x00" in path:
         raise Failed(f"{path!r} is not a path", "invalid_argument")
     if WINDOWS and path.startswith("\\\\?\\"):   # Windows: the '\\?\' spelling names the same file; judge the plain one
@@ -67,22 +67,22 @@ def resolve_path(path: Any, base: Path | None = None, link: bool = False) -> Pat
 
 def standard() -> tuple:
     """A fresh set of syscall objects (they hold state, e.g. running processes)."""
-    from floor.syscalls.app import App
-    from floor.syscalls.config import Config, Secrets
-    from floor.syscalls.fs import Fs
-    from floor.syscalls.log import Log
-    from floor.syscalls.net import Net
-    from floor.syscalls.paths import Paths
-    from floor.syscalls.plugins import Plugins
-    from floor.syscalls.proc import Proc
-    from floor.syscalls.scripts import Scripts
-    from floor.syscalls.approvals import Approvals
-    from floor.syscalls.info import Info
-    from floor.syscalls.dialog import DialogSyscall
-    from floor.syscalls.kinds import Kinds
-    from floor.syscalls.terminal import Terminal
-    from floor.syscalls.threads import Threading
-    from floor.syscalls.timers import Timers
+    from kernel.syscalls.app import App
+    from kernel.syscalls.config import Config, Secrets
+    from kernel.syscalls.fs import Fs
+    from kernel.syscalls.log import Log
+    from kernel.syscalls.net import Net
+    from kernel.syscalls.paths import Paths
+    from kernel.syscalls.plugins import Plugins
+    from kernel.syscalls.proc import Proc
+    from kernel.syscalls.scripts import Scripts
+    from kernel.syscalls.approvals import Approvals
+    from kernel.syscalls.info import Info
+    from kernel.syscalls.dialog import DialogSyscall
+    from kernel.syscalls.kinds import Kinds
+    from kernel.syscalls.terminal import Terminal
+    from kernel.syscalls.threads import Threading
+    from kernel.syscalls.timers import Timers
     return (Log(), Fs(), Net(), Proc(), Scripts(), Config(), Secrets(), Paths(), Plugins(), App(), Info(), Approvals(),
             DialogSyscall(), Kinds(), Timers(), Threading(), Terminal())
 
@@ -91,7 +91,7 @@ def methods(objects) -> dict[str, tuple[Callable[..., Any], Callable | None]]:
     """'fs.read' -> (handler taking a Caller first, its policy or None) for every
     @capability method of every syscall object. A marked method under another
     name than the object's, or a @policy naming no method of its class, is a
-    slip in the floor's own code and fails here, at startup."""
+    slip in the kernel's own code and fails here, at startup."""
     out: dict[str, tuple[Callable[..., Any], Callable | None]] = {}
     for obj in objects:
         policies = {}                                    # 'fs.write' -> the bound policy method
@@ -115,6 +115,6 @@ def names(objects) -> tuple[str, ...]:
     return tuple(o.name for o in objects) + RESERVED
 
 
-# Every name a standard floor provides — what discovery refuses in plugins.
+# Every name a standard kernel provides — what discovery refuses in plugins.
 NAMES = ("log", "fs", "net", "proc", "scripts", "config", "secrets", "paths", "plugins", "app", "info", "approvals", "dialog",
          "kinds", "timers", "threading", "terminal") + RESERVED

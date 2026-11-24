@@ -5,13 +5,13 @@ A member of the kind `llm_backend`. Which provider a request goes to is its
 mistral, xai, together, gemini, ollama, lmstudio, custom) and, when given, its
 "base_url". The API key is a secret setting per provider (secret_openai_key,
 ...); the plugin never holds it: the Authorization header carries the secret's
-handle and the floor puts the key in on the way out.
+handle and the kernel puts the key in on the way out.
 """
 
 import time
 from threading import Lock
 
-from secondbrain import Plugin, capability, policy
+from kernel import Plugin, capability, policy
 
 from .presets import CONTEXT, PRESETS
 from .wire import Reader, StreamError, build_body, classify, context_of, error_text

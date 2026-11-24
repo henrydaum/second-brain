@@ -1,10 +1,10 @@
 """app — the application itself."""
 from __future__ import annotations
 
-from floor.policy import Ask, Verdict
-from floor.syscalls import Caller
-from secondbrain.plugin import capability, policy
-from secondbrain.sdk import Failed
+from kernel.security import Ask, Verdict
+from kernel.syscalls import Caller
+from kernel.plugin import capability, policy
+from kernel.sdk import Failed
 
 
 class App:

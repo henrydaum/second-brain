@@ -13,11 +13,11 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from floor import paths, validator
-from floor.syscalls import Caller, resolve_path
-from secondbrain.manifest import SCRIPT_ENTRY, ManifestError, read_script
-from secondbrain.plugin import capability
-from secondbrain.sdk import Failed
+from kernel import paths, validator
+from kernel.syscalls import Caller, resolve_path
+from kernel.manifest import SCRIPT_ENTRY, ManifestError, read_script
+from kernel.plugin import capability
+from kernel.sdk import Failed
 
 
 class Scripts:
@@ -36,7 +36,7 @@ class Scripts:
 
         'entry' is this method's own word, so a script cannot be passed a
         keyword argument of that name; every other keyword goes to the script."""
-        from floor.boxes import run_script
+        from kernel.boxes import run_script
         target = resolve_path(path, base=paths.WORKSPACE.path / "scripts")
         if target.name == SCRIPT_ENTRY:
             target = target.parent
@@ -48,7 +48,7 @@ class Scripts:
                          f"holding {SCRIPT_ENTRY} (e.g. {example}.py or {example}/{SCRIPT_ENTRY})", "invalid_argument")
         if not target.exists():
             raise Failed(f"no script at {target}", "not_found")
-        try:                                    # a script the floor can't read is the caller's mistake
+        try:                                    # a script the kernel can't read is the caller's mistake
             return run_script(target, caller.dispatcher, entry=entry, chain=caller.chain, kwargs=kwargs)
         except ManifestError as e:
             raise Failed(str(e), "invalid") from None
@@ -58,8 +58,8 @@ class Scripts:
         """Run source text as a script, with no file of the caller's: the same
         contract as run() — it defines entry(sdk, **kwargs), may say 'timeout = ...',
         is read by the same validator, judged on the caller's chain, and answers
-        {"value", "printed"}. (The floor keeps the text in its temp folder for the run.)"""
-        from floor.boxes import run_script
+        {"value", "printed"}. (The kernel keeps the text in its temp folder for the run.)"""
+        from kernel.boxes import run_script
         if not isinstance(source, str):
             raise Failed("source must be the script's text", "invalid_argument")
         paths.TEMP.mkdir(parents=True, exist_ok=True)

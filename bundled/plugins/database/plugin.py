@@ -1,7 +1,7 @@
 """The bundled database: one SQLite file every plugin may read, and tables each
 plugin owns by name (`notes` owns `notes_items`, `notes_tags`...)."""
 
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 from .engine import Engine, Refused
 

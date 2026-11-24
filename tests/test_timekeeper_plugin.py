@@ -14,17 +14,17 @@ from pathlib import Path
 
 import pytest
 
-from floor import installs, paths, store
-from floor.dispatch import Dispatcher
-from floor.lifecycle import Lifecycle
-from floor.policy import Chain
-from secondbrain import Failed
+from kernel import installs, paths, store
+from kernel.dispatch import Dispatcher
+from kernel.lifecycle import Lifecycle
+from kernel.security import Chain
+from kernel import Failed
 
 WHEN = Path(__file__).resolve().parent.parent / "bundled" / "plugins" / "timekeeper" / "when.py"
 
 # A front end that records the notices it is sent, and drives turns the way the console does.
 DRIVER = '''
-    from secondbrain import Plugin, capability
+    from kernel import Plugin, capability
 
     class Driver(Plugin):
         name = "driver"
@@ -63,7 +63,7 @@ def start(tmp_path, monkeypatch, mode):
     paths.relocate(tmp_path / "data")                         # no bundled=: the real bundled plugins load
     paths.ensure_layout()
     monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
-    store.write("settings", {"floor.approval_mode": mode, "agent.max_steps": 2})
+    store.write("settings", {"kernel.approval_mode": mode, "agent.max_steps": 2})
     folder = paths.WORKSPACE.path / "plugins"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "driver.py").write_text(textwrap.dedent(DRIVER))

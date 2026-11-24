@@ -9,16 +9,16 @@ import textwrap
 
 import pytest
 
-from floor import installs, paths, store
-from floor.dispatch import Dispatcher
-from floor.lifecycle import Lifecycle
-from floor.policy import Chain
-from secondbrain import Failed
+from kernel import installs, paths, store
+from kernel.dispatch import Dispatcher
+from kernel.lifecycle import Lifecycle
+from kernel.security import Chain
+from kernel import Failed
 
 # A workspace plugin that calls llm the way the agent will, and hands the stream back as a list.
 CLIENT = '''
     import time
-    from secondbrain import Plugin, capability
+    from kernel import Plugin, capability
 
     class P(Plugin):
         name = "client"
@@ -49,7 +49,7 @@ CLIENT = '''
 
 # A backend that fails twice with a retryable error, then answers.
 FLAKY = '''
-    from secondbrain import Plugin, capability
+    from kernel import Plugin, capability
 
     class Flaky(Plugin):
         name = "flaky"
@@ -82,7 +82,7 @@ def life(tmp_path, logfile, monkeypatch):
     paths.ensure_layout()
     monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
     store.write("settings", {
-        "floor.approval_mode": "yolo",
+        "kernel.approval_mode": "yolo",
         "llm.profiles": {"default": {"backend": "mock", "model": "mock-1", "params": {}},
                          "shaky": {"backend": "flaky", "model": "flaky-9", "params": {"temperature": 0}},
                          "gone": {"backend": "nobody", "model": "x", "params": {}}},

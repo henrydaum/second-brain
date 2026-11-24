@@ -1,14 +1,14 @@
-"""Dialogs: questions the floor puts to the person, and who may answer them.
+"""Dialogs: questions the kernel puts to the person, and who may answer them.
 
 A dialog is one question with a typed answer: an approval, or something a
-plugin asks through sdk.dialog. The floor draws nothing itself: it hands each
+plugin asks through sdk.dialog. The kernel draws nothing itself: it hands each
 dialog to every answerer at once — the callables a front end gave it, and every
 running plugin with a member of the kind "dialog" (its own asker included: it
 may be the very channel the person uses) — and takes the first valid answer;
 the others hear it was answered (.cancel(id), or {"kind": "cancel", "id"}).
 
 An answerer that raises, returns None or answers off-type is passed over. A
-dialog has no time limit. If nobody can answer, or the floor stops first, the
+dialog has no time limit. If nobody can answer, or the kernel stops first, the
 answer is None — for an approval, a no. docs/SDK.md, "Asking the person".
 """
 from __future__ import annotations
@@ -21,17 +21,17 @@ import threading
 from dataclasses import dataclass, field
 from typing import Any, Callable, TYPE_CHECKING
 
-from floor import kinds
-from floor.policy import Chain
+from kernel import kinds
+from kernel.security import Chain
 
 if TYPE_CHECKING:
-    from floor.dispatch import Dispatcher
-    from floor.policy import Question
+    from kernel.dispatch import Dispatcher
+    from kernel.security import Question
 
-logger = logging.getLogger("floor.dialogs")
+logger = logging.getLogger("kernel.dialogs")
 
 CANCEL_TIMEOUT = 10.0      # seconds a dialog plugin may take to hear a dialog was cancelled
-POLL = 0.5                 # seconds between looks at whether the floor is stopping or a dialog plugin went away
+POLL = 0.5                 # seconds between looks at whether the kernel is stopping or a dialog plugin went away
 MAX_TEXT = 100_000         # longest text answer
 TYPES = ("choice", "boolean", "text", "number", "integer")
 
@@ -42,7 +42,7 @@ Answerer = Callable[["Dialog"], Any]
 
 @dataclass
 class Dialog:
-    """One question for the person. 'kind' is "approval" (the floor asks leave
+    """One question for the person. 'kind' is "approval" (the kernel asks leave
     for a call) or "input" (a plugin asks); 'type' is the answer's: "choice" (one
     of 'options': [{"answer", "label"}]), "boolean", "text", "number", "integer".
     'detail' is the whole request as plain data for an approval (Question.data),
@@ -79,13 +79,13 @@ class Dialog:
 
 
 class Dialogs:
-    """The floor's dialogs: who may answer, and asking them."""
+    """The kernel's dialogs: who may answer, and asking them."""
 
     def __init__(self, dispatcher: "Dispatcher") -> None:
         self.dispatcher = dispatcher
         self.native: list[Answerer] = []
         self._lock = threading.Lock()          # one dialog at a time, as one person answers them
-        self._closed = threading.Event()       # the floor is stopping: open dialogs end unanswered
+        self._closed = threading.Event()       # the kernel is stopping: open dialogs end unanswered
 
     def add(self, answerer: Answerer) -> None:
         """Add a native answerer (the front end's)."""
@@ -102,14 +102,14 @@ class Dialogs:
     def ask(self, dialog: Dialog, chain: Chain | None = None) -> Any:
         """Put the dialog to every answerer; return the first valid answer, or
         None if nobody gave one (nobody could, every answerer passed, or the
-        floor stopped). Time spent here does not count against the callers'
+        kernel stopped). Time spent here does not count against the callers'
         timeouts."""
         chain = chain or Chain()
         with chain.paused(), self._lock:
             return self._broadcast(dialog, chain)
 
     def close(self) -> None:
-        """The floor is stopping: every open dialog ends now, unanswered."""
+        """The kernel is stopping: every open dialog ends now, unanswered."""
         self._closed.set()
 
     @property
@@ -132,7 +132,7 @@ class Dialogs:
                 label, value = answers.get(timeout=POLL)
             except queue.Empty:
                 if self._closed.is_set():
-                    logger.info("dialog %s (%s): the floor is stopping; no answer", dialog.id, dialog.title)
+                    logger.info("dialog %s (%s): the kernel is stopping; no answer", dialog.id, dialog.title)
                     break
                 # A dialog plugin that went away mid-question (unloaded, died) will not answer;
                 # an inline one cannot even fail, its thread just stays wherever it was.
@@ -159,7 +159,7 @@ class Dialogs:
                 value = fn(dialog)
             else:
                 box, method = plugin                 # no time limit: the person may take as long as they like
-                value = box.call(method, [dialog.data()], chain=Chain("floor"))
+                value = box.call(method, [dialog.data()], chain=Chain("kernel"))
             if value is not None and not dialog.fits(value):
                 logger.warning("dialog %s: %s answered %r, which does not fit a %s question; ignored",
                                dialog.id, label, value, dialog.type)
@@ -177,7 +177,7 @@ class Dialogs:
                     if callable(cancel):
                         cancel(dialog.id)
                 elif not plugin[0].dead:
-                    plugin[0].call(plugin[1], [{"kind": "cancel", "id": dialog.id}], chain=Chain("floor"),
+                    plugin[0].call(plugin[1], [{"kind": "cancel", "id": dialog.id}], chain=Chain("kernel"),
                                    timeout=CANCEL_TIMEOUT)
             except Exception as e:  # noqa: BLE001
                 logger.debug("dialog %s: cancelling at %s: %s", dialog.id, label, e)

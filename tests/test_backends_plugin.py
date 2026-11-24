@@ -4,7 +4,7 @@ tool call, reasoning, usage, errors (401, 429, 400 context) and model listings. 
 reaches the internet: every profile points its base_url at the fake server.
 
 Plugin tests (see tests/README.md): each backend's main paths end to end. The key travels as a handle
-the floor swaps in (tenet 10: secrets only the declaring plugin can reveal).
+the kernel swaps in (tenet 10: secrets only the declaring plugin can reveal).
 """
 import importlib.util
 import json
@@ -17,11 +17,11 @@ from pathlib import Path
 
 import pytest
 
-from floor import installs, paths, store
-from floor.dispatch import Dispatcher
-from floor.lifecycle import Lifecycle
-from floor.policy import Chain
-from secondbrain import Failed
+from kernel import installs, paths, store
+from kernel.dispatch import Dispatcher
+from kernel.lifecycle import Lifecycle
+from kernel.security import Chain
+from kernel import Failed
 
 from conftest import log_lines
 
@@ -29,7 +29,7 @@ BUNDLED = Path(__file__).resolve().parent.parent / "bundled" / "plugins"
 SEEN = []                                      # (path, headers, body) of every request the server got
 
 CLIENT = '''
-    from secondbrain import Plugin, capability
+    from kernel import Plugin, capability
 
     class P(Plugin):
         name = "client"
@@ -193,7 +193,7 @@ def start(tmp_path, monkeypatch, settings):
     paths.relocate(tmp_path / "data")                         # the real bundled plugins load
     paths.ensure_layout()
     monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
-    store.write("settings", {"floor.approval_mode": "yolo", **settings})
+    store.write("settings", {"kernel.approval_mode": "yolo", **settings})
     folder = paths.WORKSPACE.path / "plugins"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "client.py").write_text(textwrap.dedent(CLIENT))
@@ -254,7 +254,7 @@ def test_openai_text_streams_with_usage_and_the_key_swapped_in(life):
     assert done["model"] == "big-model" and done["reasoning"] == ""
     path, headers, body = SEEN[-1]
     assert path == "/v1/chat/completions"
-    assert headers["authorization"] == "Bearer sk-custom-123"              # the floor put the real key in
+    assert headers["authorization"] == "Bearer sk-custom-123"              # the kernel put the real key in
     assert body["stream"] is True and body["stream_options"] == {"include_usage": True}
     assert body["temperature"] == 0.2 and body["max_tokens"] == 500 and body["seed"] == 7
     assert body["messages"] == user("say one two three")
@@ -294,7 +294,7 @@ def test_both_backends_map_errors_to_the_shared_codes(life):
     err = failure(life, user("fail429"), profile="oa")
     assert err.code == "rate_limited" and err.retryable
     assert len(SEEN) - n == 3                                              # the router tried twice more,
-    assert time.monotonic() - began >= 1.5                                 # waiting the second asked each time (a floor, never a ceiling)
+    assert time.monotonic() - began >= 1.5                                 # waiting the second asked each time (a kernel, never a ceiling)
     err = failure(life, user("failctx"), profile="oa")
     assert err.code == "context_limit" and not err.retryable
     # a preset without its key fails as auth without sending

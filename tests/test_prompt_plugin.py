@@ -1,6 +1,6 @@
 """The bundled prompt plugin (bundled/plugins/prompt) and how the agent uses it: a system text that
 stays byte-identical from step to step, and a context note that lands in the conversation only when
-the facts change. Runs on the mock model through the real plugins on a scratch floor.
+the facts change. Runs on the mock model through the real plugins on a scratch kernel.
 
 Plugin tests (see tests/README.md): prompt members are a kind (tenet 8); the rest is the plugin's own
 promise of a cache-friendly prompt, end to end.
@@ -10,14 +10,14 @@ import textwrap
 
 import pytest
 
-from floor import installs, paths, store
-from floor.dispatch import Dispatcher
-from floor.lifecycle import Lifecycle
-from floor.policy import Chain
+from kernel import installs, paths, store
+from kernel.dispatch import Dispatcher
+from kernel.lifecycle import Lifecycle
+from kernel.security import Chain
 
 # Drives turns, records what the model was sent, and offers prompt members of both kinds.
 DRIVER = '''
-    from secondbrain import Plugin, capability
+    from kernel import Plugin, capability
 
     class Driver(Plugin):
         name = "driver"
@@ -76,7 +76,7 @@ DRIVER = '''
 
 # Two tool plugins whose prompt keywords must come out sorted by tool name and de-duplicated.
 ZULU = '''
-    from secondbrain import Plugin, capability
+    from kernel import Plugin, capability
 
     class Zulu(Plugin):
         name = "zulu"
@@ -97,7 +97,7 @@ ZULU = '''
 '''
 
 ALPHA = '''
-    from secondbrain import Plugin, capability
+    from kernel import Plugin, capability
 
     class Alpha(Plugin):
         name = "alpha"
@@ -121,7 +121,7 @@ def start(tmp_path, monkeypatch, settings=None):
     paths.relocate(tmp_path / "data")
     paths.ensure_layout()
     monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
-    store.write("settings", {"floor.approval_mode": "yolo", "agent.max_steps": 4, **(settings or {})})
+    store.write("settings", {"kernel.approval_mode": "yolo", "agent.max_steps": 4, **(settings or {})})
     put("driver", DRIVER)
     put("zulu", ZULU)
     put("alpha", ALPHA)

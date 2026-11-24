@@ -1,10 +1,10 @@
 """proc — run commands, and start ones that keep running.
 
-The floor builds the invocation from 'shell' rather than letting a plugin wrap
+The kernel builds the invocation from 'shell' rather than letting a plugin wrap
 its own ("cmd /c ..." mangles the quotes subprocess produces): None runs the
 argv as given, with no shell; "default" is /bin/sh (cmd.exe on Windows);
 "powershell" is pwsh (powershell.exe on Windows); "cmd" is Windows only.
-Commands get the floor's own environment, as in the user's terminal, minus
+Commands get the kernel's own environment, as in the user's terminal, minus
 variables that look like credentials (…KEY, …TOKEN, …SECRET, …PASSWORD). The
 desktop's own variables (DISPLAY, XAUTHORITY, DBUS_SESSION_BUS_ADDRESS, XDG_…)
 are kept, so desktop tools work.
@@ -26,12 +26,12 @@ import time
 from pathlib import Path
 from typing import Any
 
-from floor import paths
-from floor import rules
-from floor.policy import Verdict
-from floor.syscalls import Caller, resolve_path
-from secondbrain.plugin import capability, policy
-from secondbrain.sdk import Failed
+from kernel import paths
+from kernel import rules
+from kernel.security import Verdict
+from kernel.syscalls import Caller, resolve_path
+from kernel.plugin import capability, policy
+from kernel.sdk import Failed
 
 WINDOWS = os.name == "nt"
 SHELLS = (None, "default", "powershell", "cmd")
@@ -83,7 +83,7 @@ class Proc:
     @policy("proc.run")
     def run_policy(self, caller: Caller, request: dict) -> Verdict:
         """Free when every command on the line only reads or is one you always
-        allowed; otherwise ask (floor/rules.py, floor/commands.py)."""
+        allowed; otherwise ask (kernel/rules.py, kernel/commands.py)."""
         return rules.runs(caller, request)
 
     @capability("proc", label="start a program in the background")
@@ -140,7 +140,7 @@ class Proc:
         return {"id": id, "code": code, "stopped": code is not None, "log": entry["log"]}
 
     def _close(self) -> None:
-        """End every process still running — for the floor, at shutdown."""
+        """End every process still running — for the kernel, at shutdown."""
         with self._lock:
             popens = [e["popen"] for e in self._procs.values() if e["popen"].poll() is None or _group_alive(e["popen"])]
         _end(popens)
@@ -211,7 +211,7 @@ KEEP_PREFIXES = ("LC_", "XDG_")                # the locale; the freedesktop ses
 
 
 def _env() -> dict[str, str]:
-    """The floor's environment without anything that looks like a credential."""
+    """The kernel's environment without anything that looks like a credential."""
     env = {k: v for k, v in os.environ.items()
            if k in KEEP_ENV or k.startswith(KEEP_PREFIXES) or not CREDENTIAL_RE.search(k)}
     if WINDOWS:                                    # else cmd.exe runs a git.bat the agent wrote in the workspace as 'git'

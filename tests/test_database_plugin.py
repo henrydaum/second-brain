@@ -1,6 +1,6 @@
 """The bundled database plugin (bundled/plugins/database): reads open to all, writes to your own tables.
 
-Plugin tests (see tests/README.md): end-to-end paths on a real floor, not a specification; install hooks
+Plugin tests (see tests/README.md): end-to-end paths on a real kernel, not a specification; install hooks
 exercise tenet 7.
 """
 import shutil
@@ -11,17 +11,17 @@ from pathlib import Path
 
 import pytest
 
-from floor import installs, paths, store
-from floor.dispatch import Dispatcher
-from floor.lifecycle import Lifecycle
-from floor.policy import Chain
-from secondbrain import Failed
+from kernel import installs, paths, store
+from kernel.dispatch import Dispatcher
+from kernel.lifecycle import Lifecycle
+from kernel.security import Chain
+from kernel import Failed
 
 SOURCE = Path(__file__).resolve().parent.parent / "bundled" / "plugins" / "database"
 
 # A plugin that hands its caller's SQL to the database; written twice, as 'notes' and 'todo'.
 CLIENT = '''
-    from secondbrain import Plugin, capability
+    from kernel import Plugin, capability
 
     class P(Plugin):
         name = "{name}"
@@ -49,7 +49,7 @@ CLIENT = '''
 '''
 
 INSTALLER = '''
-    from secondbrain import Plugin, capability
+    from kernel import Plugin, capability
 
     class P(Plugin):
         name = "diary"
@@ -80,7 +80,7 @@ def life(logfile, monkeypatch):
     paths.ensure_layout()
     shutil.copytree(SOURCE, paths.BUNDLED.path / "plugins" / "database")
     monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
-    store.write("settings", {"floor.approval_mode": "yolo"})
+    store.write("settings", {"kernel.approval_mode": "yolo"})
     put("notes", CLIENT.format(name="notes"))
     put("todo", CLIENT.format(name="todo"))
     d = Dispatcher()
@@ -235,7 +235,7 @@ def test_reads_refuse_everything_but_reads(owned):
     assert "syntax" in refused(life, "notes.w", "INSERT INTO notes_items VALUSE (1)")
 
 
-# --- under load, across reloads, and with the floor's install hooks -------------------------
+# --- under load, across reloads, and with the kernel's install hooks -------------------------
 
 def test_two_callers_at_once_do_not_corrupt(owned):
     life = owned

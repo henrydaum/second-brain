@@ -1,8 +1,8 @@
-# Loading and unloading plugins (floor/registry.py, watcher.py, lifecycle.py, run.py)
+# Loading and unloading plugins (kernel/registry.py, watcher.py, lifecycle.py, run.py)
 
 Built 2026-11-21. Installing and uninstalling (pip packages, settings,
 `on_install` / `on_uninstall`, the record in `installed.json`) was added
-2026-11-22 in floor/installs.py; the lifecycle calls it when it loads a plugin
+2026-11-22 in kernel/installs.py; the lifecycle calls it when it loads a plugin
 for the first time, when a plugin's files are deleted, and once after startup.
 The rules are in docs/SDK.md, "Installing and uninstalling". The store that
 fetches plugins from a source is to be a plugin.
@@ -82,25 +82,25 @@ loads, the second is FAILED and says who has it.
 
 ## 4. The five situations
 
-1. **Startup** — `Floor.start()`: scan, register everything as PENDING,
+1. **Startup** — `Kernel.start()`: scan, register everything as PENDING,
    settle, start the watcher.
 2. **Creation** — the watcher reports; sync registers the new plugin; settle.
 3. **Edit** — sync sees new hashes: unload it (dependents first), take the
    new manifest, settle.
 4. **Deletion** — sync unloads it (dependents first), disposes the record,
    registers the shadowed copy if there is one, settles.
-5. **Shutdown** — `Floor.stop()`: stop the watcher; unload everything,
+5. **Shutdown** — `Kernel.stop()`: stop the watcher; unload everything,
    dependents first; close the dispatcher. Ctrl-C and `kill` both do this.
 
 ## 5. The API
 
 ```python
-floor = Floor(answerer=ask)      # floor/run.py: dispatcher + lifecycle + watcher; ask(dialog) answers the person's dialogs
-floor.start()
-floor.lifecycle.list()           # every plugin: name, state, tree, provides, requires, error
-floor.lifecycle.load(name) / unload(name) / reload(name)
-floor.lifecycle.sync()           # read the folders now, don't wait for the watcher
-floor.wait(); floor.stop()
+kernel = Kernel(answerer=ask)      # kernel/run.py: dispatcher + lifecycle + watcher; ask(dialog) answers the person's dialogs
+kernel.start()
+kernel.lifecycle.list()           # every plugin: name, state, tree, provides, requires, error
+kernel.lifecycle.load(name) / unload(name) / reload(name)
+kernel.lifecycle.sync()           # read the folders now, don't wait for the watcher
+kernel.wait(); kernel.stop()
 ```
 
 As SDK methods:
@@ -125,7 +125,7 @@ the caller is taken and carried out after the call returns (the answer says
 
 ## 6. The active workspace
 
-The floor setting `floor.workspace` names the folder that is watched and
+The kernel setting `kernel.workspace` names the folder that is watched and
 freely writable (empty: the default, inside the data folder). The watcher
 watches the settings file too; when the setting changes, the next sync swaps
 the workspace tree, unloads the old workspace's plugins and loads the new.

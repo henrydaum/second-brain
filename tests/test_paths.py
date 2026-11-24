@@ -2,7 +2,7 @@
 (tenet 6: the workspace shadows installed, which shadows bundled)."""
 from pathlib import Path
 
-from floor import paths
+from kernel import paths
 
 
 def test_data_folder_is_never_inside_the_checkout_and_can_be_moved(tmp_path, monkeypatch):

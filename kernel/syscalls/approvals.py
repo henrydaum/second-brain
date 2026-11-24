@@ -1,26 +1,26 @@
 """approvals — the approval mode: how a request that needs approval is answered.
 
-The floor has three modes of its own — lockdown (refuse), ask (ask the person;
+The kernel has three modes of its own — lockdown (refuse), ask (ask the person;
 the default) and yolo (allow) — and plugins may offer more: a
 method of the kind "approval_mode" (@capability("x", kind="approval_mode")),
 named after the mode. Offering a mode is free; choosing one is not:
-tightening is free, loosening only with the person's permission. The choice is kept in the floor's settings
-(floor.approval_mode), so it outlasts a restart.
+tightening is free, loosening only with the person's permission. The choice is kept in the kernel's settings
+(kernel.approval_mode), so it outlasts a restart.
 
 A plugin that declares 'lockdown = True' puts its own work in lockdown whatever
-the person chose (floor/policy.py).
+the person chose (kernel/security.py).
 """
 from __future__ import annotations
 
 import logging
 
-from floor import kinds, rules
-from floor.policy import Verdict
-from floor.syscalls import Caller
-from secondbrain.plugin import BUILTIN_MODES, capability, policy
-from secondbrain.sdk import Failed
+from kernel import kinds, rules
+from kernel.security import Verdict
+from kernel.syscalls import Caller
+from kernel.plugin import BUILTIN_MODES, capability, policy
+from kernel.sdk import Failed
 
-logger = logging.getLogger("floor.approvals")
+logger = logging.getLogger("kernel.approvals")
 
 DESCRIPTIONS = {
     "lockdown": "Refuse every request that needs approval, without asking.",
@@ -31,7 +31,7 @@ DESCRIPTIONS = {
 
 class Approvals:
     name = "approvals"
-    # The kind a plugin marks an approval mode with (floor/kinds.py). Only the floor calls members.
+    # The kind a plugin marks an approval mode with (kernel/kinds.py). Only the kernel calls members.
     kinds = {"approval_mode": {"description": "Answers an approval question: True (allow), False (refuse) or None "
                                               "(ask the person). The mode's name is the method's name.",
                                "params": ["question"], "closed": True}}
@@ -40,7 +40,7 @@ class Approvals:
     def modes(self, caller: Caller) -> list[dict]:
         """Every approval mode that can be chosen now: [{name, provider, description, current}]."""
         current = self.mode(caller)
-        out = [{"name": m, "provider": "floor", "description": DESCRIPTIONS[m], "current": m == current}
+        out = [{"name": m, "provider": "kernel", "description": DESCRIPTIONS[m], "current": m == current}
                for m in BUILTIN_MODES]
         for box, mode in kinds.members(caller.dispatcher, "approval_mode"):
             out.append({"name": mode.name, "provider": box.name, "description": mode.doc, "current": mode.name == current})
@@ -66,5 +66,5 @@ class Approvals:
 
     @policy("approvals.set_mode")
     def set_mode_policy(self, caller: Caller, request: dict) -> Verdict:
-        """Tightening is free; loosening only the person may allow (floor/rules.py)."""
+        """Tightening is free; loosening only the person may allow (kernel/rules.py)."""
         return rules.switches_mode(caller, request)

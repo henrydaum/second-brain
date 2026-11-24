@@ -4,9 +4,9 @@ fetch_url fetches one address through sdk.net.http and hands the model something
 HTML as readable text (readable.py), JSON pretty-printed, plain text as it is, and for anything
 else (a PDF, an image) what it is and how big. web_search asks the provider the "provider"
 setting names — DuckDuckGo (no key), Brave (the key is the secret setting secret_brave_key, sent
-as a handle the floor fills in) or a SearXNG server — and answers a numbered list.
+as a handle the kernel fills in) or a SearXNG server — and answers a numbered list.
 
-Every request goes through the floor, so the floor's rule for sites holds: a site that is not on
+Every request goes through the kernel, so the kernel's rule for sites holds: a site that is not on
 the person's allowed sites is put to the person, once per request, until they answer "always".
 """
 
@@ -14,7 +14,7 @@ import json
 import re
 import urllib.parse
 
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 from . import search as providers
 from .readable import readable

@@ -5,7 +5,7 @@
     sdk.dialog.approve("Send the draft to Ann?")                 -> True / False
 
 The question goes to whoever answers the person's dialogs — the front end, or a
-plugin with a member of the kind "dialog" (floor/dialogs.py) — and the first answer wins.
+plugin with a member of the kind "dialog" (kernel/dialogs.py) — and the first answer wins.
 Asking is free, but it needs someone there: with nobody to answer, or under a
 plugin's lockdown, it is refused, never left waiting (the person's own lockdown
 mode is about approvals; it leaves ordinary questions alone). dialog.approve is an approval
@@ -16,11 +16,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from floor.dialogs import TYPES, Dialog
-from floor.policy import Ask
-from floor.syscalls import Caller
-from secondbrain.plugin import capability
-from secondbrain.sdk import Denied, Failed
+from kernel.dialogs import TYPES, Dialog
+from kernel.security import Ask
+from kernel.syscalls import Caller
+from kernel.plugin import capability
+from kernel.sdk import Denied, Failed
 
 MAX_TITLE = 200
 MAX_BODY = 10_000
@@ -29,8 +29,8 @@ MAX_OPTIONS = 50
 
 class DialogSyscall:
     name = "dialog"
-    # The kind a plugin marks its dialog method with (floor/kinds.py). Only the floor calls members.
-    kinds = {"dialog": {"description": "Puts the floor's dialogs to a person and returns the answer (None to leave it "
+    # The kind a plugin marks its dialog method with (kernel/kinds.py). Only the kernel calls members.
+    kinds = {"dialog": {"description": "Puts the kernel's dialogs to a person and returns the answer (None to leave it "
                                        "to the others); called again with {'kind': 'cancel', 'id': ...} when someone "
                                        "else answered first.",
                         "params": ["dialog"], "closed": True}}
@@ -54,7 +54,7 @@ class DialogSyscall:
         nothing: it is the plugin's own question."""
         if not isinstance(reason, str) or not reason.strip() or len(reason) > MAX_TITLE:
             raise Failed(f"the reason must be words, at most {MAX_TITLE} characters", "invalid_argument")
-        from floor.dispatch import facts
+        from kernel.dispatch import facts
         box = caller.dispatcher.boxes.get(caller.name)
         try:
             caller.dispatcher.policy.check(caller.chain, caller.key, "dialog.approve",

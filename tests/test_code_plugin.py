@@ -6,11 +6,11 @@ own line, and nothing is written among the person's scripts.
 """
 import pytest
 
-from floor import installs, paths, store
-from floor.dispatch import Dispatcher
-from floor.lifecycle import Lifecycle
-from floor.policy import Chain
-from secondbrain import Failed
+from kernel import installs, paths, store
+from kernel.dispatch import Dispatcher
+from kernel.lifecycle import Lifecycle
+from kernel.security import Chain
+from kernel import Failed
 
 
 @pytest.fixture
@@ -18,7 +18,7 @@ def life(tmp_path, logfile, monkeypatch):
     paths.relocate(tmp_path / "data")                         # no bundled=: the real bundled plugins load
     paths.ensure_layout()
     monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
-    store.write("settings", {"floor.approval_mode": "yolo"})
+    store.write("settings", {"kernel.approval_mode": "yolo"})
     d = Dispatcher()
     life = Lifecycle(d)
     life.start()

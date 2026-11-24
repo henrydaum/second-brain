@@ -1,6 +1,6 @@
 """Every built-in SDK method says what it does (tenet 10's calls, described): sdk.info.describe is how an
 agent learns the SDK, so an empty doc is a hole in it."""
-from floor import syscalls
+from kernel import syscalls
 
 
 def test_every_builtin_has_a_docstring():

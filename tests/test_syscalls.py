@@ -1,19 +1,19 @@
-"""Syscalls: what the floor itself provides (log, config, secrets, plugins, app, scripts).
+"""Syscalls: what the kernel itself provides (log, config, secrets, plugins, app, scripts).
 fs, net and proc have their own test files.
 
-Tenet 10: the floor's syscalls are its own (a plugin cannot provide one) and every one that acts
+Tenet 10: the kernel's syscalls are its own (a plugin cannot provide one) and every one that acts
 carries a policy; settings: your own are free and a secret is revealed to its owner only.
-Tenet 9: the floor names the caller; it cannot be passed in.
+Tenet 9: the kernel names the caller; it cannot be passed in.
 """
 
 import pytest
 
 from conftest import log_lines
-from floor import paths, store, syscalls
-from floor.boxes import open_plugin
-from floor.dispatch import Dispatcher
-from floor.policy import Chain
-from secondbrain import Denied, Failed
+from kernel import paths, store, syscalls
+from kernel.boxes import open_plugin
+from kernel.dispatch import Dispatcher
+from kernel.security import Chain
+from kernel import Denied, Failed
 from test_boxes import plugin
 
 
@@ -26,7 +26,7 @@ def d(logfile):
 
 
 def as_plugin(name):
-    return Chain("floor", (name,))
+    return Chain("kernel", (name,))
 
 
 
@@ -42,21 +42,21 @@ def test_every_syscall_that_acts_carries_a_policy():
 
 
 def test_a_plugin_cannot_provide_a_syscall_capability(data_dir):
-    from floor import discovery
+    from kernel import discovery
     folder = paths.WORKSPACE.path / "plugins"
     folder.mkdir(parents=True)
     for cap in ("log", "fs", "config"):
         (folder / f"fake_{cap}.py").write_text(
-            "from secondbrain import Plugin, capability\n"
+            "from kernel import Plugin, capability\n"
             f"class P(Plugin):\n    name = 'fake_{cap}'\n    @capability('{cap}')\n    def info(self, sdk, message): pass\n")
     found = discovery.discover(paths.dirs("plugins"))
     assert found.plugins == {} and len(found.errors) == 3
-    assert all("floor" in str(e) for e in found.errors)
+    assert all("kernel" in str(e) for e in found.errors)
 
 
 # --- log ------------------------------------------------------------------------------
 
-def test_a_plugin_logs_under_its_own_name_which_the_floor_supplies(d, logfile):
+def test_a_plugin_logs_under_its_own_name_which_the_kernel_supplies(d, logfile):
     assert logfile == paths.LOGS / "second-brain.log"
     d.dispatch(as_plugin("hello"), "log.info", ["Hello, world"], {})
     d.dispatch(as_plugin("script:tidy"), "log.error", ["from a script"], {})
@@ -70,7 +70,7 @@ def test_a_plugin_logs_under_its_own_name_which_the_floor_supplies(d, logfile):
 # --- config and secrets --------------------------------------------------------------
 
 SETTINGS = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Notes(Plugin):
     name = "notes"
@@ -131,7 +131,7 @@ def test_settings_read_write_and_secrets(d, where):
 
 
 VAULT = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Vault(Plugin):
     name = "vault"
@@ -143,7 +143,7 @@ class Vault(Plugin):
 '''
 
 HELPER = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Helper(Plugin):
     name = "helper"
@@ -167,28 +167,28 @@ def test_a_secret_is_revealed_to_its_owner_only_not_to_a_plugin_it_calls(d):
 
 def test_plugins_and_app_syscalls(d):
     open_plugin(plugin("notes", SETTINGS), d)
-    plugin("idle", "from secondbrain import Plugin\nclass I(Plugin):\n    name = 'idle'\n", tree="workspace")
-    listed = {p["name"]: p for p in d.dispatch(Chain("floor"), "plugins.list", [], {})}
+    plugin("idle", "from kernel import Plugin\nclass I(Plugin):\n    name = 'idle'\n", tree="workspace")
+    listed = {p["name"]: p for p in d.dispatch(Chain("kernel"), "plugins.list", [], {})}
     assert listed["notes"]["running"] and not listed["idle"]["running"]
-    desc = d.dispatch(Chain("floor"), "plugins.describe", ["notes"], {})
+    desc = d.dispatch(Chain("kernel"), "plugins.describe", ["notes"], {})
     assert desc["grants"] == ["config.read", "config.write", "paths.get", "secrets.reveal"]
     bad = paths.WORKSPACE.path / "plugins" / "bad.py"
-    bad.write_text("from secondbrain import Plugin\nclass B(Plugin):\n    name = 'bad'\n    def on_load(self, sdk):\n        eval('1')\n")
-    assert d.dispatch(Chain("floor"), "plugins.validate", ["bad.py"], {})["ok"] is False
+    bad.write_text("from kernel import Plugin\nclass B(Plugin):\n    name = 'bad'\n    def on_load(self, sdk):\n        eval('1')\n")
+    assert d.dispatch(Chain("kernel"), "plugins.validate", ["bad.py"], {})["ok"] is False
     with pytest.raises(Failed) as err:                                # no lifecycle here: nothing to ask
-        d.dispatch(Chain("floor"), "app.shutdown", [], {})
+        d.dispatch(Chain("kernel"), "app.shutdown", [], {})
     assert err.value.code == "unavailable"
     asked = []
     d.on_stop = asked.append
-    d.dispatch(Chain("floor"), "app.restart", [], {})
-    d.dispatch(Chain("floor"), "app.shutdown", [], {})
+    d.dispatch(Chain("kernel"), "app.restart", [], {})
+    d.dispatch(Chain("kernel"), "app.shutdown", [], {})
     assert asked == [True, False]
 
 
 # --- scripts ------------------------------------------------------------------------------
 
 RUNNER = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Runner(Plugin):
     name = "runner"

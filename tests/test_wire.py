@@ -7,7 +7,7 @@ import io
 
 import pytest
 
-from secondbrain import Denied, Failed, wire
+from kernel import Denied, Failed, wire
 
 
 def test_json_and_bytes_cross_and_nothing_else():

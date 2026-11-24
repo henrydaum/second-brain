@@ -1,17 +1,17 @@
 """The security policy: may this call happen now? (docs/POLICY.md)
 
-Every SDK call a plugin or script makes — a floor syscall, or another plugin's
+Every SDK call a plugin or script makes — a kernel syscall, or another plugin's
 method — comes here before it runs, and so does running a plugin's or a
 script's code at all. The answer is free, ask (the approval mode decides how;
 with nobody there to decide, refused) or never. It is worked out fresh for
 every call from the chain, the call's own arguments, what the validator saw in
 the code, and the person's standing answers; a yes covers that one call.
 
-A syscall's rule is beside it (floor/rules.py); running code is free if the
+A syscall's rule is beside it (kernel/rules.py); running code is free if the
 validator trusts it, it ships with the app, or its unseen libraries are always
-allowed. The standing answers are in the floor's settings, written only by the
+allowed. The standing answers are in the kernel's settings, written only by the
 person's "always". An "ask" that reaches the person goes as an approval dialog
-(floor/dialogs.py). Only the floor's own work may not ask: it is refused.
+(kernel/dialogs.py). Only the kernel's own work may not ask: it is refused.
 """
 from __future__ import annotations
 
@@ -21,23 +21,23 @@ from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Any, Callable, Iterable, Mapping
 
-from floor import store
-from secondbrain.box import is_policy_answer
-from secondbrain.plugin import BUILTIN_MODES
-from secondbrain.sdk import Denied, Failed, check_tags
+from kernel import store
+from kernel.sandbox import is_policy_answer
+from kernel.plugin import BUILTIN_MODES
+from kernel.sdk import Denied, Failed, check_tags
 
 MAX_DEPTH = 8                  # longest chain of plugins calling plugins
-MODE_SETTING = "floor.approval_mode"     # where the chosen approval mode is kept
-MODE_FROM = "floor.approval_mode_from"   # the plugin it was chosen from ("" for the floor's own modes); the floor's own note
+MODE_SETTING = "kernel.approval_mode"     # where the chosen approval mode is kept
+MODE_FROM = "kernel.approval_mode_from"   # the plugin it was chosen from ("" for the kernel's own modes); the kernel's own note
 YOURS = "your setting"                   # why a chain is in lockdown when the person chose it (Policy.locked)
 
 # The standing answers: the person's "Always allow …" and "Always deny …", the
-# only consent (or refusal) that outlasts a call. One table in the floor's
+# only consent (or refusal) that outlasts a call. One table in the kernel's
 # settings, keyed by capability method, or "code" for libraries (STANDING_DOC
 # shows the shape; docs/POLICY.md §4). "*" is the whole method; other entries
 # are grants only the method's policy interprets. They hold for every plugin
 # that calls the method; a plugin can read them but never write them.
-STANDING_SETTING = "floor.standing"
+STANDING_SETTING = "kernel.standing"
 WHOLE = "*"
 STANDING_DOC = ("What the person always allows or always denies, by capability method: "
                 "{'proc.run': {'allow': ['git push'], 'deny': ['rm']}, 'calculator.add': {'allow': ['*']}}; "
@@ -70,7 +70,7 @@ class Never:
 class Refused:
     """A refusal the person already gave: a policy found the request covered by
     a standing "Always deny" (a folder that contains the path, a command that
-    starts the line). Raised as 'refused', like the floor's own exact match."""
+    starts the line). Raised as 'refused', like the kernel's own exact match."""
     reason: str
 
 
@@ -110,8 +110,8 @@ class Chain:
     """Who started the work, and the plugins it passed through, last = the caller.
     'clocks' are the timeouts running along the way; they stop while a question
     is being answered. 'tags' are the context plugins put on the work with
-    sdk.scope(...) — a conversation, a turn; the floor carries them and reads none."""
-    root: str = "floor"                    # "user" | "floor" | "plugin" (a plugin's own thread or timer)
+    sdk.scope(...) — a conversation, a turn; the kernel carries them and reads none."""
+    root: str = "kernel"                    # "user" | "kernel" | "plugin" (a plugin's own thread or timer)
     links: tuple[str, ...] = ()
     clocks: tuple = field(default=(), compare=False, repr=False)
     read_only: bool = False                # a policy's chain: only the reading built-ins answer on it
@@ -124,8 +124,8 @@ class Chain:
 
     @property
     def attended(self) -> bool:
-        """May this work put a question to the person? Everything but the floor's own."""
-        return self.root != "floor"
+        """May this work put a question to the person? Everything but the kernel's own."""
+        return self.root != "kernel"
 
     def push(self, name: str, locks: bool = False) -> "Chain":
         """One plugin longer. 'locks': it declares lockdown = True — noted here, when
@@ -238,13 +238,13 @@ class Question:
           call        the method asked for ("fs.write"), or "run notes.search" /
                       "load notes" / "run tidy.py" for running a plugin's or script's code
           capability  its capability ("fs"); "" for code
-          title, detail   the floor's words: what would happen, and why it asks
+          title, detail   the kernel's words: what would happen, and why it asks
           args        the call's arguments by name (long values shortened)
           who         the caller's key, "<tree>:<name>"
           caller      {name, tree, trusted, description, provides, requires}:
                       the plugin asking, as the registry knows it
           chain       {root, links, attended, text}: who started the work
-                      ("user", "floor", "plugin"), the plugins it passed through,
+                      ("user", "kernel", "plugin"), the plugins it passed through,
                       whether a person started it
           context     the tags on the chain ({"conversation": "c12"}), set by the
                       plugins along it with sdk.scope(...); {} when none
@@ -276,7 +276,7 @@ def _short(value: Any, limit: int = 100) -> str:
 # The approver is the person's side: it shows a Question and returns one of its
 # options' answers ("once", "always", "no", "never"), or None if nobody
 # answered. The dispatcher's puts the question to the dialog answerers
-# (floor/dialogs.py). The judge is a plugin's approval mode: it answers True
+# (kernel/dialogs.py). The judge is a plugin's approval mode: it answers True
 # (allow), False (refuse) or None (ask the person), or None if no plugin offers
 # the mode just now.
 Approver = Callable[[Question], "str | None"]
@@ -293,7 +293,7 @@ class Policy:
 
     @property
     def mode(self) -> str:
-        """The approval mode the person chose, kept in the floor's settings so it
+        """The approval mode the person chose, kept in the kernel's settings so it
         outlasts a restart (locked() says whether a chain is in lockdown)."""
         value = store.read("settings").get(MODE_SETTING, "ask")
         return value if isinstance(value, str) and value else "ask"
@@ -327,7 +327,7 @@ class Policy:
               caller: dict | None = None, key: str | None = None, label: str = "") -> None:
         """Return if the call may go ahead; raise Denied if not. 'label' is what
         the call does in plain words, shown to the person instead of its name. 'caller' is what
-        the floor knows about the plugin asking (Question.data); 'key' is where
+        the kernel knows about the plugin asking (Question.data); 'key' is where
         this call's standing answers live (default: the method itself,
         "proc.run"; "code" for running code).
 

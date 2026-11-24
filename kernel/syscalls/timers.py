@@ -1,10 +1,10 @@
 """timers — run one of your own methods every so often.
 
-A plugin that must poll (a mailbox, a folder, a feed) asks the floor to call
+A plugin that must poll (a mailbox, a folder, a feed) asks the kernel to call
 one of its own methods every N seconds instead of keeping a thread of its own:
 sdk.timers.every(60, "_poll"). Any method of its class will do, private ones
 included, as for sdk.threading (a capability's full name, "mail.poll", works
-too). The floor keeps one scheduler thread; each tick is one more call into
+too). The kernel keeps one scheduler thread; each tick is one more call into
 the plugin's box, started by nobody — the chain is Chain("plugin", (name,)) —
 so what a tick does is judged call by call when it runs.
 
@@ -20,14 +20,14 @@ import threading
 import time
 from typing import Any
 
-from floor.handles import call_limit
-from floor.policy import Chain
-from floor.syscalls import Caller
-from secondbrain.box import OWN
-from secondbrain.plugin import capability
-from secondbrain.sdk import Failed
+from kernel.handles import call_limit
+from kernel.security import Chain
+from kernel.syscalls import Caller
+from kernel.sandbox import OWN
+from kernel.plugin import capability
+from kernel.sdk import Failed
 
-logger = logging.getLogger("floor.timers")
+logger = logging.getLogger("kernel.timers")
 
 MIN_SECONDS = 1.0               # the shortest period
 MAX_SECONDS = 86400.0           # the longest: a day
@@ -88,15 +88,15 @@ class Timers:
         with self._lock:
             return [_described(e) for e in self._timers.values() if e["owner"] == caller.key]
 
-    # --- for the floor ---------------------------------------------------------------
+    # --- for the kernel ---------------------------------------------------------------
     def _drop(self, box) -> None:
-        """A box is going: its timers go with it (floor/dispatch.py, withdraw)."""
+        """A box is going: its timers go with it (kernel/dispatch.py, withdraw)."""
         with self._lock:
             for tid in [t for t, e in self._timers.items() if e["owner"] == box.key]:
                 del self._timers[tid]
 
     def _close(self) -> None:
-        """Stop the scheduler — for the floor, at shutdown."""
+        """Stop the scheduler — for the kernel, at shutdown."""
         with self._lock:
             self._closed = True
             self._timers.clear()
@@ -137,7 +137,7 @@ class Timers:
     def _tick(self, entry: dict) -> None:
         try:
             # Chain("plugin"): the box adds its own name, so inside the plugin the tick's chain is
-            # "plugin → name": work nobody started (floor/boxes.py, _serve).
+            # "plugin → name": work nobody started (kernel/boxes.py, _serve).
             box, method = entry["call"]
             box.call(method, [], dict(entry["args"]), Chain("plugin"), timeout=call_limit(box))
             error = None

@@ -8,7 +8,7 @@ found at that moment are committed first as "your edits". Nothing is ever
 reset hard or cleaned; untracked files are left alone.
 
 Where the repository lives. The design asked for a git dir under the data
-folder; when this was written the floor asked about every command naming
+folder; when this was written the kernel asked about every command naming
 anything there, with no "always" answer on offer. (It now keeps only its own
 records, logs and installed plugins that way, so the repository could move
 there.) The git dir is a hidden folder inside the
@@ -25,7 +25,7 @@ import posixpath
 import re
 import time
 
-from secondbrain import Plugin, capability, policy
+from kernel import Plugin, capability, policy
 
 from . import repo
 

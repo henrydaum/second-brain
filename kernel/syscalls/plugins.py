@@ -6,14 +6,14 @@ from __future__ import annotations
 
 from typing import Any
 
-from floor import discovery, installs, kinds, paths, store, validator
-from floor.policy import Ask, Verdict
-from floor.syscalls import Caller, resolve_path
-from floor.syscalls.fs import _protected
-from secondbrain import manifest
-from secondbrain.manifest import ManifestError
-from secondbrain.plugin import capability, policy
-from secondbrain.sdk import Failed
+from kernel import discovery, installs, kinds, paths, store, validator
+from kernel.security import Ask, Verdict
+from kernel.syscalls import Caller, resolve_path
+from kernel.syscalls.fs import _protected
+from kernel import manifest
+from kernel.manifest import ManifestError
+from kernel.plugin import capability, policy
+from kernel.sdk import Failed
 
 
 class Plugins:
@@ -53,14 +53,14 @@ class Plugins:
 
     @capability("plugins", label="check a plugin's code")
     def validate(self, caller: Caller, path: str) -> dict:
-        """Check a plugin file or folder the way the floor will before loading it.
+        """Check a plugin file or folder the way the kernel will before loading it.
         Changes nothing. Relative paths are in the workspace's plugins folder.
         'warnings' include a member whose kind nobody defines (a misspelt kind)."""
         target = resolve_path(path, base=paths.WORKSPACE.path / "plugins")
         if target.name == manifest.ENTRY and target.parent not in paths.dirs("plugins"):
             target = target.parent                            # a folder plugin, named by its entry file
         if _protected(target):
-            raise Failed(f"{path} is one of the floor's own records, not a plugin", "protected")
+            raise Failed(f"{path} is one of the kernel's own records, not a plugin", "protected")
         known = kinds.definitions_of(caller.dispatcher)       # the kinds its members must fit
         try:
             m = manifest.read(target)
@@ -120,7 +120,7 @@ class Plugins:
         them), and forget it. Works whether or not its files are still here: if
         they are, it stays unloaded, and the next time it loads it is installed
         again (settings back to their defaults, on_install runs). Use it to clean
-        up a plugin the floor would not uninstall by itself, or to reset one."""
+        up a plugin the kernel would not uninstall by itself, or to reset one."""
         life = caller.dispatcher.lifecycle
         if life is None:
             raise Failed("nothing here is managing plugins", "unavailable")
@@ -155,7 +155,7 @@ def _policy_doc(m: manifest.Manifest, method: str) -> Any:
 
 
 def _describe(m: manifest.Manifest, known: dict[str, dict]) -> dict[str, Any]:
-    """'known' is every kind defined (floor/kinds.py): a member's meta shows the kind's defaults filled in."""
+    """'known' is every kind defined (kernel/kinds.py): a member's meta shows the kind's defaults filled in."""
     return {
         "name": m.name, "description": m.description, "requires": list(m.requires),
         "provides": list(m.provides), "grants": list(m.grants), "pip": list(m.pip),

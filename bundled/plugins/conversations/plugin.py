@@ -18,7 +18,7 @@ Kinds defined here:
 from collections import deque
 from threading import Condition, Event, Lock
 
-from secondbrain import Plugin, capability, when_closed
+from kernel import Plugin, capability, when_closed
 
 from . import dag
 from .actions import KINDS, derive, make
@@ -450,7 +450,7 @@ class Conversations(Plugin):
     def _is_frontend(self, sdk, caller):
         """Is this caller a front end: the person, or a plugin with a member of the kind "frontend"?
 
-        (The terminal's holder counts through its frontend member: the floor's kind "repl" is
+        (The terminal's holder counts through its frontend member: the kernel's kind "repl" is
         closed, so no plugin can list who holds the terminal.)"""
         return caller == "user" or caller in self._frontends(sdk)
 

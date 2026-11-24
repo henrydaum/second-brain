@@ -1,20 +1,20 @@
 """Kinds (tenet 8): a kind is a label on capability methods. Members are listed and called through it
 by a literal kind name; members must fit their kind's definition; one plugin defines a kind; a closed
-kind answers to its definer only; the floor's own kinds are called by the floor alone. Dialogs and
-approval modes, the floor's own two kinds, are covered by test_dialogs.py and test_approval_modes.py."""
+kind answers to its definer only; the kernel's own kinds are called by the kernel alone. Dialogs and
+approval modes, the kernel's own two kinds, are covered by test_dialogs.py and test_approval_modes.py."""
 import textwrap
 
 import pytest
 
-from floor import kinds, paths
-from floor.dispatch import Dispatcher
-from floor.lifecycle import Lifecycle
-from floor.policy import Chain
-from secondbrain import Denied, Failed, manifest
-from secondbrain.manifest import ManifestError, Method, Parameter
+from kernel import kinds, paths
+from kernel.dispatch import Dispatcher
+from kernel.lifecycle import Lifecycle
+from kernel.security import Chain
+from kernel import Denied, Failed, manifest
+from kernel.manifest import ManifestError, Method, Parameter
 
 AGENT = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Agent(Plugin):
     name = "agent"
@@ -53,7 +53,7 @@ class Agent(Plugin):
 
 WEATHER = '''
 from typing import Literal
-from secondbrain import Plugin, capability, policy
+from kernel import Plugin, capability, policy
 
 class Weather(Plugin):
     name = "weather"
@@ -93,7 +93,7 @@ class Weather(Plugin):
 '''
 
 CHAT = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Chat(Plugin):
     name = "chat"
@@ -105,7 +105,7 @@ class Chat(Plugin):
 '''
 
 FRONT = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Front(Plugin):
     name = "front"
@@ -116,7 +116,7 @@ class Front(Plugin):
 '''
 
 OTHER = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Other(Plugin):
     name = "other"
@@ -170,7 +170,7 @@ def call(life, method, *args, chain=None, **kwargs):
     return life.dispatcher.dispatch(chain or Chain("user"), method, list(args), kwargs)
 
 
-def read(tmp_path, body, head="from secondbrain import Plugin, capability\n"):
+def read(tmp_path, body, head="from kernel import Plugin, capability\n"):
     p = tmp_path / "p.py"
     p.write_text(head + "class P(Plugin):\n    name = 'p'\n" + body)
     return manifest.read(p)
@@ -203,10 +203,10 @@ def test_the_reader_reads_kinds_and_members_from_the_source(tmp_path):
 ])
 def test_the_reader_refuses_what_it_cannot_read(tmp_path, body, error):
     with pytest.raises(ManifestError, match=error):
-        read(tmp_path, body, head="from secondbrain import Plugin, capability\nKIND = 'tool'\n")
+        read(tmp_path, body, head="from kernel import Plugin, capability\nKIND = 'tool'\n")
 
 
-# --- the floor's check of members against their kinds -------------------------------------------
+# --- the kernel's check of members against their kinds -------------------------------------------
 
 PARSERS = {"parser": {"definer": "parsers", "description": "Turns one file into text.", "params": ["path"],
                       "meta": {"extensions": []}}}
@@ -218,7 +218,7 @@ LLM = {"llm_backend": {"definer": "llm", "description": "x", "methods": {"chat":
     ('    @capability("pdf", kind="parser")\n    def parse(self, sdk, file: str): pass\n', PARSERS, "def parse\\(self, sdk, path\\)"),
     ('    @capability("pdf", kind="parser", extension=".pdf")\n    def parse(self, sdk, path: str): pass\n', PARSERS, "extensions"),
     ('    @capability("openai", kind="llm_backend")\n    def models(self, sdk): pass\n', LLM, "needs a method 'chat'"),
-    ('    kinds = {"dialog": {"description": "mine"}}\n', {}, "the floor's own"),
+    ('    kinds = {"dialog": {"description": "mine"}}\n', {}, "the kernel's own"),
 ])
 def test_members_must_fit_their_kind(tmp_path, body, known, error):
     m = read(tmp_path, body)
@@ -228,14 +228,14 @@ def test_members_must_fit_their_kind(tmp_path, body, known, error):
 
 def test_definitions_come_from_disk_not_from_who_is_running(life):
     write("zparsers", '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Parsers(Plugin):
     name = "zparsers"
     kinds = {"parser": {"description": "Turns one file into text.", "params": ["path"]}}
 ''')
     write("apdf", '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Pdf(Plugin):
     name = "apdf"
@@ -270,7 +270,7 @@ def test_two_definers_of_one_kind_conflict_and_the_running_one_keeps_it(life):
 
 def test_an_unknown_kind_loads_with_a_note(life):
     write("typo", '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Typo(Plugin):
     name = "typo"
@@ -287,7 +287,7 @@ class Typo(Plugin):
 
 def test_plugins_validate_checks_kinds_too(life):
     bad = write("draft", '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Draft(Plugin):
     name = "draft"
@@ -302,7 +302,7 @@ class Draft(Plugin):
 
 def test_plugins_validate_says_what_a_plugins_author_needs_to_hear(life):
     source = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Typo(Plugin):
     name = "typo"
@@ -352,9 +352,9 @@ def test_a_closed_kind_answers_to_its_definer_alone(life):
     assert err.value.code == "closed"
 
 
-def test_the_floors_kinds_answer_to_the_floor_alone(life):
+def test_the_kernels_kinds_answer_to_the_kernel_alone(life):
     write("screen", '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Screen(Plugin):
     name = "screen"
@@ -385,7 +385,7 @@ def test_closed_members_are_hidden_from_info_and_available_but_described(life):
 def test_defined_lists_every_kind(life):
     defined = {k["name"]: k for k in call(life, "agent.defined")}
     assert list(defined) == ["approval_mode", "dialog", "frontend", "repl", "tool"]
-    assert defined["dialog"]["definer"] == "floor" and defined["dialog"]["closed"] is True
+    assert defined["dialog"]["definer"] == "kernel" and defined["dialog"]["closed"] is True
     assert defined["tool"]["definer"] == "agent" and defined["tool"]["closed"] is False
     assert defined["frontend"]["definer"] == "chat" and defined["frontend"]["closed"] is True
 

@@ -1,7 +1,7 @@
 """terminal — the person's terminal, lent to one plugin.
 
 When Second Brain starts on a terminal, main.py lends it to the running plugin
-with a member of the floor's kind "repl": the floor calls its run(self, sdk)
+with a member of the kernel's kind "repl": the kernel calls its run(self, sdk)
 once, on a chain rooted at the person, and only that plugin may then use
 
     line = sdk.terminal.read("> ")     # the next line typed; Failed "closed" at end of input
@@ -17,15 +17,15 @@ import sys
 import threading
 from typing import Any
 
-from floor.policy import Never
-from floor.syscalls import Caller
-from secondbrain.plugin import capability, policy
-from secondbrain.sdk import Failed
+from kernel.security import Never
+from kernel.syscalls import Caller
+from kernel.plugin import capability, policy
+from kernel.sdk import Failed
 
 
 class Terminal:
     name = "terminal"
-    # The kind the plugin holding the terminal marks its main loop with (floor/kinds.py). Only the floor calls it.
+    # The kind the plugin holding the terminal marks its main loop with (kernel/kinds.py). Only the kernel calls it.
     kinds = {"repl": {"description": "Owns the terminal: run(self, sdk) is called once when Second Brain starts on a "
                                      "terminal, on a chain rooted at the person; it reads and writes through "
                                      "sdk.terminal.",
@@ -84,9 +84,9 @@ class Terminal:
         """Only the holder — its calls, threads and timers alike — uses the terminal."""
         return None if caller.name == self.holder else Never("only the plugin holding the terminal may use it")
 
-    # --- the floor's side ----------------------------------------------------------
+    # --- the kernel's side ----------------------------------------------------------
     def close(self) -> None:
-        """Every read waiting, and every read after, fails "closed" (the floor is stopping)."""
+        """Every read waiting, and every read after, fails "closed" (the kernel is stopping)."""
         with self._changed:
             self._closed = True
             self._changed.notify_all()

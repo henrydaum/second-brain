@@ -2,8 +2,8 @@
 
 A plugin is one file (plugins/notes.py), or a folder whose entry is plugin.py
 with helper files beside it. The entry holds one Plugin subclass whose class
-attributes are plain literals, so the floor can read them by parsing (see
-secondbrain.manifest) without ever importing plugin code.
+attributes are plain literals, so the kernel can read them by parsing (see
+kernel.manifest) without ever importing plugin code.
 
 The SDK is handed to every method that may use it, as the argument 'sdk':
 
@@ -38,7 +38,7 @@ LABEL_MARK = "__label__"
 MAX_LABEL = 80                 # characters in a capability method's human-readable label
 MAX_TIMEOUT = 3600.0           # the longest 'timeout' a plugin may declare, in seconds
 MAX_MEMORY_MB = 16384          # the most 'memory_mb' a plugin may declare
-BUILTIN_MODES = ("lockdown", "ask", "yolo")     # the floor's own approval modes
+BUILTIN_MODES = ("lockdown", "ask", "yolo")     # the kernel's own approval modes
 
 
 def capability(name: str, label: str = "", kind: str = "", **meta: Any) -> Callable[[Callable], Callable]:
@@ -48,14 +48,14 @@ def capability(name: str, label: str = "", kind: str = "", **meta: Any) -> Calla
         def insert(self, sdk, table: str, row: dict) -> int: ...
 
     makes db.insert available to other plugins. 'label' is optional: what the
-    method does in a few plain words, as a person should read it — the floor
+    method does in a few plain words, as a person should read it — the kernel
     shows it in approval questions instead of "db.insert" ("'agent' wants to
     add a row to a table"). Safety is decided by the method's @policy and the
-    floor, never by the label.
+    kernel, never by the label.
 
     'kind' is optional too: what the method is for, as the plugin that defines
     that kind (see Plugin.kinds) understands it — a "tool" a model may call, a
-    "parser", the floor's own "dialog" and "approval_mode". Any further
+    "parser", the kernel's own "dialog" and "approval_mode". Any further
     keywords are the member's data for that kind, JSON-shaped literals the
     kind declares under "meta":
 
@@ -80,7 +80,7 @@ def capability(name: str, label: str = "", kind: str = "", **meta: Any) -> Calla
 
 def policy(method_name: str) -> Callable[[Callable], Callable]:
     """Mark a method as the policy for one capability method — the plugin's own
-    rule, run by the floor before that method, in the plugin's process, read-only:
+    rule, run by the kernel before that method, in the plugin's process, read-only:
 
         @policy("notes.delete")
         def delete_policy(self, sdk, request):
@@ -100,7 +100,7 @@ def policy(method_name: str) -> Callable[[Callable], Callable]:
     policy can only tighten; it may read through the SDK but change nothing;
     it has 10 seconds; if it fails, the person is asked. Named by the full
     method ("notes.delete"), one per method, written (self, sdk, request).
-    The floor's own built-ins are written the same way.
+    The kernel's own built-ins are written the same way.
     """
     if not isinstance(method_name, str) or not re.fullmatch(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", method_name):
         raise TypeError(f'@policy needs the method it judges, e.g. @policy("notes.delete"), got {method_name!r}')
@@ -140,7 +140,7 @@ class Plugin:
                                          "required": ["chat"]},                            # default: every one of them
                      }
 
-    Worked out by the floor from the code, never written:
+    Worked out by the kernel from the code, never written:
       provides     the capabilities named in this class's @capability marks
       grants       every method the plugin's files call through the SDK
                    (sdk.db.insert -> "db.insert"). This is what the user's
@@ -148,16 +148,16 @@ class Plugin:
                    required is optional: if it is missing the call raises
                    sdk.Failed.
 
-    Methods the floor calls, all optional, all given the SDK:
+    Methods the kernel calls, all optional, all given the SDK:
       on_load(self, sdk)      after every capability in 'requires' is available
       on_unload(self, sdk)    before the plugin goes away; release what the
-                              floor can't see (threads, sockets)
+                              kernel can't see (threads, sockets)
       on_install(self, sdk)   once, the first time it loads (before on_load)
       on_uninstall(self, sdk) once, when it is uninstalled (its files may be
                               gone: it runs from a copy; no on_load first)
       @capability("x") methods: def name(self, sdk, ...)
       @policy("cap.method") methods: def name(self, sdk, request) -> None | sdk.ask(...) | sdk.never(...)
-      The floor's own two kinds, for plugins that answer for the person:
+      The kernel's own two kinds, for plugins that answer for the person:
       @capability("x", kind="approval_mode"): def name(self, sdk, question) -> True | False | None
       @capability("x", kind="dialog"):        def name(self, sdk, dialog) -> the answer, or None
     """
@@ -175,7 +175,7 @@ class Plugin:
     kinds: dict[str, dict[str, Any]] = {}
 
     def __init__(self, settings: dict[str, Any] | None = None) -> None:
-        # Instance-level settings are the *values* (defaults filled in by the floor);
+        # Instance-level settings are the *values* (defaults filled in by the kernel);
         # the class-level 'settings' dict is the declaration.
         self.settings = dict(settings or {})
 

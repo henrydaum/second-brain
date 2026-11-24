@@ -2,7 +2,7 @@
 
 A member of the kind `llm_backend`. The API key is the secret setting
 secret_api_key; the plugin never holds it: the x-api-key header carries the
-secret's handle and the floor puts the key in on the way out. The system prompt
+secret's handle and the kernel puts the key in on the way out. The system prompt
 and the end of the conversation are marked for prompt caching, so a
 conversation that grows step by step is mostly read from the cache.
 """
@@ -10,7 +10,7 @@ conversation that grows step by step is mostly read from the cache.
 import time
 from threading import Lock
 
-from secondbrain import Plugin, capability, policy
+from kernel import Plugin, capability, policy
 
 from .wire import Reader, StreamError, build_body, classify, error_text
 

@@ -1,25 +1,25 @@
-"""timers: a plugin's periodic calls to its own methods (floor/syscalls/timers.py).
+"""timers: a plugin's periodic calls to its own methods (kernel/syscalls/timers.py).
 
 Tenet 10 (timers): a timer runs your own methods only (by name, private ones included), and only you
 can see or cancel it. Tenet 3/4: a tick is the plugin's own work, its calls asked or refused like any.
-Timers end with their plugin and with the floor.
+Timers end with their plugin and with the kernel.
 """
 import time
 
 import pytest
 
-from floor import paths
-from floor.boxes import open_plugin
-from floor.dispatch import Dispatcher
-from floor.policy import Chain
-from floor.syscalls import standard
-from floor.syscalls import timers as timers_module
-from secondbrain import Failed
+from kernel import paths
+from kernel.boxes import open_plugin
+from kernel.dispatch import Dispatcher
+from kernel.security import Chain
+from kernel.syscalls import standard
+from kernel.syscalls import timers as timers_module
+from kernel import Failed
 from test_boxes import Asker, Danger, plugin
 
 TICKER = '''
 import time
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Ticker(Plugin):
     name = "ticker"
@@ -61,7 +61,7 @@ class Ticker(Plugin):
 '''
 
 OTHER = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Other(Plugin):
     name = "other"
@@ -135,8 +135,8 @@ def test_timers_run_your_own_methods_only(d):
         with pytest.raises(Failed) as err:
             call(d, "ticker.start", 1, method)
         assert err.value.code == "invalid_argument", method
-    with pytest.raises(Failed) as err:                                  # the floor itself has none
-        d.dispatch(Chain("floor"), "timers.every", [1, "ticker.tick"], {})
+    with pytest.raises(Failed) as err:                                  # the kernel itself has none
+        d.dispatch(Chain("kernel"), "timers.every", [1, "ticker.tick"], {})
     assert err.value.code == "invalid_argument"
     call(d, "ticker.start", 0.1, "_quiet")                              # a private method of its own: no capability needed
     assert waits_for(lambda: "private" in call(d, "ticker.ticks"))
@@ -165,7 +165,7 @@ def test_a_tick_is_the_plugins_own_work(d):
     assert waits_for(lambda: call(d, "ticker.timers")[0]["last_error"] is None)
 
 
-def test_timers_end_with_their_plugin_and_with_the_floor(d):
+def test_timers_end_with_their_plugin_and_with_the_kernel(d):
     box = open_plugin(plugin("ticker", TICKER), d)
     call(d, "ticker.start", 0.1, "ticker.tick", {"hold": 1.0})
     call(d, "ticker.start", 1000)

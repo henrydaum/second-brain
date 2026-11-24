@@ -12,7 +12,7 @@ last TurnBegan / TurnEnded, and from there what the turn is waiting for.
 
 import json
 
-# Who may not be forged: the node's `by` is sdk.caller, the floor's word.
+# Who may not be forged: the node's `by` is sdk.caller, the kernel's word.
 USER = "user"
 
 

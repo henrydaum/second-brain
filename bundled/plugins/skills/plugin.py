@@ -17,7 +17,7 @@ import posixpath
 import re
 from threading import Lock
 
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 FOLDER = "skills"                 # in the workspace
 INDEX_LINES = 50                  # skills named in the system prompt

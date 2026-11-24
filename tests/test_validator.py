@@ -5,7 +5,7 @@ a library the validator cannot see into (or code it cannot follow) loads, but un
 """
 import pytest
 
-from floor.validator import ALLOWED_DUNDERS, PURE_MODULES, validate
+from kernel.validator import ALLOWED_DUNDERS, PURE_MODULES, validate
 
 
 def check(tmp_path, source, name="plugin.py"):
@@ -24,8 +24,8 @@ import json, re, datetime
 import urllib.parse
 from urllib import parse
 from collections import Counter, namedtuple
-from secondbrain import Plugin, capability
-from secondbrain.sdk import Denied
+from kernel import Plugin, capability
+from kernel.sdk import Denied
 from . import helpers
 
 Pair = namedtuple("Pair", "a b")
@@ -77,14 +77,14 @@ def test_lookalikes_of_forbidden_things_are_fine(tmp_path):
 
 def test_the_plugin_api_names_pass_by_every_route(tmp_path):
     r = check(tmp_path, '''
-import secondbrain
-import secondbrain.sdk
-import secondbrain.plugin as sp
-from secondbrain import Plugin, capability, policy, SDK, Denied, Failed, Handle, handle
-from secondbrain.plugin import Plugin, capability, policy
-from secondbrain import *
+import kernel
+import kernel.sdk
+import kernel.plugin as sp
+from kernel import Plugin, capability, policy, SDK, Denied, Failed, Handle, handle
+from kernel.plugin import Plugin, capability, policy
+from kernel import *
 
-x = (secondbrain.Plugin, secondbrain.sdk.Failed, sp.capability, SDK.Failed)
+x = (kernel.Plugin, kernel.sdk.Failed, sp.capability, SDK.Failed)
 ''')
     assert r.trusted, r.render()
 
@@ -104,8 +104,8 @@ def test_ways_around_the_sdk_are_refused_naming_the_sdk_way(tmp_path, source, fi
 
 
 @pytest.mark.parametrize("source", [
-    # interpreter machinery and the floor itself
-    "import ctypes", "from importlib import util", "import floor.syscalls",
+    # interpreter machinery and the kernel itself
+    "import ctypes", "from importlib import util", "import kernel.syscalls",
     # banned builtins, even uncalled
     "f = open", "k = map(exec, [])", "x = __import__('os')",
     # interpreter internals: dunders, frames, and strings that name them
@@ -121,12 +121,12 @@ def test_the_interpreters_internals_are_refused(tmp_path, source):
 
 
 @pytest.mark.parametrize("source", [
-    "from secondbrain import box", "from secondbrain import manifest\nmanifest.Path('/etc/passwd').open()",
-    "import secondbrain.sdk\nsecondbrain.sdk.re.compile('x')",
+    "from kernel import box", "from kernel import manifest\nmanifest.Path('/etc/passwd').open()",
+    "import kernel.sdk\nkernel.sdk.re.compile('x')", "from kernel import dispatch",
 ])
-def test_only_the_plugin_api_names_are_reachable_through_secondbrain(tmp_path, source):
+def test_only_the_plugin_api_names_are_reachable_through_the_kernel(tmp_path, source):
     r = check(tmp_path, source)
-    assert not r.ok and "secondbrain" in r.errors[0].message, r.render()
+    assert not r.ok and "kernel" in r.errors[0].message, r.render()
 
 
 @pytest.mark.parametrize("source,what", [
@@ -154,7 +154,7 @@ def test_star_imports_are_judged_by_what_they_bring(tmp_path):
 
 @pytest.mark.parametrize("source", [
     "import json\njson.dumps = None", "import json\nj = json\nj.dumps = None",
-    "from secondbrain import Plugin\nPlugin.run = None", "sdk.fs = None",
+    "from kernel import Plugin\nPlugin.run = None", "sdk.fs = None",
     "from mimetypes import knownfiles\nknownfiles.append(1)",
 ])
 def test_changing_what_is_shared_with_the_app_is_refused(tmp_path, source):

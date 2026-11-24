@@ -1,6 +1,6 @@
-# The floor
+# The kernel
 
-The *floor* is the part of Second Brain that plugins cannot replace: the plugin
+The *kernel* is the part of Second Brain that plugins cannot replace: the plugin
 contract, the SDK, the boxes code runs in, the security policy, and the
 loading and unloading of plugins. Everything else — conversations, the agent loop, the REPL, the
 LLM backends, tools — is a plugin that stands on it.
@@ -18,11 +18,11 @@ DeepSeek Harness, and the paper Cordis is based on (notes in `~/research/`).
 | **plugin** | a Python file (`plugins/notes.py`), or a folder whose entry is `plugin.py` with helper files beside it, holding one class that subclasses `Plugin`. It has a `name`, settings, the capabilities it **requires**, and the capabilities it **provides**. |
 | **capability** | a named set of methods, e.g. `db`. Not the plugin's name: the plugin `database` may provide `db`, and other plugins require `db`. |
 | **method** | one callable of a capability, written `db.insert` and called as `sdk.db.insert(...)`. |
-| **kind** | a label on a method saying what it is for (`kind="tool"`); a plugin, or the floor, defines a kind and its members are listed and called through `sdk.kinds`. |
-| **SDK** | the object every plugin method receives as its `sdk` argument. Every call on it goes out of the box to the floor. |
-| **tags** | a few named values (`conversation`, `turn`) that ride a chain of calls: set for a block with `sdk.scope(...)`, read with `sdk.context`; `sdk.caller` names the calling plugin. The floor carries them and reads none. |
-| **grants** | every method a plugin's files call through the SDK, found by the floor in the source, plus `kind:tool` for every kind it reaches through `sdk.kinds`. A call that would need approval must be among them. |
-| **box** | where one plugin (or script run) executes: a child process, or — for code that ships with the app — inline in the floor. See BOXES.md. |
+| **kind** | a label on a method saying what it is for (`kind="tool"`); a plugin, or the kernel, defines a kind and its members are listed and called through `sdk.kinds`. |
+| **SDK** | the object every plugin method receives as its `sdk` argument. Every call on it goes out of the box to the kernel. |
+| **tags** | a few named values (`conversation`, `turn`) that ride a chain of calls: set for a block with `sdk.scope(...)`, read with `sdk.context`; `sdk.caller` names the calling plugin. The kernel carries them and reads none. |
+| **grants** | every method a plugin's files call through the SDK, found by the kernel in the source, plus `kind:tool` for every kind it reaches through `sdk.kinds`. A call that would need approval must be among them. |
+| **box** | where one plugin (or script run) executes: a child process, or — for code that ships with the app — inline in the kernel. See BOXES.md. |
 | **dispatch** | the single path every SDK call takes: find the provider, ask the policy, run it. |
 | **security policy** | judges every call — free, ask or never — from its arguments, the chain, the code that will run and the user's standing grants. Every capability's rule is a `@policy` beside its method, the built-ins' and a plugin's own alike; a plugin's policy can only tighten. See POLICY.md. |
 | **plugin manager** | (checkpoints 3–5) loads a plugin once everything it requires is provided, unloads it when something disappears, updates only the affected boxes. |
@@ -30,7 +30,7 @@ DeepSeek Harness, and the paper Cordis is based on (notes in `~/research/`).
 ## 2. The plugin contract
 
 ```python
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class HealthTracker(Plugin):
     name = "health_tracker"
@@ -69,8 +69,8 @@ The SDK arrives as an argument — Henry's choice, so an agent writing a plugin
 can see where it comes from. Helpers that need it are handed it:
 `save(sdk, row)`. A method run on a thread (`sdk.threading.start("_poll")`) is handed it too.
 
-The floor reads all of this by parsing — it never imports plugin code outside a
-box. `secondbrain.manifest.read(path)` gives `requires`; `provides` (from the
+The kernel reads all of this by parsing — it never imports plugin code outside a
+box. `kernel.manifest.read(path)` gives `requires`; `provides` (from the
 `@capability` marks); `methods` with their parameters, return annotation,
 docstring, `kind` and `meta`; `kinds` (the kinds it defines); `files` (every file reached by relative import, with its sha256);
 `grants`; and `optional` (called but not required).
@@ -81,11 +81,11 @@ Rules, each refused with a message naming the file and line:
    `name` is a lowercase literal. No overriding `__init__` (use `on_load`).
 2. Declarations are literals. `pip` entries are package names with optional
    versions — no flags, no URLs. Settings need a JSON-shaped `default`.
-3. `provides` and `grants` are never written; the floor works them out. A
+3. `provides` and `grants` are never written; the kernel works them out. A
    plugin may not require what it provides.
 4. Every provided method says its capability, `@capability("db")`, and may
    add `label=`, `kind=` and, with a kind, the keywords that kind declares —
-   nothing else; safety is the floor's. (A typo such as `"bd"` makes a second
+   nothing else; safety is the kernel's. (A typo such as `"bd"` makes a second
    capability; `main.py` lists each plugin's provides, which shows it.)
    A **kind** is a label saying what a method is for (`kind="tool"`), so the
    plugin that cares can list the members and call one chosen at run time
@@ -93,7 +93,7 @@ Rules, each refused with a message naming the file and line:
    kind a literal). A plugin defines kinds in a literal `kinds` attribute:
    a description, fixed parameter names or a set of methods, the keywords
    members may give, and whether it is closed (only the definer calls). The
-   floor defines two closed kinds, `approval_mode` and `dialog`; a member
+   kernel defines two closed kinds, `approval_mode` and `dialog`; a member
    of either is written `@capability("x", kind="approval_mode")` on
    `def name(self, sdk, question)` / `kind="dialog"` on `def show(self, sdk, dialog)`.
    Members are checked against their kind at load. `kinds` is reserved as a
@@ -115,38 +115,38 @@ Errors plugins see: `sdk.Failed` (`.error` message, `.code` reason such as
 refusal apart.
 
 Settings: the box gives the plugin `self.settings` — declared defaults, with
-stored values (the floor's `settings.json`) on top, then any values passed
+stored values (the kernel's `settings.json`) on top, then any values passed
 when it is opened.
 
 ## 3. The SDK and the syscalls
 
-`sdk.db.insert(...)` sends the call "db.insert" to the floor (see BOXES.md for how) and returns its result or raises.
+`sdk.db.insert(...)` sends the call "db.insert" to the kernel (see BOXES.md for how) and returns its result or raises.
 Arguments may be positional or keyword. A method that `yield`s returns a stream
 the caller iterates; `handle(obj)` returns a reference (BOXES.md §5).
 
-Some capabilities are provided by the floor itself — the **syscalls**, in
-`floor/syscalls/`, one module per capability — and look exactly like plugin
+Some capabilities are provided by the kernel itself — the **syscalls**, in
+`kernel/syscalls/`, one module per capability — and look exactly like plugin
 ones to plugin code. They are always there and no plugin may provide one of
-the same name. Each receives a **Caller** from the floor (who is asking, and
+the same name. Each receives a **Caller** from the kernel (who is asking, and
 through which chain), so a plugin can't act under another's name. They are
 the only doors to the outside world: `log`, `fs`, `net.http`, `proc`,
 `scripts`, `config` / `secrets`, `paths.get`, `plugins`, `app.shutdown` / `restart`, `info`,
 `approvals`, `dialog`, `kinds`, `timers`, `threading` — plus `stream.next / close`, which the SDK calls itself. The reference:
 [SDK.md](SDK.md).
-`timers` is the floor's clock: `sdk.timers.every(seconds, "_poll")` has
-one floor thread call one of the plugin's own methods (private ones included)
+`timers` is the kernel's clock: `sdk.timers.every(seconds, "_poll")` has
+one kernel thread call one of the plugin's own methods (private ones included)
 every so often, each tick a call into its box on a thread of its own under
 the chain "plugin → name"; a plugin's timers go when it unloads.
-`threading` runs a plugin's own methods on floor threads:
+`threading` runs a plugin's own methods on kernel threads:
 `sdk.threading.start("_fetch", {...})` is one more call into the plugin's
 box on the chain of the call that started it, and `join(ids)` collects the
 results; a plugin's threads are forgotten when it unloads.
-A syscall that yields (`net.http(stream=True)`) answers a stream the floor
+A syscall that yields (`net.http(stream=True)`) answers a stream the kernel
 itself owns.
 Everything else (the database, conversations) is a plugin,
 most of them bundled with the app.
 
-## 4. The security policy (floor/policy.py)
+## 4. The security policy (kernel/security.py)
 
 Described in [POLICY.md](POLICY.md). In one paragraph: every call is judged
 fresh — free, ask or never — by the rule beside the syscall (argument-aware:
@@ -158,12 +158,12 @@ with an allow and a deny list (the whole method, or grants within it —
 folders, sites, commands, libraries, or what a plugin's own policy offered). An
 "ask" is answered by the approval mode the user chose — lockdown says no, ask
 puts it to the person as a dialog (any plugin may raise one; only the
-floor's own work may not), yolo says yes, a plugin's mode (a member of the
-floor's kind `approval_mode`) decides. A plugin that declares
+kernel's own work may not), yolo says yes, a plugin's mode (a member of the
+kernel's kind `approval_mode`) decides. A plugin that declares
 `lockdown = True` puts everything beneath it in the chain in lockdown
 whatever the setting; the user's "always allow" outranks both.
 
-## 5. Loading and unloading plugins (floor/registry.py, watcher.py, lifecycle.py)
+## 5. Loading and unloading plugins (kernel/registry.py, watcher.py, lifecycle.py)
 
 Described in [LIFECYCLE.md](LIFECYCLE.md). The registry knows every plugin
 and its state; the watcher reports that the folders changed; the lifecycle
@@ -176,7 +176,7 @@ not built yet.
 
 ## 6. Undo: unload only
 
-Everything a plugin sets up through the floor while loaded (capabilities it
+Everything a plugin sets up through the kernel while loaded (capabilities it
 provides, timers; listeners, when there are any) is undone on unload. Work it does *with* its
 capabilities (rows inserted, files written) is not. Henry, 2026-11-20: undoing
 a plugin's whole history "would not only defeat the purpose of ever using them,
@@ -188,33 +188,35 @@ only what installation did, from the record written at checkpoint 3.
 
 ```
 second-brain/        the checkout — code only, never written at run time
-  main.py            start the floor and run until stopped
-  floor/             the kernel — never imported by plugins
-    paths.py         every path, in one table (trees, roots, locate)
-    log.py           logging setup        store.py      the floor's JSON files
-    discovery.py     find plugins, read manifests, run the validator
-    registry.py      every plugin and its state    watcher.py    notices folder changes
-    lifecycle.py     the only thing that loads and unloads    run.py    the three started together
-    validator.py     the bouncer
-    syscalls/        the built-in SDK: log, fs, net, proc, scripts, config, secrets, paths, plugins, app,
-                     info, approvals, dialog, kinds, timers, threading
-    kinds.py         kind definitions (the floor's and the plugins'), the checks, the members
-    boxes.py         process and inline boxes; open_plugin, run_script
-    dispatch.py      the one call path    policy.py     verdicts, modes, the chain
-    dialogs.py       questions to the person: every answerer at once, first answer wins
-    rules.py         the bodies of the built-ins' @policy methods (folders, sites, commands, settings)
-    handles.py       handles and streams
-  secondbrain/       what plugins import (stdlib only; the only code inside a process box)
-    plugin.py  sdk.py  manifest.py  wire.py  loader.py  box.py
+  main.py            start the kernel and run until stopped
+  kernel/            the kernel: one level of files, plus syscalls/
   bundled/           plugins and scripts that ship with the app
-  templates/         a worked example plugin and script
-  tests/  docs/
+  docs/              this map, SDK.md, POLICY.md, ...; templates/ holds a worked example plugin and script
+  tests/
 
 data folder (~/.local/share/second-brain, or $SECOND_BRAIN_DATA) — everything mutable
-  settings.json  installed.json  uninstall/  logs/  temp/      (the floor keeps no database)
+  settings.json  installed.json  uninstall/  logs/  temp/      (the kernel keeps no database)
   installed/plugins  installed/scripts    the store's
   workspace/plugins  workspace/scripts    the agent's
 ```
+
+The kernel's files, by the system each belongs to:
+
+| system | files |
+|---|---|
+| plugin contract | `plugin.py` (the base class, `@capability`, `@policy`), `manifest.py` (a plugin's declarations, read without importing it), `kinds.py` (what a method is for: definitions, checks, members) |
+| SDK | `sdk.py` (the object a plugin talks through: `sdk.fs.read`, handles, streams), `syscalls/` (the built-ins behind it: log, fs, net, proc, scripts, config, paths, plugins, app, info, approvals, dialog, kinds, timers, threading, terminal), `handles.py` (handles and streams on the kernel's side) |
+| validator | `validator.py` (reads the code with `ast`, never imports it: may it run, can it be trusted) |
+| sandbox | `boxes.py` (process and inline boxes from the kernel's side; `open_plugin`, `run_script`), `sandbox.py` (the inside of a box: loading the code, running its methods), `loader.py` (the files become a package, every byte checked), `wire.py` (one JSON object per line between a box and the kernel) |
+| security policy | `policy.py` (verdicts, the chain, the modes, the standing answers), `rules.py` (the built-ins' own rules: folders, sites, commands, settings), `commands.py` (what a command line will run), `dialogs.py` (questions to the person: every answerer at once, first answer wins) |
+| plugin watcher | `watcher.py` (notices that the plugin folders changed), `discovery.py` (finds plugin files and reads their manifests) |
+| registry | `registry.py` (every plugin and its state), `lifecycle.py` (the only thing that loads and unloads), `installs.py` (what installing each plugin did) |
+| shared | `dispatch.py` (the one path every call takes: it joins the sandbox, the policy and the SDK), `paths.py` (every path, in one table), `store.py` (the kernel's JSON files), `log.py` (logging setup), `run.py` (the dispatcher, lifecycle and watcher started together), `__init__.py` (the front door plugins import) |
+
+Only `__init__.py`, `plugin.py`, `sdk.py`, `sandbox.py`, `wire.py` and `loader.py`
+run inside a process box; they are stdlib-only and import nothing else from the
+kernel (tests/test_plugin_contract.py pins it). Everything else is the kernel's own.
+
 Plugins are found workspace → installed → bundled; the first plugin with a
-given name wins. Code imports `floor.paths` and reads `paths.X`; it never
+given name wins. Code imports `kernel.paths` and reads `paths.X`; it never
 copies a path.

@@ -1,5 +1,5 @@
-"""Turn the model's lines into a script the floor can run: main(sdk, state), with the last
-expression's value kept. (What it prints, the floor hands back itself.) Pure: no SDK."""
+"""Turn the model's lines into a script the kernel can run: main(sdk, state), with the last
+expression's value kept. (What it prints, the kernel hands back itself.) Pure: no SDK."""
 
 import ast
 import textwrap

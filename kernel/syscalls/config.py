@@ -1,10 +1,10 @@
-"""config and secrets — settings, the floor's and every plugin's.
+"""config and secrets — settings, the kernel's and every plugin's.
 
-A setting is declared by its owner — a plugin in its 'settings', the floor in
-FLOOR_SETTINGS below — and its value lives in the floor's settings.json
-(floor/store.py), falling back to the declared default. 'max_results' is the
+A setting is declared by its owner — a plugin in its 'settings', the kernel in
+FLOOR_SETTINGS below — and its value lives in the kernel's settings.json
+(kernel/store.py), falling back to the declared default. 'max_results' is the
 caller's own setting; 'notes.max_results' the plugin notes's;
-'floor.max_download_mb' the floor's.
+'kernel.max_download_mb' the kernel's.
 
 A setting whose name starts with 'secret_' is a credential. config.read never
 returns its value but a handle, '<secret:owner.secret_key>', which net.http
@@ -19,16 +19,16 @@ import json
 import re
 from typing import Any
 
-from floor import store
-from floor import rules
-from floor.policy import STANDING_DOC, Verdict
-from floor.syscalls import Caller
-from secondbrain.plugin import capability, policy
-from secondbrain.sdk import Failed
+from kernel import store
+from kernel import rules
+from kernel.security import STANDING_DOC, Verdict
+from kernel.syscalls import Caller
+from kernel.plugin import capability, policy
+from kernel.sdk import Failed
 
-FLOOR = "floor"
+KERNEL = "kernel"
 
-# The floor's own settings. The security policy's standing permissions join these.
+# The kernel's own settings. The security policy's standing permissions join these.
 FLOOR_SETTINGS: dict[str, dict[str, Any]] = {
     "max_download_mb": {"default": 200, "min": 1, "description": "Largest file net.http(to_file=...) may download, in MB."},
     "workspace": {"default": "", "description": "The active workspace: the folder whose plugins and scripts are "
@@ -36,7 +36,7 @@ FLOOR_SETTINGS: dict[str, dict[str, Any]] = {
     "approval_mode": {"default": "ask", "description": "How requests that need approval are answered: lockdown, "
                       "ask, yolo, or a mode a plugin offers. Change it with approvals.set_mode."},
     "approval_mode_from": {"default": "", "description": "The plugin the approval mode was chosen from (empty for "
-                           "the floor's own modes). The floor's own note, written by approvals.set_mode."},
+                           "the kernel's own modes). The kernel's own note, written by approvals.set_mode."},
     "standing": {"default": {}, "description": STANDING_DOC},
 }
 
@@ -74,16 +74,16 @@ class Config:
         if default is not None and type(value) is not type(default) \
                 and not (isinstance(default, float) and type(value) is int):
             raise Failed(f"{owner}.{short} takes a {type(default).__name__}, like {default!r}", "invalid_argument")
-        if owner == FLOOR and "min" in spec and value < spec["min"]:
-            raise Failed(f"floor.{short} must be at least {spec['min']}", "invalid_argument")
+        if owner == KERNEL and "min" in spec and value < spec["min"]:
+            raise Failed(f"kernel.{short} must be at least {spec['min']}", "invalid_argument")
         store.update("settings", lambda s: s.__setitem__(f"{owner}.{short}", value))
         if owner in caller.dispatcher.boxes:             # its running plugin: self.settings follows, without a reload
             caller.dispatcher.boxes[owner].setting(short, value)
 
     @policy("config.write")
     def write_policy(self, caller: Caller, request: dict) -> Verdict:
-        """Your own settings are free; another plugin's ask; the floor's standing
-        permissions and approval mode, never (floor/rules.py)."""
+        """Your own settings are free; another plugin's ask; the kernel's standing
+        permissions and approval mode, never (kernel/rules.py)."""
         return rules.writes_setting(caller, request)
 
     @staticmethod
@@ -111,7 +111,7 @@ class Secrets:
         return rules.reveals_secret(caller, request)
 
 
-# --- shared with the rest of the floor -------------------------------------------
+# --- shared with the rest of the kernel -------------------------------------------
 
 def resolve(caller: Caller, key: str) -> tuple[str, str]:
     """'x' -> (caller, 'x'); 'owner.x' -> ('owner', 'x')."""
@@ -122,8 +122,8 @@ def resolve(caller: Caller, key: str) -> tuple[str, str]:
 
 
 def declared(dispatcher, owner: str) -> dict[str, dict[str, Any]]:
-    """What 'owner' declares: the floor's list, or a running plugin's 'settings'."""
-    if owner == FLOOR:
+    """What 'owner' declares: the kernel's list, or a running plugin's 'settings'."""
+    if owner == KERNEL:
         return FLOOR_SETTINGS
     box = dispatcher.boxes.get(owner) if dispatcher is not None else None
     if box is None:
@@ -144,7 +144,7 @@ def values(owner: str, declarations: dict[str, dict[str, Any]]) -> dict[str, Any
 
 def reveal_handles(value: Any, dispatcher) -> Any:
     """Swap every '<secret:owner.key>' inside strings (in lists and dicts too)
-    for the real value. Used where the floor itself performs the act (net.http)."""
+    for the real value. Used where the kernel itself performs the act (net.http)."""
     if isinstance(value, str):
         def real(m: re.Match) -> str:
             owner, short = m.group(1), m.group(2)

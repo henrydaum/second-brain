@@ -10,12 +10,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from floor.boxes import open_plugin
-from floor.dispatch import Dispatcher
-from floor.policy import Chain
-from floor.syscalls import net
-from secondbrain import Failed
-from secondbrain.sdk import SDK, Stream
+from kernel.boxes import open_plugin
+from kernel.dispatch import Dispatcher
+from kernel.security import Chain
+from kernel.syscalls import net
+from kernel import Failed
+from kernel.sdk import SDK, Stream
 from test_boxes import plugin
 
 SENT: dict[str, list] = {}                       # path -> when each line went out
@@ -90,7 +90,7 @@ def d():
 @pytest.fixture
 def sdk(d):
     """An SDK as a plugin called 'tester' would have: streams arrive as iterators."""
-    chain = Chain("floor", ("tester",))
+    chain = Chain("kernel", ("tester",))
     return SDK("tester", lambda method, args, kwargs: d.dispatch(chain, method, args, kwargs))
 
 
@@ -157,7 +157,7 @@ def test_stopping_early_closes_the_connection(d, sdk, server):
 
 
 FETCHER = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Fetcher(Plugin):
     name = "fetcher"
@@ -181,7 +181,7 @@ def test_a_stream_works_from_a_process_box_and_can_be_relayed(d, server):
     handle = box.call("fetcher.relay", [f"{server}/sse"])
     out, done = [], False
     while not done:
-        batch = d.handles.next(Chain("floor"), handle)
+        batch = d.handles.next(Chain("kernel"), handle)
         out.extend(batch["items"])
         done = batch["done"]
     assert out == ["0", "1", "2", "3", "4"]

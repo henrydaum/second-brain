@@ -1,7 +1,7 @@
 """The bundled tools: the model's hands on the workspace, and its way to look things up.
 
 Every member here is a tool (kind `tool`, defined by the agent plugin) that
-wraps one of the floor's built-in calls — sdk.fs, sdk.proc, sdk.scripts,
+wraps one of the kernel's built-in calls — sdk.fs, sdk.proc, sdk.scripts,
 sdk.plugins, sdk.dialog, sdk.db — and hands the answer back as text a model
 can read. What each one may touch is judged by the built-in call it makes, on
 the chain the agent's call started.
@@ -15,7 +15,7 @@ conversation (a script, the person at the console) are not held to it.
 import json
 from threading import Lock
 
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 from . import info as topics
 from .text import cap_head, cap_output, looks_binary, pasted_prefixes, under, view
@@ -272,7 +272,7 @@ class Tools(Plugin):
         if result["stderr"]:
             parts.append("stderr:\n" + result["stderr"].rstrip("\n"))
         if result.get("truncated"):
-            parts.append("[the floor cut the command's output at its own limit]")
+            parts.append("[the kernel cut the command's output at its own limit]")
         return cap_output("\n".join(parts), OUTPUT_CAP)
 
     @capability("tools", kind="tool", label="run a script")

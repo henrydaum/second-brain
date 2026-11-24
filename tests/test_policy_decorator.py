@@ -13,18 +13,18 @@ import time
 
 import pytest
 
-from floor import paths, store
-from floor.boxes import open_plugin
-from floor.dispatch import Dispatcher
-from floor.lifecycle import Lifecycle
-from floor.policy import Chain
-from secondbrain import Denied, Failed, manifest
-from secondbrain.manifest import ManifestError
+from kernel import paths, store
+from kernel.boxes import open_plugin
+from kernel.dispatch import Dispatcher
+from kernel.lifecycle import Lifecycle
+from kernel.security import Chain
+from kernel import Denied, Failed, manifest
+from kernel.manifest import ManifestError
 
 # The example plugin from docs/POLICY.md, reading the person's standing
 # answers as they are now kept ({"allow": [...], "deny": [...]}, docs/SDK.md).
 NOTES = '''
-from secondbrain import Plugin, capability, policy
+from kernel import Plugin, capability, policy
 
 class Notes(Plugin):
     name = "notes"
@@ -49,7 +49,7 @@ class Notes(Plugin):
 
 # A plugin whose policy misbehaves on purpose, one way per folder.
 TRICKY = '''
-from secondbrain import Plugin, capability, policy
+from kernel import Plugin, capability, policy
 
 class Tricky(Plugin):
     name = "tricky"
@@ -80,13 +80,13 @@ class Tricky(Plugin):
             return None
         if path.startswith("read/"):
             seen = sdk.fs.exists("policy-was-here.txt")
-            mode = sdk.config.read("floor.approval_mode")
+            mode = sdk.config.read("kernel.approval_mode")
             return None if (seen is False and mode) else sdk.never(f"read saw {seen!r} and {mode!r}")
         return None
 '''
 
 AGENT = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Agent(Plugin):
     name = "agent"
@@ -172,7 +172,7 @@ def test_the_three_answers(life):
 def test_always_keeps_a_standing_grant_in_the_policys_own_words(life):
     life.person.answers = ["always"]
     assert call(life, "agent.delete", "work/plan.md") is True
-    assert store.read("settings")["floor.standing"] == {"notes.delete": {"allow": ["work"], "deny": []}}
+    assert store.read("settings")["kernel.standing"] == {"notes.delete": {"allow": ["work"], "deny": []}}
     assert call(life, "agent.delete", "work/other.md") is True       # the policy sees it in request["standing"]
     assert len(life.person.asked) == 1
     life.person.answers = ["once"]
@@ -183,7 +183,7 @@ def test_always_keeps_a_standing_grant_in_the_policys_own_words(life):
 # --- the person's "always" holds for the method, whoever calls it ------------------------------
 
 CALCULATOR = '''
-from secondbrain import Plugin, capability, policy
+from kernel import Plugin, capability, policy
 
 class Calculator(Plugin):
     name = "calculator"
@@ -206,7 +206,7 @@ class Calculator(Plugin):
 '''
 
 USER_OF = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class User(Plugin):
     name = "NAME"
@@ -241,7 +241,7 @@ def test_always_allow_for_a_method_frees_every_plugin_that_calls_it(users):
     (q,) = life.person.asked
     assert q.call == "calculator.add" and q.who == "workspace:abacus"
     assert q.grant == ("calculator.add", ("*",))
-    assert store.read("settings")["floor.standing"] == {"calculator.add": {"allow": ["*"], "deny": []}}
+    assert store.read("settings")["kernel.standing"] == {"calculator.add": {"allow": ["*"], "deny": []}}
     assert call(life, "slide.add", 2, 3) == 5                                 # another plugin: not asked
     assert call(life, "abacus.add", 4, 5, chain=Chain("plugin")) == 9         # nor on a plugin's own thread
     assert len(life.person.asked) == 1
@@ -256,7 +256,7 @@ def test_always_deny_of_a_grant_refuses_that_grant_for_every_plugin(users):
     with pytest.raises(Denied) as err:
         call(life, "abacus.delete", "work/plan.md")
     assert err.value.code == "refused"
-    assert store.read("settings")["floor.standing"] == {"notes.delete": {"allow": [], "deny": ["work"]}}
+    assert store.read("settings")["kernel.standing"] == {"notes.delete": {"allow": [], "deny": ["work"]}}
     for who in ("abacus", "slide", "agent"):
         with pytest.raises(Denied) as err:
             call(life, f"{who}.delete", "work/other.md")
@@ -288,7 +288,7 @@ def test_a_slow_policy_stops_its_plugin_and_nobody_is_asked(life, monkeypatch):
     # A call that overruns stops a process box, and the policy runs in the
     # provider's own box: the plugin is gone, so there is nothing to allow and
     # the person is not asked. The asker is not punished.
-    monkeypatch.setattr("floor.dispatch.POLICY_TIMEOUT", 0.5)
+    monkeypatch.setattr("kernel.dispatch.POLICY_TIMEOUT", 0.5)
     life.person.answers = ["once"]
     with pytest.raises(Failed) as err:
         call(life, "agent.tricky", "slow/x")
@@ -353,7 +353,7 @@ def test_the_manifest_reads_policies(tmp_path):
 ])
 def test_policies_are_checked(tmp_path, mark, signature, error):
     p = tmp_path / "bad.py"
-    p.write_text(f"from secondbrain import Plugin, capability, policy\nclass B(Plugin):\n    name = 'b'\n"
+    p.write_text(f"from kernel import Plugin, capability, policy\nclass B(Plugin):\n    name = 'b'\n"
                  f"    @capability('c')\n    def m(self, sdk): pass\n"
                  f"    {mark}\n    def p{signature}:\n        return None\n")
     with pytest.raises(ManifestError, match=error):
@@ -362,10 +362,10 @@ def test_policies_are_checked(tmp_path, mark, signature, error):
 
 def test_policy_may_not_be_renamed_or_redefined(tmp_path):
     p = tmp_path / "bad.py"
-    p.write_text("from secondbrain import Plugin, policy as rule\nclass B(Plugin):\n    name = 'b'\n")
+    p.write_text("from kernel import Plugin, policy as rule\nclass B(Plugin):\n    name = 'b'\n")
     with pytest.raises(ManifestError, match="do not rename"):
         manifest.read(p)
-    p.write_text("from secondbrain import Plugin\nclass B(Plugin):\n    name = 'b'\ndef policy(x): return x\n")
+    p.write_text("from kernel import Plugin\nclass B(Plugin):\n    name = 'b'\ndef policy(x): return x\n")
     with pytest.raises(ManifestError, match="may not be redefined"):
         manifest.read(p)
 

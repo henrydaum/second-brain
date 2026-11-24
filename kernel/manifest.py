@@ -1,6 +1,6 @@
 """Read a plugin's declarations from its source without importing it.
 
-The floor never runs plugin code outside a box, so everything it needs to
+The kernel never runs plugin code outside a box, so everything it needs to
 decide whether and when a plugin may load — and which calls an approval covers
 ('grants') — is parsed with 'ast'. read(path) returns a Manifest or raises
 ManifestError naming the file and what to fix. A plugin is one file, or a
@@ -9,7 +9,7 @@ reader follows those imports, so the manifest lists every file that will run.
 
 Every use of the SDK the reader can see is 'sdk.<capability>.<method>(...)'. It
 refuses what it cannot see through (renamed imports, storing the SDK, computed
-names) rather than guessing. It is not the security boundary: the floor checks
+names) rather than guessing. It is not the security boundary: the kernel checks
 every call at dispatch time, so anything missed here costs a prompt, never a hole.
 """
 from __future__ import annotations
@@ -24,17 +24,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from secondbrain.plugin import MAX_LABEL, MAX_MEMORY_MB, MAX_TIMEOUT, NAME_RE, Plugin
-from secondbrain.sdk import SDK
+from kernel.plugin import MAX_LABEL, MAX_MEMORY_MB, MAX_TIMEOUT, NAME_RE, Plugin
+from kernel.sdk import SDK
 
 ENTRY = "plugin.py"                        # the entry file of a folder plugin
 SCRIPT_ENTRY = "main.py"                   # the entry file of a folder script
 DECLARATIONS = ("name", "description", "requires", "pip", "settings", "autoload", "subprocess", "timeout", "memory_mb",
                 "lockdown", "kinds")
 
-BASE_NAMES = ("Plugin", "secondbrain.Plugin", "secondbrain.plugin.Plugin")
-CAPABILITY_NAMES = ("capability", "secondbrain.capability", "secondbrain.plugin.capability")
-POLICY_NAMES = ("policy", "secondbrain.policy", "secondbrain.plugin.policy")
+BASE_NAMES = ("Plugin", "kernel.Plugin", "kernel.plugin.Plugin")
+CAPABILITY_NAMES = ("capability", "kernel.capability", "kernel.plugin.capability")
+POLICY_NAMES = ("policy", "kernel.security", "kernel.plugin.policy")
 HOOKS = ("on_load", "on_unload", "on_install", "on_uninstall")
 CONTRACT_NAMES = ("Plugin", "capability", "policy")
 SDK_NAMES = ("Failed", "Denied", "available", "ask", "never", "caller", "context", "scope")   # sdk attributes that are not capabilities
@@ -203,7 +203,7 @@ def read(path: str | Path) -> Manifest:
     timeout, memory_mb = _limits(where, decl, lines, 300.0)
     provides = list(dict.fromkeys(m.capability for m in methods))
     for cap in provides:
-        if cap in RESERVED_CAPABILITIES or cap == "kinds":       # "kinds" is the floor's built-in about kinds
+        if cap in RESERVED_CAPABILITIES or cap == "kinds":       # "kinds" is the kernel's built-in about kinds
             raise ManifestError(f"{where}: '{cap}' is a reserved name and cannot be a capability")
     for cap in set(requires) & set(provides):
         raise ManifestError(f"{where}: '{name}' requires '{cap}', which it provides itself")
@@ -435,11 +435,11 @@ def _methods(path: Path, cls: ast.ClassDef) -> tuple[list[Method], list[str], li
 
 
 def _not_async(at: str, node: ast.FunctionDef | ast.AsyncFunctionDef, shape: str) -> None:
-    """The floor calls hooks, methods and script functions without awaiting them: an
+    """The kernel calls hooks, methods and script functions without awaiting them: an
     async one would hand back a coroutine that never runs."""
     if isinstance(node, ast.AsyncFunctionDef):
         raise ManifestError(f"{at}: '{node.name}' is async; write it as a plain def: '{shape}' "
-                            "(the floor does not await it, so an async one would never run)")
+                            "(the kernel does not await it, so an async one would never run)")
 
 
 def _policy(at: str, node: ast.FunctionDef | ast.AsyncFunctionDef, marks: list, earlier: list[Policy]) -> Policy:
@@ -473,7 +473,7 @@ def _capability_of(at: str, mark: ast.AST, method: str) -> tuple[str, str, str, 
     if len(mark.args) != 1 or not isinstance(mark.args[0], ast.Constant) or not isinstance(mark.args[0].value, str) \
             or any(k.arg is None for k in mark.keywords):
         raise ManifestError(f"{at}: @capability takes the capability name and, if you like, a label and a kind: "
-                            f"@capability(\"db\", label=\"add a row to a table\") (safety is decided by the floor, "
+                            f"@capability(\"db\", label=\"add a row to a table\") (safety is decided by the kernel, "
                             "not the plugin)")
     cap = mark.args[0].value
     if not NAME_RE.match(cap):
@@ -645,19 +645,19 @@ def _grants(path: Path, tree: ast.Module) -> set[str]:
                                           call.keywords if call else []))
                 continue
             cap = "<capability>" if parent.attr == "call" else parent.attr          # sdk.call("a.b") is not a way round
-            raise ManifestError(f"{at}: use 'sdk.{cap}.<method>(...)' directly; the floor must see which method is called")
+            raise ManifestError(f"{at}: use 'sdk.{cap}.<method>(...)' directly; the kernel must see which method is called")
         raise ManifestError(f"{at}: sdk can be used as sdk.<capability>.<method>(...) or handed to a function; "
-                            "don't store it or pass it around otherwise, so the floor can see what this plugin calls")
+                            "don't store it or pass it around otherwise, so the kernel can see what this plugin calls")
     return found
 
 
 def _kind_grant(at: str, method: str, args: list, keywords: list) -> str:
     """The grant "kind:tool" for sdk.kinds.call("tool", ...):
-    the kind must be a literal, so the floor can see what the code may reach."""
+    the kind must be a literal, so the kernel can see what the code may reach."""
     kind = args[0] if args else next((k.value for k in keywords if k.arg == "kind"), None)
     if isinstance(kind, ast.Constant) and isinstance(kind.value, str) and NAME_RE.match(kind.value):
         return KIND_GRANT + kind.value
-    raise ManifestError(f'{at}: sdk.{method} needs a literal kind name like "tool", so the floor can see what it may reach')
+    raise ManifestError(f'{at}: sdk.{method} needs a literal kind name like "tool", so the kernel can see what it may reach')
 
 
 # --- helpers -----------------------------------------------------------------
@@ -666,8 +666,8 @@ def _refuse_aliases(path: Path, tree: ast.Module) -> None:
     for node in ast.walk(tree):
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             for alias in node.names:
-                if alias.asname and (alias.name in CONTRACT_NAMES or alias.name.startswith("secondbrain")):
-                    raise ManifestError(f"{path}:{node.lineno}: do not rename '{alias.name}' on import; the floor must see it by name")
+                if alias.asname and (alias.name in CONTRACT_NAMES or alias.name.startswith("kernel")):
+                    raise ManifestError(f"{path}:{node.lineno}: do not rename '{alias.name}' on import; the kernel must see it by name")
         if isinstance(node, (ast.FunctionDef, ast.ClassDef, ast.Assign)):
             targets = [node.name] if isinstance(node, (ast.FunctionDef, ast.ClassDef)) else [
                 t.id for t in node.targets if isinstance(t, ast.Name)]

@@ -16,7 +16,7 @@ Kind defined here:
 
 from threading import Lock
 
-from secondbrain import Plugin, capability, when_closed
+from kernel import Plugin, capability, when_closed
 
 from . import compose
 

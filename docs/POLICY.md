@@ -1,4 +1,4 @@
-# The security policy (floor/policy.py, floor/rules.py)
+# The security policy (kernel/security.py, kernel/rules.py)
 
 Built 2026-11-20 from Henry's plan ("treat a capability like a script").
 Goal at this stage: the shape everything follows, not every corner case.
@@ -21,17 +21,17 @@ the validator saw in the code that will run, and the person's standing answers (
 Nothing else is remembered: a yes covers that one call, and nothing is
 inherited down the chain — what a plugin method does through the SDK is
 judged call by call, with the whole chain in the question
-(`user → notes → images`). Calls the floor itself makes are not judged.
+(`user → notes → images`). Calls the kernel itself makes are not judged.
 
 A call that isn't free must also be written out in the caller's code (its
-grants); one the floor can't see is refused as `undeclared`. A call made
+grants); one the kernel can't see is refused as `undeclared`. A call made
 through `sdk.kinds.call("tool", name, args)` is covered by the grant
 `kind:tool`, which `sdk.plugins.describe(name)["grants"]` shows with the
 plugin's other grants.
 
 ## 2. Built-ins: a policy beside each method
 
-Every built-in is written like a plugin (floor/syscalls/*.py): its methods
+Every built-in is written like a plugin (kernel/syscalls/*.py): its methods
 carry `@capability("fs")`, and the rule for one of them is a method of the
 same class carrying `@policy("fs.write")`, written
 `(self, caller, request) -> verdict`. `request` is `{"args": the call's
@@ -39,22 +39,22 @@ arguments by name, "caller": who asks, "context": the tags on the call
 (docs/SDK.md, "Who called, and for what"), "standing": the standing grants for
 this capability}` — exactly what a plugin's policy is given. A method with
 no policy is free. The bodies of the built-ins' policies live in
-floor/rules.py (folders, sites, commands, settings) with the command parser
-in floor/commands.py, so that logic is in one place; a built-in answers with
-the floor's own verdicts (FREE, Ask, Never) and runs in the floor itself
+kernel/rules.py (folders, sites, commands, settings) with the command parser
+in kernel/commands.py, so that logic is in one place; a built-in answers with
+the kernel's own verdicts (FREE, Ask, Never) and runs in the kernel itself
 rather than in a box with the 10-second limit — the only differences.
 
 | syscall | free | ask | never |
 |---|---|---|---|
 | fs.read / read_bytes / stat / exists / list / search / temp, log.\*, paths.get, plugins.\* (list, describe, validate, load, unload, reload), info.\*, kinds.\* (list, call, defined — the call itself is then judged as the member's own), config.read, proc.status / stop, scripts.run / run_code / list, timers.\* (every, cancel, list — each tick is then judged as a call of the plugin's own), threading.\* (start, join — what a thread does is judged call by call, on its starter's chain) | always | | |
-| fs.write / write_bytes / mkdir / delete / move | in the workspace, the temp folder, or a writable folder | elsewhere (offer: always allow this folder) | the app's code, and the floor's own part of the data folder: the folder itself, the record files directly in it (settings.json, installed.json — any `*.json` or `*.tmp`), `logs/`, `installed/`, `uninstall/`. The rest of the data folder (a plugin's database, a repository) is a folder like any other: it asks, and may be always allowed |
+| fs.write / write_bytes / mkdir / delete / move | in the workspace, the temp folder, or a writable folder | elsewhere (offer: always allow this folder) | the app's code, and the kernel's own part of the data folder: the folder itself, the record files directly in it (settings.json, installed.json — any `*.json` or `*.tmp`), `logs/`, `installed/`, `uninstall/`. The rest of the data folder (a plugin's database, a repository) is a folder like any other: it asks, and may be always allowed |
 | net.http | host on the allowed list (covers subdomains) | any other host (offer: always allow it); to_file judged as a write | |
 | proc.run / start | every command on the line only reads (git status, git log, ls, cat of a file fs.read would return, wc, head, …) or is on the allowed list ("git push", or "git" for all of git) | anything else (offer: always allow the commands not yet covered — all of them together, or no offer if one has no name); always asks, with no offer, when the command names one of Second Brain's own files | |
-| config.write | your own settings | anyone else's; floor.workspace only the person | the standing answers (§4), floor.approval_mode |
+| config.write | your own settings | anyone else's; kernel.workspace only the person | the standing answers (§4), kernel.approval_mode |
 | secrets.reveal | its own secrets | | anyone else's, including a plugin it calls (a secret handle in net.http likewise: only its owner's requests carry the real value) |
 | app.shutdown, app.restart | | always, only the person | |
 
-A command line is split into its commands (floor/commands.py, ported from
+A command line is split into its commands (kernel/commands.py, ported from
 the old Second Brain's parser): `a && b | c` is three, and each must be
 covered by itself, so allowing `git push` does not allow
 `git push && rm -rf x`. A command is named by its program and sub-command
@@ -75,7 +75,7 @@ judged in `run_script` (§3).
 
 ## 3. Running code: judged like a script (`policy.code`)
 
-- the validator trusts the code (pure standard library, the names `secondbrain` exports, its
+- the validator trusts the code (pure standard library, the names `kernel` exports, its
   own files) → **free**: everything it does goes through the SDK and is judged
   there;
 - it ships with the app (bundled) → **free**;
@@ -95,7 +95,7 @@ ask once and add its imports to the list.
 
 The person's "Always allow …" and "Always deny …" answers are the only
 consent (or refusal) that outlasts a call. They are kept in one table in the
-floor's settings, `floor.standing`, read live on every call, written only by
+kernel's settings, `kernel.standing`, read live on every call, written only by
 those answers (`policy.remember`) — `config.write` refuses it, so no plugin
 can widen its own permissions. The table is keyed by **capability method**,
 and each method has an allow list and a deny list:
@@ -119,7 +119,7 @@ and each method has an allow list and a deny list:
   `calculator.add` once means no plugin is asked about it again.
 - Deny entries are matched exactly against what a policy offers (`"*"`
   denies every call to the method). Allow entries are matched exactly by the
-  floor too, and a policy may cover more with its own rule: a folder covers
+  kernel too, and a policy may cover more with its own rule: a folder covers
   its subfolders, a site its subdomains, `git` covers `git push`.
 - The fs methods are separate keys: allowing writes into a folder does not
   allow deleting there.
@@ -142,7 +142,7 @@ def delete_policy(self, sdk, request):
     """Drafts go freely; other notes ask; .keep files never."""
 ```
 
-The floor runs it before the method, in the plugin's own process, and treats
+The kernel runs it before the method, in the plugin's own process, and treats
 its answer — `None` (free), `sdk.ask(title, detail, grant=[...])`,
 `sdk.never(reason)` — exactly like a built-in's: the ask goes through the
 standing answers, the modes and the dialog, under the key `notes.delete`. A
@@ -159,15 +159,15 @@ the person makes directly are not judged, as with built-ins.
 
 ## 5. The question
 
-The floor writes it (`Question`: who, call, label, title, detail, args,
+The kernel writes it (`Question`: who, call, label, title, detail, args,
 chain, options; `Question.data()` is the same as plain data, with `text`, one
 plain sentence built from the caller, the method's label and the detail:
 "'helper' wants to run a command: git push origin main"). Approval modes get
 that object; a person sees the sentence and buttons named by the label
 ("Always allow: run a command — git push") — never a technical name unless
-the method has no label. It is put to the person as an approval dialog (floor/dialogs.py):
+the method has no label. It is put to the person as an approval dialog (kernel/dialogs.py):
 a choice, sent at once to every answerer — the front end's own
-(`Floor(answerer=...)`) and every running plugin with a member of the kind
+(`Kernel(answerer=...)`) and every running plugin with a member of the kind
 `dialog` — and the first valid answer wins; the others are told to take it
 down. Every dialog plugin is trusted with this, wherever it came from (Henry,
 2026-11-21: a risk he accepts). The four answers:
@@ -193,11 +193,11 @@ workspace).
 started (`sdk.threading`: a thread acts on the chain of the call that
 started it), or from a tick of one of its timers (`sdk.timers.every`) — a
 tick runs under the chain "plugin → name", `Chain("plugin", (name,))`: work
-nobody started. Only the floor's own work — loading plugins
-at startup, `Chain("floor")` — may not; what it would have to ask about waits
+nobody started. Only the kernel's own work — loading plugins
+at startup, `Chain("kernel")` — may not; what it would have to ask about waits
 instead ("needs your approval"). If nobody can answer, the call is refused
 (`unattended`) at once, never left waiting. Once asked, a question has no
-time limit: it waits until the person answers, or the floor stops (then it is
+time limit: it waits until the person answers, or the kernel stops (then it is
 refused). A front end that wants a limit imposes it itself. Nothing is
 remembered but the standing answers: the next call is judged, and perhaps
 asked, afresh. Timeouts along the chain pause while the person is answering.
@@ -215,17 +215,17 @@ ways — no, ask the person, yes:
 | a plugin's mode | whatever its method of the kind `approval_mode` returns: True yes, False no, None ask the person (and anything else counts as None) |
 
 **The person's choice** is `sdk.approvals.set_mode(name)`, kept in the
-floor's settings as `floor.approval_mode` so it outlasts a restart (no
+kernel's settings as `kernel.approval_mode` so it outlasts a restart (no
 plugin may write the setting directly). Tightening is free for anyone (to
 lockdown; to ask from anything but lockdown); loosening — to ask from
 lockdown, to yolo, to a plugin's mode — is a question only the person may
-answer. **Modes a plugin offers** are members of the floor's kind
+answer. **Modes a plugin offers** are members of the kernel's kind
 `approval_mode` (docs/SDK.md, "Kinds"): `@capability("careful",
 kind="approval_mode")` on `def careful(self, sdk, question)`. The mode's
-name is the method's name; it may not be one of the floor's three; one
+name is the method's name; it may not be one of the kernel's three; one
 running plugin per mode name (the second to load fails). The method gets
 `Question.data()` and nothing it does itself may ask the person. The kind is
-closed: only the floor calls these methods (`closed` for anyone else), and
+closed: only the kernel calls these methods (`closed` for anyone else), and
 `approvals.modes()` lists them from the running members.
 
 **A plugin's lockdown.** A plugin that declares `lockdown = True` in its
@@ -243,7 +243,7 @@ the policy guards against mistakes, not attacks).
 One mode answers a request: the one you chose. A plugin's mode that is not
 on offer just now (its plugin is not running) counts as ask. Your chosen
 mode is remembered together with the plugin you chose it from
-(`floor.approval_mode_from`, the floor's own note): if that plugin goes and
+(`kernel.approval_mode_from`, the kernel's own note): if that plugin goes and
 another offers a mode of the same name, the newcomer is not consulted —
 requests are asked — until you choose it yourself.
 
@@ -252,14 +252,14 @@ answers it — that grants nothing. `sdk.dialog.ask` is an ordinary question,
 not an approval: the person's lockdown mode leaves it alone, and only a
 plugin's lockdown refuses it (`lockdown`).
 
-A plugin's mode method runs on the floor's own chain, with a 30-second limit
+A plugin's mode method runs on the kernel's own chain, with a 30-second limit
 and the asker's clocks paused; it is never asked about its own plugin's
 work, and anything it does itself that would need approval is refused
-(`unattended`). Likewise a dialog plugin (a member of the floor's kind
-`dialog`) answers on the floor's own chain: anything it does while answering that would need approval is refused
+(`unattended`). Likewise a dialog plugin (a member of the kernel's kind
+`dialog`) answers on the kernel's own chain: anything it does while answering that would need approval is refused
 at once (`unattended`), never queued behind the dialog it is answering.
 
-Moving the workspace (`floor.workspace`) is a question only the person may
+Moving the workspace (`kernel.workspace`) is a question only the person may
 answer, and it can never be Second Brain's own data or code folder, or a
 folder containing them: the workspace is written freely.
 

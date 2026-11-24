@@ -9,7 +9,7 @@ events; which provider answers is the person's settings, not the caller's code.
 
 import time
 
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 from .router import BadRequest, Relay, check_messages, check_tools, pick_profile, wait_for
 

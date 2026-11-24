@@ -17,12 +17,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from floor import paths, store
-from floor.boxes import open_plugin
-from floor.dispatch import Dispatcher
-from floor.policy import Chain
-from floor.syscalls import net
-from secondbrain import Failed
+from kernel import paths, store
+from kernel.boxes import open_plugin
+from kernel.dispatch import Dispatcher
+from kernel.security import Chain
+from kernel.syscalls import net
+from kernel import Failed
 from test_boxes import plugin
 
 BIG = 3 * 1024 * 1024
@@ -121,7 +121,7 @@ def d():
 
 @pytest.fixture
 def http(d):
-    return lambda url, **kw: d.dispatch(Chain("floor", ("tester",)), "net.http", [url], kw)
+    return lambda url, **kw: d.dispatch(Chain("kernel", ("tester",)), "net.http", [url], kw)
 
 
 def failure(fn, *args, **kwargs) -> Failed:
@@ -191,7 +191,7 @@ def test_a_secret_handle_is_revealed_on_the_way_out(d, http, server):
     store.write("settings", {"svc.secret_k": "hunter2"})
     auth = {"Authorization": "Bearer <secret:svc.secret_k>"}
     # (that only its owner may send it is the policy's rule, switched off here: test_policy.py, test_reaches)
-    http = lambda url, **kw: d.dispatch(Chain("floor", ("svc",)), "net.http", [url], kw)   # svc's own request: fine
+    http = lambda url, **kw: d.dispatch(Chain("kernel", ("svc",)), "net.http", [url], kw)   # svc's own request: fine
     assert http(f"{server}/headers", headers=auth, parse="json")["body"]["authorization"] == "Bearer hunter2"
     a = http(f"{server}/query?u=<secret:svc.secret_k>", params={"k": ["<secret:svc.secret_k>"]}, parse="json")
     assert a["body"] == {"u": ["hunter2"], "k": ["hunter2"]}
@@ -219,7 +219,7 @@ def test_a_download_lands_in_the_workspace_and_stays_on_the_same_host(http, serv
 
 
 def test_download_ceiling_keeps_the_old_file(http, server):
-    store.write("settings", {"floor.max_download_mb": 1})
+    store.write("settings", {"kernel.max_download_mb": 1})
     folder = paths.WORKSPACE.path / "d"
     folder.mkdir(parents=True)
     (folder / "keep.bin").write_bytes(b"old")
@@ -233,7 +233,7 @@ def test_download_ceiling_keeps_the_old_file(http, server):
 # --- from a real plugin ------------------------------------------------------------------------------
 
 FETCHER = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Fetcher(Plugin):
     name = "fetcher"

@@ -3,7 +3,7 @@
 From a process box's pipe or straight from an inline box, a call arrives as
 (chain, "capability.method", args, kwargs) and goes: find who provides it (a
 syscall, or the one box providing that capability); ask the security policy
-(floor/policy.py) — a syscall is judged by its @policy on its real arguments,
+(kernel/security.py) — a syscall is judged by its @policy on its real arguments,
 a plugin's method by whether its code may run; run it, handing a syscall a
 Caller, or calling into the provider's box with the chain one name longer.
 
@@ -17,19 +17,19 @@ import logging
 import threading
 from typing import Any, TYPE_CHECKING
 
-from floor import kinds, syscalls
-from floor.handles import Handles
-from floor import policy
-from floor.dialogs import Answerer, Dialog, Dialogs
-from floor.policy import MAX_DEPTH, Chain, Policy, Question, Verdict
-from secondbrain.manifest import ManifestError, Method
-from secondbrain.plugin import LABEL_MARK
-from secondbrain.sdk import Denied, Failed
+from kernel import kinds, syscalls
+from kernel.handles import Handles
+from kernel import security
+from kernel.dialogs import Answerer, Dialog, Dialogs
+from kernel.security import MAX_DEPTH, Chain, Policy, Question, Verdict
+from kernel.manifest import ManifestError, Method
+from kernel.plugin import LABEL_MARK
+from kernel.sdk import Denied, Failed
 
 if TYPE_CHECKING:
-    from floor.boxes import Box
+    from kernel.boxes import Box
 
-logger = logging.getLogger("floor.dispatch")
+logger = logging.getLogger("kernel.dispatch")
 
 CALL_TIMEOUT = 300.0       # seconds a plugin-to-plugin call may run (its own running time)
 POLICY_TIMEOUT = 10.0      # seconds a plugin's @policy may take over one request
@@ -45,7 +45,7 @@ JUDGE_TIMEOUT = 30.0       # seconds a plugin's approval mode may take over one 
 class Dispatcher:
     def __init__(self, answerer: Answerer | None = None, syscall_objects=None) -> None:
         """'answerer' is the front end's: it answers dialogs put to the person
-        (floor/dialogs.py), approvals among them."""
+        (kernel/dialogs.py), approvals among them."""
         self.handles = Handles()
         self.syscall_objects = syscall_objects if syscall_objects is not None else syscalls.standard()
         self.syscalls = syscalls.methods(self.syscall_objects)
@@ -56,7 +56,7 @@ class Dispatcher:
                              lambda mode: getattr(self.mode_owner(mode), "name", ""))
         self.reserved = set(syscalls.names(self.syscall_objects))
         self.on_stop = None                        # set by whoever runs the app: on_stop(restart: bool)
-        self.lifecycle = None                      # set by floor.lifecycle.Lifecycle, when plugins are managed
+        self.lifecycle = None                      # set by kernel.lifecycle.Lifecycle, when plugins are managed
         self.boxes: dict[str, "Box"] = {}          # every running box, by name
         self.providers: dict[str, "Box"] = {}      # capability -> the box providing it
         self.offering: set["Box"] = set()          # boxes whose capabilities and approval modes are on offer
@@ -75,7 +75,7 @@ class Dispatcher:
         """Make a box's capabilities callable. One provider per capability, one
         plugin per approval mode name, one definer per kind; and its members must
         fit their kinds as defined on disk right now (a member may load before
-        its definer: floor/kinds.py)."""
+        its definer: kernel/kinds.py)."""
         with self._lock:
             for mode in self.modes_of(box):
                 other = self.mode_owner(mode)
@@ -98,7 +98,7 @@ class Dispatcher:
                     raise Failed(str(e), "invalid") from None
             for cap in box.provides:
                 if cap in self.reserved:
-                    raise Failed(f"'{cap}' is provided by the floor", "conflict")
+                    raise Failed(f"'{cap}' is provided by the kernel", "conflict")
                 other = self.providers.get(cap)
                 if other is not None and other is not box and not other.dead:
                     raise Failed(f"'{cap}' is already provided by '{other.name}'", "conflict")
@@ -138,7 +138,7 @@ class Dispatcher:
         box, method = member
         try:
             with question.chain.paused():                       # the judge's time is not the asker's
-                answer = box.call(method.full_name, [question.data()], chain=Chain("floor"), timeout=JUDGE_TIMEOUT)
+                answer = box.call(method.full_name, [question.data()], chain=Chain("kernel"), timeout=JUDGE_TIMEOUT)
         except Failed as e:
             logger.warning("approval mode '%s' failed on %s: %s", mode, question.call, e)
             return None
@@ -146,7 +146,7 @@ class Dispatcher:
             logger.warning("approval mode '%s' answered %r; asking the person", mode, answer)
         return answer if isinstance(answer, bool) else None
 
-    # --- approval modes offered by plugins (see floor/syscalls/approvals.py) --------
+    # --- approval modes offered by plugins (see kernel/syscalls/approvals.py) --------
     # A mode is a method of the kind "approval_mode"; the mode's name is the method's.
     @staticmethod
     def modes_of(box: "Box") -> list[str]:
@@ -187,8 +187,8 @@ class Dispatcher:
             fn, policy_fn = self.syscalls[method]
             caller = self.caller(chain)
             named = _named(fn, caller, args, kwargs, method)
-            if chain.links:                            # the floor itself is not judged
-                verdict = policy_fn(caller, self._request(chain, method, named)) if policy_fn else policy.FREE
+            if chain.links:                            # the kernel itself is not judged
+                verdict = policy_fn(caller, self._request(chain, method, named)) if policy_fn else security.FREE
                 self._check(chain, method, verdict, named, label=getattr(fn, LABEL_MARK, ""))
             try:
                 value = fn(caller, *args, **kwargs)
@@ -211,7 +211,7 @@ class Dispatcher:
             raise Failed(f"calls nested more than {MAX_DEPTH} plugins deep: {chain} → {box.name}", "too_deep")
         if chain.links:
             named = _by_name(box, method, args, kwargs)
-            self._check(chain, method, policy.code(box.name, box.tree, box.report), named, call=f"run {method}",
+            self._check(chain, method, security.code(box.name, box.tree, box.report), named, call=f"run {method}",
                         label=f"use the plugin '{box.name}'", via=via)
             if _policy_of(box, method):               # the plugin's own rule for this method
                 self._check(chain, method, self._judge_policy(box, method, named, chain), named,
@@ -223,7 +223,7 @@ class Dispatcher:
         policy receives: the arguments by name, who asks, and the person's
         standing answers for the method ({"allow": [...], "deny": [...]})."""
         asker = self.boxes.get(chain.caller)
-        return {"args": named, "standing": policy.standing(method),
+        return {"args": named, "standing": security.standing(method),
                 "caller": {**(facts(asker) if asker else {"name": chain.caller}), "chain": str(chain)},
                 "context": dict(chain.tags)}
 
@@ -235,18 +235,18 @@ class Dispatcher:
         request = self._request(chain, method, dict(named))     # a copy: a policy can't change the call it judges
         try:
             with chain.paused():                      # the policy's time is not the asker's
-                answer = box.call(f"policy:{method}", [request], chain=Chain("floor", read_only=True),
+                answer = box.call(f"policy:{method}", [request], chain=Chain("kernel", read_only=True),
                                   timeout=POLICY_TIMEOUT)
         except (Failed, Denied) as e:
             logger.warning("%s: its policy for %s failed: %s", box.name, method, e)
             stopped = box.dead or self.providers.get(method.partition(".")[0]) is not box
             if stopped:                               # a process box that overran was stopped: nothing to allow now
                 raise Failed(f"'{box.name}' could not judge this request and was stopped: {e}", "unavailable") from None
-            return policy.Ask(f"'{box.name}' could not judge this request", f"{method}: its policy failed ({e})")
-        verdict = policy.from_data(answer)
-        if verdict is policy.INVALID:
+            return security.Ask(f"'{box.name}' could not judge this request", f"{method}: its policy failed ({e})")
+        verdict = security.from_data(answer)
+        if verdict is security.INVALID:
             logger.warning("%s: its policy for %s answered %r", box.name, method, answer)
-            return policy.Ask(f"'{box.name}' could not judge this request",
+            return security.Ask(f"'{box.name}' could not judge this request",
                               f"{method}: its policy answered {answer!r}, which is not an answer")
         return verdict
 
@@ -277,7 +277,7 @@ class Dispatcher:
     def caller(self, chain: Chain) -> syscalls.Caller:
         box = self.boxes.get(chain.caller) if chain.links else None
         if box is None:
-            return syscalls.Caller(chain.caller, chain.caller, "floor" if not chain.links else "unknown", chain, self)
+            return syscalls.Caller(chain.caller, chain.caller, "kernel" if not chain.links else "unknown", chain, self)
         return syscalls.Caller(box.name, box.key, box.tree, chain, self)
 
     def _check(self, chain: Chain, method: str, verdict: Verdict, named: dict, call: str | None = None,
@@ -296,7 +296,7 @@ class Dispatcher:
 
 def _who_started(chain: Chain) -> str:
     """The chain in plain words: "you, through agent and notes"."""
-    root = {"user": "you", "plugin": "a plugin on its own", "floor": "Second Brain"}.get(chain.root, chain.root)
+    root = {"user": "you", "plugin": "a plugin on its own", "kernel": "Second Brain"}.get(chain.root, chain.root)
     links = list(chain.links)
     if not links:
         return root
@@ -333,7 +333,7 @@ def _by_name(box: "Box", method: str, args: list, kwargs: dict) -> dict:
 
 
 def facts(box: "Box") -> dict:
-    """What the floor knows about a plugin, for whoever judges its request."""
+    """What the kernel knows about a plugin, for whoever judges its request."""
     m = getattr(box, "manifest", None)
     return {"name": box.name, "tree": box.tree, "trusted": box.tree == "bundled" or bool(box.report and box.report.trusted),
             "description": m.description if m else "", "provides": list(box.provides),

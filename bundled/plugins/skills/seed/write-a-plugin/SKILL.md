@@ -17,7 +17,7 @@ itself within a second or two, and its tools are offered to you from your next s
   member" (under Kinds) and "What gets refused, and what to write instead":
   info(topic="sdk", name="A plugin").
 - Read one small working plugin before writing your own. info(topic="plugins", name="code")
-  shows the file of the code plugin; read it with read_file. The app's templates/plugin.py is a
+  shows the file of the code plugin; read it with read_file. The app's docs/templates/plugin.py is a
   commented starting point.
 
 ## 3. Write it
@@ -25,7 +25,7 @@ itself within a second or two, and its tools are offered to you from your next s
 Save it as plugins/<name>.py in the workspace, or plugins/<name>/plugin.py when it needs helper
 files beside it (imported as `from .helper import thing`; a single file imports no siblings).
 
-    from secondbrain import Plugin, capability
+    from kernel import Plugin, capability
 
 
     class Weather(Plugin):
@@ -87,19 +87,19 @@ When validating or loading:
   message names the SDK call to use.
 - "self.sdk", "x = sdk", "db = sdk.db": pass sdk as an argument and write calls out in full.
 - A call with a computed name (sdk.call(...)), or sdk.kinds.call with a kind that is not in
-  quotes: the floor must see in the code what the plugin calls.
+  quotes: the kernel must see in the code what the plugin calls.
 - "__init__", "def on_load(self)", a @capability method without sdk: see section 3.
 - "is already defined by": another plugin defines that kind; use a different kind name.
 - "nobody defines the kind 'tol'": a misspelt kind. The plugin loads, but its method is not a tool.
 - "Loads, but not trusted", then pending with "needs your approval": it imports a library the
-  floor cannot see into (numpy, sqlite3, zipfile, asyncio, threading other than its locks). Prefer rewriting it with the SDK. If the library is truly
+  kernel cannot see into (numpy, sqlite3, zipfile, asyncio, threading other than its locks). Prefer rewriting it with the SDK. If the library is truly
   needed, tell the person which library and why; loading it needs their yes.
 
 When it runs (these are answers, not bugs to work around):
 - sdk.Denied "refused": the person said no. "lockdown": the approval mode refuses without
   asking. "unattended": nobody was there to ask (a helper, a scheduled job, startup). "never":
   it is never allowed (Second Brain's own files, another plugin's secrets). "undeclared": the
-  code makes a call the floor could not see in it. Never retry a Denied; say what was refused.
+  code makes a call the kernel could not see in it. Never retry a Denied; say what was refused.
 - sdk.Failed "unavailable": nothing active provides that capability right now; "closed": only
   the kind's definer may call that member.
 - An HTTP error status (404, 429) is an answer in reply["status"], not an exception.

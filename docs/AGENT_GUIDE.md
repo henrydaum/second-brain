@@ -5,15 +5,15 @@ against the code as it stands on 2026-11-21.*
 
 ## 1. What you are working with
 
-Second Brain is a small kernel, called **the floor**, that runs **plugins**.
+Second Brain is a small kernel, called **the kernel**, that runs **plugins**.
 There is no agent, no chat and no user interface yet: those will be plugins
 too. What exists today:
 
-- A plugin is a Python file you drop into a folder. The floor notices it
+- A plugin is a Python file you drop into a folder. The kernel notices it
   within a second or two, checks it, and runs it in its own process.
 - Plugin code cannot touch the world directly. It **asks**, through an object
   called `sdk`: `sdk.fs.read(path)`, `sdk.net.http(url)`,
-  `sdk.proc.run([...])`. The floor decides whether to allow each call.
+  `sdk.proc.run([...])`. The kernel decides whether to allow each call.
 - A plugin can **provide** methods of its own (a *capability*), which other
   plugins call the same way: `sdk.todo.add("buy milk")`.
 - A plugin can **require** capabilities; it loads only once something
@@ -47,7 +47,7 @@ list on it. Save them as `<data>/workspace/plugins/kv.py` and `todo.py`.
 ```python
 import json
 
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 
 class Kv(Plugin):
@@ -79,7 +79,7 @@ class Kv(Plugin):
 ```python
 import datetime
 
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 
 class Todo(Plugin):
@@ -139,29 +139,29 @@ What to notice:
   capability's name need not be the plugin's name, and one plugin may provide
   several.
 - **The class attributes are plain literals** (`name`, `description`,
-  `requires`, `settings`, `pip`): the floor reads them without running
+  `requires`, `settings`, `pip`): the kernel reads them without running
   your code. No `__init__`; set up in `on_load`.
 - **Relative paths are in the workspace**, so `data/kv.json` is
   `<data>/workspace/data/kv.json`. Writing there is free.
 - **No `open()`, `os`, `pathlib`, `subprocess`, `requests`**: the
-  floor refuses the plugin and tells you the `sdk` call to use instead. The
+  kernel refuses the plugin and tells you the `sdk` call to use instead. The
   pure standard library (`json`, `re`, `datetime`, `collections`,
   `dataclasses`, `math`, `urllib.parse`…) is fine.
 - Arguments and return values must be JSON-shaped: text, numbers, booleans,
   None, lists, dicts with text keys, bytes.
 
-## 4. Running the floor and calling your plugins
+## 4. Running the kernel and calling your plugins
 
-There is no front end yet, so you drive the floor from a few lines of Python.
+There is no front end yet, so you drive the kernel from a few lines of Python.
 Save this as `try.py` and run it with the repo on the path and the same data
 folder as in §2:
 `SECOND_BRAIN_DATA=/tmp/sb-play PYTHONPATH=/path/to/second-brain /path/to/second-brain/.venv/bin/python try.py`
 (on Windows, cmd.exe sets variables first: `set SECOND_BRAIN_DATA=%TEMP%\sb-play`, `set PYTHONPATH=C:\path\to\second-brain`, then `C:\path\to\second-brain\.venv\Scripts\python try.py`)
 
 ```python
-from floor import log, paths
-from floor.policy import Chain
-from floor.run import Floor
+from kernel import log, paths
+from kernel.security import Chain
+from kernel.run import Kernel
 
 
 def ask(dialog):                         # stands in for the user: every question reaches this
@@ -174,16 +174,16 @@ def ask(dialog):                         # stands in for the user: every questio
 
 paths.ensure_layout()
 log.setup(console=False)                 # the log goes to <data folder>/logs/second-brain.log
-floor = Floor(answerer=ask)
-floor.start()                            # loads every plugin; watches the folders
+kernel = Kernel(answerer=ask)
+kernel.start()                            # loads every plugin; watches the folders
 
 
 def call(method, *args, **kwargs):
-    return floor.dispatcher.dispatch(Chain("user"), method, list(args), kwargs)
+    return kernel.dispatcher.dispatch(Chain("user"), method, list(args), kwargs)
 
 
 try:
-    for p in floor.lifecycle.list():
+    for p in kernel.lifecycle.list():
         print(p["name"], p["state"], p["error"])
     print(call("todo.add", "buy milk"))
     print(call("todo.add", "write the guide"))
@@ -192,7 +192,7 @@ try:
     print(call("scripts.run", "summary.py", title="Today")["value"])   # {"value": ..., "printed": what it printed}
     print(call("todo.export", "/tmp/todo.md"))     # outside the workspace: the plugin's write asks
 finally:
-    floor.stop()                         # unloads everything
+    kernel.stop()                         # unloads everything
 ```
 
 It prints each plugin's state, then the answers:
@@ -213,21 +213,21 @@ Change files outside the workspace: 'workspace:todo' wants fs.write
 
 Things to know about this harness:
 
-- `call(...)` is you acting **as the floor**: those calls are not judged.
+- `call(...)` is you acting **as the kernel**: those calls are not judged.
   Calls your *plugins* make are judged, every time.
 - `ask` plays the user. It gets a dialog; for an approval, `dialog.question`
   has the fields `who` (the plugin asking, e.g. `workspace:todo`), `call`
   (`fs.write`), `title`, `detail`, `args` (the call's arguments by name),
   `chain`, `options`, and `ask` returns `"once"`, `"always"`, `"never"` or
   `"no"`. Without an answerer
-  (`Floor()`), every call that would ask is refused with `sdk.Denied`,
+  (`Kernel()`), every call that would ask is refused with `sdk.Denied`,
   code `unattended`.
 - Outside a plugin the two error classes are
-  `from secondbrain import Failed, Denied`; `call` raises them like any
+  `from kernel import Failed, Denied`; `call` raises them like any
   SDK call does.
 - The first line of a question is the chain: who started the work and which
   plugins it passed through (`user → todo`).
-- `python main.py` also runs the floor, until Ctrl-C or `kill`, and logs
+- `python main.py` also runs the kernel, until Ctrl-C or `kill`, and logs
   to the terminal — handy for watching plugins load while you edit them. Run
   it from the repo with the same data folder:
   `cd /path/to/second-brain && SECOND_BRAIN_DATA=/tmp/sb-play .venv/bin/python main.py`
@@ -236,9 +236,9 @@ Things to know about this harness:
 
 ## 5. The loop: write, check, fix
 
-1. Save the file. While the floor is running, it is picked up within a few
+1. Save the file. While the kernel is running, it is picked up within a few
    seconds; an edit reloads the plugin and whatever requires it.
-2. Look at its **state**: `floor.lifecycle.list()` from the harness, or
+2. Look at its **state**: `kernel.lifecycle.list()` from the harness, or
    `sdk.plugins.list()` from a plugin. Each entry has `name`, `state` and
    `error`:
 
@@ -252,7 +252,7 @@ Things to know about this harness:
    `call("plugins.validate", "todo.py")` (a file or plugin folder in the
    workspace's plugins folder, or a full path) answers `ok`, `trusted`, a
    `verdict` in words, `errors` and `warnings` — and `provides` and
-   `grants`, the capabilities it offers and the SDK calls the floor saw in
+   `grants`, the capabilities it offers and the SDK calls the kernel saw in
    its code. Members of a kind are checked against the kind's definition
    here too, and a kind another plugin already defines is an error ("would
    fail to load: the kind 'x' is already defined by 'y'").
@@ -284,7 +284,7 @@ The full reference, with every parameter, is **docs/SDK.md**. In short:
 | `sdk.proc` | run, start, status, stop | `sdk.proc.run(["git", "status"])` → `{code, stdout, stderr}` |
 | `sdk.scripts` | run, run_code, list | `sdk.scripts.run("summary.py", title="Today")` waits and returns `{"value": the script's value, "printed": what it printed}`; `run_code(source, ...)` does the same for source text; a folder script (`scripts/tidy/main.py` + helpers) runs as `run("tidy")` |
 | `sdk.caller`, `sdk.context`, `sdk.scope` | (attributes) | `sdk.caller` is the plugin that called you; `with sdk.scope(conversation="c12"):` tags every call made inside the block, and `sdk.context` reads the tags (docs/SDK.md, "Who called, and for what") |
-| `sdk.timers` | every, cancel, list | `every(60, "mail.poll", {"folder": "inbox"})` has the floor call one of your own methods every 60 s (1 to 86400) — any method of your class by name, `"_poll"` too; cancelled when you unload |
+| `sdk.timers` | every, cancel, list | `every(60, "mail.poll", {"folder": "inbox"})` has the kernel call one of your own methods every 60 s (1 to 86400) — any method of your class by name, `"_poll"` too; cancelled when you unload |
 | `sdk.threading` | start, join | `id = start("_fetch", {"url": u})` runs one of your own methods (private ones too) on a thread, on the chain of the call that started it; `join(ids, timeout=None)` → their results in order, or None if the time ran out; at most 32 running at once (docs/SDK.md, "Threads") |
 | `sdk.config`, `sdk.secrets` | read, write; reveal | your settings; names starting `secret_` are credentials (§8) |
 | `sdk.plugins` | list, describe, validate, load, unload, reload, install, uninstall | `describe(name)` lists a plugin's methods and parameters |
@@ -298,7 +298,7 @@ The full reference, with every parameter, is **docs/SDK.md**. In short:
 | any plugin's capability | `sdk.<capability>.<method>(...)` | `sdk.available()` lists what can be called right now |
 
 Write every call out in full, `sdk.fs.read(...)`. Don't keep `sdk.fs` in a
-variable or build method names at run time: the floor reads your code to see
+variable or build method names at run time: the kernel reads your code to see
 what it calls, and refuses what it can't see.
 
 A capability you can live without is just try/except — don't put it in
@@ -313,10 +313,10 @@ except sdk.Failed:
 
 ## 7. What is free, what asks, what is refused
 
-The floor judges every call your plugin makes, from its real arguments:
+The kernel judges every call your plugin makes, from its real arguments:
 
 - **Free:** reading; logging; your own settings; writing inside the workspace
-  and the temp folder; calling plugins whose code the floor trusts.
+  and the temp folder; calling plugins whose code the kernel trusts.
 - **Needs approval:** writing anywhere else; any web host not on the user's
   allowed list; any command not on it; *changing* another plugin's settings
   (reading them is free); shutting down. The approval mode decides how:
@@ -337,21 +337,21 @@ the folder; the host (not host:port; loopback addresses are hosts like any
 other); the library; or, for a command, the program and its first word if
 that is not an option or a path (`git status`, `uname`) — and from then on
 such calls are free, in this run and the next, for every plugin. These
-standing answers live in `<data>/settings.json` under `floor.standing`, one
+standing answers live in `<data>/settings.json` under `kernel.standing`, one
 table keyed by capability method (`fs.write`, `net.http`, `proc.run`,
 `notes.delete`, and `code` for libraries), each with an allow and a deny
 list; only the user's answers add to it (a plugin cannot), and to start
-clean you edit or delete that file while the floor is stopped. The same file holds `floor.approval_mode` (the user's choice).
+clean you edit or delete that file while the kernel is stopped. The same file holds `kernel.approval_mode` (the user's choice).
 
 **Libraries outside the pure standard library** (`numpy`, `PIL`, and also
 `sqlite3`, `zipfile`, `threading`, `asyncio`) are allowed, but the
-floor cannot see what they do, so the plugin is *untrusted*, and **running
+kernel cannot see what they do, so the plugin is *untrusted*, and **running
 its code needs a yes unless its libraries are on the allowed list**:
 
-- At startup, and whenever the floor reloads it by itself (its file changed,
+- At startup, and whenever the kernel reloads it by itself (its file changed,
   or a plugin it requires did), nobody is asked: it stays `pending` with
   "needs your approval".
-- `floor.lifecycle.load("name", chain=Chain("user"))` from the harness asks
+- `kernel.lifecycle.load("name", chain=Chain("user"))` from the harness asks
   the answerer. It returns the plugin's entry (read its `state` and
   `error`; a "no" does not raise).
 - A "once" is for that one load. The next reload needs a yes again, and so
@@ -362,7 +362,7 @@ its code needs a yes unless its libraries are on the allowed list**:
 Two more things to know today:
 
 - `pip = ["rapidfuzz"]` is only a declaration; nothing installs it yet.
-  Install it yourself into the floor's interpreter:
+  Install it yourself into the kernel's interpreter:
   `.venv/bin/pip install rapidfuzz`.
 - Prefer the SDK to a library whenever it can do the job (`sdk.net.http`
   rather than `requests`): what goes through the SDK can be approved call by
@@ -379,7 +379,7 @@ settings = {
 
 `self.settings["city"]` holds the value and is kept current: a write
 changes it at once, without a reload. `sdk.config.read("city")` reads the
-same from the floor; `sdk.config.write("city", "Oslo")` changes it. From the
+same from the kernel; `sdk.config.write("city", "Oslo")` changes it. From the
 harness, `call("config.write", "weather.city", "Oslo")` sets another
 plugin's.
 
@@ -388,7 +388,7 @@ A setting named `secret_...` never comes back from `config.read` as text
 logs and results): `sdk.config.read("secret_api_key")` gives a handle,
 `"<secret:weather.secret_api_key>"` (or `""` while it is unset, so
 `if not sdk.config.read("secret_api_key")` tells you to ask for it). Put the handle in a header, the query
-or the body of `sdk.net.http` and the floor swaps in the real value on the
+or the body of `sdk.net.http` and the kernel swaps in the real value on the
 way out. Only the plugin that declared a secret may use it: another plugin
 can read the handle's text, but sending it or revealing it is refused
 (`sdk.Denied`, code `never`). The value itself sits in plain text in
@@ -399,7 +399,7 @@ can read the handle's text, but sending it or revealing it is refused
 - **Helpers:** make the plugin a folder, `plugins/todo/plugin.py`, with
   helper files beside it, imported relatively (`from .render import table`).
   A script does the same as `scripts/todo/main.py` + helpers.
-- **Polling:** `sdk.timers.every(300, "todo.sweep")` has the floor call one
+- **Polling:** `sdk.timers.every(300, "todo.sweep")` has the kernel call one
   of your own methods every five minutes; no thread needed. The first run is
   after the first period; a tick still running when the next is due is skipped; the timer goes when the plugin
   unloads (docs/SDK.md, "Timers").
@@ -423,12 +423,12 @@ can read the handle's text, but sending it or revealing it is refused
   for. Whoever cares about tools lists them with `sdk.kinds.list("tool")`
   and calls one with `sdk.kinds.call("tool", name, args)`. A member is an
   ordinary method; a kind is defined by a plugin in its `kinds` attribute
-  (or by the floor: `approval_mode`, `dialog`). A worked example:
+  (or by the kernel: `approval_mode`, `dialog`). A worked example:
 
   ```python
   import datetime
 
-  from secondbrain import Plugin, capability
+  from kernel import Plugin, capability
 
 
   class Clock(Plugin):
@@ -452,16 +452,16 @@ can read the handle's text, but sending it or revealing it is refused
   docstring, parameters and a JSON Schema built from the annotations and the
   `Args:` lines, and `sdk.kinds.call("tool", "clock.now", {"zone": "local"})`
   calls it. A kind nobody defines still loads, with a note in
-  `sdk.plugins.list()`. Write the kind's name in quotes; the floor needs to
+  `sdk.plugins.list()`. Write the kind's name in quotes; the kernel needs to
   see it. The whole story — defining a kind, closed kinds, approval modes
   and dialogs — is in docs/SDK.md, "Kinds".
-- **Answering dialogs, offering an approval mode:** members of the floor's
-  kinds `dialog` and `approval_mode` (docs/SDK.md, "The floor's two kinds").
+- **Answering dialogs, offering an approval mode:** members of the kernel's
+  kinds `dialog` and `approval_mode` (docs/SDK.md, "The kernel's two kinds").
 - **A plain name for a method:** `@capability("notes", label="delete a note")`
   — what the user sees in approval questions instead of `notes.delete`.
 - **Your own rule for a method:** `@policy("notes.delete")` on a method
   `(self, sdk, request)` that answers `None`, `sdk.ask(...)` or
-  `sdk.never(...)`; the floor runs it, read-only, before the method
+  `sdk.never(...)`; the kernel runs it, read-only, before the method
   (docs/SDK.md, "Judging your own methods").
 
 ## 10. Not there yet

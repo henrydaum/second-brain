@@ -1,11 +1,11 @@
-"""Boxes, from the floor's side: start one, call into it, stop it.
+"""Boxes, from the kernel's side: start one, call into it, stop it.
 
 A box runs one plugin (or one script run) with an SDK, and every SDK call the
-code makes comes back to the floor's dispatcher (floor/dispatch.py). Two kinds,
+code makes comes back to the kernel's dispatcher (kernel/dispatch.py). Two kinds,
 one interface (docs/BOXES.md). A ProcessBox is a child process (python -I)
 talking over the wire: a crash, a leak or a runaway loop stays inside it and it
 can be killed — but it is NOT a security wall: the child runs as the same user.
-An InlineBox is the same loader and SDK inside the floor's own process, only
+An InlineBox is the same loader and SDK inside the kernel's own process, only
 for code that ships with the app: inline means trusted.
 
 Both JSON-normalise every value that crosses, so a plugin sees the same data
@@ -30,26 +30,33 @@ import time
 from pathlib import Path
 from typing import Any
 
-from floor import paths, policy, validator
-from floor.syscalls import config
-from floor.dispatch import Dispatcher
-from floor.policy import Chain
-from secondbrain import loader, wire
-from secondbrain.box import OWN, Owned, invoke, prepare
-from secondbrain.manifest import Manifest, read_script
-from secondbrain.sdk import SDK, Failed, Terminated
+from kernel import paths, security, validator
+from kernel.syscalls import config
+from kernel.dispatch import Dispatcher
+from kernel.security import Chain
+from kernel import loader, wire
+from kernel.sandbox import OWN, Owned, invoke, prepare
+from kernel.manifest import Manifest, read_script
+from kernel.sdk import SDK, Failed, Terminated
 
-logger = logging.getLogger("floor.boxes")
+logger = logging.getLogger("kernel.boxes")
 
 START_TIMEOUT = 60.0       # seconds to import the code and answer 'ready'
 LOAD_TIMEOUT = 60.0        # seconds on_load may run — or the plugin's own 'timeout', when that is longer...
 LOAD_TIMEOUT_MAX = 600.0   # ...up to this: a hanging on_load holds up every other load, and shutdown
 STOP_GRACE = 5.0           # seconds for calls in flight to finish, then for on_unload, then to exit
 MEMORY_MB = 4096           # memory ceiling for a process box (Linux)
-MAX_REQUESTS = 64          # requests one process box may have waiting on the floor at once
+MAX_REQUESTS = 64          # requests one process box may have waiting on the kernel at once
 MAX_CALLS = 128            # calls one box may be running at once; more are refused as 'busy'
 ENV_KEEP = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE",                 # nothing else is passed on
             "SYSTEMROOT", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PATHEXT", "COMSPEC", "WINDIR")   # Windows
+
+def boot() -> str:
+    """The child's first line: the box side of the kernel and nothing else of it (the package's path is emptied)."""
+    here = str(paths.ROOT_DIR)
+    return (f"import sys; sys.path.insert(0, {here!r}); import kernel.sandbox as b; sys.path.remove({here!r}); "
+            "sys.modules['kernel'].__path__ = []; b.main()")
+
 
 _numbers = itertools.count(1)
 _naming = threading.Lock()          # naming a script's box and enlisting it are one step (two runs of one script at once)
@@ -92,14 +99,14 @@ class Box:
         if self.dead:
             raise Failed(f"'{self.name}' is not running", "box_exited")
         chain = chain or Chain()
-        floor_call = method.startswith("__")             # the floor's own stream/release calls
+        kernel_call = method.startswith("__")             # the kernel's own stream/release calls
         args, kwargs = list(args or []), dict(kwargs or {})
         who = self.name if method.startswith(OWN) else chain.caller    # a thread or a tick: the handles are the plugin's own
-        if not floor_call:
+        if not kernel_call:
             h = self.dispatcher.handles
             args, kwargs = h.localize(self, args, who), h.localize(self, kwargs, who)
         with self._idle:
-            if waited and not floor_call and self._busy >= MAX_CALLS:
+            if waited and not kernel_call and self._busy >= MAX_CALLS:
                 raise Failed(f"'{self.name}' is already running {MAX_CALLS} calls; try again", "busy", True)
             self._busy += waited
         try:
@@ -108,7 +115,7 @@ class Box:
             with self._idle:
                 self._busy -= waited
                 self._idle.notify_all()
-        return value if floor_call else self.dispatcher.handles.export(self, value, who)
+        return value if kernel_call else self.dispatcher.handles.export(self, value, who)
 
     def stop(self, unload: bool = True) -> None:
         """Hide its capabilities, let calls in flight finish, run on_unload
@@ -214,10 +221,7 @@ class ProcessBox(Box):
         env = {k: os.environ[k] for k in ENV_KEEP if k in os.environ}
         env["TMPDIR"] = str(self.cwd)
         env["MALLOC_ARENA_MAX"] = "2"                    # one malloc arena per thread would eat the memory ceiling
-        here = str(paths.ROOT_DIR)
-        boot = (f"import sys; sys.path.insert(0, {here!r}); import secondbrain.box as b; "
-                f"sys.path.remove({here!r}); b.main()")
-        self.proc = subprocess.Popen([sys.executable, "-I", "-X", "utf8", "-c", boot], stdin=subprocess.PIPE,
+        self.proc = subprocess.Popen([sys.executable, "-I", "-X", "utf8", "-c", boot(), "box"], stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=self.cwd, env=env)
         for target in (self._read, self._drain_stderr):
             t = threading.Thread(target=target, name=f"{self.package}-{target.__name__}", daemon=True)
@@ -414,7 +418,7 @@ class InlineBox(Box):
         token = _current.set(clock.chain.timed(clock))
         who = (chain.caller, dict(chain.tags))           # for sdk.caller and sdk.context
         try:
-            if timeout:                                  # a hung call must not hang the floor (the thread can't be killed)
+            if timeout:                                  # a hung call must not hang the kernel (the thread can't be killed)
                 ctx = contextvars.copy_context()
                 args, kwargs = wire.roundtrip(args), wire.roundtrip(kwargs)
                 return wire.roundtrip(_with_grace(lambda: ctx.run(invoke, self, method, args, kwargs, *who), timeout, clock, self))
@@ -425,7 +429,7 @@ class InlineBox(Box):
             raise Failed(f"'{self.name}' is not running" + (f": {self.why}" if self.why else ""), "box_exited") from None
         except KeyboardInterrupt:
             raise
-        except BaseException as e:  # noqa: BLE001 — SystemExit from a plugin must not stop the floor
+        except BaseException as e:  # noqa: BLE001 — SystemExit from a plugin must not stop the kernel
             self.log.exception("%s raised", method)
             raise Failed(f"{type(e).__name__}: {e}", "error") from e
         finally:
@@ -488,7 +492,7 @@ def _where(name: str, root: Path, files: dict[str, str]) -> tuple[str, str, vali
     for rel, sha in files.items():
         data = (root / rel).read_bytes()
         if hashlib.sha256(data).hexdigest() != sha:
-            raise Failed(f"{rel} changed after the floor read it; read the plugin again", "changed")
+            raise Failed(f"{rel} changed after the kernel read it; read the plugin again", "changed")
         sources[rel] = data
     report = validator.validate(sources)
     if not report.ok:
@@ -511,9 +515,9 @@ def open_plugin(manifest: Manifest, dispatcher: Dispatcher, where: str | None = 
     if where == "inline" and needed == "process":
         reasons = "; ".join(str(w) for w in report.warnings) or f"it lives in the {tree} tree, not the app's own"
         raise Failed(f"'{manifest.name}' must run in a process: {reasons}", "invalid")
-    chain = chain or Chain("floor")
+    chain = chain or Chain("kernel")
     dispatcher.policy.check(chain, dispatcher.caller(chain).key, f"load {manifest.name}",
-                            policy.code(manifest.name, tree, report), label=f"load the plugin '{manifest.name}'")
+                            security.code(manifest.name, tree, report), label=f"load the plugin '{manifest.name}'")
     process = (where or needed) == "process" or (manifest.subprocess and where != "inline")
     extra = {"memory_mb": manifest.memory_mb} if process else {}
     box = (ProcessBox if process else InlineBox)(manifest.name, dispatcher, tree=tree, root=manifest.root, files=manifest.files,
@@ -562,9 +566,9 @@ def run_script(path: str | Path, dispatcher: Dispatcher, entry: str = "main", ch
         raise Failed(f"{sm.path.name} has no function '{entry}(sdk, ...)'", "unavailable")
     name = f"script:{sm.name}"
     tree, _, report = _where(name, sm.root, sm.files)
-    chain = chain or Chain("floor")
+    chain = chain or Chain("kernel")
     dispatcher.policy.check(chain, dispatcher.caller(chain).key, f"run {shown or sm.path.name}",
-                            policy.code(name, tree, report, "it" if shown else ""),
+                            security.code(name, tree, report, "it" if shown else ""),
                             label=f"run {shown or 'the script ' + sm.path.name}")
     with _naming:
         if name in dispatcher.boxes:                   # the same script already running: number this run

@@ -8,12 +8,12 @@ import textwrap
 
 import pytest
 
-from secondbrain import SDK, manifest
-from secondbrain.manifest import ManifestError
-from secondbrain.sdk import Failed
+from kernel import SDK, manifest
+from kernel.manifest import ManifestError
+from kernel.sdk import Failed
 
 HEALTH = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class HealthTracker(Plugin):
     name = "health_tracker"
@@ -45,7 +45,7 @@ class HealthTracker(Plugin):
 
 # The old /clear command, written against the new contract.
 CLEAR = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Clear(Plugin):
     name = "clear_command"
@@ -71,7 +71,7 @@ class Clear(Plugin):
         return "Conversation cleared."
 '''
 
-PREFIX = "from secondbrain import Plugin, capability\n"
+PREFIX = "from kernel import Plugin, capability\n"
 
 
 def write(tmp_path, text, name="plugin.py"):
@@ -128,7 +128,7 @@ def test_sdk_may_be_handed_to_helpers_and_a_string_is_just_a_string(tmp_path):
 def test_folder_plugin_follows_relative_imports(tmp_path):
     folder = tmp_path / "notes"
     write(folder, '''
-        from secondbrain import Plugin, capability
+        from kernel import Plugin, capability
         from .search import find
         from . import util
         class Notes(Plugin):
@@ -153,10 +153,10 @@ def test_a_plugin_cannot_reach_files_outside_itself(tmp_path):
         manifest.read(tmp_path / "empty")
     write(tmp_path, "X = 1\n", "helper.py")
     with pytest.raises(ManifestError):
-        manifest.read(write(tmp_path, "from secondbrain import Plugin\nfrom .helper import X\nclass P(Plugin):\n    name = 'p'\n", "p.py"))
+        manifest.read(write(tmp_path, "from kernel import Plugin\nfrom .helper import X\nclass P(Plugin):\n    name = 'p'\n", "p.py"))
     for source in ("from ..other import X", "from .nothere import X"):
         folder = tmp_path / "p"
-        write(folder, f"from secondbrain import Plugin\n{source}\nclass P(Plugin):\n    name = 'p'\n", "plugin.py")
+        write(folder, f"from kernel import Plugin\n{source}\nclass P(Plugin):\n    name = 'p'\n", "plugin.py")
         with pytest.raises(ManifestError):
             manifest.read(folder)
 
@@ -170,10 +170,10 @@ def test_a_plugin_cannot_reach_files_outside_itself(tmp_path):
     ("class X(Plugin):\n    name = 'x'\n    requires = ['db.insert']", None, "'db'"),   # no line given here
     # the file's shape
     ("x = 1", None, "Plugin"),
-    ("from secondbrain import capability as cap\nclass X(Plugin):\n    name = 'x'", 2, "rename"),
-    # a provided method the floor could not call as written
+    ("from kernel import capability as cap\nclass X(Plugin):\n    name = 'x'", 2, "rename"),
+    # a provided method the kernel could not call as written
     ("class X(Plugin):\n    name = 'x'\n    @capability('a')\n    async def go(self, sdk): pass", 5, "def go(self, sdk"),
-    # an SDK use the floor cannot see through
+    # an SDK use the kernel cannot see through
     ("class X(Plugin):\n    name = 'x'\n    def on_load(self, sdk):\n        db = sdk.db\n        db.insert()", 5, "sdk.db.<method>"),
     ("class X(Plugin):\n    name = 'x'\n    def on_load(self, sdk):\n        n = 'db.insert'\n        sdk.call(n)", 6, "sdk.<capability>.<method>"),
 ])
@@ -188,7 +188,7 @@ def test_a_broken_plugin_is_refused_with_file_line_and_what_to_write(tmp_path, t
 
 def test_template_is_a_valid_plugin():
     from pathlib import Path
-    m = manifest.read(Path(__file__).resolve().parent.parent / "templates" / "plugin.py")
+    m = manifest.read(Path(__file__).resolve().parent.parent / "docs" / "templates" / "plugin.py")
     assert m.provides == ("greet",) and m.grants == ("clock.now", "log.info")
 
 
@@ -196,7 +196,7 @@ def test_read_script(tmp_path):
     p = write(tmp_path, "def main(sdk, n=1):\n    sdk.log.info(n)\n    return n * 2\ndef helper(x):\n    return x\n", "double.py")
     sm = manifest.read_script(p)
     assert sm.functions == ("main",) and sm.grants == ("log.info",) and list(sm.files) == ["double.py"]
-    with pytest.raises(ManifestError, match="async"):      # the floor calls it without awaiting
+    with pytest.raises(ManifestError, match="async"):      # the kernel calls it without awaiting
         manifest.read_script(write(tmp_path, "async def main(sdk):\n    sdk.log.info('hi')\n", "hello.py"))
 
 
@@ -232,3 +232,16 @@ def test_anything_missing_raises_failed_so_try_except_works():
         raise SDK.Denied("no")
     except SDK.Failed as exc:             # a broad except catches refusals too
         assert exc.code == "denied"
+
+
+def test_the_box_side_of_the_kernel_imports_nothing_else_from_it():
+    """What runs inside a box (the front door, plugin, sdk, sandbox, wire, loader) is stdlib-only."""
+    import ast
+    from pathlib import Path
+    box_side = {"__init__", "plugin", "sdk", "sandbox", "wire", "loader"}
+    for name in box_side:
+        tree = ast.parse((Path(manifest.__file__).parent / f"{name}.py").read_text())
+        for node in ast.walk(tree):
+            modules = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""] if isinstance(node, ast.ImportFrom) else []
+            for m in modules:
+                assert not m.startswith("kernel") or m.split(".")[1:2] in ([], *[[x] for x in box_side]), f"{name}.py imports {m}"

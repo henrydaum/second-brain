@@ -5,7 +5,7 @@ whether a command is *safe* — no program can decide that about another — so
 everything is asked by default, and this module only finds reasons not to ask:
 segments() splits a line into its commands, command_prefix() names one
 ("git push"), read_only() knows the look-don't-touch ones. The rule for
-sdk.proc (floor/rules.py, runs) puts them together; docs/POLICY.md §2.
+sdk.proc (kernel/rules.py, runs) puts them together; docs/POLICY.md §2.
 
 Every function can only say "I recognise this" or stay silent. A mistake in
 the silent direction costs the person a question; every doubtful case below
@@ -20,7 +20,7 @@ import stat
 from pathlib import Path
 from typing import Any
 
-from floor import paths
+from kernel import paths
 
 WINDOWS = os.name == "nt"
 
@@ -324,9 +324,9 @@ def _ls(words: list[str]) -> bool:
 
 def _cat(words: list[str], cwd: Any) -> bool:
     """cat of files fs.read would hand over anyway — regular files, none of the
-    floor's own records, within fs.read's size limit — so allowing it removes
+    kernel's own records, within fs.read's size limit — so allowing it removes
     a question, not a boundary."""
-    from floor.syscalls import fs, resolve_path
+    from kernel.syscalls import fs, resolve_path
     operands = _operands(words, CAT_SHORT, CAT_LONG)
     if not operands or any(word == "-" or _expands(word) for word in operands):
         return False
@@ -345,5 +345,5 @@ def _cat(words: list[str], cwd: Any) -> bool:
 
 def folder(cwd: Any) -> Path:
     """Where proc runs a command given this 'cwd' (as proc does: the workspace by default)."""
-    from floor.syscalls import resolve_path
+    from kernel.syscalls import resolve_path
     return paths.WORKSPACE.path if cwd is None else resolve_path(cwd)

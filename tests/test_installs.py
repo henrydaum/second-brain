@@ -10,11 +10,11 @@ import textwrap
 import pytest
 
 from conftest import log_lines
-from floor import installs, paths, store
-from floor.dispatch import Dispatcher
-from floor.lifecycle import Lifecycle
-from floor.policy import Chain
-from secondbrain import Denied
+from kernel import installs, paths, store
+from kernel.dispatch import Dispatcher
+from kernel.lifecycle import Lifecycle
+from kernel.security import Chain
+from kernel import Denied
 
 
 class Asker:
@@ -66,7 +66,7 @@ def life(logfile, pip, asker):
 def source(name, pip=(), settings=None, hooks=True, extra=""):
     settings = settings if settings is not None else {"trace": {"default": ""}}
     body = f'''
-        from secondbrain import Plugin, capability
+        from kernel import Plugin, capability
 
         class P(Plugin):
             name = "{name}"
@@ -111,7 +111,7 @@ def call(life, method, *args, chain=None):
 
 
 ADMIN = textwrap.dedent('''
-    from secondbrain import Plugin, capability
+    from kernel import Plugin, capability
 
     class Admin(Plugin):
         name = "admin"
@@ -158,7 +158,7 @@ def test_a_failed_install_fails_the_load_and_records_nothing(life, pip):
         def on_install(self, sdk):
             raise RuntimeError("no")
     '''))
-    store.write("settings", {"floor.approval_mode": "yolo"})
+    store.write("settings", {"kernel.approval_mode": "yolo"})
     life.start()
     p = state(life, "bad")
     assert p["state"] == "failed" and "No matching distribution" in p["error"]     # pip's own last lines
@@ -167,7 +167,7 @@ def test_a_failed_install_fails_the_load_and_records_nothing(life, pip):
 
 
 def test_edits_follow_pip_and_settings(life, pip, asker):
-    store.write("settings", {"floor.approval_mode": "yolo"})
+    store.write("settings", {"kernel.approval_mode": "yolo"})
     write("ed", source("ed", pip=["one", "two"], settings={"a": {"default": 1}, "b": {"default": 2}, "c": {"default": 3}, "trace": {"default": ""}}))
     life.start()
     assert pip.runs == [["install", "one", "two"]]
@@ -185,8 +185,8 @@ def test_edits_follow_pip_and_settings(life, pip, asker):
 # --- uninstalling ------------------------------------------------------------------------
 
 def test_deleting_the_file_uninstalls_only_what_nobody_else_needs(life, pip, logfile, monkeypatch):
-    monkeypatch.setattr(installs, "floor_needs", lambda: {"pytest"})
-    store.write("settings", {"floor.approval_mode": "yolo"})
+    monkeypatch.setattr(installs, "kernel_needs", lambda: {"pytest"})
+    store.write("settings", {"kernel.approval_mode": "yolo"})
     write("other", source("other", pip=["shared"], hooks=False))
     path = write("gone", source("gone", pip=["shared", "mine", "already-here", "pytest"]))
     life.start()
@@ -194,7 +194,7 @@ def test_deleting_the_file_uninstalls_only_what_nobody_else_needs(life, pip, log
     path.unlink()
     life.sync()
     assert installs.entry("gone") is None and "gone.trace" not in settings()
-    # not 'shared' (other declares it), not the preinstalled one, not the floor's own
+    # not 'shared' (other declares it), not the preinstalled one, not the kernel's own
     assert pip.runs[-1] == ["uninstall", "-y", "mine"]
     assert any("goodbye from on_uninstall" in line for line in log_lines(logfile))
     assert not (paths.DATA_DIR / "uninstall" / "gone").exists()

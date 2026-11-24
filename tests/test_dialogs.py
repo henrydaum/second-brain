@@ -1,28 +1,28 @@
 """Dialogs: the kind "dialog" a plugin marks its dialog method with, the plugin
-attributes (autoload, subprocess, timeout, memory_mb), the floor's broadcast of
+attributes (autoload, subprocess, timeout, memory_mb), the kernel's broadcast of
 each dialog to every answerer, sdk.dialog, and approvals answered through a dialog.
 
 Tenets pinned: 11 (a dialog reaches every answerer, the first answer wins and the rest are
 cancelled; it waits until answered; stopping the app ends it), 4 (nobody there means no) and
-8 (the kind "dialog" is the floor's own)."""
+8 (the kind "dialog" is the kernel's own)."""
 import textwrap
 import threading
 import time
 
 import pytest
 
-from floor import boxes, kinds, paths, policy
-from floor.dialogs import Dialog, Dialogs
-from floor.dispatch import Dispatcher
-from floor.lifecycle import Lifecycle
-from floor.policy import Chain
-from floor.registry import NOT_AUTOLOADED
-from secondbrain import Denied, Failed, manifest
-from secondbrain.manifest import ManifestError
+from kernel import boxes, kinds, paths, security
+from kernel.dialogs import Dialog, Dialogs
+from kernel.dispatch import Dispatcher
+from kernel.lifecycle import Lifecycle
+from kernel.security import Chain
+from kernel.registry import NOT_AUTOLOADED
+from kernel import Denied, Failed, manifest
+from kernel.manifest import ManifestError
 
 SCREEN = '''
 import time
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Screen(Plugin):
     name = "screen"
@@ -49,7 +49,7 @@ class Screen(Plugin):
 '''
 
 ASKER = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Asker(Plugin):
     name = "asker"
@@ -90,7 +90,7 @@ def put(tree, name, source):
     return folder / f"{name}.py"
 
 
-def floor(person=None, plugins=(("bundled", "screen", SCREEN), ("workspace", "asker", ASKER))):
+def kernel(person=None, plugins=(("bundled", "screen", SCREEN), ("workspace", "asker", ASKER))):
     paths.ensure_layout()
     for tree, name, source in plugins:
         put(tree, name, source)
@@ -127,21 +127,21 @@ def waits_for(check, seconds=5.0):
     ("    @capability('c', kind='dialog')\n    def a(self, sdk, dialog):\n        pass\n"
      "    @capability('c', kind='dialog')\n    def b(self, sdk, dialog):\n        pass\n", "one dialog method"),
     ("    @capability('c', kind='dialog')\n    def a(self, sdk):\n        pass\n", "a dialog is written"),
-    ("    kinds = {'dialog': {'description': 'mine'}}\n", "floor's own"),
+    ("    kinds = {'dialog': {'description': 'mine'}}\n", "kernel's own"),
     ("    timeout = 0\n", "timeout"),
 ])
 def test_bad_dialogs_and_attributes_are_refused(tmp_path, body, error):
     p = tmp_path / "bad.py"
-    p.write_text("from secondbrain import Plugin, capability\nclass B(Plugin):\n    name = 'b'\n" + body)
+    p.write_text("from kernel import Plugin, capability\nclass B(Plugin):\n    name = 'b'\n" + body)
     with pytest.raises(ManifestError, match=error):
-        kinds.check(manifest.read(p), kinds.definitions([]))      # the floor's rules, on what the reader read
+        kinds.check(manifest.read(p), kinds.definitions([]))      # the kernel's rules, on what the reader read
 
 
 # --- the attributes at work ---------------------------------------------------------------------
 
 SLOW = '''
 import time
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Slow(Plugin):
     name = "slow"
@@ -156,7 +156,7 @@ class Slow(Plugin):
 '''
 
 LATER = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Later(Plugin):
     name = "later"
@@ -169,7 +169,7 @@ class Later(Plugin):
 
 
 def test_subprocess_timeout_and_memory(stop):
-    life = floor(plugins=[("bundled", "slow", SLOW)])
+    life = kernel(plugins=[("bundled", "slow", SLOW)])
     stop(life)
     box = life.registry.records["slow"].box
     assert box.where == "process" and box.memory_mb == 512 and box.timeout == 1.0   # bundled, yet its own process
@@ -180,7 +180,7 @@ def test_subprocess_timeout_and_memory(stop):
 
 
 def test_autoload_false_waits_to_be_asked(stop):
-    life = floor(plugins=[("workspace", "later", LATER)])
+    life = kernel(plugins=[("workspace", "later", LATER)])
     stop(life)
     (entry,) = life.list()
     assert entry["state"] == "pending" and entry["error"] == NOT_AUTOLOADED and entry["autoload"] is False
@@ -222,7 +222,7 @@ def test_nobody_means_no_answer_and_a_late_answer_is_waited_for():
     assert dialogs.ask(Dialog("Anyone?")) == "late" and time.monotonic() - started >= 1.0   # waited, however long
 
 
-def test_stopping_the_floor_ends_an_open_dialog():
+def test_stopping_the_kernel_ends_an_open_dialog():
     dialogs = Dialogs(FakeDispatcher())
     silent = Person(None, delay=30.0)
     dialogs.add(silent)
@@ -240,7 +240,7 @@ def test_stopping_the_floor_ends_an_open_dialog():
 # --- sdk.dialog ---------------------------------------------------------------------------------
 
 def test_a_plugin_asks_and_a_dialog_plugin_answers(stop):
-    life = floor()
+    life = kernel()
     stop(life)
     assert {p["name"]: p["members"] for p in life.list()} == {"asker": {}, "screen": {"screen.show": "dialog"}}
     assert call(life, "asker.ask", "Name?") == "from screen"
@@ -251,7 +251,7 @@ def test_a_plugin_asks_and_a_dialog_plugin_answers(stop):
 
 def test_the_person_and_a_plugin_race(stop):
     person = Person("typed")
-    life = floor(person)
+    life = kernel(person)
     stop(life)
     assert call(life, "asker.ask", "slow: name?") == "typed"          # screen takes a second and says nothing
     assert waits_for(lambda: list(paths.WORKSPACE.path.glob("cancelled-*.txt")))   # screen heard it was answered
@@ -259,10 +259,10 @@ def test_the_person_and_a_plugin_race(stop):
 
 
 def test_asking_needs_someone_there(stop):
-    life = floor()
+    life = kernel()
     stop(life)
     with pytest.raises(Denied) as err:
-        call(life, "asker.ask", "Name?", chain=Chain("floor"))         # not started by the person
+        call(life, "asker.ask", "Name?", chain=Chain("kernel"))         # not started by the person
     assert err.value.code == "unattended"
     assert call(life, "screen.ask_myself") == "from screen"             # its own question: it may be the person's channel
 
@@ -272,7 +272,7 @@ def test_asking_needs_someone_there(stop):
     ({"type": "integer", "default": "7"}, "not a possible answer"),
 ])
 def test_bad_questions_are_refused(stop, kwargs, error):
-    life = floor()
+    life = kernel()
     stop(life)
     with pytest.raises(Failed, match=error):
         call(life, "asker.ask", "Q", **kwargs)
@@ -281,17 +281,17 @@ def test_bad_questions_are_refused(stop, kwargs, error):
 # --- approvals through a dialog -----------------------------------------------------------------
 
 def test_approvals_go_to_a_dialog_plugin(stop, tmp_path):
-    life = floor()
+    life = kernel()
     stop(life)
     target = tmp_path / "outside" / "a.md"
     target.parent.mkdir()
     assert call(life, "asker.write", str(target)) == 2                 # screen answered "always"
-    assert policy.standing("fs.write") == {"allow": [str(target.parent)], "deny": []}
+    assert security.standing("fs.write") == {"allow": [str(target.parent)], "deny": []}
 
 
 STUCK = '''
 import time
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Stuck(Plugin):
     name = "stuck"
@@ -307,7 +307,7 @@ class Stuck(Plugin):
 def test_a_dialog_plugin_unloaded_mid_question_does_not_hang_the_asker(stop, monkeypatch, subprocess):
     monkeypatch.setattr(boxes, "STOP_GRACE", 0.5)
     source = STUCK if subprocess else STUCK.replace("    subprocess = True\n", "")
-    life = floor(plugins=[("bundled", "stuck", source), ("workspace", "asker", ASKER)])
+    life = kernel(plugins=[("bundled", "stuck", source), ("workspace", "asker", ASKER)])
     stop(life)
     box = life.registry.records["stuck"].box
     assert box.where == ("process" if subprocess else "inline")
@@ -323,12 +323,12 @@ def test_a_dialog_plugin_unloaded_mid_question_does_not_hang_the_asker(stop, mon
     assert box.dead
 
 
-def test_stopping_the_floor_answers_no_to_every_open_question(stop):
-    from floor.run import Floor
+def test_stopping_the_kernel_answers_no_to_every_open_question(stop):
+    from kernel.run import Kernel
     paths.ensure_layout()
     put("workspace", "asker", ASKER)
     silent = Person(None, delay=60.0)
-    f = Floor(answerer=silent)
+    f = Kernel(answerer=silent)
     f.start()
     outcomes = {}
 

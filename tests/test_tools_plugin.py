@@ -10,17 +10,17 @@ import textwrap
 
 import pytest
 
-from floor import installs, paths, store
-from floor.dispatch import Dispatcher
-from floor.lifecycle import Lifecycle
-from floor.policy import Chain
-from secondbrain import Failed
+from kernel import installs, paths, store
+from kernel.dispatch import Dispatcher
+from kernel.lifecycle import Lifecycle
+from kernel.security import Chain
+from kernel import Failed
 
 # Stands in for the agent plugin: defines the kind 'tool' the way SPEC-2 says the agent will,
 # and calls tools through sdk.kinds the way the agent will. Loses the kind to a bundled
 # agent once one exists (the first definer by name wins), which is fine: the kind is still there.
 STANDIN = '''
-    from secondbrain import Plugin, capability
+    from kernel import Plugin, capability
 
     class StandIn(Plugin):                  # calls tools the way the agent does (the agent defines the kind)
         name = "standin"
@@ -42,7 +42,7 @@ STANDIN = '''
 
 # Answers the person's side of a dialog, so ask_question has someone to ask.
 SCREEN = '''
-    from secondbrain import Plugin, capability
+    from kernel import Plugin, capability
 
     class Screen(Plugin):
         name = "screen"
@@ -75,7 +75,7 @@ def life(tmp_path, logfile, monkeypatch):
     paths.relocate(tmp_path / "data")                         # no bundled=: the real bundled plugins load
     paths.ensure_layout()
     monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
-    store.write("settings", {"floor.approval_mode": "yolo"})
+    store.write("settings", {"kernel.approval_mode": "yolo"})
     put("plugins", "standin.py", STANDIN)
     put("plugins", "screen.py", SCREEN)
     put("notes", "a.md", "alpha\nbeta\ngamma\n")
@@ -314,13 +314,13 @@ def test_info_menu_and_the_sdk_guide_by_section(life):
 
 
 def test_validate_fails_a_broken_plugin_and_reports_a_good_ones_state(life):
-    put("plugins", "broken.py", "import os\nfrom secondbrain import Plugin\n\nclass Broken(Plugin):\n    name = 'broken'\n")
+    put("plugins", "broken.py", "import os\nfrom kernel import Plugin\n\nclass Broken(Plugin):\n    name = 'broken'\n")
     with pytest.raises(Failed) as err:
         via_kind(life, "tools.validate", path="broken.py")
     assert err.value.code == "invalid" and "Will not load" in str(err.value) and "os" in str(err.value)
     good = call(life, "tools.validate", "plugins/standin.py")
     assert "Passes" in good and "The plugin 'standin' is active" in good
-    put("plugins", "later.py", "from secondbrain import Plugin\n\nclass Later(Plugin):\n    name = 'later'\n")
+    put("plugins", "later.py", "from kernel import Plugin\n\nclass Later(Plugin):\n    name = 'later'\n")
     assert "Passes" in call(life, "tools.validate", "later.py")
 
 

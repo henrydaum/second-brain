@@ -96,7 +96,7 @@ def looks_binary(head: bytes) -> bool:
 
 
 def under(path: str, root: str) -> str:
-    """path relative to root (both as the floor wrote them), or path itself when it is not below root."""
+    """path relative to root (both as the kernel wrote them), or path itself when it is not below root."""
     root = root.rstrip("/\\")
     if path == root:
         return "."

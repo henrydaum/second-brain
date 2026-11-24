@@ -1,25 +1,25 @@
 """The context on the chain: sdk.caller (who called), sdk.context (the tags on
-the work) and sdk.scope(...) (put tags on what this thread calls). The floor
+the work) and sdk.scope(...) (put tags on what this thread calls). The kernel
 carries the tags and reads none; see docs/CALL_CONTEXT.md.
 
-Tenets pinned: 9 (sdk.caller is the floor's word and cannot be forged; tags set with sdk.scope ride
+Tenets pinned: 9 (sdk.caller is the kernel's word and cannot be forged; tags set with sdk.scope ride
 every call beneath and end with the block) and 5 (both kinds of box behave alike)."""
 import textwrap
 
 import pytest
 
-from floor import paths
-from floor.boxes import open_plugin
-from floor.dispatch import Dispatcher
-from floor.policy import Chain
-from secondbrain import Failed, manifest
-from secondbrain.manifest import ManifestError
+from kernel import paths
+from kernel.boxes import open_plugin
+from kernel.dispatch import Dispatcher
+from kernel.security import Chain
+from kernel import Failed, manifest
+from kernel.manifest import ManifestError
 
 WHERE = ["process", "inline"]
 
 # top → mid → leaf: top sets tags, mid only passes the call on, leaf reports.
 TOP = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Top(Plugin):
     name = "top"
@@ -85,7 +85,7 @@ class Top(Plugin):
 '''
 
 MID = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Mid(Plugin):
     name = "mid"
@@ -96,7 +96,7 @@ class Mid(Plugin):
 '''
 
 LEAF = '''
-from secondbrain import Plugin, capability, policy
+from kernel import Plugin, capability, policy
 
 class Leaf(Plugin):
     name = "leaf"
@@ -124,7 +124,7 @@ class Leaf(Plugin):
 '''
 
 END = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class End(Plugin):
     name = "end"
@@ -137,7 +137,7 @@ class End(Plugin):
 # Starts a thread of its own: outside the bundled tree that would mean a process box; here it runs in both.
 WORKER = '''
 import threading
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Worker(Plugin):
     name = "worker"
@@ -218,8 +218,8 @@ def test_caller_is_the_plugin_that_called_or_who_started_the_work(d, where):
     seen = top.call("top.plain", chain=Chain("user"))
     assert (seen["caller"], seen["beneath"]["caller"]) == ("top", "mid")
     leaf = d.boxes["leaf"]
-    assert [leaf.call("leaf.see", chain=c)["caller"] for c in (Chain("user"), Chain("plugin"), Chain("floor"))] == [
-        "user", "plugin", "floor"]
+    assert [leaf.call("leaf.see", chain=c)["caller"] for c in (Chain("user"), Chain("plugin"), Chain("kernel"))] == [
+        "user", "plugin", "kernel"]
 
 
 # --- sdk.context and sdk.scope ---------------------------------------------------------
@@ -327,7 +327,7 @@ def test_a_policy_and_a_question_are_told_the_context(d):
 def test_a_capability_cannot_take_an_sdk_word():
     word = "caller"
     source = f'''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class P(Plugin):
     name = "p"

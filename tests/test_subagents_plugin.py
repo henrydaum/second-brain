@@ -1,4 +1,4 @@
-"""The subagents plugin's delegate tool, end to end: real bundled plugins, the mock model, a scratch floor.
+"""The subagents plugin's delegate tool, end to end: real bundled plugins, the mock model, a scratch kernel.
 
 Plugin tests (see tests/README.md): several helpers run at once, their reports come back numbered and
 titled, a failing helper is reported rather than fatal, a fresh helper starts from its brief alone,
@@ -11,13 +11,13 @@ import time
 
 import pytest
 
-from floor import installs, paths, store
-from floor.dispatch import Dispatcher
-from floor.lifecycle import Lifecycle
-from floor.policy import Chain
+from kernel import installs, paths, store
+from kernel.dispatch import Dispatcher
+from kernel.lifecycle import Lifecycle
+from kernel.security import Chain
 
 DRIVER = '''
-    from secondbrain import Plugin, capability
+    from kernel import Plugin, capability
 
     class Driver(Plugin):
         name = "driver"
@@ -42,7 +42,7 @@ def life(tmp_path, logfile, monkeypatch):
     paths.relocate(tmp_path / "data")                         # no bundled=: the real bundled plugins load
     paths.ensure_layout()
     monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
-    store.write("settings", {"floor.approval_mode": "yolo", "agent.max_steps": 2})
+    store.write("settings", {"kernel.approval_mode": "yolo", "agent.max_steps": 2})
     folder = paths.WORKSPACE.path / "plugins"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "driver.py").write_text(textwrap.dedent(DRIVER))

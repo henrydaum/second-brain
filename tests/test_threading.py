@@ -1,4 +1,4 @@
-"""sdk.threading: a plugin's own methods on floor threads (floor/syscalls/threads.py).
+"""sdk.threading: a plugin's own methods on kernel threads (kernel/syscalls/threads.py).
 
 Tenet 10 (threads): a thread runs one of your own methods, and only you can join it.
 Tenets 3 and 9: it is one more call into the plugin's box on the chain of the call that started it
@@ -10,18 +10,18 @@ import time
 
 import pytest
 
-from floor import paths
-from floor.boxes import open_plugin
-from floor.dispatch import Dispatcher
-from floor.policy import Chain
-from floor.syscalls import standard
-from secondbrain import Failed
+from kernel import paths
+from kernel.boxes import open_plugin
+from kernel.dispatch import Dispatcher
+from kernel.security import Chain
+from kernel.syscalls import standard
+from kernel import Failed
 from test_boxes import plugin
 
 WORKER = '''
 import time
 from threading import Event
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Worker(Plugin):
     name = "worker"
@@ -89,7 +89,7 @@ class Worker(Plugin):
 '''
 
 OTHER = '''
-from secondbrain import Plugin, capability, handle
+from kernel import Plugin, capability, handle
 
 class Other(Plugin):
     name = "other"

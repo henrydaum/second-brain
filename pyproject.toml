@@ -1,7 +1,7 @@
 [project]
 name = "second-brain"
 version = "0.0.1"
-description = "Second Brain — a self-hosted AI agent with a live-updating plugin floor"
+description = "Second Brain — a self-hosted AI agent with a live-updating plugin kernel"
 requires-python = ">=3.12"
 dependencies = []
 

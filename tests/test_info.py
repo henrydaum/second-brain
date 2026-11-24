@@ -1,17 +1,17 @@
-"""sdk.info: what can be called, and how — the floor's methods and plugins' alike, read from their
+"""sdk.info: what can be called, and how — the kernel's methods and plugins' alike, read from their
 declarations (tenet 1)."""
 import textwrap
 
 import pytest
 
-from floor import paths
-from floor.dispatch import Dispatcher
-from floor.lifecycle import Lifecycle
-from floor.policy import Chain
-from secondbrain import Failed
+from kernel import paths
+from kernel.dispatch import Dispatcher
+from kernel.lifecycle import Lifecycle
+from kernel.security import Chain
+from kernel import Failed
 
 INFO = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Asker(Plugin):
     name = "asker"
@@ -44,7 +44,7 @@ def call(life, method, *args):
 
 def test_info_lists_and_describes_every_method(life):
     listed = {m["name"]: m for m in call(life, "asker.everything")}
-    assert listed["fs.read"]["provider"] == "floor" and "net.http" in listed
+    assert listed["fs.read"]["provider"] == "kernel" and "net.http" in listed
     assert listed["asker.everything"]["provider"] == "asker" and listed["asker.everything"]["summary"] == "Everything the SDK offers."
     (read,) = call(life, "asker.about", "fs.read")
     assert read["parameters"] == [{"name": "path", "annotation": "str", "default": None, "required": True}]

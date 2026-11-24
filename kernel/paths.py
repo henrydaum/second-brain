@@ -8,7 +8,7 @@ plugin store's), bundled (ROOT_DIR/bundled) — each with the same *roots*
 inside: plugins (scanned) and scripts (run by name). The most specific tree
 wins, workspace > installed > bundled; everything reads TREES in that order.
 
-Import the module, not the names ('from floor import paths; paths.TEMP'):
+Import the module, not the names ('from kernel import paths; paths.TEMP'):
 relocate() rebinds them, and a copied name goes stale.
 """
 from __future__ import annotations
@@ -113,7 +113,7 @@ class Located(NamedTuple):
 
 def locate(path: str | Path, resolve: bool = True) -> Located | None:
     """Which tree and root a path is in, or None if it is in no tree.
-    The floor uses this to decide how to treat a file (e.g. workspace code is
+    The kernel uses this to decide how to treat a file (e.g. workspace code is
     always boxed). resolve=False judges the path as written, without following
     symlinks — what trust decisions need, so a link in the workspace pointing at
     bundled code still counts as the workspace's."""

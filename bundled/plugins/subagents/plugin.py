@@ -13,7 +13,7 @@ turn is watched: stopping it stops the helpers.
 
 from threading import Lock
 
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 MAX_TASKS = 6
 REPORT_ENDING = "Finish with a short report: what you found or did, how you checked it, and what you are unsure of."

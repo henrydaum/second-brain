@@ -9,11 +9,11 @@ import os
 
 import pytest
 
-from floor import paths, store
-from floor.boxes import open_plugin
-from floor.dispatch import Dispatcher
-from floor.policy import Chain
-from secondbrain import Failed
+from kernel import paths, store
+from kernel.boxes import open_plugin
+from kernel.dispatch import Dispatcher
+from kernel.security import Chain
+from kernel import Failed
 from test_boxes import plugin
 
 
@@ -30,7 +30,7 @@ def d(data_dir):
 def fs(d):
     d._check = lambda *a, **k: None        # these tests are about fs itself; the policy is tested elsewhere
     def call(method, *args, **kwargs):
-        return d.dispatch(Chain("floor", ("tester",)), f"fs.{method}", list(args), kwargs)
+        return d.dispatch(Chain("kernel", ("tester",)), f"fs.{method}", list(args), kwargs)
     return call
 
 
@@ -57,7 +57,7 @@ def test_files_and_folders_round_trip_in_the_workspace(fs, monkeypatch):
     assert fs("read", "moved/notes/today.md") == "hello world" and not fs("exists", "gone")
     assert code(lambda: fs("read", "nope.txt")) == "not_found"
     assert code(lambda: fs("write", "x.txt", b"bytes")) == "invalid_argument"
-    import floor.syscalls.fs as fsmod
+    import kernel.syscalls.fs as fsmod
     monkeypatch.setattr(fsmod, "MAX_READ", 10)
     assert code(lambda: fs("read", "/proc/self/status")) == "too_large"     # small-looking files too
 
@@ -78,7 +78,7 @@ def test_list_and_search_stay_inside_and_never_block(fs, tmp_path):
     assert code(lambda: fs("read", "p/fifo")) == "invalid_argument"
 
 
-def test_the_floors_own_files_are_out_of_reach(fs):
+def test_the_kernels_own_files_are_out_of_reach(fs):
     store.write("settings", {"notes.secret_api_key": "hunter2"})
     settings = str(store.path("settings"))
     assert code(lambda: fs("read", settings)) == "protected"
@@ -92,7 +92,7 @@ def test_the_floors_own_files_are_out_of_reach(fs):
     assert fs("search", "hunter2", path=str(paths.DATA_DIR))["results"] == []
 
 
-def test_no_link_or_move_reaches_the_floors_own_files(fs, tmp_path):
+def test_no_link_or_move_reaches_the_kernels_own_files(fs, tmp_path):
     store.write("settings", {"notes.secret_api_key": "hunter2"})
     os.symlink(paths.DATA_DIR, paths.WORKSPACE.path / "data_link")
     os.symlink(store.path("settings"), paths.WORKSPACE.path / "file_link")
@@ -108,7 +108,7 @@ def test_no_link_or_move_reaches_the_floors_own_files(fs, tmp_path):
 
 
 FILER = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Filer(Plugin):
     name = "filer"
@@ -141,9 +141,9 @@ def test_from_a_plugin(d):
 
 def test_windows_spellings_of_a_path_are_judged_by_the_plain_name(tmp_path, monkeypatch):
     """On Windows, a '\\\\?\\' prefix, a trailing dot or space and a short name all name the same
-    file as the plain spelling; the floor judges the plain one (pretending to be Windows here)."""
-    from floor import syscalls
-    from floor.syscalls import resolve_path
+    file as the plain spelling; the kernel judges the plain one (pretending to be Windows here)."""
+    from kernel import syscalls
+    from kernel.syscalls import resolve_path
     monkeypatch.setattr(syscalls, "WINDOWS", True)
     assert resolve_path("\\\\?\\" + str(tmp_path / "x")) == resolve_path(str(tmp_path / "x"))
     for odd in ("settings.json.", "logs "):

@@ -3,13 +3,13 @@
 A plugin receives it as the argument 'sdk' and writes sdk.db.insert(...). It is
 blank by design: every call goes out through one primitive, call(name, ...),
 to a *transport* the box supplies — in a process box, a request down the pipe;
-inline, a direct call into the floor. Either way the floor decides what happens:
+inline, a direct call into the kernel. Either way the kernel decides what happens:
 which plugin provides the method, whether this plugin may call it, whether to
 ask the user. Plugin code cannot tell which kind of box it is in.
 
 Anything missing — a capability nobody provides right now, or a method it does
 not have — raises Failed when called, so optional use is just try/except
-sdk.Failed. The floor, not the SDK, is the authority on what may be called.
+sdk.Failed. The kernel, not the SDK, is the authority on what may be called.
 """
 from __future__ import annotations
 
@@ -66,7 +66,7 @@ class Handle:
         doc = sdk.pdf.open(path)
         text = sdk.pdf.page_text(doc, 3)
 
-    The token is minted by the floor and means nothing anywhere else."""
+    The token is minted by the kernel and means nothing anywhere else."""
     token: str
     stream: bool = False
 
@@ -85,7 +85,7 @@ def handle(obj: Any) -> Kept:
     return Kept(obj)
 
 
-_feeding = threading.local()    # .feed: the stream whose body this thread is running, if any (secondbrain/box.py sets it)
+_feeding = threading.local()    # .feed: the stream whose body this thread is running, if any (kernel/sandbox.py sets it)
 
 
 def when_closed(fn: Callable[[], None]) -> None:
@@ -189,7 +189,7 @@ MAX_TAG_BYTES = 1024      # their size as JSON
 
 def check_tags(tags: dict) -> dict:
     """The rules for a chain's context tags (sdk.scope), checked in the box and
-    again by the floor: a few named plain values, nothing that can grow."""
+    again by the kernel: a few named plain values, nothing that can grow."""
     for key, value in tags.items():
         if not (isinstance(key, str) and key.isidentifier()):
             raise Failed(f"a context tag's name must be an identifier like 'conversation', not {key!r}", "invalid_argument")
@@ -219,7 +219,7 @@ class SDK:
     @property
     def caller(self) -> str:
         """Who called the method now running: a plugin's name — or, when no plugin
-        did, who started the work: "user", "floor", or "plugin" (a timer's tick,
+        did, who started the work: "user", "kernel", or "plugin" (a timer's tick,
         a thread of this plugin's own). In a script: who ran it."""
         return getattr(self._here, "caller", "plugin")
 
@@ -254,11 +254,11 @@ class SDK:
         return before
 
     def available(self) -> list[str]:
-        """Names of the methods that can be called right now, sorted: the floor's
+        """Names of the methods that can be called right now, sorted: the kernel's
         answer at this moment (sdk.info.list() has the same, with what each does)."""
         return sorted(m["name"] for m in self._transport("info.list", [], {}))
 
-    # --- a policy's answers (see secondbrain.plugin.policy) ----------------------------
+    # --- a policy's answers (see kernel.plugin.policy) ----------------------------
     @staticmethod
     def ask(title: str, detail: str = "", grant: list[str] | None = None, always: bool = True) -> dict:
         """A policy's "this needs approval". 'grant' names what an "always"

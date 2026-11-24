@@ -1,7 +1,7 @@
 """The watcher: notices that the plugin folders changed, and says so.
 
 It decides nothing. Once a second it takes a full look at each tree's plugins
-folder (and the floor's settings file, which names the workspace) and notes the
+folder (and the kernel's settings file, which names the workspace) and notes the
 size and time of every file. A plugin is reported only when it differs from
 what was last reported *and* looked the same twice in a row, so nothing
 half-written is picked up; each is judged by itself. The lifecycle reads the
@@ -19,9 +19,9 @@ import threading
 from pathlib import Path
 from typing import Callable
 
-from floor import paths, store
+from kernel import paths, store
 
-logger = logging.getLogger("floor.watcher")
+logger = logging.getLogger("kernel.watcher")
 
 INTERVAL = 1.0                 # seconds between looks
 RESYNC = 30                    # every this many looks, ask for a comparison of hashes too

@@ -15,11 +15,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from floor import installs, paths, store
-from floor.dispatch import Dispatcher
-from floor.lifecycle import Lifecycle
-from floor.policy import Chain
-from secondbrain import Denied, Failed
+from kernel import installs, paths, store
+from kernel.dispatch import Dispatcher
+from kernel.lifecycle import Lifecycle
+from kernel.security import Chain
+from kernel import Denied, Failed
 
 from conftest import log_lines
 from test_console_plugin import Person, waits_for
@@ -27,7 +27,7 @@ from test_console_plugin import Person, waits_for
 KEY = "sk-test-Zq81xKEYVALUE"                  # must never show up anywhere but the settings store
 
 CLIENT = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 
 class P(Plugin):
@@ -67,7 +67,7 @@ def life(tmp_path, logfile, monkeypatch):
     paths.relocate(tmp_path / "data")
     paths.ensure_layout()
     monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
-    store.write("settings", {"floor.approval_mode": "yolo", "agent.max_steps": 3, "console.color": False})
+    store.write("settings", {"kernel.approval_mode": "yolo", "agent.max_steps": 3, "console.color": False})
     folder = paths.WORKSPACE.path / "plugins"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "client.py").write_text(CLIENT)

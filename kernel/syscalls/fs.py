@@ -4,7 +4,7 @@ Paths may be absolute, '~/...', or relative — relative paths are in the agent
 workspace. Symlinks are followed: a path is judged, and acted on, where it
 really leads (deleting or moving a link acts on the link itself). Text is UTF-8 (undecodable bytes are replaced); use read_bytes /
 write_bytes for anything that is not text. Writes create the folders above
-them. The floor's own files (its settings, which hold secrets, and its
+them. The kernel's own files (its settings, which hold secrets, and its
 records) can't be read or written through here.
 
 Ported from the old Second Brain's fs handlers and tree walker, without the
@@ -20,13 +20,13 @@ import stat as stat_module
 import tempfile
 from pathlib import Path
 
-from floor import paths
-from floor import rules
-from floor.policy import Verdict
-from floor.syscalls import Caller, resolve_path
-from secondbrain import wire
-from secondbrain.plugin import capability, policy
-from secondbrain.sdk import Failed
+from kernel import paths
+from kernel import rules
+from kernel.security import Verdict
+from kernel.syscalls import Caller, resolve_path
+from kernel import wire
+from kernel.plugin import capability, policy
+from kernel.sdk import Failed
 
 MAX_READ = 10 * 1024 * 1024                          # one text read
 MAX_READ_BYTES = (wire.MAX_MESSAGE - 1024 * 1024) * 3 // 4   # one binary answer, base64 must fit a message
@@ -35,7 +35,7 @@ MAX_SCAN = 20_000                                    # entries one walk may visi
 MAX_HITS = 500
 IGNORED_DIRS = frozenset({".git", ".hg", ".svn", "node_modules", "__pycache__", ".venv", "venv", ".tox",
                           ".eggs", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".cache", "dist", "build", ".idea"})
-STORE_FILES = ("settings", "installed")     # floor/store.py's files: never read or written through fs
+STORE_FILES = ("settings", "installed")     # kernel/store.py's files: never read or written through fs
 
 
 class Fs:
@@ -185,7 +185,7 @@ class Fs:
         return {"root": str(base), "mode": mode, "results": results, "truncated": truncated,
                 "scan_truncated": not scanned_all, "skipped_binary": skipped_binary, "skipped_large": skipped_large}
 
-    # --- writing: each judged by where it lands (floor/rules.py); reading is free ------
+    # --- writing: each judged by where it lands (kernel/rules.py); reading is free ------
     @capability("fs", label="write a file")
     def write(self, caller: Caller, path: str, data: str, mode: str = "overwrite") -> dict:
         """Create, overwrite (mode='overwrite') or add to (mode='append') a text file."""
@@ -291,13 +291,13 @@ class Fs:
 # --- helpers ---------------------------------------------------------------------------
 
 def _protected(p: Path, follow: bool = True) -> str | None:
-    """Why the floor keeps this file to itself, or None: one of its own records,
+    """Why the kernel keeps this file to itself, or None: one of its own records,
     by real path. follow=False judges a link itself rather than what it points at."""
     home = Path(os.path.realpath(paths.DATA_DIR))
     real = Path(os.path.realpath(p)) if follow else Path(os.path.realpath(p.parent)) / p.name
     folder, name = str(real.parent).casefold(), real.name.casefold()    # folded: a Mac's disk ignores case
     if folder == str(home).casefold() and any(name == f"{n}.json" or name.startswith(f".{n}.") for n in STORE_FILES):
-        return "it is one of the floor's own records"
+        return "it is one of the kernel's own records"
     return None
 
 
@@ -328,7 +328,7 @@ def _writable(path: str, link: bool = False) -> Path:
         raise Failed(f"{path} can't be changed: {why}", "protected")
     home = paths.fold(Path(os.path.realpath(paths.DATA_DIR)))
     if paths.fold(p) == home or paths.fold(p) in home.parents:    # deleting or moving the data folder takes the records with it
-        raise Failed(f"{path} can't be changed: it holds the floor's own records", "protected")
+        raise Failed(f"{path} can't be changed: it holds the kernel's own records", "protected")
     return p
 
 

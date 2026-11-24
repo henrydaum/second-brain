@@ -1,7 +1,7 @@
 """Discovery: the layout is set up and plugins are found by reading them (tenet 1), the workspace
 shadowing installed shadowing bundled (tenet 6); a broken file is reported, not fatal."""
 
-from floor import discovery, paths
+from kernel import discovery, paths
 
 
 def found_now():
@@ -11,7 +11,7 @@ def found_now():
 
 def plugin(folder, name, *body):
     folder.mkdir(parents=True, exist_ok=True)
-    lines = ["from secondbrain import Plugin, capability", "class P(Plugin):", f"    name = '{name}'"]
+    lines = ["from kernel import Plugin, capability", "class P(Plugin):", f"    name = '{name}'"]
     lines += ["    " + line for line in body]
     (folder / f"{name}.py").write_text("\n".join(lines) + "\n")
 

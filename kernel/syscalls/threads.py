@@ -7,12 +7,12 @@ The replacement for Python's threading.Thread in a plugin or script:
 
 The method is any method of the plugin's own class, private ones included (in a
 script: any function that takes sdk first); arguments and results cross as
-JSON, like every call. The thread is the floor's, and what runs on it is one
+JSON, like every call. The thread is the kernel's, and what runs on it is one
 more call into the plugin's box, on the chain of the call that started it: the
 same root, the same callers, the same tags (sdk.scope included) and the same
 clocks, so a question it raises pauses its starter's timeout too. It has no
 time limit of its own — a join is inside its caller's — and it ends when the
-method returns or the plugin stops (floor/boxes.py: stop() does not wait for it).
+method returns or the plugin stops (kernel/boxes.py: stop() does not wait for it).
 At most MAX_THREADS run at once per plugin; a finished one waits to be joined.
 """
 from __future__ import annotations
@@ -23,12 +23,12 @@ import secrets
 import threading
 import time
 
-from floor.syscalls import Caller
-from secondbrain.box import OWN
-from secondbrain.plugin import capability
-from secondbrain.sdk import Failed
+from kernel.syscalls import Caller
+from kernel.sandbox import OWN
+from kernel.plugin import capability
+from kernel.sdk import Failed
 
-logger = logging.getLogger("floor.threading")
+logger = logging.getLogger("kernel.threading")
 
 MAX_THREADS = 32                # threads one plugin may have running at once
 MAX_KEPT = 256                  # finished threads nobody has joined yet, kept per plugin: then the oldest is forgotten
@@ -98,7 +98,7 @@ class Threading:
         return [e["value"] for e in entries]
 
     def _drop(self, box) -> None:
-        """A box is going: forget its threads (floor/dispatch.py, withdraw). Those still
+        """A box is going: forget its threads (kernel/dispatch.py, withdraw). Those still
         running end when their method returns or its next SDK call finds the box gone."""
         with self._lock:
             for tid in [t for t, e in self._threads.items() if e["owner"] == box.key]:

@@ -1,4 +1,4 @@
-"""The lifecycle: the only part of the floor that changes a plugin's state.
+"""The lifecycle: the only part of the kernel that changes a plugin's state.
 
 One worker thread takes orders from a queue, one at a time, so transitions
 never race: start(), sync() (the folders changed), load / unload / reload(name),
@@ -18,14 +18,14 @@ import threading
 from pathlib import Path
 from typing import Any, Callable
 
-from floor import installs, paths, store
-from floor.boxes import open_plugin
-from floor.dispatch import Dispatcher
-from floor.policy import Chain
-from floor.registry import NOT_AUTOLOADED, Changes, Record, Registry, State
-from secondbrain.sdk import Denied, Failed
+from kernel import installs, paths, store
+from kernel.boxes import open_plugin
+from kernel.dispatch import Dispatcher
+from kernel.security import Chain
+from kernel.registry import NOT_AUTOLOADED, Changes, Record, Registry, State
+from kernel.sdk import Denied, Failed
 
-logger = logging.getLogger("floor.lifecycle")
+logger = logging.getLogger("kernel.lifecycle")
 
 ASKABLE = ("unattended", "lockdown", "refused")      # a load refused for want of a yes: it waits, it hasn't failed
 
@@ -153,7 +153,7 @@ class Lifecycle:
 
     # --- what the orders do (worker thread only) ----------------------------------------------
     def _sync(self, hold: tuple[str, ...] = ()) -> Changes:
-        wanted = store.read("settings").get("floor.workspace") or None
+        wanted = store.read("settings").get("kernel.workspace") or None
         try:
             if paths.use_workspace(wanted if isinstance(wanted, str) else None):
                 logger.info("the active workspace is now %s", paths.WORKSPACE.path)
@@ -313,7 +313,7 @@ class Lifecycle:
         except Denied as e:
             record.against = {}
             if e.code in ASKABLE:
-                # "'floor' needs your approval for load x (...)" reads oddly after our own words: keep what and why
+                # "'kernel' needs your approval for load x (...)" reads oddly after our own words: keep what and why
                 what = re.sub(r"^'[^']+' needs (your )?approval for ", "", str(e))
                 record.state, record.held = State.PENDING, f"needs your approval: {what}"
                 logger.warning("%s: not loaded, %s", record.name, record.held)

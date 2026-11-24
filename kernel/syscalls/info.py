@@ -7,11 +7,11 @@ import inspect
 import json
 from typing import Any
 
-from floor import kinds
-from floor.handles import Handles
-from floor.syscalls import Caller
-from secondbrain.plugin import capability
-from secondbrain.sdk import Failed
+from kernel import kinds
+from kernel.handles import Handles
+from kernel.syscalls import Caller
+from kernel.plugin import capability
+from kernel.sdk import Failed
 
 
 class Info:
@@ -42,10 +42,10 @@ class Info:
 def _methods(dispatcher) -> list[dict]:
     out = []
     for name, (fn, rule) in dispatcher.syscalls.items():
-        out.append(_from_function(name, "floor", fn, skip=1, policy=rule))  # skip the Caller
+        out.append(_from_function(name, "kernel", fn, skip=1, policy=rule))  # skip the Caller
     for name in Handles.METHODS:
         fn = dispatcher.handles.next if name == "stream.next" else dispatcher.handles.close
-        out.append(_from_function(name, "floor", fn, skip=1))               # the chain
+        out.append(_from_function(name, "kernel", fn, skip=1))               # the chain
     provided = []
     known = kinds.definitions_of(dispatcher)
     for box in {id(b): b for b in dispatcher.providers.values() if not b.dead}.values():
@@ -69,7 +69,7 @@ def _from_function(name: str, provider: str, fn, skip: int, policy=None) -> dict
     sig = inspect.signature(fn)
     params = list(sig.parameters.values())[skip:]
     return {"name": name, "provider": provider, "label": getattr(fn, "__label__", ""), "doc": inspect.getdoc(fn) or "",
-            "policy": (inspect.getdoc(policy) or True) if policy else False,    # what the floor's own rule says of itself
+            "policy": (inspect.getdoc(policy) or True) if policy else False,    # what the kernel's own rule says of itself
             "parameters": [{"name": ("*" if p.kind is p.VAR_POSITIONAL else "**" if p.kind is p.VAR_KEYWORD else "") + p.name,
                             "annotation": p.annotation if isinstance(p.annotation, str) else
                             ("" if p.annotation is p.empty else getattr(p.annotation, "__name__", str(p.annotation))),

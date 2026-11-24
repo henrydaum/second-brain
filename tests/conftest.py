@@ -6,7 +6,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from floor import log, paths  # noqa: E402
+from kernel import log, paths  # noqa: E402
 
 
 @pytest.fixture(autouse=True)

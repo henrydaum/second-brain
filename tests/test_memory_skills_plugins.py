@@ -10,14 +10,14 @@ import textwrap
 
 import pytest
 
-from floor import installs, paths, store
-from floor.dispatch import Dispatcher
-from floor.lifecycle import Lifecycle
-from floor.policy import Chain
-from secondbrain import Failed
+from kernel import installs, paths, store
+from kernel.dispatch import Dispatcher
+from kernel.lifecycle import Lifecycle
+from kernel.security import Chain
+from kernel import Failed
 
 STANDIN = '''
-    from secondbrain import Plugin, capability
+    from kernel import Plugin, capability
 
     class StandIn(Plugin):                  # calls tools and prompt members the way the agent and prompt do
         name = "standin"
@@ -42,7 +42,7 @@ def life(tmp_path, logfile, monkeypatch):
     paths.relocate(tmp_path / "data")                         # no bundled=: the real bundled plugins load
     paths.ensure_layout()
     monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
-    store.write("settings", {"floor.approval_mode": "yolo"})
+    store.write("settings", {"kernel.approval_mode": "yolo"})
     folder = paths.WORKSPACE.path / "plugins"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "standin.py").write_text(textwrap.dedent(STANDIN))

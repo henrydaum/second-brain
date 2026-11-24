@@ -6,10 +6,10 @@ An error — reaching the outside world where the SDK has a way, or into the
 interpreter — will not load, and says what to use instead. A warning — a
 library or module it can't vouch for, code it can't see through — loads
 untrusted, in its own process. Trusted is neither: PURE_MODULES, the plugin API
-and its own files, so the floor sees and judges every effect.
+and its own files, so the kernel sees and judges every effect.
 
 It is an allow-list: a module is trusted only if it is on the list. It is a
-linter for honest code written in a hurry; the process box and the floor's
+linter for honest code written in a hurry; the process box and the kernel's
 dispatch-time checks are what limit someone determined to hide things.
 """
 from __future__ import annotations
@@ -23,7 +23,7 @@ import types
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import secondbrain
+import kernel
 
 # Pure standard library: computation only, no way to reach files, network,
 # processes or the interpreter except through the few names in IMPURE_NAMES.
@@ -41,17 +41,17 @@ PURE_MODULES = frozenset({
 
 # Pure names inside modules that are not: what guards shared state, since a plugin's methods run on
 # several threads at once. Trusted only as 'from threading import Lock'; the module itself starts
-# threads the floor can't see.
+# threads the kernel can't see.
 PURE_NAMES = frozenset({("threading", n) for n in ("Lock", "RLock", "Event", "Condition", "Semaphore",
                                                    "BoundedSemaphore")})
 
-# What plugins import from the app itself: these names, from 'secondbrain' or from the
+# What plugins import from the app itself: these names, from 'kernel' or from the
 # module that defines them. The plugin API is the names, not the modules — anything
 # else in those modules (the 're' that sdk imports for itself) is not for plugins, and
-# the rest of the package (manifest, wire, box, loader) is the floor's machinery.
-PLUGIN_API = frozenset({"secondbrain", "secondbrain.sdk", "secondbrain.plugin"})
-PLUGIN_API_NAMES = tuple(secondbrain.__all__)
-USE_THE_API = f"plugins use: {', '.join(PLUGIN_API_NAMES)} (import from 'secondbrain')"
+# the rest of the kernel is its own machinery.
+PLUGIN_API = frozenset({"kernel", "kernel.sdk", "kernel.plugin"})
+PLUGIN_API_NAMES = tuple(kernel.__all__)
+USE_THE_API = f"plugins use: {', '.join(PLUGIN_API_NAMES)} (import from 'kernel')"
 
 FS = "sdk.fs (read, write, list, move, delete ...)"
 NET = "sdk.net.http"
@@ -70,7 +70,7 @@ USE_SDK = {
     "socket": NET, "ssl": NET, "http": NET, "urllib": NET, "ftplib": NET, "smtplib": NET,
     "poplib": NET, "imaplib": NET, "telnetlib": NET, "xmlrpc": NET, "socketserver": NET,
     "_socket": NET, "requests": NET, "httpx": NET, "urllib3": NET, "aiohttp": NET,
-    "logging": "sdk.log", "signal": "sdk.app.shutdown (the floor owns signals)",
+    "logging": "sdk.log", "signal": "sdk.app.shutdown (the kernel owns signals)",
 }
 
 # Machinery that runs code by other routes or reaches into the interpreter: will not load.
@@ -78,7 +78,7 @@ INTERNALS = frozenset({
     "ctypes", "importlib", "imp", "builtins", "gc", "inspect", "code", "codeop", "marshal",
     "pickle", "_pickle", "runpy", "pkgutil", "zipimport", "site", "sysconfig", "pdb", "bdb",
     "faulthandler", "tracemalloc", "dis", "symtable", "_thread", "_io", "_posixsubprocess",
-    "timeit", "profile", "cProfile", "trace", "floor",
+    "timeit", "profile", "cProfile", "trace",
 })
 
 # Standard library that does its own I/O or concurrency: allowed, untrusted, own process.
@@ -89,8 +89,8 @@ UNMEDIATED = {
     "gzip": "reads and writes files directly", "bz2": "reads and writes files directly",
     "lzma": "reads and writes files directly",
     "asyncio": "runs its own event loop, sockets and subprocesses",
-    "threading": "starts threads the floor can't see (sdk.threading.start runs your own methods on threads it can)",
-    "concurrent": "starts threads or processes the floor can't see",
+    "threading": "starts threads the kernel can't see (sdk.threading.start runs your own methods on threads it can)",
+    "concurrent": "starts threads or processes the kernel can't see",
     "sched": "runs its own scheduler", "selectors": "waits on sockets and files directly",
     "select": "waits on sockets and files directly", "mmap": "maps files directly",
 }
@@ -268,14 +268,13 @@ def _classify(dotted: str) -> tuple[str, str]:
         return "pure", ""
     if dotted in PLUGIN_API:
         return "api", ""
-    if top == "secondbrain":
-        return "error", f"is the floor's machinery, not for plugins; {USE_THE_API}"
+    if top == "kernel":
+        return "error", f"is the kernel's machinery, not for plugins; {USE_THE_API}"
     fix = USE_SDK.get(dotted) or USE_SDK.get(top)
     if fix:
         return "error", f"reaches the outside world without the SDK; use {fix} instead"
     if top in INTERNALS or dotted in INTERNALS:
-        what = "is the app's own floor" if top == "floor" else "reaches into the interpreter or loads code by another route"
-        return "error", f"{what}; not allowed in plugins or scripts"
+        return "error", "reaches into the interpreter or loads code by another route; not allowed in plugins or scripts"
     if top in UNMEDIATED:
         return "unmediated", UNMEDIATED[top]
     if top in sys.stdlib_module_names:
@@ -345,7 +344,7 @@ def _pure_modules_loaded() -> list[types.ModuleType]:
 
 def _resolve(dotted: list[str]) -> tuple[str, str] | None:
     """Follow module.attr.attr... for real, from a pure module or the plugin API, in
-    the floor, and say where it first leaves pure ground: (path so far, why), or
+    the kernel, and say where it first leaves pure ground: (path so far, why), or
     None if it never does (or the name doesn't exist, which fails at run time)."""
     impure = _impure_objects()
     try:

@@ -2,10 +2,10 @@
 needs helper files, to <tree>/plugins/<folder>/plugin.py with the helpers beside
 it (import them with 'from .helper import thing').
 
-The class attributes below are read by the floor without importing this file,
+The class attributes below are read by the kernel without importing this file,
 so keep them plain literals. The SDK is handed to every method as 'sdk'.
 """
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 
 class Greeter(Plugin):

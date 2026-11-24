@@ -19,12 +19,12 @@ import zlib
 from pathlib import Path
 from typing import Any
 
-from floor import rules
-from floor.policy import Verdict
-from floor.syscalls import Caller, resolve_path
-from floor.syscalls.config import FLOOR, FLOOR_SETTINGS, HANDLE_RE, reveal_handles, values
-from secondbrain.plugin import capability, policy
-from secondbrain.sdk import Failed, when_closed
+from kernel import rules
+from kernel.security import Verdict
+from kernel.syscalls import Caller, resolve_path
+from kernel.syscalls.config import KERNEL, FLOOR_SETTINGS, HANDLE_RE, reveal_handles, values
+from kernel.plugin import capability, policy
+from kernel.sdk import Failed, when_closed
 
 TIMEOUT = 30.0                      # seconds, for connecting and for each read, unless the call says timeout=
 MAX_TIMEOUT = 600.0                 # the most a call may ask for
@@ -65,7 +65,7 @@ def _opener() -> urllib.request.OpenerDirector:
 
 
 _OPENER = _opener()
-FORBIDDEN_HEADERS = ("host", "content-length", "transfer-encoding")      # the floor decides where a request goes and how long it is
+FORBIDDEN_HEADERS = ("host", "content-length", "transfer-encoding")      # the kernel decides where a request goes and how long it is
 
 
 class Net:
@@ -79,7 +79,7 @@ class Net:
         """Send one HTTP request. Answers {status, body, headers, truncated}.
         params go in the query string (a list value repeats the key); json= sends
         a JSON body; parse="json" decodes the reply's body; to_file= streams the
-        reply into that file instead, up to the floor's max_download_mb (or
+        reply into that file instead, up to the kernel's max_download_mb (or
         max_bytes, if smaller). stream=True answers a stream instead: first
         {status, headers}, then each line of the body as text the moment it
         arrives (for SSE, NDJSON, a model's tokens). timeout= is the seconds to
@@ -179,8 +179,8 @@ def _with_params(url: str, params: Any) -> str:
 
 
 def _ceiling(max_bytes: int | None) -> int:
-    """The download limit: the floor's max_download_mb, lowered (never raised) by max_bytes."""
-    mb = values(FLOOR, FLOOR_SETTINGS)["max_download_mb"]
+    """The download limit: the kernel's max_download_mb, lowered (never raised) by max_bytes."""
+    mb = values(KERNEL, FLOOR_SETTINGS)["max_download_mb"]
     if isinstance(mb, bool) or not isinstance(mb, (int, float)) or mb <= 0:
         mb = FLOOR_SETTINGS["max_download_mb"]["default"]
     cap = int(mb * 1024 * 1024)
@@ -415,5 +415,5 @@ def _save(response, dest: Path, cap: int, timeout: float) -> dict:
 
 
 def _too_large(cap: int, why: str) -> Failed:
-    return Failed(f"the download is over its {cap}-byte limit ({why}); raise the floor setting "
+    return Failed(f"the download is over its {cap}-byte limit ({why}); raise the kernel setting "
                   "max_download_mb if the file is wanted", "too_large")

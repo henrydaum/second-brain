@@ -7,11 +7,11 @@ value and what it printed.
 """
 import pytest
 
-from floor import boxes, paths
-from floor.dispatch import Dispatcher
-from floor.policy import Chain
-from secondbrain import Denied, Failed, manifest
-from secondbrain.manifest import ManifestError
+from kernel import boxes, paths
+from kernel.dispatch import Dispatcher
+from kernel.security import Chain
+from kernel import Denied, Failed, manifest
+from kernel.manifest import ManifestError
 
 NAP = "import time\n\ndef main(sdk, seconds=0.5, says='ok'):\n    time.sleep(seconds)\n    return says\n"
 USER = Chain("user")

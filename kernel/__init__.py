@@ -1,9 +1,11 @@
-"""What a plugin is allowed to import.
+"""The kernel: the part of Second Brain that plugins cannot replace (docs/KERNEL.md).
 
-This package is stdlib-only and is the only code that crosses into a box.
-The floor (the kernel) lives in floor/ and is never imported by plugins.
+This file is the one door plugins may import through: 'from kernel import Plugin,
+capability'. It and the five files it reaches (plugin, sdk, and, for a box, sandbox,
+wire, loader) are stdlib-only and the only kernel code that runs inside a box. The
+validator refuses every other kernel module in a plugin's or script's imports.
 """
-from secondbrain.plugin import Plugin, capability, policy
-from secondbrain.sdk import SDK, Denied, Failed, Handle, handle, when_closed
+from kernel.plugin import Plugin, capability, policy
+from kernel.sdk import SDK, Denied, Failed, Handle, handle, when_closed
 
 __all__ = ["Plugin", "capability", "policy", "SDK", "Denied", "Failed", "Handle", "handle", "when_closed"]

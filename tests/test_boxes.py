@@ -1,7 +1,7 @@
 """Boxes end to end: real subprocesses, real pipes, the one dispatch path.
 
 Tenet 5 (boxes keep plugins apart and alike): a plugin behaves the same in a process box and
-inline; only JSON crosses; a crash or an overrun fails the call, not the floor; a call's clock
+inline; only JSON crosses; a crash or an overrun fails the call, not the kernel; a call's clock
 stops while the person is asked.
 Tenet 3 (one call path): the chain names everyone, calls the code does not show are refused, and
 the chain is bounded in depth.
@@ -11,28 +11,30 @@ Helpers here (WHERE, Asker, Danger, plugin) are imported by the other box and sy
 """
 import dataclasses
 import os
+import subprocess
+import sys
 import textwrap
 import time
 
 import pytest
 
 from conftest import log_lines
-from floor import paths
-from floor.syscalls.log import Log
-from floor.boxes import InlineBox, ProcessBox, open_plugin, run_script
-from floor.dispatch import Dispatcher
-from floor import policy
-from floor.policy import Ask, Chain, Question
-from secondbrain.plugin import capability
-from secondbrain.plugin import policy as policy_for
-from secondbrain import Denied, Failed, manifest
-from secondbrain.manifest import ManifestError
+from kernel import paths
+from kernel.syscalls.log import Log
+from kernel.boxes import InlineBox, ProcessBox, boot, open_plugin, run_script
+from kernel.dispatch import Dispatcher
+from kernel import security
+from kernel.security import Ask, Chain, Question
+from kernel.plugin import capability
+from kernel.plugin import policy as policy_for
+from kernel import Denied, Failed, manifest
+from kernel.manifest import ManifestError
 
 WHERE = ["process", "inline"]
 
 
 class Danger:
-    """A floor capability that always asks, to exercise the policy."""
+    """A kernel capability that always asks, to exercise the policy."""
     name = "danger"
 
     def __init__(self):
@@ -74,7 +76,7 @@ def plugin(name, source, tree="bundled", folder=None):
 
 
 HELLO = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Hello(Plugin):
     name = "hello"
@@ -105,7 +107,7 @@ class Hello(Plugin):
 '''
 
 GREETER = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Greeter(Plugin):
     name = "greeter"
@@ -162,7 +164,7 @@ def test_a_plugin_behaves_the_same_in_either_box(dispatcher, logfile, where):
 
 
 PING = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 class Ping(Plugin):
     name = "ping"
     @capability("ping")
@@ -173,7 +175,7 @@ class Ping(Plugin):
         return n * 10
 '''
 PONG = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 class Pong(Plugin):
     name = "pong"
     @capability("pong")
@@ -186,7 +188,7 @@ def test_plugins_call_each_other_across_the_wall_both_ways(dispatcher):
     open_(dispatcher, plugin("hello", HELLO), "process")
     greeter = open_(dispatcher, plugin("greeter", GREETER), "inline")
     assert greeter.call("greeter.welcome", ["Henry"]) == "Hello, Henry!"
-    assert dispatcher.dispatch(Chain("floor"), "greeter.welcome", [], {"who": "you"}) == "Hello, you!"
+    assert dispatcher.dispatch(Chain("kernel"), "greeter.welcome", [], {"who": "you"}) == "Hello, you!"
     assert greeter.call("greeter.try_missing") == "no charts (unavailable)"
     ping = open_(dispatcher, plugin("ping", PING), "inline")          # a -> b -> a does not deadlock
     open_(dispatcher, plugin("pong", PONG), "process")
@@ -206,7 +208,7 @@ def test_the_chain_of_a_request_names_everyone(dispatcher):
 
 
 DEEP = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 class Deep(Plugin):
     name = "deep"
     @capability("deep")
@@ -219,7 +221,7 @@ def test_the_chain_is_bounded_in_depth(dispatcher):
     deep = open_(dispatcher, plugin("deep", DEEP))
     assert deep.call("deep.down", [3]) == 3
     with pytest.raises(Failed) as err:
-        deep.call("deep.down", [policy.MAX_DEPTH + 5])
+        deep.call("deep.down", [security.MAX_DEPTH + 5])
     assert err.value.code == "too_deep"
 
 
@@ -227,7 +229,7 @@ def test_the_chain_is_bounded_in_depth(dispatcher):
 
 OS_USER = '''
 from platform import os, sys   # untrusted code can reach anything; the validator can't follow 'platform'
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Env(Plugin):
     name = "env"
@@ -235,10 +237,6 @@ class Env(Plugin):
     @capability("env")
     def keys(self, sdk) -> list:
         return sorted(os.environ)
-
-    @capability("env")
-    def floor_importable(self, sdk) -> bool:
-        return any(f.find_spec("floor", None) for f in sys.meta_path if hasattr(f, "find_spec"))
 
     @capability("env")
     def noisy(self, sdk) -> str:
@@ -278,7 +276,8 @@ def test_the_process_wall(dispatcher, logfile, monkeypatch):
     box = open_(dispatcher, plugin("env", OS_USER), "process")
     keys = box.call("env.keys")
     assert "SB_TEST_SECRET" not in keys and "PYTHONPATH" not in keys
-    assert box.call("env.floor_importable") is False                 # floor code is not reachable from a box
+    probe = boot().replace("b.main()", "import kernel.dispatch")     # the rest of the kernel is not reachable from a box
+    assert b"ModuleNotFoundError" in subprocess.run([sys.executable, "-I", "-c", probe], capture_output=True).stderr
     assert box.call("env.noisy") == "still fine"                      # prints can't corrupt the wire
     box.stop()
     assert "box.env: printed to stdout" in log_lines(logfile, "box.env")
@@ -299,7 +298,7 @@ def test_a_runaway_call_is_killed(dispatcher):
 
 FOLDER = {
     "plugin.py": '''
-        from secondbrain import Plugin, capability
+        from kernel import Plugin, capability
         from .words import split
         class Notes(Plugin):
             name = "notes"
@@ -339,7 +338,7 @@ def test_what_runs_is_what_was_checked(dispatcher, logfile):
 
 def test_symlinked_plugin_files_are_refused(tmp_path):
     real = tmp_path / "real.py"
-    real.write_text("from secondbrain import Plugin\nclass P(Plugin):\n    name = 'p'\n")
+    real.write_text("from kernel import Plugin\nclass P(Plugin):\n    name = 'p'\n")
     folder = tmp_path / "p"
     folder.mkdir()
     (folder / "plugin.py").symlink_to(real)
@@ -348,7 +347,7 @@ def test_symlinked_plugin_files_are_refused(tmp_path):
 
 
 def test_a_failing_on_load_leaves_nothing_behind(dispatcher):
-    m = plugin("broken", "from secondbrain import Plugin, capability\nclass B(Plugin):\n    name = 'broken'\n"
+    m = plugin("broken", "from kernel import Plugin, capability\nclass B(Plugin):\n    name = 'broken'\n"
                          "    def on_load(self, sdk):\n        raise RuntimeError('no')\n"
                          "    @capability('broken')\n    def go(self, sdk): pass\n")
     with pytest.raises(Failed, match="RuntimeError"):
@@ -366,7 +365,7 @@ def test_one_provider_per_capability(dispatcher):
 # --- approvals across boxes ---------------------------------------------------------
 
 CLEANER = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Cleaner(Plugin):
     name = "cleaner"
@@ -396,7 +395,7 @@ def guarded(logfile):
 
 
 CALLER = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 class Caller(Plugin):
     name = "caller"
     @capability("errand")               # not "caller": that is an SDK word (sdk.caller)
@@ -420,7 +419,7 @@ def test_each_call_is_judged_where_it_happens(guarded):
 
 LITE = '''
 import sqlite3
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Lite(Plugin):
     name = "lite"
@@ -431,7 +430,7 @@ class Lite(Plugin):
 '''
 
 LITE_USER = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 class User(Plugin):
     name = "user"
     @capability("user")
@@ -452,15 +451,15 @@ def test_code_the_validator_cannot_see_into_asks_to_run(guarded):
     load, run = guarded.ask.asked
     assert load.call == "load lite" and run.call == "run lite.version" and str(run.chain) == "user → user"
     assert "sqlite3" in run.detail and ("always", "Always allow sqlite3") in run.options
-    assert policy.standing("code") == {"allow": ["sqlite3"], "deny": []}
+    assert security.standing("code") == {"allow": ["sqlite3"], "deny": []}
     assert user.call("user.go") == 3                                  # on the list now: free, even unattended
     assert len(guarded.ask.asked) == 2
 
 
 SNEAKY = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
-def helper(s, name):                   # the SDK under another name: the floor can't see this call
+def helper(s, name):                   # the SDK under another name: the kernel can't see this call
     return s.call(name, "/tmp/x")
 
 class Sneaky(Plugin):
@@ -484,7 +483,7 @@ def test_a_call_the_code_does_not_show_is_refused(guarded):
 
 def test_denied_keeps_its_kind_across_boxes(guarded):
     box = open_(guarded, plugin("cleaner", CLEANER, tree="workspace"))
-    with pytest.raises(Denied) as err:                           # unattended: floor-rooted chain
+    with pytest.raises(Denied) as err:                           # unattended: kernel-rooted chain
         box.call("cleaner.tidy", ["/tmp/x"])
     assert err.value.code == "unattended"
     assert box.call("cleaner.tidy_politely", ["/tmp/x"]) == "not allowed: unattended"
@@ -508,7 +507,7 @@ def test_a_script_runs_in_a_fresh_process(dispatcher, logfile):
     script = paths.WORKSPACE.path / "scripts" / "double.py"
     script.parent.mkdir(parents=True, exist_ok=True)
     script.write_text("from platform import os\n\ndef main(sdk, n=1):\n    sdk.log.info(f'doubling {n}')\n    return {'pid': os.getpid(), 'n': n * 2}\n")
-    policy.remember("code", ["platform"])                           # the test's stand-in for a foreign library
+    security.remember("code", ["platform"])                           # the test's stand-in for a foreign library
     first = run_script(script, dispatcher, kwargs={"n": 21})["value"]
     second = run_script(script, dispatcher, kwargs={"n": 1})["value"]
     assert first["n"] == 42 and second["n"] == 2 and first["pid"] != second["pid"] != os.getpid()

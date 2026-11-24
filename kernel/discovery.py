@@ -11,9 +11,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from floor import kinds, syscalls, validator
-from secondbrain import manifest
-from secondbrain.manifest import Manifest, ManifestError
+from kernel import kinds, syscalls, validator
+from kernel import manifest
+from kernel.manifest import Manifest, ManifestError
 
 
 @dataclass
@@ -40,7 +40,7 @@ def discover(plugin_dirs: list[Path]) -> Discovery:
                 m = manifest.read(path)
                 taken = [cap for cap in m.provides if cap in syscalls.NAMES]
                 if taken:
-                    raise ManifestError(f"{path}: '{taken[0]}' is provided by the floor; a plugin cannot provide it")
+                    raise ManifestError(f"{path}: '{taken[0]}' is provided by the kernel; a plugin cannot provide it")
                 report = validator.validate({rel: m.root / rel for rel in m.files})
                 if not report.ok:
                     raise ManifestError(f"{path}: refused by the validator: " + "; ".join(map(str, report.errors)))
@@ -63,7 +63,7 @@ def discover(plugin_dirs: list[Path]) -> Discovery:
                 if report.warnings:
                     found.warnings[m.name] = [str(w) for w in report.warnings]
     # Members are checked against the kinds every plugin found defines (and the
-    # floor's), so a definer later in the folders or not running still counts.
+    # kernel's), so a definer later in the folders or not running still counts.
     known = kinds.definitions(found.plugins.values())
     for name, m in list(found.plugins.items()):
         try:

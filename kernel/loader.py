@@ -3,11 +3,11 @@
 The files become a synthetic package, box_<name>, so 'from .helper import x'
 in a folder plugin finds its siblings and nothing else: no relative path climbs
 out, and the package has no search path of its own, so only the files the
-floor listed can be imported as part of it. Each file's bytes are read once,
-checked against the sha256 the floor computed when it read the manifest, and
+kernel listed can be imported as part of it. Each file's bytes are read once,
+checked against the sha256 the kernel computed when it read the manifest, and
 those same bytes are executed — a file edited after it was checked is refused.
 
-Used by the process box (secondbrain/box.py) and by inline boxes in the floor,
+Used by the process box (kernel/sandbox.py) and by inline boxes in the kernel,
 so both load code the same way.
 """
 from __future__ import annotations
@@ -25,7 +25,7 @@ PREFIX = "box_"
 
 
 class StaleSource(ImportError):
-    """A file's bytes are not the bytes the floor checked."""
+    """A file's bytes are not the bytes the kernel checked."""
 
 
 class _Package:
@@ -77,7 +77,7 @@ class _Loader(importlib.abc.Loader):
             return
         data = self.path.read_bytes()
         if hashlib.sha256(data).hexdigest() != self.sha:
-            raise StaleSource(f"{self.path.name} changed after the floor checked it; it was not loaded")
+            raise StaleSource(f"{self.path.name} changed after the kernel checked it; it was not loaded")
         module.__file__ = str(self.path)
         exec(compile(data, str(self.path), "exec"), module.__dict__)
 

@@ -1,7 +1,7 @@
 """The console: Second Brain on a terminal - the REPL, the person's answers to dialogs, notices,
 and the basic commands.
 
-The floor lends the terminal to this plugin and calls run() once, on the person's chain. A plain
+The kernel lends the terminal to this plugin and calls run() once, on the person's chain. A plain
 line is appended to the current conversation as UserSaid and a turn is started on a thread of the
 plugin's own, so the person can keep typing: a line typed mid-turn is appended too and the agent
 reads it at its next step (and if it landed after the model's last word, another turn follows). What
@@ -20,7 +20,7 @@ Kind defined here:
 import time
 from threading import Lock
 
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 from . import commands, model as model_command, render
 
@@ -271,9 +271,9 @@ class Console(Plugin):
             return False
 
     def _ask_to_load(self, sdk):
-        """While the REPL runs: a plugin the floor could not load on its own for want of the person's
+        """While the REPL runs: a plugin the kernel could not load on its own for want of the person's
         yes (code it can't see inside - libraries nobody has allowed yet) is loaded from here, on the
-        person's chain, so the approval is put to them. Asked again only after the floor has tried
+        person's chain, so the approval is put to them. Asked again only after the kernel has tried
         on its own once more (the plugin was edited, or Second Brain restarted)."""
         seen = {}
         while not self._quit and self._context:
@@ -298,11 +298,11 @@ class Console(Plugin):
             self.write(sdk, self._prompt, end="")
             self._midline = True
 
-    # --- the floor's dialogs, and notices -----------------------------------------------------------
+    # --- the kernel's dialogs, and notices -----------------------------------------------------------
 
     @capability("console", kind="dialog")
     def ask(self, sdk, dialog):
-        """Put a question from the floor (an approval, a plugin's question) on the terminal."""
+        """Put a question from the kernel (an approval, a plugin's question) on the terminal."""
         if dialog.get("kind") == "cancel":
             if dialog.get("id") in self._dialogs:
                 self._dialogs.discard(dialog.get("id"))           # its read still waits: the next line ends it

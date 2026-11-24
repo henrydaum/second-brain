@@ -1,4 +1,4 @@
-"""The bundled console plugin (bundled/plugins/console): the REPL on the floor's terminal, driven by a
+"""The bundled console plugin (bundled/plugins/console): the REPL on the kernel's terminal, driven by a
 pretend person at a pipe, over the real conversations, agent, llm, mock and tools plugins.
 
 Plugin tests (see tests/README.md): the console's main paths end to end. Approvals reach the person
@@ -12,11 +12,11 @@ import time
 
 import pytest
 
-from floor import installs, kinds, paths, store
-from floor.dispatch import Dispatcher
-from floor.lifecycle import Lifecycle
-from floor.policy import Chain
-from floor.syscalls import terminal
+from kernel import installs, kinds, paths, store
+from kernel.dispatch import Dispatcher
+from kernel.lifecycle import Lifecycle
+from kernel.security import Chain
+from kernel.syscalls import terminal
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -65,7 +65,7 @@ def life(tmp_path, logfile, monkeypatch):
     paths.relocate(tmp_path / "data")                          # the real bundled plugins load
     paths.ensure_layout()
     monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
-    store.write("settings", {"floor.approval_mode": "yolo", "agent.max_steps": 3, "console.color": False})
+    store.write("settings", {"kernel.approval_mode": "yolo", "agent.max_steps": 3, "console.color": False})
     d = Dispatcher()
     made = Lifecycle(d)
     made.start()

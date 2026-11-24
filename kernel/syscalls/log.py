@@ -9,8 +9,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from floor.syscalls import Caller
-from secondbrain.plugin import capability
+from kernel.syscalls import Caller
+from kernel.plugin import capability
 
 
 class Log:

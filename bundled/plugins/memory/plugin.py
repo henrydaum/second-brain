@@ -15,7 +15,7 @@ Tools: remember (append or replace), recall (list, read one, or search), forget 
 import re
 from threading import Lock
 
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 FOLDER = "memory"                 # in the workspace
 INDEX_LINES = 30                  # notes named in the system prompt; recall() lists them all

@@ -1,8 +1,8 @@
 """Logging: one setup, one file.
 
-main.py calls setup() once. Everything in the floor then logs the usual way —
-logging.getLogger("floor.<part>") — and plugins log through the SDK
-(sdk.log.info(...), see floor/syscalls/log.py), which lands in the same file under
+main.py calls setup() once. Everything in the kernel then logs the usual way —
+logging.getLogger("kernel.<part>") — and plugins log through the SDK
+(sdk.log.info(...), see kernel/syscalls/log.py), which lands in the same file under
 the name "plugin.<plugin name>".
 
 The file is DATA_DIR/logs/second-brain.log, rotated so it cannot grow without bound.
@@ -14,7 +14,7 @@ import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from floor import paths
+from kernel import paths
 
 FILE_NAME = "second-brain.log"
 FORMAT = "%(asctime)s %(levelname)-7s %(name)s: %(message)s"

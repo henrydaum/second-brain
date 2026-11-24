@@ -10,14 +10,14 @@ import textwrap
 
 import pytest
 
-from floor import paths, store
-from floor.dispatch import Dispatcher
-from floor.lifecycle import Lifecycle
-from floor.policy import Chain
-from secondbrain import Denied
+from kernel import paths, store
+from kernel.dispatch import Dispatcher
+from kernel.lifecycle import Lifecycle
+from kernel.security import Chain
+from kernel import Denied
 
 WRITER = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Writer(Plugin):
     name = "writer"
@@ -48,7 +48,7 @@ class Writer(Plugin):
 '''
 
 CAREFUL = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Careful(Plugin):
     name = "careful"
@@ -65,7 +65,7 @@ class Careful(Plugin):
 '''
 
 LOCKED = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Locked(Plugin):
     name = "locked"
@@ -130,7 +130,7 @@ def out(tmp_path):
     return tmp_path
 
 
-# --- the floor's own modes ---------------------------------------------------------------------
+# --- the kernel's own modes ---------------------------------------------------------------------
 
 def test_lockdown_refuses_ask_asks_and_yolo_allows(life, out):
     life.person.answers = ["once"]
@@ -219,7 +219,7 @@ def test_the_persons_always_allow_beats_a_lockdown_and_always_deny_beats_everyth
 
 
 def test_the_old_min_approval_mode_is_refused_with_what_to_write(tmp_path):
-    from secondbrain import manifest
+    from kernel import manifest
     (tmp_path / "old.py").write_text(LOCKED.replace("lockdown = True", 'min_approval_mode = "lockdown"'))
     with pytest.raises(manifest.ManifestError) as err:
         manifest.read(tmp_path / "old.py")
@@ -255,7 +255,7 @@ def test_a_mode_never_judges_its_own_work_and_has_a_time_limit(life, out, monkey
     life.sync()
     life.person.answers = ["once"]
     call(life, "writer.to", "careful")
-    monkeypatch.setattr("floor.dispatch.JUDGE_TIMEOUT", 0.5)
+    monkeypatch.setattr("kernel.dispatch.JUDGE_TIMEOUT", 0.5)
     life.person.answers = ["once"]
     assert call(life, "writer.write", outside(out, "slow.md")) == 2    # the mode took too long: the person decided
     assert life.person.asked[-1].call == "fs.write"
@@ -264,14 +264,14 @@ def test_a_mode_never_judges_its_own_work_and_has_a_time_limit(life, out, monkey
 
 def test_moving_the_workspace_is_the_persons_and_never_onto_second_brains_own(life, tmp_path):
     write("mover", '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Mover(Plugin):
     name = "mover"
 
     @capability("mover")
     def to(self, sdk, folder: str) -> None:
-        sdk.config.write("floor.workspace", folder)
+        sdk.config.write("kernel.workspace", folder)
 ''')
     life.sync()
     life.person.answers = ["once"]
@@ -284,13 +284,13 @@ class Mover(Plugin):
     with pytest.raises(OSError):
         paths.use_workspace(paths.DATA_DIR.parent)
     with pytest.raises(OSError):
-        paths.use_workspace(paths.ROOT_DIR / "floor")
+        paths.use_workspace(paths.ROOT_DIR / "kernel")
 
 
 def test_a_mode_is_chosen_from_one_plugin_not_by_name(life, out):
     life.person.answers = ["once"]
     call(life, "writer.to", "careful")
-    assert store.read("settings")["floor.approval_mode_from"] == "careful"
+    assert store.read("settings")["kernel.approval_mode_from"] == "careful"
     assert call(life, "writer.write", outside(out, "yes.md")) == 2    # careful allows it unasked
     life.unload("careful")
     (paths.WORKSPACE.path / "plugins" / "careful.py").unlink()

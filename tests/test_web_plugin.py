@@ -4,7 +4,7 @@ internet: the search providers' addresses point at the fake server through the p
 
 Plugin tests (see tests/README.md): a page of each kind comes back readable; a long page is cut
 and read on; each provider's reply shape becomes the same numbered list; the Brave key travels
-as a handle the floor fills in (tenet 10).
+as a handle the kernel fills in (tenet 10).
 """
 import json
 import textwrap
@@ -14,16 +14,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from floor import installs, paths, store
-from floor.dispatch import Dispatcher
-from floor.lifecycle import Lifecycle
-from floor.policy import Chain
-from secondbrain import Failed
+from kernel import installs, paths, store
+from kernel.dispatch import Dispatcher
+from kernel.lifecycle import Lifecycle
+from kernel.security import Chain
+from kernel import Failed
 
 SEEN = []                                      # (method, path, headers, body) of every request
 
 STANDIN = '''
-    from secondbrain import Plugin, capability
+    from kernel import Plugin, capability
 
     class StandIn(Plugin):
         name = "standin"
@@ -132,7 +132,7 @@ def start(tmp_path, monkeypatch, settings):
     paths.relocate(tmp_path / "data")                         # no bundled=: the real bundled plugins load
     paths.ensure_layout()
     monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
-    store.write("settings", {"floor.approval_mode": "yolo", **settings})
+    store.write("settings", {"kernel.approval_mode": "yolo", **settings})
     folder = paths.WORKSPACE.path / "plugins"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "standin.py").write_text(textwrap.dedent(STANDIN))

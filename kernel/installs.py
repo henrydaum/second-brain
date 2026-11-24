@@ -1,6 +1,6 @@
 """Installs: which plugins are installed, and what installing each one did.
 
-A plugin in a folder is only found; it is installed once the floor has put in
+A plugin in a folder is only found; it is installed once the kernel has put in
 its pip packages, written its settings' defaults and run its on_install. The
 record is installed.json in the data folder, one entry per plugin name:
 {"tree", "path", "pip": {spec: True if this install put it there},
@@ -26,13 +26,13 @@ import tomllib
 from datetime import datetime, timezone
 from pathlib import Path
 
-from floor import discovery, paths, policy, store
-from floor.policy import Ask, Chain
-from secondbrain import manifest
-from secondbrain.manifest import Manifest
-from secondbrain.sdk import Failed
+from kernel import discovery, paths, security, store
+from kernel.security import Ask, Chain
+from kernel import manifest
+from kernel.manifest import Manifest
+from kernel.sdk import Failed
 
-logger = logging.getLogger("floor.installs")
+logger = logging.getLogger("kernel.installs")
 
 RECORD = "installed"
 PIP_TIMEOUT = 900.0
@@ -73,8 +73,8 @@ def present(spec: str) -> bool:
         return False
 
 
-def floor_needs() -> set[str]:
-    """Distributions the floor itself depends on: never uninstalled."""
+def kernel_needs() -> set[str]:
+    """Distributions the kernel itself depends on: never uninstalled."""
     try:
         project = tomllib.loads((paths.ROOT_DIR / "pyproject.toml").read_text(encoding="utf-8")).get("project", {})
     except (OSError, ValueError):
@@ -136,7 +136,7 @@ def add_pip(m: Manifest, specs: list[str], dispatcher, chain: Chain | None) -> d
     {spec: whether this install put it there}."""
     missing = [s for s in specs if not present(s)]
     if missing:
-        chain = chain or Chain("floor")
+        chain = chain or Chain("kernel")
         dispatcher.policy.check(chain, dispatcher.caller(chain).key, f"install Python packages for {m.name}",
                                 Ask(f"Install Python packages for '{m.name}'", ", ".join(missing)),   # "always" covers the act
                                 key="pip", label=f"install Python packages for '{m.name}'")
@@ -230,10 +230,10 @@ def uninstall(name: str, dispatcher) -> bool:
 
 
 def run_uninstall_hook(name: str, e: dict, dispatcher) -> None:
-    """on_uninstall in a fresh process box on the floor's chain, from the copy
+    """on_uninstall in a fresh process box on the kernel's chain, from the copy
     (or the plugin's own files, if still there); on_load is not run."""
-    from floor.boxes import LOAD_TIMEOUT, LOAD_TIMEOUT_MAX, ProcessBox, _where
-    from floor.syscalls.config import values
+    from kernel.boxes import LOAD_TIMEOUT, LOAD_TIMEOUT_MAX, ProcessBox, _where
+    from kernel.syscalls.config import values
     copy = _copy(name)
     from_copy = copy.is_dir()                   # the copy is the code that was approved when it loaded
     if from_copy:
@@ -245,10 +245,10 @@ def run_uninstall_hook(name: str, e: dict, dispatcher) -> None:
     if name in dispatcher.boxes:
         raise Failed(f"not run: a box named '{name}' is running", "busy")
     tree, _, report = _where(name, m.root, m.files)
-    chain = Chain("floor")
+    chain = Chain("kernel")
     if not from_copy:                           # code nobody approved to load: judge it like any code
         dispatcher.policy.check(chain, dispatcher.caller(chain).key, f"run {name}'s on_uninstall",
-                                policy.code(name, tree, report), label=f"run the on_uninstall of '{name}'")
+                                security.code(name, tree, report), label=f"run the on_uninstall of '{name}'")
     box = ProcessBox(name, dispatcher, tree=tree, root=m.root, files=m.files, entry=m.entry, class_name=m.class_name,
                      methods=tuple(x.full_name for x in m.methods), provides=m.provides, grants=m.grants, declared=m.settings, report=report,
                      settings=values(name, m.settings), memory_mb=m.memory_mb)
@@ -272,8 +272,8 @@ def remove_settings(name: str, keys: list[str], path: Path) -> None:
 
 
 def remove_pip(name: str, specs: list[str]) -> None:
-    """pip uninstall what we installed, unless another entry still declares it or the floor needs it."""
-    keep = floor_needs() | {dist(s) for n, e in entries().items() if n != name for s in e.get("pip", {})}
+    """pip uninstall what we installed, unless another entry still declares it or the kernel needs it."""
+    keep = kernel_needs() | {dist(s) for n, e in entries().items() if n != name for s in e.get("pip", {})}
     drop = sorted({dist(s) for s in specs} - keep)
     if drop:
         code, out = PIP([sys.executable, "-m", "pip", "uninstall", "-y", *drop])

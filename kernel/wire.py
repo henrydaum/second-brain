@@ -1,4 +1,4 @@
-"""The wire between a box and the floor: one JSON object per line.
+"""The wire between a box and the kernel: one JSON object per line.
 
 Values that may cross: None, bool, int, float (finite), str, list/tuple,
 dict with str keys, bytes (sent as {"__bytes__": base64}) and handles
@@ -7,29 +7,29 @@ is refused in the sender, before a byte is written — live objects stay with
 their owner (see docs/BOXES.md §6). The same encode/decode runs for inline
 boxes too, so a plugin sees identical values wherever it runs.
 
-The exchange between the floor and a process box. Every message is an
+The exchange between the kernel and a process box. Every message is an
 object with a kind 'k'; calls and requests carry an id chosen by their sender,
 so several can be in flight at once and nested calls work.
 
-  floor -> box
+  kernel -> box
     start   {mode: "plugin"|"script", name, package, root, files, entry,
              class_name, methods, settings, memory_mb}
     call    {id, caller, tags, method, args, kwargs}   'caller' and 'tags': who
                                             called, and the chain's context tags.
                                             A provided method, on_load/on_unload,
                                             a script function, own:<method> (a
-                                            thread or a timer's tick), or the floor's
+                                            thread or a timer's tick), or the kernel's
                                             __stream_next__ / __release__
     result  {id, ok, value | error}         answer to one of the box's requests
     setting {key, value}                    one of the plugin's settings was written
-  box -> floor
+  box -> kernel
     ready   {ok, methods | error}           after loading and checking the code
     request {id, call, tags, method, args, kwargs}  plugin code used the SDK;
                                             'call' is the call it happened during,
                                             'tags' what sdk.scope() adds for it
     return  {id, ok, value | error}         answer to a call
   error = {kind: "denied"|"failed", message, code, retryable}
-End of the floor's stream means stop: the box exits.
+End of the kernel's stream means stop: the box exits.
 """
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ import json
 import math
 from typing import Any, BinaryIO
 
-from secondbrain.sdk import Denied, Failed, Handle
+from kernel.sdk import Denied, Failed, Handle
 
 MAX_MESSAGE = 16 * 1024 * 1024            # bytes per line; bigger data goes by file path
 RESERVED = ("__bytes__", "__handle__", "__stream__")   # dict keys the wire uses for itself

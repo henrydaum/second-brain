@@ -2,7 +2,7 @@
 choice from the offered tools (names, method names, verbs), plans with "then" and "and", the errors
 asked for in the text, a real context overflow, and usage with a prefix-cache stand-in.
 
-The reply logic (script.py) is tested directly; a few tests go through the floor (the real bundled
+The reply logic (script.py) is tested directly; a few tests go through the kernel (the real bundled
 tree on a scratch data folder) to see the plugin's state and its errors as Failed.
 
 Plugin tests (see tests/README.md): the mock is what every end-to-end test talks to, so its behaviour is
@@ -14,11 +14,11 @@ from pathlib import Path
 
 import pytest
 
-from floor import installs, paths, store
-from floor.dispatch import Dispatcher
-from floor.lifecycle import Lifecycle
-from floor.policy import Chain
-from secondbrain import Failed
+from kernel import installs, paths, store
+from kernel.dispatch import Dispatcher
+from kernel.lifecycle import Lifecycle
+from kernel.security import Chain
+from kernel import Failed
 
 _spec = importlib.util.spec_from_file_location(
     "mock_script", Path(__file__).resolve().parents[1] / "bundled" / "plugins" / "mock" / "script.py")
@@ -158,10 +158,10 @@ def test_usage_counts_characters_and_the_cached_prefix():
     assert usage["output_tokens"] == -(-len(second[-1]["text"]) // 4)
 
 
-# --- through the floor -------------------------------------------------------------------------
+# --- through the kernel -------------------------------------------------------------------------
 
 CLIENT = '''
-    from secondbrain import Plugin, capability
+    from kernel import Plugin, capability
 
     class P(Plugin):
         name = "client"
@@ -186,7 +186,7 @@ def life(tmp_path, logfile, monkeypatch):
     paths.relocate(tmp_path / "data")
     paths.ensure_layout()
     monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
-    store.write("settings", {"floor.approval_mode": "yolo"})
+    store.write("settings", {"kernel.approval_mode": "yolo"})
     folder = paths.WORKSPACE.path / "plugins"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "client.py").write_text(textwrap.dedent(CLIENT))

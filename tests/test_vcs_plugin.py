@@ -13,18 +13,18 @@ import pytest
 
 from conftest import log_lines
 
-from floor import installs, paths, policy, store
-from floor.dispatch import Dispatcher
-from floor.lifecycle import Lifecycle
-from floor.policy import Chain
-from secondbrain import Failed
+from kernel import installs, paths, security, store
+from kernel.dispatch import Dispatcher
+from kernel.lifecycle import Lifecycle
+from kernel.security import Chain
+from kernel import Failed
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
 
 # A workspace plugin standing in for the agent: it runs a whole turn on a conversation
 # (TurnBegan, ModelSaid, TurnEnded) so the vcs hook fires from the real act() path.
 AGENT = '''
-    from secondbrain import Plugin, capability
+    from kernel import Plugin, capability
 
     class P(Plugin):
         name = "driver"
@@ -45,7 +45,7 @@ AGENT = '''
 
 # A helper's runner in miniature: everything beneath it in the chain is in lockdown.
 HELPER = '''
-    from secondbrain import Plugin, capability
+    from kernel import Plugin, capability
 
     class P(Plugin):
         name = "helper"
@@ -69,7 +69,7 @@ def life(tmp_path, logfile, monkeypatch):
     paths.relocate(tmp_path / "data")                         # no bundled=: the real bundled plugins load
     paths.ensure_layout()
     monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
-    store.write("settings", {"floor.approval_mode": "yolo"})  # git add/commit/checkout without a dialog
+    store.write("settings", {"kernel.approval_mode": "yolo"})  # git add/commit/checkout without a dialog
     put("driver", AGENT)
     d = Dispatcher()
     life = Lifecycle(d)
@@ -161,7 +161,7 @@ def test_a_turn_in_lockdown_checkpoints_only_once_git_is_always_allowed(life, lo
     assert call(life, "vcs.history") == []
     said = [line for line in log_lines(logfile) if "git add" in line]
     assert len(said) == 1 and "no checkpoint for this turn" in said[0], said     # one debug line, no warning
-    policy.remember("proc.run", ["git add", "git commit"])             # the person's "Always allow"
+    security.remember("proc.run", ["git add", "git commit"])             # the person's "Always allow"
     call(life, "helper.turn", c)
     assert [h["message"] for h in call(life, "vcs.history")] == ["helping, turn 2"]
 

@@ -1,6 +1,6 @@
 """The bundled conversations plugin (bundled/plugins/conversations): the log, its phase, hooks, forks, undo, follow.
 
-Plugin tests (see tests/README.md): a conversation's DAG and legality rules end to end on a real floor.
+Plugin tests (see tests/README.md): a conversation's DAG and legality rules end to end on a real kernel.
 Hooks are members of the kind "hook" (tenet 8) and fire under the conversation's scope (tenet 9).
 """
 import textwrap
@@ -10,17 +10,17 @@ from pathlib import Path
 
 import pytest
 
-from floor import installs, paths, store
-from floor.dispatch import Dispatcher
-from floor.lifecycle import Lifecycle
-from floor.policy import Chain
-from secondbrain import Failed
+from kernel import installs, paths, store
+from kernel.dispatch import Dispatcher
+from kernel.lifecycle import Lifecycle
+from kernel.security import Chain
+from kernel import Failed
 
 ROOT = Path(__file__).resolve().parent.parent
 
 # A workspace plugin: a hook that records what it sees, and a door into 'act' from another caller.
 RECORDER = '''
-    from secondbrain import Plugin, capability
+    from kernel import Plugin, capability
 
     class Recorder(Plugin):
         name = "recorder"
@@ -54,7 +54,7 @@ RECORDER = '''
 
 # A front end: a member of the kind "frontend" that records what it is shown, and follows.
 FRONT = '''
-    from secondbrain import Plugin, capability
+    from kernel import Plugin, capability
 
     class Front(Plugin):
         name = "front"
@@ -82,7 +82,7 @@ FRONT = '''
 
 # A hook with a misspelt point: logged once and skipped, never called. And one that raises.
 MISSPELT = '''
-    from secondbrain import Plugin, capability
+    from kernel import Plugin, capability
 
     class Bad(Plugin):
         name = "badhook"
@@ -111,7 +111,7 @@ def life(logfile, monkeypatch, tmp_path):
     paths.relocate(tmp_path / "data")                       # the real bundled tree: database + conversations load
     paths.ensure_layout()
     monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
-    store.write("settings", {"floor.approval_mode": "yolo"})
+    store.write("settings", {"kernel.approval_mode": "yolo"})
     put("recorder", RECORDER)
     put("badhook", MISSPELT)
     put("front", FRONT)

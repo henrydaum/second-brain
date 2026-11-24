@@ -21,7 +21,7 @@ Kind defined here:
 import datetime
 import posixpath
 
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 WHERE = ("system", "context")
 PLATFORMS = {"linux": "Linux", "darwin": "macOS", "win32": "Windows"}

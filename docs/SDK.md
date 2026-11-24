@@ -1,13 +1,13 @@
 # The Second Brain SDK
 
 *How to write plugins and scripts for Second Brain. Read this before writing
-one; then copy `templates/plugin.py` or `templates/script.py`.*
+one; then copy `docs/templates/plugin.py` or `docs/templates/script.py`.*
 
 ## The model, in one paragraph
 
 Your code cannot act on the world directly. It **asks**: every file it
 reads, every request it sends, every command it runs is a call on `sdk`,
-and the floor (Second Brain's kernel) decides whether to allow it, does the
+and the kernel (Second Brain's kernel) decides whether to allow it, does the
 work, and hands back the answer — or raises. Everything else — arithmetic,
 text handling, your own logic, the pure standard library — runs normally and
 costs nothing. Calls on `sdk` are ordinary blocking function calls: no
@@ -39,7 +39,7 @@ Any module-level function whose first parameter is `sdk` can be an entry;
 — keyword arguments go to the function, and what comes back is
 `{"value": its return value, "printed": what it printed}`.
 Every script runs in a fresh process. Prefer a script to a shell command:
-everything a script does is an SDK call the floor can judge one by one.
+everything a script does is an SDK call the kernel can judge one by one.
 
 A script that needs helpers is a folder, like a plugin: `scripts/count/main.py`
 is the entry, and the other `.py` files in the folder are imported as
@@ -58,7 +58,7 @@ memory_mb = 512      # its memory ceiling (64 to 16384)
 ### A plugin
 
 ```python
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 
 class Notes(Plugin):
@@ -105,8 +105,8 @@ class Notes(Plugin):
   any value the user stored on top. It is kept current: when a setting is
   written with `sdk.config.write` (by you, the person or another plugin),
   `self.settings` has the new value at once, without a reload.
-- Declarations are plain literals (the floor reads them without running your
-  code). Don't write `provides` or `grants` — the floor works them out.
+- Declarations are plain literals (the kernel reads them without running your
+  code). Don't write `provides` or `grants` — the kernel works them out.
 - Arguments and return values cross between processes as JSON: text,
   numbers, booleans, None, lists, dicts with text keys, and bytes. Return a
   file **path** for anything big.
@@ -153,16 +153,16 @@ except sdk.Failed:
 ```
 
 List a capability in `requires` only if the plugin can't work at all
-without it; the floor then loads the plugin only once it is available.
+without it; the kernel then loads the plugin only once it is available.
 
-**Write every call out** as `sdk.<capability>.<method>(...)`. The floor reads your code
+**Write every call out** as `sdk.<capability>.<method>(...)`. The kernel reads your code
 to learn which calls it makes, and that list is what approval covers; a call it
 can't see is refused. So don't store `sdk` or parts of it in variables, and
 don't build method names at run time.
 
 ## Who called, and for what
 
-Every call carries two facts the floor keeps for you, so you never pass them
+Every call carries two facts the kernel keeps for you, so you never pass them
 by hand.
 
 ```python
@@ -170,17 +170,17 @@ sdk.caller       # "agent": the plugin that called the method now running
 sdk.context      # {"conversation": "c12", "turn": 12}: the tags on this call, a copy
 ```
 
-`sdk.caller` is the floor's word, not the caller's: a plugin cannot pretend
+`sdk.caller` is the kernel's word, not the caller's: a plugin cannot pretend
 to be another. When the call came straight from the root of the chain it is
 the root's word — `"user"`, `"plugin"` (a timer's tick: work nobody started) or
-`"floor"` (as in `on_load`). In a script it is the plugin that ran it.
+`"kernel"` (as in `on_load`). In a script it is the plugin that ran it.
 
 **Tags** say what work a call belongs to. Whoever starts the work sets them
 for a block, and every call made inside the block carries them, as do the
 calls *those* calls make, all the way down:
 
 ```python
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 
 class Agent(Plugin):
@@ -220,7 +220,7 @@ The rules keep tags small and honest:
 - Tags ride every kind of call: `sdk.kinds.call`, `sdk.scripts.run`, the SDK
   calls a stream's generator makes, and a thread started with
   `sdk.threading` (it keeps its starter's). A timer's tick starts with none.
-- The floor reads no tag. It does not know what a conversation is.
+- The kernel reads no tag. It does not know what a conversation is.
 
 A `@policy` method and an approval mode get the tags as data:
 `request["context"]` and `question["context"]`.
@@ -267,7 +267,7 @@ again to follow one. **Downloads**: `to_file=path` streams the reply to disk
 (any size up to the user's limit) and answers `{status, path, bytes,
 content_type, final_url, ...}`; redirects within the same host are followed.
 Credentials: put the handle from `sdk.config.read("secret_...")` in a header,
-the query or the body; the floor swaps in the real value on the way out (never
+the query or the body; the kernel swaps in the real value on the way out (never
 into the host). `headers` may not set Host, Content-Length or Transfer-Encoding.
 
 **Waiting**: `timeout=` is the seconds to wait for the reply, and between
@@ -315,10 +315,10 @@ of `>`, and prefer plain commands joined by `&&` or `|`. A command that
 names one of Second Brain's own files (its code, settings.json and its
 other records, its logs, the installed plugins) always asks. Commands get Second
 Brain's environment minus variables that look like credentials (the desktop's own — DISPLAY, WAYLAND_DISPLAY, XAUTHORITY, DBUS_SESSION_BUS_ADDRESS, XDG_*, LC_*, SSH_AUTH_SOCK, GPG_AGENT_INFO — are kept). A started
-process's output goes to its `log` file, which begins with a header the floor
+process's output goes to its `log` file, which begins with a header the kernel
 writes (`$ command`, `# cwd: ...`); once stopped with `proc.stop` a process
 is forgotten, so `proc.status(id)` then says `not_found`. Reach for a script before a command:
-a command is a program the floor can't see into.
+a command is a program the kernel can't see into.
 
 ### Scripts — `sdk.scripts`
 ```python
@@ -349,11 +349,11 @@ sdk.timers.every(seconds, method, args=None) -> str   # call one of your own met
 sdk.timers.cancel(id) -> bool                         # stop one of your timers
 sdk.timers.list()                                     # [{id, method, seconds, args, runs, last_started, last_error}]
 ```
-A plugin that must poll — a mailbox, a folder, a feed — asks the floor to
+A plugin that must poll — a mailbox, a folder, a feed — asks the kernel to
 call it instead of keeping a thread of its own:
 
 ```python
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 
 class Mail(Plugin):
@@ -403,7 +403,7 @@ sdk.threading.start(method, args=None) -> str      # run one of your own methods
 sdk.threading.join(ids, timeout=None)              # their return values in order; None if the time ran out
 ```
 To do several things at once, or to keep something going after a call has
-returned, start your own methods on threads — the floor's threads, so it
+returned, start your own methods on threads — the kernel's threads, so it
 can see them, and the plugin stays trusted (`threading.Thread` does not):
 
 ```python
@@ -449,7 +449,7 @@ The rules:
 ### Settings and secrets — `sdk.config`, `sdk.secrets`
 ```python
 sdk.config.read("max_results")               # your own setting
-sdk.config.read("notes.max_results")         # another plugin's; "floor.max_download_mb" the floor's
+sdk.config.read("notes.max_results")         # another plugin's; "kernel.max_download_mb" the kernel's
 sdk.config.read()                            # all of yours
 sdk.config.write("max_results", 25)
 sdk.secrets.reveal("secret_api_key")         # plaintext, for libraries that open their own connections
@@ -465,7 +465,7 @@ returns a handle (`"<secret:notes.secret_api_key>"`), never the value — or
 the empty value itself while the secret is unset, so
 `if not sdk.config.read("secret_api_key")` asks "is it set?". (The owner's
 own `self.settings` holds the secret itself.) Pass the
-handle to `sdk.net.http` and the floor substitutes the value. Use
+handle to `sdk.net.http` and the kernel substitutes the value. Use
 `secrets.reveal` only when a library does its own networking. Only the plugin
 that declared a secret may send its handle or reveal it — not even a plugin it
 calls.
@@ -493,7 +493,7 @@ sdk.kinds.call(kind, name, args=None)        # call one member, chosen at run ti
 sdk.kinds.defined()                          # every kind there is: [{name, definer, description, ...}]
 sdk.info.list()                              # every method you can call now: [{name, provider, summary}]
 sdk.info.describe("fs.read")                 # its parameters, return type and docs; or "fs" for all of fs
-sdk.available()                              # the names of the methods you can call right now (asks the floor: sdk.info.list())
+sdk.available()                              # the names of the methods you can call right now (asks the kernel: sdk.info.list())
 ```
 
 ## Kinds
@@ -511,7 +511,7 @@ timeouts, streams. A script can still call it directly.
 ### Marking a member
 
 ```python
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 
 class Weather(Plugin):
@@ -558,7 +558,7 @@ supplies defaults, retries, checks results. Members hold only their own work.
 ```python
 import posixpath
 
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 
 class Parsers(Plugin):
@@ -585,7 +585,7 @@ class Parsers(Plugin):
 A member, in another file:
 
 ```python
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 
 class Text(Plugin):
@@ -612,7 +612,7 @@ A definition may hold:
 
 `params` and `methods` cannot both be given; any other key is refused. A
 kind's name is written like a capability's, and may not be one of the
-floor's (`dialog`, `approval_mode`). One definer per kind: of two plugins
+kernel's (`dialog`, `approval_mode`). One definer per kind: of two plugins
 on disk that define the same kind, the first by plugin name wins and the
 other fails to load ("the kind 'parser' is already defined by 'parsers'").
 
@@ -624,7 +624,7 @@ and a closed kind stays closed while its definer is unloaded.
 *capability*, and each marked method must be one of the kind's methods:
 
 ```python
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 
 class Llm(Plugin):
@@ -650,7 +650,7 @@ class Llm(Plugin):
 ```
 
 ```python
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 
 class Mock(Plugin):
@@ -705,19 +705,19 @@ an unknown kind (`not_found`); a name that is not a running member of that
 kind — "'fs.delete' is not a member of the kind 'tool'; kinds.list('tool')
 names them" (`not_found`); a closed kind you do not define (`closed`).
 
-**`defined()`** answers every kind, the floor's included: `name`, `definer`,
+**`defined()`** answers every kind, the kernel's included: `name`, `definer`,
 `description`, `params` or `methods` (with `required`), `meta`, `closed`.
 Every key is present: `meta` is `{}`, `closed` is `False` and `required`
-is every method when the definition left them out. `definer` is the plugin's name, or `"floor"`. This is how a model finds
+is every method when the definition left them out. `definer` is the plugin's name, or `"kernel"`. This is how a model finds
 out, from the running system, that "tool" exists and how to write one.
 
 **To call, the kind is a literal.** Write
 `sdk.kinds.call("tool", name, args)` with the kind's name in quotes; the
-name of the member may be computed. The floor records a grant spelled
+name of the member may be computed. The kernel records a grant spelled
 `kind:tool`, which `sdk.plugins.describe(name)["grants"]` shows. (Listing
 reaches nothing, so `sdk.kinds.list(kind)` takes a name worked out at run
 time.) In a call, a kind that is not a literal is refused:
-"sdk.kinds.call needs a literal kind name like "tool", so the floor can see
+"sdk.kinds.call needs a literal kind name like "tool", so the kernel can see
 what it may reach". That is the guard: an agent loop can call any *tool* by
 a name the model chose; it cannot be talked into `approvals.set_mode`.
 
@@ -725,7 +725,7 @@ a name the model chose; it cannot be talked into `approvals.set_mode`.
 
 `schema` in `list` is `{"type": "object", "properties": {...}, "required":
 [...]}`, one property per parameter after `sdk`, with its `Args:` line as
-`description`. The floor reads the annotation as text:
+`description`. The kernel reads the annotation as text:
 
 | annotation | schema |
 |---|---|
@@ -753,12 +753,12 @@ the definer keeps a closed kind closed, because definitions are read from
 disk; deleting the definer's file undefines the kind, and its former
 members are ordinary open methods again. A front end
 wants this (only the chat plugin should drive a window), and so does the
-floor.
+kernel.
 
-### The floor's kinds
+### The kernel's kinds
 
-The floor defines three closed kinds of its own: `approval_mode`,
-`dialog` and `repl` (the terminal, below). For the first two: Their members are written like any other; the floor lists them
+The kernel defines three closed kinds of its own: `approval_mode`,
+`dialog` and `repl` (the terminal, below). For the first two: Their members are written like any other; the kernel lists them
 and calls them itself, on its own chain, outside the policy. This replaced
 the two decorators the kernel once had:
 
@@ -772,10 +772,10 @@ def careful(self, sdk, question): ...      def careful(self, sdk, question): ...
 ```
 
 The capability name is yours to choose, as for any method; nobody but the
-floor calls these. The parameter names are fixed by the kind.
+kernel calls these. The parameter names are fixed by the kind.
 
 **The terminal — kind `repl`.** When Second Brain starts on a terminal, the
-floor lends it to one plugin: the first (by name) with a `repl` member, from
+kernel lends it to one plugin: the first (by name) with a `repl` member, from
 the bundled or installed tree — never the workspace, which the agent can
 write. It calls that member once, on a chain whose root is the person, with
 no time limit; when it returns, the app stops.
@@ -798,12 +798,12 @@ the terminal may call either. The bundled `console` plugin is the REPL;
 `python main.py --no-repl` runs without one.
 
 **Offering an approval mode.** When a request needs approval, the approval
-mode decides how it is answered. The floor has three — lockdown, ask (the
+mode decides how it is answered. The kernel has three — lockdown, ask (the
 default), yolo — and a plugin may offer more. **The mode's name is the
 method's name.**
 
 ```python
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 
 class Careful(Plugin):
@@ -830,23 +830,23 @@ and `label` ("run a command"); and for a deterministic rule `call`
 Offering a mode is free; choosing it with
 `sdk.approvals.set_mode("careful")` always needs the person's permission.
 One plugin per mode name among the running plugins, and not one of the
-floor's own ("'ask' is one of the floor's own approval modes; choose another
+kernel's own ("'ask' is one of the kernel's own approval modes; choose another
 name"). Nothing the method does itself may ask the person.
 `sdk.approvals.modes()` lists every mode on offer, with its description
 and the plugin providing it.
 
 **Answering dialogs.** A plugin that puts questions in front of the person
 — a chat window, a phone app — offers one member of the kind `dialog`. The
-floor sends it every dialog (approvals included) at the same time as every
+kernel sends it every dialog (approvals included) at the same time as every
 other answerer, and takes the first answer:
 
 ```python
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 
 class Window(Plugin):
     name = "window"
-    description = "Puts the floor's questions on the screen."
+    description = "Puts the kernel's questions on the screen."
 
     @capability("window", kind="dialog")
     def show(self, sdk, dialog):
@@ -870,7 +870,7 @@ dialog member per plugin.
 
 Both kinds are closed: a plugin that calls `sdk.careful.careful(...)` or
 `sdk.window.show(...)` is refused with code `closed` ("'window.show' is a
-member of the floor's kind 'dialog'; only the floor calls it"), and neither shows
+member of the kernel's kind 'dialog'; only the kernel calls it"), and neither shows
 in `sdk.info.list()`.
 
 ## Lockdown
@@ -894,11 +894,11 @@ else (the older `min_approval_mode` is refused with a note to write this).
 
 ## Judging your own methods
 
-A method can come with a rule the floor runs before it — your plugin's own
+A method can come with a rule the kernel runs before it — your plugin's own
 policy, written the way the built-ins' are:
 
 ```python
-from secondbrain import Plugin, capability, policy
+from kernel import Plugin, capability, policy
 
 class Notes(Plugin):
     name = "notes"
@@ -928,25 +928,25 @@ this method, `{"allow": [...], "deny": [...]}` — grants in your policy's own
 words, `"*"` for the whole method. Answer `None` for free,
 `sdk.ask(title, detail, grant=[...])` when the user should decide — `grant`
 names what an "Always allow …" or "Always deny …" would cover from now on
-(the floor matches those exactly; cover more, like subfolders, in your own
+(the kernel matches those exactly; cover more, like subfolders, in your own
 code); leave it out to offer the whole method ("Always allow
 notes.delete"); pass `always=False` to offer no "always" at all — or
 `sdk.never(reason)`. The user's "always" answers hold for every plugin that
 calls the method.
 
-The floor runs the policy in your plugin, **read-only**: it may call the
+The kernel runs the policy in your plugin, **read-only**: it may call the
 reading built-ins (`fs.read`, `fs.list`, `fs.exists`, `config.read`,
 `paths.get`, `info`, `plugins.list`, `log`) and nothing else — a write, a
 command, a request, a dialog or another plugin's method is refused with
 `read_only`. It has 10 seconds. If it raises, is late or returns something
 that is not an answer, the user is asked instead. A policy can only add
-questions or refusals on top of the floor's own judgement; it can't loosen
+questions or refusals on top of the kernel's own judgement; it can't loosen
 anything. Calls the user makes directly are not judged by it. One policy per
 method, named by the full method name, written `(self, sdk, request)`, with
 no other decorator; a policy method is not itself callable through the SDK.
-The floor's own fs, net, proc, config, secrets, app and approvals are
+The kernel's own fs, net, proc, config, secrets, app and approvals are
 written with the same decorators and receive the same request, so
-floor/syscalls/fs.py shows the contract you are writing to.
+kernel/syscalls/fs.py shows the contract you are writing to.
 
 ## Asking the person
 
@@ -961,7 +961,7 @@ if sdk.dialog.approve("Email the summary to Ann?"):
 `dialog.ask` returns the person's answer, or None if every answerer passed
 it over. There is no time limit: a question waits until it is answered. (A
 front end that wants a limit imposes it itself, with its member of the kind
-`dialog`.) Your call's clock pauses while the question is open. If the floor
+`dialog`.) Your call's clock pauses while the question is open. If the kernel
 stops first, `dialog.ask` raises `sdk.Failed` with code `cancelled`, and an
 open approval is refused. `dialog.approve` is an approval like any other —
 the approval mode in force answers it: ask puts it to the person (True for
@@ -978,7 +978,7 @@ Live objects (an open document, a client, a model) can't cross between
 processes, and don't need to: keep them and hand out references.
 
 ```python
-from secondbrain import Plugin, capability, handle
+from kernel import Plugin, capability, handle
 
 class Pdf(Plugin):
     name = "pdf"
@@ -1021,7 +1021,7 @@ stream from another thread, or stop, while your code is in the wait:
 
 ```python
 from threading import Event
-from secondbrain import Plugin, capability, when_closed
+from kernel import Plugin, capability, when_closed
 
     @capability("feed")
     def follow(self, sdk):
@@ -1072,7 +1072,7 @@ editing a plugin, check `sdk.plugins.list()` before relying on it.
 
 ## Installing and uninstalling
 
-The first time a plugin loads, the floor **installs** it, and remembers that
+The first time a plugin loads, the kernel **installs** it, and remembers that
 it did (`installed.json` in the data folder):
 
 1. **Python packages.** Each package in `pip = [...]` that is not there yet is
@@ -1086,8 +1086,8 @@ it did (`installed.json` in the data folder):
    `on_load`. Use it for what should happen once per install: creating a
    table, a starting file. Use `on_load` for what every start needs.
 
-When its files are deleted, the floor **uninstalls** it: it runs
-`on_uninstall(self, sdk)` (from a copy of the files the floor kept for this),
+When its files are deleted, the kernel **uninstalls** it: it runs
+`on_uninstall(self, sdk)` (from a copy of the files the kernel kept for this),
 removes the plugin's settings, uninstalls the Python packages it installed —
 none that were there before, none another installed plugin still declares —
 and forgets it. On startup it does the same for a plugin deleted while the app
@@ -1104,7 +1104,7 @@ moves to the new default. `on_install` does not run again. Renaming a plugin
 up to date with its file. `sdk.plugins.uninstall(name)` uninstalls one — asking
 the person first — whether or not its files are still there; one that is still
 there is unloaded and installed again the next time it loads. Its use is
-cleanup the floor was not sure enough to do itself. `sdk.plugins.list()` says
+cleanup the kernel was not sure enough to do itself. `sdk.plugins.list()` says
 `installed` for each plugin.
 
 ## Where your code runs
@@ -1142,8 +1142,8 @@ every edit:
 |---|---|
 | `self.sdk`, `x = sdk`, `db = sdk.db` | use `sdk` from the method's argument, and write calls out in full |
 | `sdk.call("cap.method")`, or any call by a computed name | write `sdk.cap.method(...)` (for a member chosen at run time: `sdk.kinds.call("tool", name, args)`) |
-| `async def` for `on_load` / `on_unload`, a `@capability` or `@policy` method, or a script's `main(sdk, ...)` | a plain `def` (the floor calls it without awaiting) |
-| importing `secondbrain.manifest`, `.wire`, `.box`, `.loader`, or anything from `secondbrain` besides its exported names | `from secondbrain import Plugin, capability, ...` |
+| `async def` for `on_load` / `on_unload`, a `@capability` or `@policy` method, or a script's `main(sdk, ...)` | a plain `def` (the kernel calls it without awaiting) |
+| importing `kernel.manifest`, `.wire`, `.box`, `.loader`, or anything from `kernel` besides its exported names | `from kernel import Plugin, capability, ...` |
 | `@capability` with no name, or with arguments that are not literals | `@capability("notes")`, `@capability("pdf", kind="parser", extensions=[".pdf"])` |
 | `sdk.kinds.call(kind, ...)` with a computed kind | the kind in quotes: `sdk.kinds.call("tool", name, args)` |
 | `def on_load(self)` | `def on_load(self, sdk)` |
@@ -1174,7 +1174,7 @@ be approved; what a library does by itself can't be seen.
 
 A plugin that uses only the pure standard library (`json`, `re`,
 `datetime`, `collections`, `dataclasses`, `urllib.parse`… — the list is
-`PURE_MODULES` in `floor/validator.py`), the names `secondbrain` exports (`Plugin`, `capability`, `policy`, `SDK`, `Denied`, `Failed`, `Handle`, `handle`, `when_closed`) and its own files
+`PURE_MODULES` in `kernel/validator.py`), the names `kernel` exports (`Plugin`, `capability`, `policy`, `SDK`, `Denied`, `Failed`, `Handle`, `handle`, `when_closed`) and its own files
 is **trusted**: everything it does to the outside world goes through the SDK.
 `sdk.plugins.validate(path)` returns `ok`, `trusted` and a `verdict` in words
 (`path` is a file, a folder, or a folder's `plugin.py`; a plugin that ships
@@ -1190,7 +1190,7 @@ where to put it.
 
 ## Approvals
 
-Some calls need the user's approval. The floor decides, call by call, and
+Some calls need the user's approval. The kernel decides, call by call, and
 writes the question itself — you can't change what asks:
 
 - **free:** reading files, listing, searching, logging, your own settings,
@@ -1210,7 +1210,7 @@ When the answer is no, the call raises `sdk.Denied` with a code: `refused`
 (the user, or a mode, said no — or the user chose "always deny" for your
 plugin and this capability), `lockdown` (refused without
 asking — the user's approval mode, or a plugin's `lockdown = True`), `unattended` (nobody was there
-to answer — during startup, or with no front end — or the floor stopped while
+to answer — during startup, or with no front end — or the kernel stopped while
 the question was open; it never waits), `never`,
 or `undeclared` (a call your code doesn't show). Catch it like any `sdk.Failed` and carry on without. A yes
 covers that one call only. The rules in full: docs/POLICY.md.

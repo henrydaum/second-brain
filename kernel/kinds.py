@@ -2,11 +2,11 @@
 
 A method marked @capability("weather", kind="tool") is a member of the kind
 "tool". A kind is defined by one plugin's 'kinds' declaration or, for "dialog",
-"approval_mode" and "repl", by the floor on its own syscall classes: the shape
+"approval_mode" and "repl", by the kernel on its own syscall classes: the shape
 a member has, the keywords it may carry, and whether only the definer may list
 and call members (closed). docs/SDK.md, "Kinds".
 
-The floor keeps no table. Definitions are read from the manifests on disk
+The kernel keeps no table. Definitions are read from the manifests on disk
 (running or not), so a member loading before its definer is still checked and
 a closed kind stays closed while its definer is away; a kind nobody defines any
 more is undefined. Members are read from the running boxes' manifests.
@@ -18,23 +18,23 @@ import difflib
 import re
 from typing import TYPE_CHECKING, Iterable
 
-from secondbrain.manifest import Manifest, ManifestError, Method, _dotted
-from secondbrain.plugin import BUILTIN_MODES
+from kernel.manifest import Manifest, ManifestError, Method, _dotted
+from kernel.plugin import BUILTIN_MODES
 
 if TYPE_CHECKING:
-    from floor.dispatch import Dispatcher
+    from kernel.dispatch import Dispatcher
 
-FLOOR = "floor"                   # the definer of the floor's own kinds
+KERNEL = "kernel"                   # the definer of the kernel's own kinds
 
 _ARG_LINE = re.compile(r"^(\s+)(\*{0,2}[A-Za-z_]\w*)(?:\s*\([^)]*\))?:\s*(.*)$")   # "    city: the city's name"
 _SECTION = re.compile(r"^[A-Z][A-Za-z ]*:\s*$")                                    # "Args:", "Returns:"
 
 
-def floor_kinds() -> dict[str, dict]:
-    """The floor's own kinds, declared on its syscall classes the way a plugin's are."""
-    from floor.syscalls.approvals import Approvals
-    from floor.syscalls.dialog import DialogSyscall
-    from floor.syscalls.terminal import Terminal
+def kernel_kinds() -> dict[str, dict]:
+    """The kernel's own kinds, declared on its syscall classes the way a plugin's are."""
+    from kernel.syscalls.approvals import Approvals
+    from kernel.syscalls.dialog import DialogSyscall
+    from kernel.syscalls.terminal import Terminal
     out: dict[str, dict] = {}
     for cls in (DialogSyscall, Approvals, Terminal):
         out.update(cls.kinds)
@@ -42,12 +42,12 @@ def floor_kinds() -> dict[str, dict]:
 
 
 def definitions(manifests: Iterable[Manifest], running: Iterable[Manifest] = ()) -> dict[str, dict]:
-    """Every kind defined: name -> {"definer": plugin name or "floor", **its definition}.
-    The floor's come first, then the running plugins' ('running': a kind stays with
+    """Every kind defined: name -> {"definer": plugin name or "kernel", **its definition}.
+    The kernel's come first, then the running plugins' ('running': a kind stays with
     the plugin that holds it, whatever appears on disk later), then the rest by
     name: the first by name wins a kind two define (the other fails to load:
     Dispatcher.provide)."""
-    out = {name: _whole(FLOOR, spec) for name, spec in floor_kinds().items()}
+    out = {name: _whole(KERNEL, spec) for name, spec in kernel_kinds().items()}
     for m in list(running) + sorted(manifests, key=lambda m: m.name):
         for name, spec in m.kinds.items():
             out.setdefault(name, _whole(m.name, spec))
@@ -64,7 +64,7 @@ def _whole(definer: str, spec: dict) -> dict:
 
 
 def definitions_of(dispatcher: "Dispatcher") -> dict[str, dict]:
-    """The definitions the floor goes by right now: from every plugin on disk when
+    """The definitions the kernel goes by right now: from every plugin on disk when
     a lifecycle manages them, else from the running boxes."""
     running = [b.manifest for b in sorted(dispatcher.offering, key=lambda b: b.name) if not b.dead and getattr(b, "manifest", None)]
     if dispatcher.lifecycle is not None:
@@ -75,10 +75,10 @@ def definitions_of(dispatcher: "Dispatcher") -> dict[str, dict]:
 def check(m: Manifest, known: dict[str, dict]) -> None:
     """Refuse a plugin whose members do not fit their kind: wrong parameters, a
     keyword the kind does not declare, a method the kind does not name, a
-    required method missing; and the floor's rules for its own two kinds."""
+    required method missing; and the kernel's rules for its own two kinds."""
     for name in m.kinds:
-        if known.get(name, {}).get("definer") == FLOOR:
-            raise ManifestError(f"{m.path}: the kind '{name}' is the floor's own; choose another name")
+        if known.get(name, {}).get("definer") == KERNEL:
+            raise ManifestError(f"{m.path}: the kind '{name}' is the kernel's own; choose another name")
     for method in m.methods:
         spec = known.get(method.kind) if method.kind else None
         if spec is None:
@@ -112,7 +112,7 @@ def check(m: Manifest, known: dict[str, dict]) -> None:
         raise ManifestError(f"{m.path}: a plugin has one dialog method; '{dialogs[0]}' is already it")
     for x in m.methods:
         if x.kind == "approval_mode" and x.name in BUILTIN_MODES:
-            raise ManifestError(f"{m.path}: '{x.name}' is one of the floor's own approval modes; choose another name")
+            raise ManifestError(f"{m.path}: '{x.name}' is one of the kernel's own approval modes; choose another name")
 
 
 def _a(kind: str) -> str:
@@ -148,21 +148,21 @@ def members(dispatcher: "Dispatcher", kind: str) -> list[tuple]:
 
 def closed_to(caller: str, kind: str, known: dict[str, dict]) -> str:
     """Why 'caller' may not reach members of this kind, or "" if it may: a closed
-    kind answers only to its definer, and the floor's kinds only to the floor
+    kind answers only to its definer, and the kernel's kinds only to the kernel
     (which never comes through dispatch)."""
     spec = known.get(kind)
     if not spec or not spec.get("closed"):
         return ""
-    if spec["definer"] == FLOOR:
-        return "only the floor calls it"
+    if spec["definer"] == KERNEL:
+        return "only the kernel calls it"
     if caller == spec["definer"]:
         return ""
     return f"only '{spec['definer']}', which defines it, calls it"
 
 
 def closed_phrase(kind: str, known: dict[str, dict]) -> str:
-    """'the floor's kind 'dialog'' or 'the closed kind 'frontend'', for a refusal."""
-    return f"the floor's kind '{kind}'" if known[kind]["definer"] == FLOOR else f"the closed kind '{kind}'"
+    """'the kernel's kind 'dialog'' or 'the closed kind 'frontend'', for a refusal."""
+    return f"the kernel's kind '{kind}'" if known[kind]["definer"] == KERNEL else f"the closed kind '{kind}'"
 
 
 def hidden(method: Method, known: dict[str, dict]) -> bool:

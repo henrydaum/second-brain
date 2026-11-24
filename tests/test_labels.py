@@ -4,15 +4,15 @@ import textwrap
 
 import pytest
 
-from floor import paths, syscalls
-from floor.dispatch import Dispatcher
-from floor.lifecycle import Lifecycle
-from floor.policy import Chain
-from secondbrain import manifest
-from secondbrain.manifest import ManifestError
+from kernel import paths, syscalls
+from kernel.dispatch import Dispatcher
+from kernel.lifecycle import Lifecycle
+from kernel.security import Chain
+from kernel import manifest
+from kernel.manifest import ManifestError
 
 NOTES = '''
-from secondbrain import Plugin, capability, policy
+from kernel import Plugin, capability, policy
 
 class Notes(Plugin):
     name = "notes"
@@ -27,7 +27,7 @@ class Notes(Plugin):
 '''
 
 AGENT = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Agent(Plugin):
     name = "agent"
@@ -38,7 +38,7 @@ class Agent(Plugin):
 '''
 
 JUDGE = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Judge(Plugin):
     name = "judge"
@@ -64,7 +64,7 @@ def test_the_manifest_reads_a_label_and_checks_it(tmp_path):
     p.write_text(textwrap.dedent(NOTES))
     (m,) = manifest.read(p).methods
     assert (m.full_name, m.label) == ("notes.delete", "delete a note")
-    p.write_text("from secondbrain import Plugin, capability\nclass X(Plugin):\n    name = 'x'\n"
+    p.write_text("from kernel import Plugin, capability\nclass X(Plugin):\n    name = 'x'\n"
                  "    @capability('x', label=3)\n    def go(self, sdk): pass\n")
     with pytest.raises(ManifestError):
         manifest.read(p)

@@ -1,5 +1,5 @@
 """The bundled agent plugin (bundled/plugins/agent): the turn loop on the mock model, through the
-real conversations, llm, mock and tools plugins on a scratch floor. A workspace plugin drives the
+real conversations, llm, mock and tools plugins on a scratch kernel. A workspace plugin drives the
 agent the way a front end will (it reads the turn's stream) and records what the hooks see.
 
 Plugin tests (see tests/README.md): the agent's turn end to end. Subagents under lockdown pin tenet 4
@@ -10,14 +10,14 @@ import textwrap
 
 import pytest
 
-from floor import installs, paths, store
-from floor.dispatch import Dispatcher
-from floor.lifecycle import Lifecycle
-from floor.policy import Chain
+from kernel import installs, paths, store
+from kernel.dispatch import Dispatcher
+from kernel.lifecycle import Lifecycle
+from kernel.security import Chain
 
 # Drives the agent and records hook events. turn_ending sends the model back once when asked.
 DRIVER = '''
-    from secondbrain import Plugin, capability
+    from kernel import Plugin, capability
 
     class Driver(Plugin):
         name = "driver"
@@ -109,7 +109,7 @@ def life(tmp_path, logfile, monkeypatch):
     paths.relocate(tmp_path / "data")                         # no bundled=: the real bundled plugins load
     paths.ensure_layout()
     monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
-    store.write("settings", {"floor.approval_mode": "yolo", "agent.max_steps": 2})
+    store.write("settings", {"kernel.approval_mode": "yolo", "agent.max_steps": 2})
     put("driver", DRIVER)
     (paths.WORKSPACE.path / "hello.txt").write_text("hi\n")
     d = Dispatcher()
@@ -226,7 +226,7 @@ def test_a_reader_that_lets_go_mid_answer_ends_the_turn_there(life):
 
 
 def test_forty_tools_at_once_are_all_answered(life):
-    many = " and ".join(["use tools__list_files args {}"] * 40)                    # more than the floor's threads per plugin
+    many = " and ".join(["use tools__list_files args {}"] * 40)                    # more than the kernel's threads per plugin
     events = call(life, "driver.run", call(life, "driver.say", many))
     results = [e for e in events if e["type"] == "tool_result"]
     assert len(results) == 40 and not [r for r in results if r.get("error")], results[:2]
@@ -251,7 +251,7 @@ def test_one_turn_at_a_time_but_the_person_can_type_during_it(life):
 
 
 def test_compaction_when_the_context_limit_is_tiny(life):
-    store.write("settings", {"floor.approval_mode": "yolo", "agent.max_steps": 2, "agent.context_limit": 10})
+    store.write("settings", {"kernel.approval_mode": "yolo", "agent.max_steps": 2, "agent.context_limit": 10})
     life.stop()
     life.start()
     c = call(life, "driver.say", "say alpha beta gamma delta")
@@ -313,7 +313,7 @@ def asking(tmp_path, logfile, monkeypatch):
     paths.relocate(tmp_path / "data")
     paths.ensure_layout()
     monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
-    store.write("settings", {"floor.approval_mode": "ask", "agent.max_steps": 1})
+    store.write("settings", {"kernel.approval_mode": "ask", "agent.max_steps": 1})
     put("driver", DRIVER)
     person = Person()
     d = Dispatcher(answerer=person)

@@ -6,13 +6,13 @@ comes back, and so does the value of its last line. A dict called `state` surviv
 to the next within a conversation (JSON values only), which is how work carries over.
 
 Everything the code does through the SDK is judged call by call, as part of the turn that ran it;
-a library the floor can't see into asks the person first. The code itself never runs inside
+a library the kernel can't see into asks the person first. The code itself never runs inside
 Second Brain: scripts always get their own process.
 """
 
 from threading import Lock
 
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 import re
 
@@ -26,7 +26,7 @@ class Code(Plugin):
     name = "code"
     description = "Runs Python written by the model against the SDK, with print captured and state kept."
     settings = {
-        "timeout": {"default": 120, "description": "Seconds one run may take (the longest the floor allows is 3600)."},
+        "timeout": {"default": 120, "description": "Seconds one run may take (the longest the kernel allows is 3600)."},
     }
 
     def on_load(self, sdk):

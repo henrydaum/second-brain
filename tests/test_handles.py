@@ -8,14 +8,14 @@ import time
 import pytest
 
 from conftest import log_lines
-from floor.boxes import open_plugin
-from floor.dispatch import Dispatcher
-from floor.policy import Chain
-from secondbrain import Failed, Handle
+from kernel.boxes import open_plugin
+from kernel.dispatch import Dispatcher
+from kernel.security import Chain
+from kernel import Failed, Handle
 from test_boxes import WHERE, plugin
 
 OWNER = '''
-from secondbrain import Plugin, capability, handle
+from kernel import Plugin, capability, handle
 
 class Doc:
     def __init__(self, text):
@@ -50,7 +50,7 @@ class Docs(Plugin):
 '''
 
 USER = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Reader(Plugin):
     name = "reader"
@@ -88,7 +88,7 @@ class Reader(Plugin):
 '''
 
 THIRD = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Relay(Plugin):
     name = "relay"
@@ -115,7 +115,7 @@ def test_handles_and_streams_cross_between_boxes(d, logfile, a, b):
     relay = open_plugin(plugin("relay", THIRD), d, where=b)
     assert reader.call("reader.length_of", ["hello world"]) == 11                 # the handle went back to its owner
     assert reader.call("reader.all_numbers", [150]) == list(range(150))         # in order
-    doc = reader.call("reader.keep", ["four"])                                  # the floor, as caller, now holds it
+    doc = reader.call("reader.keep", ["four"])                                  # the kernel, as caller, now holds it
     assert isinstance(doc, Handle) and relay.call("relay.measure", [doc]) == 4  # and can pass it on
     assert reader.call("reader.first_words", ["a b c d e f", 2]) == ["a", "b"]
     assert "plugin.docs: words stream closed" in log_lines(logfile, "plugin.docs")  # stopping early closed it

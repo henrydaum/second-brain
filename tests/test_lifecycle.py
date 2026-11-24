@@ -11,13 +11,13 @@ import time
 import pytest
 
 from conftest import log_lines
-from floor import paths, policy
-from floor.lifecycle import Lifecycle
-from floor.dispatch import Dispatcher
-from floor.policy import Chain
-from floor.registry import State
-from floor.run import Floor
-from secondbrain import Failed
+from kernel import paths, security
+from kernel.lifecycle import Lifecycle
+from kernel.dispatch import Dispatcher
+from kernel.security import Chain
+from kernel.registry import State
+from kernel.run import Kernel
+from kernel import Failed
 
 
 def source(name, provides=(), requires=(), body="", extra=""):
@@ -31,7 +31,7 @@ def source(name, provides=(), requires=(), body="", extra=""):
         return "{cap}"
 ''' for i, cap in enumerate(provides))
     return textwrap.dedent(f'''
-        from secondbrain import Plugin, capability
+        from kernel import Plugin, capability
 
         class P(Plugin):
             name = "{name}"
@@ -70,7 +70,7 @@ def states(life):
 
 
 def call(life, method, *args, chain=None):
-    return life.dispatcher.dispatch(chain or Chain("floor"), method, list(args), {})
+    return life.dispatcher.dispatch(chain or Chain("kernel"), method, list(args), {})
 
 
 # --- the settle rule -------------------------------------------------------------------------
@@ -87,7 +87,7 @@ def test_a_plugin_runs_only_while_what_it_requires_is_provided(life, logfile):
     assert states(life) == {"a_report": "active", "m_notes": "active", "z_db": "active", "waits": "pending",
                             "cyc_a": "pending", "cyc_b": "pending", "zz_dup": "failed"}
     assert call(life, "report.get") == "Z_DB V1!"
-    loaded = [l.split("loaded ")[1].split()[0] for l in log_lines(logfile, "floor.boxes: loaded")]
+    loaded = [l.split("loaded ")[1].split()[0] for l in log_lines(logfile, "kernel.boxes: loaded")]
     assert loaded.index("z_db") < loaded.index("m_notes") < loaded.index("a_report")   # providers first
     assert life.get("a_report").against == {"notes": "m_notes"}
     with pytest.raises(Failed, match="pending"):                           # the caller is told why
@@ -98,7 +98,7 @@ def test_a_plugin_runs_only_while_what_it_requires_is_provided(life, logfile):
 
 
 def test_a_broken_plugin_fails_its_dependents_wait_and_fixing_the_file_brings_them_back(life):
-    bad = write("broken", "from secondbrain import Plugin\nclass P(Plugin):\n    name = 'broken'\n    def on_load(self, sdk):\n        eval('1')\n")
+    bad = write("broken", "from kernel import Plugin\nclass P(Plugin):\n    name = 'broken'\n    def on_load(self, sdk):\n        eval('1')\n")
     write("nonsense", "def (:\n")
     shaky = write("shaky", source("shaky", ["shaky"], extra='''
         def on_load(self, sdk):
@@ -127,7 +127,7 @@ def test_a_crashed_plugin_fails_and_its_dependents_wait(life):
             os.kill(os.getpid(), 9)
         '''))
     write("notes", source("notes", ["notes"], ["db"]))
-    policy.remember("code", ["platform"])
+    security.remember("code", ["platform"])
     life.start()
     assert states(life) == {"db": "active", "notes": "active"}
     with pytest.raises(Failed):
@@ -167,13 +167,13 @@ def test_deletion_and_shutdown_unload_dependents_first(life, logfile):
     db.unlink()
     changes = life.sync()
     assert changes.removed == ["db"] and states(life) == {"notes": "pending", "report": "pending", "alone": "active"}
-    unloaded = [l.rsplit(" ", 1)[1] for l in log_lines(logfile, "floor.lifecycle: unloaded")]
+    unloaded = [l.rsplit(" ", 1)[1] for l in log_lines(logfile, "kernel.lifecycle: unloaded")]
     assert unloaded == ["report", "notes", "db"]
     assert "db" not in life.dispatcher.boxes and "db" not in life.dispatcher.providers
     write("db", source("db", ["db"]))
     life.sync()
     life.stop()
-    unloaded = [l.rsplit(" ", 1)[1] for l in log_lines(logfile, "floor.lifecycle: unloaded")][3:]
+    unloaded = [l.rsplit(" ", 1)[1] for l in log_lines(logfile, "kernel.lifecycle: unloaded")][3:]
     assert set(unloaded) == {"db", "notes", "report", "alone"}
     assert unloaded.index("report") < unloaded.index("notes") < unloaded.index("db")
     assert life.dispatcher.boxes == {} and all(r.state is State.PENDING for r in life.registry.records.values())
@@ -240,7 +240,7 @@ def test_plugins_manage_plugins_through_the_sdk(life):
 LITE = '''
 import sqlite3
 import threading
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Lite(Plugin):
     name = "lite"
@@ -277,8 +277,8 @@ def test_bundled_code_is_trusted_inline_and_the_same_code_elsewhere_needs_a_yes(
 # --- shutdown -----------------------------------------------------------------------------
 
 def test_stop_does_not_wait_out_a_hanging_on_load(life, monkeypatch):
-    import floor.boxes
-    monkeypatch.setattr(floor.boxes, "LOAD_TIMEOUT", 60.0)
+    import kernel.boxes
+    monkeypatch.setattr(kernel.boxes, "LOAD_TIMEOUT", 60.0)
     write("stuck", "import time\n" + source("stuck", ["stuck"], extra="def on_load(self, sdk):\n    time.sleep(120)\n"))
     write("quick", source("quick", ["quick"]))
     life._thread = threading.Thread(target=life._work, name="lifecycle", daemon=True)    # start() would wait for the load
@@ -291,7 +291,7 @@ def test_stop_does_not_wait_out_a_hanging_on_load(life, monkeypatch):
     assert life.dispatcher.boxes == {} and states(life)["stuck"] == "failed"
 
 
-# --- the running floor ------------------------------------------------------------------------
+# --- the running kernel ------------------------------------------------------------------------
 
 def answer(life, method):
     """What a call answers, or None while its plugin is between unload and load."""
@@ -308,25 +308,25 @@ def wait_for(check, seconds=15):
         time.sleep(0.05)
 
 
-def test_the_running_floor_follows_the_folders(logfile):
-    floor = Floor(watch_interval=0.1)
+def test_the_running_kernel_follows_the_folders(logfile):
+    kernel = Kernel(watch_interval=0.1)
     db = write("db", source("db", ["db"]))
-    floor.start()
+    kernel.start()
     try:
-        assert states(floor.lifecycle) == {"db": "active"}
+        assert states(kernel.lifecycle) == {"db": "active"}
         write("notes", source("notes", ["notes"], ["db"], body="sdk.db.get()"))       # created
-        wait_for(lambda: states(floor.lifecycle).get("notes") == "active")
+        wait_for(lambda: states(kernel.lifecycle).get("notes") == "active")
         db.write_text(source("db", ["db"], body="'edited'"))                          # edited
-        wait_for(lambda: answer(floor.lifecycle, "notes.get") == "edited")
+        wait_for(lambda: answer(kernel.lifecycle, "notes.get") == "edited")
         folder = paths.WORKSPACE.path / "plugins" / "pack"                            # a folder plugin
         folder.mkdir()
         (folder / "helper.py").write_text("WORD = 'packed'\n")
         (folder / "plugin.py").write_text("from .helper import WORD\n" + source("pack", ["pack"], body="WORD"))
-        wait_for(lambda: states(floor.lifecycle).get("pack") == "active")
+        wait_for(lambda: states(kernel.lifecycle).get("pack") == "active")
         (folder / "helper.py").write_text("WORD = 'repacked'\n")                     # editing a helper reloads it
-        wait_for(lambda: answer(floor.lifecycle, "pack.get") == "repacked")
+        wait_for(lambda: answer(kernel.lifecycle, "pack.get") == "repacked")
         db.unlink()                                                                  # deleted
-        wait_for(lambda: states(floor.lifecycle) == {"notes": "pending", "pack": "active"})
+        wait_for(lambda: states(kernel.lifecycle) == {"notes": "pending", "pack": "active"})
     finally:
-        floor.stop()
-    assert floor.dispatcher.boxes == {}
+        kernel.stop()
+    assert kernel.dispatcher.boxes == {}

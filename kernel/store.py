@@ -1,12 +1,12 @@
-"""The floor's own persistence: a few JSON files in the data folder.
+"""The kernel's own persistence: a few JSON files in the data folder.
 
-The floor keeps no database (the 'db' capability is a plugin). What it must
+The kernel keeps no database (the 'db' capability is a plugin). What it must
 remember lives in small files, each read whole and rewritten whole — written
 to a temporary file, flushed to disk, then swapped into place — so a crash
 leaves either the old file or the new one, never half of each.
 
-  settings.json   setting values: "floor.<key>" and "<plugin>.<key>" -> value
-  installed.json  the installed plugins and what installing each did (floor/installs.py)
+  settings.json   setting values: "kernel.<key>" and "<plugin>.<key>" -> value
+  installed.json  the installed plugins and what installing each did (kernel/installs.py)
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ import threading
 from pathlib import Path
 from typing import Any, Callable
 
-from floor import paths
+from kernel import paths
 
 _lock = threading.RLock()
 
@@ -34,11 +34,11 @@ def read(name: str) -> dict[str, Any]:
         except FileNotFoundError:
             return {}
         except ValueError as e:
-            from secondbrain.sdk import Failed
-            raise Failed(f"the floor's {name}.json is damaged ({e}); fix or delete {path(name)}", "io_error") from None
+            from kernel.sdk import Failed
+            raise Failed(f"the kernel's {name}.json is damaged ({e}); fix or delete {path(name)}", "io_error") from None
         if not isinstance(data, dict):
-            from secondbrain.sdk import Failed
-            raise Failed(f"the floor's {name}.json should hold an object; fix or delete {path(name)}", "io_error")
+            from kernel.sdk import Failed
+            raise Failed(f"the kernel's {name}.json should hold an object; fix or delete {path(name)}", "io_error")
         return data
 
 

@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import sys
 
-from floor import paths
-from floor.syscalls import Caller
-from secondbrain.plugin import capability
-from secondbrain.sdk import Failed
+from kernel import paths
+from kernel.syscalls import Caller
+from kernel.plugin import capability
+from kernel.sdk import Failed
 
 
 class Paths:

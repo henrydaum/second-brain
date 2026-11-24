@@ -19,7 +19,7 @@ Nothing here reaches the network.
 
 from threading import Lock
 
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 from .script import MODELS, MockFailure, reply
 

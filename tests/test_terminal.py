@@ -1,4 +1,4 @@
-"""The terminal: the floor's kind "repl", and sdk.terminal.read / write for the one plugin holding it.
+"""The terminal: the kernel's kind "repl", and sdk.terminal.read / write for the one plugin holding it.
 
 Tenet 10 (terminal): only its holder may read or write it. Tenet 5: waiting for the person's line
 does not count against the plugin's clock. Tenet 8: main hands the terminal to the repl member.
@@ -12,16 +12,16 @@ import time
 import pytest
 
 import main
-from floor import paths
-from floor.dispatch import Dispatcher
-from floor.lifecycle import Lifecycle
-from floor.policy import Chain
-from floor.run import Floor
-from floor.syscalls import terminal
-from secondbrain import Denied, Failed
+from kernel import paths
+from kernel.dispatch import Dispatcher
+from kernel.lifecycle import Lifecycle
+from kernel.security import Chain
+from kernel.run import Kernel
+from kernel.syscalls import terminal
+from kernel import Denied, Failed
 
 CONSOLE = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Console(Plugin):
     name = "console"
@@ -41,7 +41,7 @@ class Console(Plugin):
 '''
 
 INTRUDER = '''
-from secondbrain import Plugin, capability
+from kernel import Plugin, capability
 
 class Intruder(Plugin):
     name = "intruder"
@@ -150,12 +150,12 @@ def test_waiting_for_the_person_does_not_count_against_the_timeout(life):
 
 
 def test_main_hands_the_terminal_to_the_repl_member_on_the_persons_chain(life, monkeypatch):
-    floor = Floor(watch_interval=3600)
-    floor.start()
+    kernel = Kernel(watch_interval=3600)
+    kernel.start()
     try:
-        term = terminal.of(floor.dispatcher)
+        term = terminal.of(kernel.dispatcher)
         keys = Keys(term)
-        t = threading.Thread(target=main.hand_over, args=(floor,), daemon=True)
+        t = threading.Thread(target=main.hand_over, args=(kernel,), daemon=True)
         t.start()
         deadline = time.monotonic() + 5
         while term.holder != "console" and time.monotonic() < deadline:
@@ -163,24 +163,24 @@ def test_main_hands_the_terminal_to_the_repl_member_on_the_persons_chain(life, m
         assert term.holder == "console"
         while keys.screen != "started\n> " and time.monotonic() < deadline:
             time.sleep(0.05)
-        floor.lifecycle.reload("console")                                 # run() is called again
+        kernel.lifecycle.reload("console")                                 # run() is called again
         while keys.screen != "started\n> started\n> " and time.monotonic() < deadline:
             time.sleep(0.05)
         keys.type("hi\n")
         t.join(5)
-        assert not t.is_alive() and floor.stop_requested
+        assert not t.is_alive() and kernel.stop_requested
         assert keys.screen == "started\n> started\n> user said hi\n"
     finally:
-        floor.stop()
+        kernel.stop()
 
 
 def test_no_repl_plugin_means_headless(monkeypatch, capsys):
     monkeypatch.setattr(main, "REPL_WAIT", 0.3)
     paths.ensure_layout()
-    floor = Floor(watch_interval=3600)
-    floor.start()
+    kernel = Kernel(watch_interval=3600)
+    kernel.start()
     try:
-        main.hand_over(floor)
-        assert "runs headless" in capsys.readouterr().out and not floor.stop_requested
+        main.hand_over(kernel)
+        assert "runs headless" in capsys.readouterr().out and not kernel.stop_requested
     finally:
-        floor.stop()
+        kernel.stop()
