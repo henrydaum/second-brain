@@ -34,7 +34,7 @@ DECLARATIONS = ("name", "description", "requires", "pip", "settings", "autoload"
 
 BASE_NAMES = ("Plugin", "kernel.Plugin", "kernel.plugin.Plugin")
 CAPABILITY_NAMES = ("capability", "kernel.capability", "kernel.plugin.capability")
-POLICY_NAMES = ("policy", "kernel.security", "kernel.plugin.policy")
+POLICY_NAMES = ("policy", "kernel.policy", "kernel.plugin.policy")
 HOOKS = ("on_load", "on_unload", "on_install", "on_uninstall")
 CONTRACT_NAMES = ("Plugin", "capability", "policy")
 SDK_NAMES = ("Failed", "Denied", "available", "ask", "never", "caller", "context", "scope")   # sdk attributes that are not capabilities

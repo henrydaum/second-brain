@@ -2,7 +2,7 @@
 
 A box runs one plugin (or one script run) with an SDK, and every SDK call the
 code makes comes back to the kernel's dispatcher (kernel/dispatch.py). Two kinds,
-one interface (docs/BOXES.md). A ProcessBox is a child process (python -I)
+one interface (docs/KERNEL.md §4). A ProcessBox is a child process (python -I)
 talking over the wire: a crash, a leak or a runaway loop stays inside it and it
 can be killed — but it is NOT a security wall: the child runs as the same user.
 An InlineBox is the same loader and SDK inside the kernel's own process, only

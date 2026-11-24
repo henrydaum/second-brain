@@ -1,14 +1,16 @@
-# Second Brain (rewrite)
+# Second Brain
+
+**An operating system for AI agents.** The agent loop is a plugin, and every call is mediated.
 
 A self-hosted AI agent built on a small *kernel* — the plugin contract, the SDK,
 boxes that plugins run in, the security policy and the loading and unloading of plugins —
-with everything else as plugins. See docs/KERNEL.md for the map and
-docs/BOXES.md for boxes.
+with everything else as plugins. Read AGENTS.md before changing the code,
+docs/KERNEL.md for the map and docs/SDK.md for writing plugins.
 
 ## Run
 
     python3 -m venv .venv && .venv/bin/pip install -e .[dev]
-    .venv/bin/python main.py          # loads every plugin, watches the plugin folders, runs until Ctrl-C
+    .venv/bin/python main.py          # the terminal front end (/help lists the commands); --no-repl runs headless
     .venv/bin/python -m pytest        # tests
 
 On Windows use `py -3 -m venv .venv` and `.venv\Scripts\python` in place of `.venv/bin/python`.
@@ -20,11 +22,13 @@ Applications folder), or every call to a model provider fails with a certificate
     main.py          bootstrap
     kernel/          the kernel; plugins import only its front door (from kernel import Plugin, capability)
     bundled/         plugins and scripts that ship with the app
-    docs/            KERNEL.md (the map), SDK.md and AGENT_GUIDE.md (writing plugins), POLICY.md,
-                     templates/ (a worked example plugin and script),
-                     BOXES.md, LIFECYCLE.md, LIMITS.md, PERFORMANCE.md, RETROSPECTIVE.md,
-                     PLUGIN_TYPES.md (the design behind kinds; SDK.md "Kinds" is the reference)
-    tests/
+    docs/            KERNEL.md       the map: boxes, loading and unloading, every fixed limit
+                     SDK.md          the plugin author's reference
+                     POLICY.md       the security policy
+                     AGENT_GUIDE.md  what the running agent reads about itself
+                     templates/      a worked example plugin and script
+    tests/           README.md says what the tests pin
+    AGENTS.md        read before changing the code
 
 Mutable data (settings, installed plugins, the agent's workspace, logs) lives
 outside the checkout: ~/.local/share/second-brain on Linux, ~/Library/Application Support/Second Brain

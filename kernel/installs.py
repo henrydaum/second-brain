@@ -9,7 +9,7 @@ record is installed.json in the data folder, one entry per plugin name:
 The lifecycle installs a plugin at its first load, reconciles it with its
 manifest at every later one, and uninstalls when its files are gone. Nothing
 is uninstalled on a guess (unsafe()); uninstalling removes only what an install
-put there and nothing else still needs. docs/LIFECYCLE.md.
+put there and nothing else still needs. docs/KERNEL.md §6.
 """
 from __future__ import annotations
 

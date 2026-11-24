@@ -5,11 +5,25 @@ contract, the SDK, the boxes code runs in, the security policy, and the
 loading and unloading of plugins. Everything else — conversations, the agent loop, the REPL, the
 LLM backends, tools — is a plugin that stands on it.
 
-This is the map. Boxes have their own document, [BOXES.md](BOXES.md); every
-fixed number (timeouts, sizes) is in [LIMITS.md](LIMITS.md); the tests pin the details. Anything not yet decided is marked **open**.
+This is the map. SDK.md is the plugin author's reference and POLICY.md the
+security policy in full; the tests pin the details (tests/README.md).
 
 Sources: Henry's spec and messages; the old Second Brain code; Cordis, the
-DeepSeek Harness, and the paper Cordis is based on (notes in `~/research/`).
+DeepSeek Harness, and the paper Cordis is based on.
+
+Contents:
+
+1. Vocabulary
+2. The plugin contract
+3. The SDK and the syscalls
+4. Boxes: the two kinds, loading, calls, handles and streams, scripts
+5. The security policy
+6. Loading and unloading plugins: the registry, the watcher, the lifecycle
+7. Undo: unload only
+8. Folder layout
+9. The bundled plugins
+10. Limits: every fixed number, and where it lives
+11. Not done yet
 
 ## 1. Vocabulary
 
@@ -17,15 +31,15 @@ DeepSeek Harness, and the paper Cordis is based on (notes in `~/research/`).
 |---|---|
 | **plugin** | a Python file (`plugins/notes.py`), or a folder whose entry is `plugin.py` with helper files beside it, holding one class that subclasses `Plugin`. It has a `name`, settings, the capabilities it **requires**, and the capabilities it **provides**. |
 | **capability** | a named set of methods, e.g. `db`. Not the plugin's name: the plugin `database` may provide `db`, and other plugins require `db`. |
-| **method** | one callable of a capability, written `db.insert` and called as `sdk.db.insert(...)`. |
+| **method** | one callable of a capability, written `db.write` and called as `sdk.db.write(...)`. |
 | **kind** | a label on a method saying what it is for (`kind="tool"`); a plugin, or the kernel, defines a kind and its members are listed and called through `sdk.kinds`. |
 | **SDK** | the object every plugin method receives as its `sdk` argument. Every call on it goes out of the box to the kernel. |
 | **tags** | a few named values (`conversation`, `turn`) that ride a chain of calls: set for a block with `sdk.scope(...)`, read with `sdk.context`; `sdk.caller` names the calling plugin. The kernel carries them and reads none. |
 | **grants** | every method a plugin's files call through the SDK, found by the kernel in the source, plus `kind:tool` for every kind it reaches through `sdk.kinds`. A call that would need approval must be among them. |
-| **box** | where one plugin (or script run) executes: a child process, or — for code that ships with the app — inline in the kernel. See BOXES.md. |
+| **box** | where one plugin (or script run) executes: a child process, or — for code that ships with the app — inline in the kernel. See §4. |
 | **dispatch** | the single path every SDK call takes: find the provider, ask the policy, run it. |
-| **security policy** | judges every call — free, ask or never — from its arguments, the chain, the code that will run and the user's standing grants. Every capability's rule is a `@policy` beside its method, the built-ins' and a plugin's own alike; a plugin's policy can only tighten. See POLICY.md. |
-| **plugin manager** | (checkpoints 3–5) loads a plugin once everything it requires is provided, unloads it when something disappears, updates only the affected boxes. |
+| **security policy** | judges every call — free, ask or never — from its arguments, the chain, the code that will run and the user's standing grants. Every capability's rule is a `@policy` beside its method, the built-ins' and a plugin's own alike; a plugin's policy can only tighten. See §5 and POLICY.md. |
+| **lifecycle** | loads a plugin once everything it requires is provided and unloads it when something it requires disappears. See §6. |
 
 ## 2. The plugin contract
 
@@ -44,11 +58,11 @@ class HealthTracker(Plugin):
 
     @capability("health")              # provides health.log_steps
     def log_steps(self, sdk, day: str, steps: int) -> None:
-        sdk.db.insert(table="health", row={"day": day, "steps": steps})
+        sdk.db.write("INSERT INTO health_tracker_steps VALUES (?, ?)", [day, steps])
 
     @capability("health")              # provides health.summary
     def summary(self, sdk, days: int = 7) -> str:
-        rows = sdk.db.query(table="health", limit=days)
+        rows = sdk.db.query("SELECT * FROM health_tracker_steps LIMIT ?", [days])
         try:
             return sdk.charts.draw(rows=rows)      # optional: called, not required
         except sdk.Failed:
@@ -62,7 +76,7 @@ class HealthTracker(Plugin):
             day: the date, YYYY-MM-DD
             kg: the weight in kilograms
         """
-        sdk.db.insert(table="weight", row={"day": day, "kg": kg})
+        sdk.db.write("INSERT INTO health_tracker_weight VALUES (?, ?)", [day, kg])
 ```
 
 The SDK arrives as an argument — Henry's choice, so an agent writing a plugin
@@ -73,7 +87,8 @@ The kernel reads all of this by parsing — it never imports plugin code outside
 box. `kernel.manifest.read(path)` gives `requires`; `provides` (from the
 `@capability` marks); `methods` with their parameters, return annotation,
 docstring, `kind` and `meta`; `kinds` (the kinds it defines); `files` (every file reached by relative import, with its sha256);
-`grants`; and `optional` (called but not required).
+`grants`; `policies`; and the other declarations (`pip`, `settings`, `hooks`,
+`autoload`, `subprocess`, `timeout`, `memory_mb`, `lockdown`).
 
 Rules, each refused with a message naming the file and line:
 
@@ -86,21 +101,22 @@ Rules, each refused with a message naming the file and line:
 4. Every provided method says its capability, `@capability("db")`, and may
    add `label=`, `kind=` and, with a kind, the keywords that kind declares —
    nothing else; safety is the kernel's. (A typo such as `"bd"` makes a second
-   capability; `main.py` lists each plugin's provides, which shows it.)
+   capability; `sdk.plugins.list()` shows each plugin's `provides`.) Mark
+   methods on the plugin class itself: a `@capability` on a mixin or other
+   base class is ignored without a word.
    A **kind** is a label saying what a method is for (`kind="tool"`), so the
    plugin that cares can list the members and call one chosen at run time
    (`sdk.kinds.list("tool")`, `sdk.kinds.call("tool", name, args)`, with the
    kind a literal). A plugin defines kinds in a literal `kinds` attribute:
    a description, fixed parameter names or a set of methods, the keywords
    members may give, and whether it is closed (only the definer calls). The
-   kernel defines two closed kinds, `approval_mode` and `dialog`; a member
-   of either is written `@capability("x", kind="approval_mode")` on
-   `def name(self, sdk, question)` / `kind="dialog"` on `def show(self, sdk, dialog)`.
+   kernel defines three closed kinds: `approval_mode`, `dialog` and `repl`.
    Members are checked against their kind at load. `kinds` is reserved as a
    capability name and as a class attribute. The reference: SDK.md, "Kinds".
-5. Hooks are `def on_load(self, sdk)` / `def on_unload(self, sdk)`. Provided
-   methods start `(self, sdk, ...)`; no other decorators, no `*args`, not async
-   (yet), defaults are JSON literals (arguments cross as JSON; `**kwargs` is fine).
+5. Hooks are `on_load`, `on_unload`, `on_install` and `on_uninstall`, each
+   `(self, sdk)`. Provided methods start `(self, sdk, ...)`; no other
+   decorators, no `*args`, not async; defaults are JSON literals (arguments
+   cross as JSON; `**kwargs` is fine).
 6. The SDK is the name `sdk`: `sdk.<capability>.<method>(...)`, `sdk.Failed` /
    `sdk.Denied` / `sdk.available()`, or handed to a function. It can't be
    stored, assigned or renamed, and there is no `self.sdk` — each would hide a
@@ -120,9 +136,10 @@ when it is opened.
 
 ## 3. The SDK and the syscalls
 
-`sdk.db.insert(...)` sends the call "db.insert" to the kernel (see BOXES.md for how) and returns its result or raises.
+`sdk.db.write(...)` sends the call "db.write" to the kernel (§4 says how) and
+returns its result or raises.
 Arguments may be positional or keyword. A method that `yield`s returns a stream
-the caller iterates; `handle(obj)` returns a reference (BOXES.md §5).
+the caller iterates; `handle(obj)` returns a reference (§4, "Objects").
 
 Some capabilities are provided by the kernel itself — the **syscalls**, in
 `kernel/syscalls/`, one module per capability — and look exactly like plugin
@@ -130,9 +147,11 @@ ones to plugin code. They are always there and no plugin may provide one of
 the same name. Each receives a **Caller** from the kernel (who is asking, and
 through which chain), so a plugin can't act under another's name. They are
 the only doors to the outside world: `log`, `fs`, `net.http`, `proc`,
-`scripts`, `config` / `secrets`, `paths.get`, `plugins`, `app.shutdown` / `restart`, `info`,
-`approvals`, `dialog`, `kinds`, `timers`, `threading` — plus `stream.next / close`, which the SDK calls itself. The reference:
-[SDK.md](SDK.md).
+`scripts`, `config` / `secrets`, `paths.get`, `plugins`, `app.shutdown` /
+`restart`, `info`, `approvals`, `dialog`, `kinds`, `timers`, `threading`,
+`terminal` — plus `stream.next` / `close`, which the SDK calls itself. The
+reference: [SDK.md](SDK.md).
+
 `timers` is the kernel's clock: `sdk.timers.every(seconds, "_poll")` has
 one kernel thread call one of the plugin's own methods (private ones included)
 every so often, each tick a call into its box on a thread of its own under
@@ -140,13 +159,203 @@ the chain "plugin → name"; a plugin's timers go when it unloads.
 `threading` runs a plugin's own methods on kernel threads:
 `sdk.threading.start("_fetch", {...})` is one more call into the plugin's
 box on the chain of the call that started it, and `join(ids)` collects the
-results; a plugin's threads are forgotten when it unloads.
-A syscall that yields (`net.http(stream=True)`) answers a stream the kernel
-itself owns.
-Everything else (the database, conversations) is a plugin,
-most of them bundled with the app.
+results; a plugin's threads are forgotten when it unloads. A syscall that
+yields (`net.http(stream=True)`) answers a stream the kernel itself owns.
+Everything else (the database, conversations) is a plugin, most of them
+bundled with the app (§9).
 
-## 4. The security policy (kernel/security.py)
+Tags ride the chain, not the arguments, for three reasons: every plugin in
+between would otherwise have to pass them on, and one that forgot would blind
+everything beneath it; a tool's parameters are the model's schema, so a
+context parameter would show up there; and scripts, timer ticks and dialogs
+have no arguments to pass it through. `sdk.caller` is on the chain for a
+stronger reason: it is the kernel's word, so the database can trust it to say
+whose table a statement touches.
+
+## 4. Boxes
+
+A **box** is where one plugin (or one script run) executes, with an SDK, so
+that everything its code does through the SDK comes back to the kernel as a
+call the kernel can check. Code: `kernel/boxes.py` (the kernel's side),
+`kernel/sandbox.py` (the inside), `kernel/wire.py` (the messages between
+them, described in its docstring), `kernel/loader.py`, `kernel/dispatch.py`,
+`kernel/handles.py`, `kernel/validator.py`.
+
+### Using them
+
+```python
+from kernel.boxes import open_plugin, run_script
+from kernel.dispatch import Dispatcher
+from kernel.security import Chain
+from kernel import manifest
+
+d = Dispatcher(answerer=ask_the_user)                # answerer(Dialog) -> "once" | "always" | "never" | "no" (dialog.question has the details)
+box = open_plugin(manifest.read(path), d)            # start, on_load, then its capabilities are callable
+box.call("hello.greet", ["Henry"], chain=Chain("user"))
+box.stop()                                           # hide, let calls finish, on_unload, end
+run_script(path, d, kwargs={"n": 21})                # main(sdk, n=21) in a fresh process: {"value": ..., "printed": ...}
+```
+
+### Two kinds, one interface
+
+| kind | what | used for |
+|---|---|---|
+| process | a child `python -I` talking JSON lines over pipes | everything the app didn't ship; any code the validator says needs one; every script |
+| inline | the same loader and SDK in the kernel's own process | every plugin in the app's own `bundled/` tree, unless it sets `subprocess = True`: bundled code is trusted as it is, whatever it imports (the trusted/untrusted split is for the workspace and installed trees) |
+
+Both run the same loader, give the code the same SDK, send every call through
+the same `dispatch()`, and JSON-normalise every value — with the same size
+limit and errors — so a plugin behaves identically wherever it runs.
+
+**What a process box buys** (measured and tested): a crash, a memory leak or a
+runaway loop stays inside it (the memory ceiling, `memory_mb`, is applied on
+Linux only); it can be killed (threads can't); a hung call times out;
+C-library output can't corrupt the kernel; it starts with a clean environment (no API keys in `os.environ`) and can't import kernel code by
+default. Cost, as measured on the build machine: ~150 µs per call (inline
+~12 µs), ~100 ms to start plus its own imports, ~20 MB idle.
+
+**What it does not buy, by design: a security wall.** The child runs as the
+same user; a determined plugin can read the kernel's environment from
+`/proc`, write to the data folder and re-import kernel code. Henry,
+2026-11-20: boxes "are there to provide system resource containerization, not
+prevent filesystem access. The entire role of that goes to the security
+policy" — fine-grained rules on every SDK call, rather than one broad OS
+container.
+
+So trust in `bundled/` is only as good as that folder's write permissions: a
+plugin that wrote a file there would have it loaded inline and trusted. That
+is why the validator refuses `open()` and the like in plugin code, and why
+code it cannot see inside needs approval before it runs (POLICY.md §3). The
+validator is a linter for honest code written in a hurry; what limits someone
+determined to hide things is the process box and the checks made when each
+call is dispatched.
+
+A timeout kills the provider's whole process, so one caller's runaway call
+stops that plugin for every caller; it then steps aside and can be reopened.
+
+**Inline means trusted.** Inline code shares the kernel's memory; a
+validator-clean inline plugin can reach the kernel's objects (through stack
+frames) and run a shell (`posix.system`). So inline is only for code that
+ships with the app. It also shares the kernel's one interpreter lock, so a
+CPU-heavy inline plugin slows every call in the app; give such a plugin
+`subprocess = True` and it gets its own process and core.
+
+### Loading a box
+
+1. `manifest.read` parses the plugin and every file it reaches by relative
+   import, and records each file's sha256. Symlinks are refused.
+2. `open_plugin` re-reads those files, checks the hashes, and runs the validator
+   on exactly those bytes. The validator is an allow-list, like the old
+   Second Brain's: it refuses what the SDK has a way for (`open`, `os`,
+   `subprocess`, `socket`…, naming the SDK call to use) and interpreter
+   internals (`exec`, `eval`, `importlib`, `__globals__`, frames…); it
+   warns, marks the code untrusted and requires a process for libraries
+   outside the stdlib, stdlib modules off its pure list (`sqlite3`,
+   `threading`…) and code it can't follow; everything else is trusted.
+   Which tree the files are in decides whether trusted code runs inline,
+   judged without following links.
+3. The box creates package `box_<name>_<n>` over the listed files only. Each
+   file is executed from the bytes just hashed; an edited or unlisted file is
+   refused. A relative import can reach the plugin's own files and nothing else.
+4. The box finds the plugin class, checks it provides exactly the methods the
+   manifest says, creates it with its settings, and reports ready. Then
+   `on_load` runs — allowed the plugin's own `timeout` (up to 10 minutes), or 60 s
+   when that is longer — and only then are its capabilities callable.
+
+### Calls
+
+- Every SDK call — a syscall, another plugin's capability, reading a stream —
+  arrives at `Dispatcher.dispatch(chain, method, args, kwargs)`. The chain says
+  who started it and which plugins it passed through; the kernel sets it,
+  never the box.
+- Calls carry ids, so one box serves several at once and A → B → A works.
+- Timeouts (plugin-to-plugin calls: 300 s, or the plugin's own `timeout`; `on_load`: the
+  plugin's `timeout`, at least 60 s and at most 10 minutes; scripts: their own `timeout`, 60 s by
+  default) count everything a call does, including the plugins it calls, except
+  time spent waiting for the user to answer a dialog — which has no time limit. A process box
+  that runs over is killed; an inline call can only be abandoned (it keeps its
+  thread). Reading a stream has no limit ("Objects" below: a stream may be quiet for as
+  long as its reader will wait); closing one is held to the provider's
+  per-call limit.
+- Errors cross unchanged: `Denied` stays `Denied`, with its code, through any
+  number of boxes. A plugin exception becomes `Failed` (code `error`) and the
+  box stays up. A crashed box answers everything in flight with `box_exited`
+  — saying its exit code and last output — and steps aside, so callers then
+  get `unavailable` and it can be opened again.
+- A box may have at most 64 requests waiting on the kernel and 128 calls
+  running in it; more are refused (`busy`) rather than queued, because a
+  queue can deadlock when A calls B, B calls back into A, and every slot in A
+  is waiting.
+
+### Objects: handles and streams
+
+Live objects never cross; data and references do.
+
+- **Data**: text, numbers, lists, dicts, bytes. Up to 16 MiB per message;
+  bigger belongs in a file, passed by path.
+- **Handles**: a method returns `handle(obj)`; callers get a `Handle` and pass
+  it back to the owner's own methods (`sdk.pdf.page_text(doc, 3)`), where the
+  owner's code receives the real object. The kernel mints the token; a box
+  can't forge or borrow one. Handles die with their owner; one owner may have
+  1000 open at once.
+- **Streams**: a method that `yield`s. The caller just iterates
+  (`for chunk in sdk.llm.chat(messages)`). Each read is one call into the
+  provider's box that runs its generator to the next `yield`, on that call's
+  own thread, and brings back the one item. Between reads the generator
+  rests at its `yield`: nothing runs ahead of the reader, a stream never
+  read runs nothing, and there is no thread or queue per stream. So the
+  generator's SDK calls are the reader's by construction — part of the read
+  that is running it, on its chain and clocks (an `sdk.scope` block the
+  generator holds open stays the generator's own across its yields).
+  - **A read has no time limit.** A stream may be quiet for as long as its
+    reader will wait (a follower between events, a model thinking); the
+    reader decides when to give up, by closing. `net.http` keeps its own
+    limit on a silent connection.
+  - **Closing** (`break`, or `stream.close()`) runs the generator's `finally`
+    before the close returns. If a read is inside the generator just then
+    (the close came from another thread, or the reader's box stopped), the
+    generator cannot be interrupted: the close calls what the generator
+    registered with `when_closed(fn)` — its way to stop waiting — and
+    returns, and that read closes the stream when the generator next
+    yields; its reader is told the stream is done.
+  - **Closing cascades.** A stream being read inside another stream's
+    generator is closed with it: closing a turn closes the model's stream,
+    the backend's and the socket in one go.
+  - **One read at a time**: a second read while one is in the generator is
+    refused (`in_use`); the first reader still gets every item.
+  - Items produced before an error still arrive, then the error.
+  - Streams a plugin still holds when it stops, or when its process dies,
+    are closed. The streams a plugin provides are closed just before it
+    stops, so each `finally` runs while the SDK still works; their readers
+    get `unknown_handle` — from the read they are inside, if they are in
+    one: a stream cut short by its provider is an error, never a clean end.
+  - The kernel's own streams (`net.http(stream=True)`) are owned by the kernel
+    and work the same way.
+
+  A read costs what a call costs (thousands a second, not millions): ample
+  for tokens and events; bulk data is better returned as a list, or yielded
+  in chunks.
+
+So a model backend is an ordinary plugin: a member of the kind `llm_backend`
+whose `chat` yields a stream of chunks and whose `models` lists what it
+offers.
+
+### Scripts
+
+A script is a file with a module-level `def main(sdk, **kwargs)` (any
+function whose first parameter is `sdk` can be the entry), or a folder
+`scripts/<name>/main.py` with helper files beside it, read exactly as a
+plugin folder is (every file hashed and validated; `from .helper import x`).
+`run_script` reads and validates it, runs it in a fresh process box (named
+`script:<name>`), and returns `{"value": what the function returned,
+"printed": what it printed}` — whoever ran a script wants its output, so a
+script's `print` comes back to the caller (a plugin's still goes to the
+log); if the script fails, the end of what it printed rides on the error. `scripts.run_code` runs source text the same way, from a file the
+kernel keeps in its temp folder for the length of the run. Its grants are found the
+same way as a plugin's. Whether its code may run is judged like a plugin's
+(POLICY.md §3), with the caller's chain.
+
+## 5. The security policy (kernel/security.py)
 
 Described in [POLICY.md](POLICY.md). In one paragraph: every call is judged
 fresh — free, ask or never — by the rule beside the syscall (argument-aware:
@@ -163,35 +372,166 @@ kernel's kind `approval_mode`) decides. A plugin that declares
 `lockdown = True` puts everything beneath it in the chain in lockdown
 whatever the setting; the user's "always allow" outranks both.
 
-## 5. Loading and unloading plugins (kernel/registry.py, watcher.py, lifecycle.py)
+## 6. Loading and unloading plugins
 
-Described in [LIFECYCLE.md](LIFECYCLE.md). The registry knows every plugin
-and its state; the watcher reports that the folders changed; the lifecycle
-alone changes states, on one thread, and settles by one rule after every
-change: a plugin runs only while every capability it requires is provided by
-an ACTIVE plugin. States, after Cordis:
-`PENDING → LOADING → ACTIVE (or FAILED) → UNLOADING → DISPOSED`.
-Installing plugins (pip, the store, the install record) is a separate system,
-not built yet.
+Code: `kernel/registry.py`, `watcher.py`, `lifecycle.py`, `installs.py`,
+and `run.py`, which starts the dispatcher, lifecycle and watcher together.
 
-## 6. Undo: unload only
+### Three parts, one job each
+
+**The registry** is the information hub. For every plugin it holds where it
+lives, its manifest (files and hashes, provides, requires, settings, grants),
+its state, its box while it runs, its last error, and — while ACTIVE — which
+plugin it loaded against for each capability it requires. It answers the two
+questions that order everything: *who provides x*, and *who depends on this
+plugin*. It is in memory, rebuilt from the folders at every start, because
+the folders are the truth. One record per name: workspace wins over installed
+over bundled, so deleting a draft reveals the copy beneath. A file that is
+not a loadable plugin is listed too, FAILED, with the reason.
+
+**The watcher** notices that the folders changed, and says so. Once a second
+it takes a full look at each tree's plugins folder and notes the size and
+time of every file of every plugin. A plugin is reported only when it differs
+from what was last reported and looked the same on two looks in a row, so
+nothing half-written is picked up; each plugin is judged by itself, so one
+that keeps changing never holds up the others (it is named as still changing,
+and the lifecycle leaves it alone). A save that leaves the bytes unchanged is
+reported, and the lifecycle, comparing hashes, does nothing. Standard library
+only. It cannot miss a change: each look is a full look. One blind spot is
+left in sizes and times — bytes that change while both stay the same — so
+every thirty looks the lifecycle compares hashes anyway.
+
+**The lifecycle** is the only part that changes a state. One worker thread
+takes orders from a queue, one at a time: start, sync (the watcher's report),
+load / unload / reload on request, a box died, stop. After every order it
+settles. So a slow `on_load` delays every other load, reload and unload
+until it ends (calls to running plugins are not affected); slow set-up is
+better done lazily or on a thread.
+
+### The states
+
+The states, after Cordis:
+
+```
+              requirements met                 on_load ok
+  PENDING  ──────────────────────▶  LOADING  ─────────────▶  ACTIVE
+     ▲                                 │ on_load failed          │ a provider left or changed,
+     │                                 ▼                         │ the file changed, or
+     │                               FAILED                      │ someone asked
+     │        the file changed,        │                         ▼
+     │        or someone asked         │                     UNLOADING
+     └─────────────────────────────────┴─────────────────────────┘
+                                                    file removed → DISPOSED
+```
+
+- **PENDING** — known, not running. `plugins.list()` says why: waiting for a
+  capability, needing the user's approval to run its code (POLICY.md §3), or
+  unloaded on request.
+- **LOADING** — its box is starting and `on_load` is running.
+- **ACTIVE** — callable; its capabilities answer in every plugin's SDK.
+- **UNLOADING** — withdrawn; calls in flight finish; `on_unload` runs; the
+  box stops. Then PENDING again.
+- **FAILED** — not a loadable plugin, its load threw, or its box died. Left
+  alone until its file changes or someone asks to load it.
+- **DISPOSED** — the file is gone and the record dropped.
+
+### Settling: the one rule
+
+A plugin runs only while every capability it requires is provided by an
+ACTIVE plugin.
+
+1. Any ACTIVE plugin whose provider is gone, or is no longer the one it
+   loaded against, unloads — and before any plugin stops, the plugins that
+   loaded against it stop.
+2. Any PENDING plugin whose requirements are all met loads. Providers load
+   before the plugins that need them, because the others are not ready until
+   they are ACTIVE.
+3. Repeat until nothing moves.
+
+An edit is an unload and a load of one plugin. Its dependents follow, since
+the provider they loaded against is gone. Two plugins that require each
+other both stay PENDING. Two that provide the same capability: the first
+loads, the second is FAILED and says who has it.
+
+### The five situations
+
+1. **Startup** — `Kernel.start()`: scan, register everything as PENDING,
+   settle, start the watcher.
+2. **Creation** — the watcher reports; sync registers the new plugin; settle.
+3. **Edit** — sync sees new hashes: unload it (dependents first), take the
+   new manifest, settle.
+4. **Deletion** — sync unloads it (dependents first), disposes the record,
+   registers the shadowed copy if there is one, settles.
+5. **Shutdown** — `Kernel.stop()`: stop the watcher; unload everything,
+   dependents first; close the dispatcher. Ctrl-C and `kill` both do this.
+
+### Installing and uninstalling
+
+The first time the lifecycle loads a plugin it installs it (`kernel/installs.py`):
+its pip packages, its settings' defaults, its `on_install`, and a record in
+`installed.json`. When a plugin's files are deleted it is uninstalled, and
+once after startup the lifecycle does the same for plugins deleted while the
+app was closed. The rules are in SDK.md, "Installing and uninstalling".
+
+### The API
+
+```python
+kernel = Kernel(answerer=ask)      # kernel/run.py: dispatcher + lifecycle + watcher; ask(dialog) answers the person's dialogs
+kernel.start()
+kernel.lifecycle.list()           # every plugin: name, state, tree, provides, requires, installed, error, ...
+kernel.lifecycle.load(name) / unload(name) / reload(name)
+kernel.lifecycle.sync()           # read the folders now, don't wait for the watcher
+kernel.wait(); kernel.stop()
+```
+
+As SDK methods:
+
+| call | asks? | does |
+|---|---|---|
+| `plugins.list()` | free | the list above |
+| `plugins.describe(name)` | free | one plugin's declarations and the methods it provides |
+| `plugins.validate(path)` | free | check a plugin file or folder the way the kernel will before loading it |
+| `plugins.load(name)` | free | load a pending or failed plugin |
+| `plugins.unload(name)` | free | unload it, dependents first; it stays unloaded until `load` or an edit |
+| `plugins.reload(name)` | free | unload then load |
+| `plugins.install(name)` | free; pip packages ask | install a plugin now, or bring its install up to date |
+| `plugins.uninstall(name)` | always | unload it, run `on_uninstall`, remove its settings and the packages it installed |
+| `app.shutdown()`, `app.restart()` | always | unload everything and stop, or start again |
+
+"Free" is about the call. Whether a plugin's *code* may run is still judged
+when it loads: code the validator can't see inside needs its libraries on the
+allowed-imports list, or a yes from the user — which `plugins.load` can get
+when the user is there, and startup cannot.
+
+A plugin cannot wait for its own stop, so an unload or reload that would stop
+the caller is taken and carried out after the call returns (the answer says
+`scheduled`).
+
+### The active workspace
+
+The kernel setting `kernel.workspace` names the folder that is watched and
+freely writable (empty: the default, inside the data folder). The watcher
+watches the settings file too; when the setting changes, the next sync swaps
+the workspace tree, unloads the old workspace's plugins and loads the new.
+
+## 7. Undo: unload only
 
 Everything a plugin sets up through the kernel while loaded (capabilities it
-provides, timers; listeners, when there are any) is undone on unload. Work it does *with* its
+provides, timers, threads) is undone on unload. Work it does *with* its
 capabilities (rows inserted, files written) is not. Henry, 2026-11-20: undoing
 a plugin's whole history "would not only defeat the purpose of ever using them,
 but also would be nearly impossible to implement since actions can be
-intertwined and are very time dependent." Uninstall (checkpoint 4) reverses
-only what installation did, from the record written at checkpoint 3.
+intertwined and are very time dependent." Uninstalling reverses only what installing did,
+from the record in `installed.json` (§6).
 
-## 7. Folder layout
+## 8. Folder layout
 
 ```
 second-brain/        the checkout — code only, never written at run time
   main.py            start the kernel and run until stopped
   kernel/            the kernel: one level of files, plus syscalls/
   bundled/           plugins and scripts that ship with the app
-  docs/              this map, SDK.md, POLICY.md, ...; templates/ holds a worked example plugin and script
+  docs/              this map, SDK.md, POLICY.md, AGENT_GUIDE.md; templates/ holds a worked example plugin and script
   tests/
 
 data folder (~/.local/share/second-brain, or $SECOND_BRAIN_DATA) — everything mutable
@@ -208,7 +548,7 @@ The kernel's files, by the system each belongs to:
 | SDK | `sdk.py` (the object a plugin talks through: `sdk.fs.read`, handles, streams), `syscalls/` (the built-ins behind it: log, fs, net, proc, scripts, config, paths, plugins, app, info, approvals, dialog, kinds, timers, threading, terminal), `handles.py` (handles and streams on the kernel's side) |
 | validator | `validator.py` (reads the code with `ast`, never imports it: may it run, can it be trusted) |
 | sandbox | `boxes.py` (process and inline boxes from the kernel's side; `open_plugin`, `run_script`), `sandbox.py` (the inside of a box: loading the code, running its methods), `loader.py` (the files become a package, every byte checked), `wire.py` (one JSON object per line between a box and the kernel) |
-| security policy | `policy.py` (verdicts, the chain, the modes, the standing answers), `rules.py` (the built-ins' own rules: folders, sites, commands, settings), `commands.py` (what a command line will run), `dialogs.py` (questions to the person: every answerer at once, first answer wins) |
+| security policy | `security.py` (verdicts, the chain, the modes, the standing answers), `rules.py` (the built-ins' own rules: folders, sites, commands, settings), `commands.py` (what a command line will run), `dialogs.py` (questions to the person: every answerer at once, first answer wins) |
 | plugin watcher | `watcher.py` (notices that the plugin folders changed), `discovery.py` (finds plugin files and reads their manifests) |
 | registry | `registry.py` (every plugin and its state), `lifecycle.py` (the only thing that loads and unloads), `installs.py` (what installing each plugin did) |
 | shared | `dispatch.py` (the one path every call takes: it joins the sandbox, the policy and the SDK), `paths.py` (every path, in one table), `store.py` (the kernel's JSON files), `log.py` (logging setup), `run.py` (the dispatcher, lifecycle and watcher started together), `__init__.py` (the front door plugins import) |
@@ -220,3 +560,134 @@ kernel (tests/test_plugin_contract.py pins it). Everything else is the kernel's 
 Plugins are found workspace → installed → bundled; the first plugin with a
 given name wins. Code imports `kernel.paths` and reads `paths.X`; it never
 copies a path.
+
+## 9. The bundled plugins
+
+Everything beyond the kernel is a plugin in `bundled/plugins/`, and each
+one's design is in the docstring at the top of its `plugin.py`.
+
+| plugin | what it is |
+|---|---|
+| conversations | each conversation is an append-only log of typed actions, a DAG with a head; every change goes through `act`, which checks the action is legal now. Defines the kinds `hook` and `frontend`. |
+| agent | the loop; it keeps nothing in memory but the current step. Defines the kind `tool`. |
+| llm | the router: profiles and the kind `llm_backend`, whose members are mock, openai_compat and anthropic |
+| prompt | the system prompt |
+| tools, code, web, memory, skills | the model's tools (`code` runs Python against the SDK) |
+| subagents, timekeeper | work nobody watches, so both declare `lockdown = True` |
+| console | the terminal front end; defines the kind `command` |
+| vcs | a git checkpoint of the workspace after every turn |
+| database | the `db` capability: one SQLite file; any plugin reads any table and writes only its own |
+
+## 10. Limits
+
+Every fixed number a person might wonder about, and where it lives. None is a
+setting: to change one, edit the constant named here. (Settings are only for
+what a person is likely to change; the list is at the end.)
+
+### Plugins and calls
+
+| limit | value | where |
+|---|---|---|
+| one call into a plugin | 300 s, unless the plugin sets `timeout` (up to 3600 s) | `CALL_TIMEOUT`, kernel/dispatch.py; `MAX_TIMEOUT`, kernel/plugin.py |
+| a plugin's `on_load` | 60 s, or the plugin's own `timeout` when that is longer, up to 10 minutes | `LOAD_TIMEOUT`, `LOAD_TIMEOUT_MAX`, kernel/boxes.py |
+| a box starting up (import and answer "ready") | 60 s | `START_TIMEOUT`, kernel/boxes.py |
+| stopping: calls in flight, then `on_unload`, then exit | 5 s each | `STOP_GRACE`, kernel/boxes.py |
+| memory for a plugin in its own process | 4096 MB, unless it sets `memory_mb` (64 to 16384); applied on Linux only (macOS and Windows ignore it) | `MEMORY_MB`, kernel/boxes.py; `MAX_MEMORY_MB`, kernel/plugin.py |
+| requests one process may have waiting at once | 64 | `MAX_REQUESTS`, kernel/boxes.py |
+| calls one plugin may be running at once | 128; more get `busy` | `MAX_CALLS`, kernel/boxes.py |
+| stack reserved per call thread in a process box | 2 MB | `THREAD_STACK`, kernel/sandbox.py |
+| what a script printed, handed back with its value | the last 1 MB (characters) | `PRINTED_CAP`, kernel/sandbox.py |
+| what a script had printed when it failed, added to the error | the last 2,000 characters | `PRINTED_TAIL`, kernel/sandbox.py |
+| plugins calling plugins, deepest | 8 | `MAX_DEPTH`, kernel/security.py |
+| tags on a chain (`sdk.scope`) | 16 tags, 1024 bytes as JSON | `MAX_TAGS`, `MAX_TAG_BYTES`, kernel/sdk.py |
+| one message between a box and the kernel | 16 MB | `MAX_MESSAGE`, kernel/wire.py |
+| a script run | 60 s and 4096 MB by default; the script's own `timeout` (at most 3600 s) and `memory_mb` (64 to 16384) | `read_script`, kernel/manifest.py |
+| a plugin's approval mode judging one question | 30 s, then the person is asked | `JUDGE_TIMEOUT`, kernel/dispatch.py |
+| a wildcard in a command, followed to see whether it names one of Second Brain's own files | the first 2,000 files it matches | `MAX_GLOB`, kernel/rules.py |
+| a plugin's @policy judging one request | 10 s; one that overruns in a process box stops its plugin and the call fails (`unavailable`); in the app's own box the person is asked instead | `POLICY_TIMEOUT`, kernel/dispatch.py |
+| items a stream sends per read | 1: a read runs the provider's generator to its next `yield` | `Owned.next`, kernel/sandbox.py |
+| one read of a stream | no limit: it waits as long as the stream is quiet (closing one has the provider's call limit; `net.http` keeps its own) | `Handles.next`, kernel/handles.py |
+
+### Dialogs
+
+| limit | value | where |
+|---|---|---|
+| waiting for an answer | no limit: a dialog waits until it is answered, or the kernel stops (then "no answer"); a front end that wants a limit imposes it itself | kernel/dialogs.py |
+| a text answer | 100,000 characters | `MAX_TEXT`, kernel/dialogs.py |
+| a waiting dialog noticing that the kernel is stopping, or that a dialog plugin went away | within 0.5 s | `POLL`, kernel/dialogs.py |
+| a dialog plugin hearing a cancel | 10 s | `CANCEL_TIMEOUT`, kernel/dialogs.py |
+| `sdk.dialog.ask`: title / body / options | 200 characters / 10,000 characters / 50 | kernel/syscalls/dialog.py |
+| a plugin with a "repl" member to be running after start, before the app runs headless | 5 s | `REPL_WAIT`, main.py |
+
+### Files (`sdk.fs`)
+
+| limit | value | where |
+|---|---|---|
+| one text read | 10 MB | `MAX_READ`, kernel/syscalls/fs.py |
+| one binary read | about 11 MB (must fit one message) | `MAX_READ_BYTES`, kernel/syscalls/fs.py |
+| a file `search` looks inside | 2 MB; bigger files are skipped | `MAX_SEARCH_FILE`, kernel/syscalls/fs.py |
+| entries one walk may visit | 20,000 | `MAX_SCAN`, kernel/syscalls/fs.py |
+| search hits | 500 | `MAX_HITS`, kernel/syscalls/fs.py |
+| `list` / `search` default `limit` | 1000 / 100 | kernel/syscalls/fs.py |
+
+### Network (`sdk.net`)
+
+| limit | value | where |
+|---|---|---|
+| connecting, and each read | 30 s, unless the call says `timeout=` (at most 600 s) | `TIMEOUT`, `MAX_TIMEOUT`, kernel/syscalls/net.py |
+| a text body | 10 MB, then cut; a streamed body (`stream=True`) ends with `too_large` there | `MAX_BODY`, kernel/syscalls/net.py |
+| one line of a streamed reply | 1 MB | `MAX_LINE`, kernel/syscalls/net.py |
+| redirects a download follows (same host) | 5 | `MAX_HOPS`, kernel/syscalls/net.py |
+| a download (`to_file`) | 200 MB — the one limit that is a setting, `kernel.max_download_mb` | kernel/syscalls/config.py |
+
+### Timers (`sdk.timers`)
+
+| limit | value | where |
+|---|---|---|
+| a timer's period | 1 s to 86400 s (a day) | `MIN_SECONDS`, `MAX_SECONDS`, kernel/syscalls/timers.py |
+| timers one plugin may have at once | 32 | `MAX_TIMERS`, kernel/syscalls/timers.py |
+| one tick | the plugin's call limit (300 s, or its `timeout`) | `call_limit`, kernel/handles.py |
+
+### Threads (`sdk.threading`)
+
+| limit | value | where |
+|---|---|---|
+| threads one plugin may have running at once | 32; then `too_many` | `MAX_THREADS`, kernel/syscalls/threads.py |
+| finished threads kept until joined | 256 per plugin; then the oldest is forgotten | `MAX_KEPT`, kernel/syscalls/threads.py |
+| one thread | no limit of its own: a joined thread is inside its joiner's call | kernel/syscalls/threads.py |
+
+### Commands (`sdk.proc`)
+
+| limit | value | where |
+|---|---|---|
+| `proc.run` | 120 s by default, at most 600 s | `MAX_TIMEOUT`, kernel/syscalls/proc.py |
+| output kept from `proc.run` | the last 1 MB of each stream | `OUTPUT_CAP`, kernel/syscalls/proc.py |
+| finished processes remembered | 64 | `KEEP`, kernel/syscalls/proc.py |
+| between stop and kill | 3 s | `GRACE`, kernel/syscalls/proc.py |
+
+On Windows, `proc.stop` and shutdown end a command's tree only while the command itself is still running: the grandchildren of one that has already finished may outlive it.
+
+### The kernel itself
+
+| limit | value | where |
+|---|---|---|
+| the watcher looks at the plugin folders | every 1 s; compares file hashes every 30th look | `INTERVAL`, `RESYNC`, kernel/watcher.py |
+| the log file | 5 MB, 3 old copies kept | `MAX_BYTES`, `BACKUPS`, kernel/log.py |
+
+### The settings, for comparison
+
+Five, all the kernel's own, kept in settings.json: `kernel.workspace`,
+`kernel.approval_mode` (and `kernel.approval_mode_from`, the kernel's note of
+the plugin it was chosen from), `kernel.max_download_mb`, and the standing
+answers `kernel.standing` — one table keyed by capability method
+(`proc.run`, `fs.write`, `notes.delete`; `code` for libraries, `pip` for installs), each with an
+allow and a deny list of grants or `"*"` for the whole method. The standing
+answers are written only by the person's "always" answers; the approval
+mode changes only through `approvals.set_mode`.
+
+## 11. Not done yet
+
+- The store (a plugin): fetching plugins from a source.
+- Remembering across restarts that a plugin was unloaded on request.
+- Choosing between two plugins that provide the same capability.
+- A user's "isolate this plugin" switch.

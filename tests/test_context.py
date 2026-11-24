@@ -1,6 +1,6 @@
 """The context on the chain: sdk.caller (who called), sdk.context (the tags on
 the work) and sdk.scope(...) (put tags on what this thread calls). The kernel
-carries the tags and reads none; see docs/CALL_CONTEXT.md.
+carries the tags and reads none; see docs/SDK.md, "Who called, and for what".
 
 Tenets pinned: 9 (sdk.caller is the kernel's word and cannot be forged; tags set with sdk.scope ride
 every call beneath and end with the block) and 5 (both kinds of box behave alike)."""

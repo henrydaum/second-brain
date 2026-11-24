@@ -22,7 +22,7 @@ from typing import Any
 from kernel import rules
 from kernel.security import Verdict
 from kernel.syscalls import Caller, resolve_path
-from kernel.syscalls.config import KERNEL, FLOOR_SETTINGS, HANDLE_RE, reveal_handles, values
+from kernel.syscalls.config import KERNEL, KERNEL_SETTINGS, HANDLE_RE, reveal_handles, values
 from kernel.plugin import capability, policy
 from kernel.sdk import Failed, when_closed
 
@@ -180,9 +180,9 @@ def _with_params(url: str, params: Any) -> str:
 
 def _ceiling(max_bytes: int | None) -> int:
     """The download limit: the kernel's max_download_mb, lowered (never raised) by max_bytes."""
-    mb = values(KERNEL, FLOOR_SETTINGS)["max_download_mb"]
+    mb = values(KERNEL, KERNEL_SETTINGS)["max_download_mb"]
     if isinstance(mb, bool) or not isinstance(mb, (int, float)) or mb <= 0:
-        mb = FLOOR_SETTINGS["max_download_mb"]["default"]
+        mb = KERNEL_SETTINGS["max_download_mb"]["default"]
     cap = int(mb * 1024 * 1024)
     return min(cap, max_bytes) if max_bytes else cap
 

@@ -8,7 +8,7 @@ plugin. It lives in memory and is rebuilt from the plugin folders at every
 start: the folders are the truth. The registry never loads or stops anything;
 only the lifecycle (kernel/lifecycle.py) changes a record's state.
 
-The states, after Cordis (docs/KERNEL.md §5): PENDING (known, not running),
+The states, after Cordis (docs/KERNEL.md §6): PENDING (known, not running),
 LOADING, ACTIVE, UNLOADING, FAILED (left alone until the file changes or
 someone asks again), DISPOSED (the file is gone; the record is dropped).
 """

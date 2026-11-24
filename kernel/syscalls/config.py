@@ -1,7 +1,7 @@
 """config and secrets — settings, the kernel's and every plugin's.
 
 A setting is declared by its owner — a plugin in its 'settings', the kernel in
-FLOOR_SETTINGS below — and its value lives in the kernel's settings.json
+KERNEL_SETTINGS below — and its value lives in the kernel's settings.json
 (kernel/store.py), falling back to the declared default. 'max_results' is the
 caller's own setting; 'notes.max_results' the plugin notes's;
 'kernel.max_download_mb' the kernel's.
@@ -29,7 +29,7 @@ from kernel.sdk import Failed
 KERNEL = "kernel"
 
 # The kernel's own settings. The security policy's standing permissions join these.
-FLOOR_SETTINGS: dict[str, dict[str, Any]] = {
+KERNEL_SETTINGS: dict[str, dict[str, Any]] = {
     "max_download_mb": {"default": 200, "min": 1, "description": "Largest file net.http(to_file=...) may download, in MB."},
     "workspace": {"default": "", "description": "The active workspace: the folder whose plugins and scripts are "
                   "watched and that can be written freely. Empty means the default, inside the data folder."},
@@ -124,7 +124,7 @@ def resolve(caller: Caller, key: str) -> tuple[str, str]:
 def declared(dispatcher, owner: str) -> dict[str, dict[str, Any]]:
     """What 'owner' declares: the kernel's list, or a running plugin's 'settings'."""
     if owner == KERNEL:
-        return FLOOR_SETTINGS
+        return KERNEL_SETTINGS
     box = dispatcher.boxes.get(owner) if dispatcher is not None else None
     if box is None:
         raise Failed(f"no plugin '{owner}' is running, so its settings are unknown", "not_found")

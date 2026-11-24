@@ -4,7 +4,7 @@ Values that may cross: None, bool, int, float (finite), str, list/tuple,
 dict with str keys, bytes (sent as {"__bytes__": base64}) and handles
 ({"__handle__": token} / {"__stream__": token}). Anything else
 is refused in the sender, before a byte is written — live objects stay with
-their owner (see docs/BOXES.md §6). The same encode/decode runs for inline
+their owner (docs/KERNEL.md §4, "Objects"). The same encode/decode runs for inline
 boxes too, so a plugin sees identical values wherever it runs.
 
 The exchange between the kernel and a process box. Every message is an

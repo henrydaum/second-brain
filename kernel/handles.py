@@ -10,7 +10,7 @@ the SDK calls for you: stream.next(handle) -> {"items": [the next item],
 
 A token dies when its owner stops. Streams a plugin still holds when it stops
 are closed, and so are those it was providing (first, so their finally can
-still use the SDK). docs/BOXES.md §5.
+still use the SDK). docs/KERNEL.md §4, "Objects".
 """
 from __future__ import annotations
 

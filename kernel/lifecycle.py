@@ -7,7 +7,7 @@ plugin runs only while every capability it requires is provided by an ACTIVE
 plugin. PENDING plugins whose requirements are met load, providers first;
 ACTIVE ones whose provider went away or was replaced unload, after the plugins
 that loaded against them; repeat until nothing moves. An edit is an unload and
-a load of one plugin, and its dependents follow. docs/LIFECYCLE.md.
+a load of one plugin, and its dependents follow. docs/KERNEL.md §6.
 """
 from __future__ import annotations
 

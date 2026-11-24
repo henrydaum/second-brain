@@ -1,7 +1,6 @@
 # The security policy (kernel/security.py, kernel/rules.py)
 
-Built 2026-11-20 from Henry's plan ("treat a capability like a script").
-Goal at this stage: the shape everything follows, not every corner case.
+The plan, in Henry's words: treat a capability like a script.
 
 ## 1. One question for every request
 
@@ -46,13 +45,14 @@ rather than in a box with the 10-second limit — the only differences.
 
 | syscall | free | ask | never |
 |---|---|---|---|
-| fs.read / read_bytes / stat / exists / list / search / temp, log.\*, paths.get, plugins.\* (list, describe, validate, load, unload, reload), info.\*, kinds.\* (list, call, defined — the call itself is then judged as the member's own), config.read, proc.status / stop, scripts.run / run_code / list, timers.\* (every, cancel, list — each tick is then judged as a call of the plugin's own), threading.\* (start, join — what a thread does is judged call by call, on its starter's chain) | always | | |
+| fs.read / read_bytes / stat / exists / list / search / temp, log.\*, paths.get, plugins.\* (list, describe, validate, load, unload, reload, install — its pip packages ask, §3), info.\*, kinds.\* (list, call, defined — the call itself is then judged as the member's own), config.read, proc.status / stop, scripts.run / run_code / list, timers.\* (every, cancel, list — each tick is then judged as a call of the plugin's own), threading.\* (start, join — what a thread does is judged call by call, on its starter's chain) | always | | |
 | fs.write / write_bytes / mkdir / delete / move | in the workspace, the temp folder, or a writable folder | elsewhere (offer: always allow this folder) | the app's code, and the kernel's own part of the data folder: the folder itself, the record files directly in it (settings.json, installed.json — any `*.json` or `*.tmp`), `logs/`, `installed/`, `uninstall/`. The rest of the data folder (a plugin's database, a repository) is a folder like any other: it asks, and may be always allowed |
 | net.http | host on the allowed list (covers subdomains) | any other host (offer: always allow it); to_file judged as a write | |
 | proc.run / start | every command on the line only reads (git status, git log, ls, cat of a file fs.read would return, wc, head, …) or is on the allowed list ("git push", or "git" for all of git) | anything else (offer: always allow the commands not yet covered — all of them together, or no offer if one has no name); always asks, with no offer, when the command names one of Second Brain's own files | |
 | config.write | your own settings | anyone else's; kernel.workspace only the person | the standing answers (§4), kernel.approval_mode |
 | secrets.reveal | its own secrets | | anyone else's, including a plugin it calls (a secret handle in net.http likewise: only its owner's requests carry the real value) |
 | app.shutdown, app.restart | | always, only the person | |
+| plugins.uninstall | | always | |
 
 A command line is split into its commands (kernel/commands.py, ported from
 the old Second Brain's parser): `a && b | c` is three, and each must be
@@ -69,11 +69,15 @@ sub-command, flags): an unknown flag asks, and nothing that runs other code
 (pytest, make, npm install, find) is on it. It guards against carelessness,
 not against a hostile checkout.
 
+The fs calls never read the kernel's own record files (settings.json,
+installed.json): they fail with `protected`, because settings.json holds every
+secret in plain text and the person's standing answers.
+
 Paths are resolved first (symlinks followed), so the rule judges what the act
 really touches. scripts.run (and run_code) is free as a call; running the script's code is
 judged in `run_script` (§3).
 
-## 3. Running code: judged like a script (`policy.code`)
+## 3. Running code: judged like a script (`security.code`)
 
 - the validator trusts the code (pure standard library, the names `kernel` exports, its
   own files) → **free**: everything it does goes through the SDK and is judged
@@ -88,15 +92,16 @@ judged in `run_script` (§3).
 
 Checked when a plugin is loaded (on_load runs its code; at boot nobody is
 there, so it is refused unless allowed), on every call into one of its
-methods, and when a script runs. Installing a store plugin (checkpoint 3) will
-ask once and add its imports to the list.
+methods, and when a script runs. Installing a plugin's pip packages asks
+once ("Install Python packages for 'x'"); an "always" there, kept under the
+key `pip`, covers every later install.
 
 ## 4. The standing answers
 
 The person's "Always allow …" and "Always deny …" answers are the only
 consent (or refusal) that outlasts a call. They are kept in one table in the
 kernel's settings, `kernel.standing`, read live on every call, written only by
-those answers (`policy.remember`) — `config.write` refuses it, so no plugin
+those answers (`security.remember`) — `config.write` refuses it, so no plugin
 can widen its own permissions. The table is keyed by **capability method**,
 and each method has an allow list and a deny list:
 
@@ -110,7 +115,8 @@ and each method has an allow list and a deny list:
 
 - `"*"` is the whole method. The other entries are **grants**, in the words
   of the method's policy (a folder, a site, a command). `"code"` holds the
-  libraries plugins may use (§3).
+  libraries plugins may use, and `"pip"` the "always" for installing
+  packages (§3).
 - The levels, from broad to narrow, are plugin > capability > method >
   grant. Answers are kept at the last two: the whole method, or a grant
   within it. Broader answers (a whole capability, a whole plugin) could be
@@ -128,8 +134,7 @@ A plugin's **grants** in its manifest are a different thing: the calls its
 code shows, which the person's approval of the plugin covers, for as long as
 that code is what runs.
 
-Removing entries: by hand in settings.json for now (a /permissions command
-later).
+Removing entries: edit settings.json while the app is stopped.
 
 ## 4a. A plugin's own policy (`@policy`)
 
@@ -265,7 +270,6 @@ folder containing them: the workspace is written freely.
 
 ## 7. Not done yet
 
-- Installing (the plugin manager, later): ask once, record the imports.
-- A way to list and revoke standing permissions (/permissions).
+- A way to list and revoke standing answers.
 - Merging list entries (the old app's polish); a plugin monitor before
   crashed plugins are restarted automatically.

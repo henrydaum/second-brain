@@ -91,6 +91,8 @@ class Notes(Plugin):
 - **`@capability("notes")`** puts the method into the capability `notes`;
   other plugins call it as `sdk.notes.search("tax", limit=5)`. One plugin may
   provide several capabilities. The capability name is not the plugin name.
+  Mark methods on the plugin class itself: a `@capability` on a mixin or
+  other base class is ignored without a word.
 - **`label="search the notes"`** (optional, on `@capability`) says what the
   method does in a few plain words. The user sees it in approval questions
   instead of `notes.search` ("'agent' wants to search the notes: …"), and
@@ -233,18 +235,18 @@ Relative paths are in the agent workspace.
 ```python
 sdk.fs.read(path) -> str                     # UTF-8, undecodable bytes replaced; up to 10 MB
 sdk.fs.read_bytes(path, offset=0, length=0) -> bytes   # anything not text; windows for big files
-sdk.fs.write(path, data, mode="overwrite")   # or mode="append"; makes missing folders
-sdk.fs.write_bytes(path, data, mode="overwrite")
-sdk.fs.stat(path) -> {path, name, is_file, is_dir, is_symlink, size, mtime}   # raises not_found
+sdk.fs.write(path, data, mode="overwrite") -> {path, bytes}   # or mode="append"; makes missing folders
+sdk.fs.write_bytes(path, data, mode="overwrite") -> {path, bytes}
+sdk.fs.stat(path) -> {path, name, is_file, is_dir, is_symlink, size, mtime (ns)}   # raises not_found
 sdk.fs.exists(path) -> bool
 sdk.fs.list(path=".", glob="*", recursive=False, files_only=False, details=False,
             sort="name", limit=1000) -> {root, entries, truncated, scan_truncated}
 sdk.fs.search(pattern, path=".", glob="", regex=False, mode="content",
               case_insensitive=False, multiline=False, context_lines=0, limit=100)
              -> {root, mode, results, truncated, scan_truncated, skipped_binary, skipped_large}
-sdk.fs.move(src, dst, copy=False)             # to exactly dst; replaces a file there, refuses a folder
-sdk.fs.delete(path)                          # a file, or a folder and everything in it; a link, not its target
-sdk.fs.mkdir(path, exist_ok=True)            # only for a folder that must exist while empty
+sdk.fs.move(src, dst, copy=False) -> {src, dst}   # to exactly dst; replaces a file there, refuses a folder
+sdk.fs.delete(path) -> {path}                # a file, or a folder and everything in it; a link, not its target
+sdk.fs.mkdir(path, exist_ok=True) -> {path}  # only for a folder that must exist while empty
 sdk.fs.temp(directory=False, suffix="") -> str   # a fresh scratch file or folder, always allowed
 ```
 Symlinks are followed: a path is judged and acted on where it really leads.
@@ -485,7 +487,7 @@ sdk.app.shutdown()                           # unload everything and stop Second
 sdk.app.restart()                            # ...and start it again; always asks
 sdk.approvals.modes()                        # the approval modes: lockdown, ask, yolo, and any a plugin offers (see "Kinds")
 sdk.approvals.mode()                         # the person's choice; it outlasts a restart
-sdk.approvals.set_mode(name)                 # ask and lockdown: free; yolo or a plugin's mode: asks the person
+sdk.approvals.set_mode(name)                 # tightening is free (to lockdown; to ask, unless from lockdown); anything looser asks
 sdk.dialog.ask(title, body="", type="text")  # ask the person; the answer, or None. See "Asking the person"
 sdk.dialog.approve(reason)                   # yes or no from the person: True / False; grants nothing
 sdk.kinds.list(kind)                         # the running members of a kind: [{name, label, doc, params, schema, ...}]
@@ -495,6 +497,16 @@ sdk.info.list()                              # every method you can call now: [{
 sdk.info.describe("fs.read")                 # its parameters, return type and docs; or "fs" for all of fs
 sdk.available()                              # the names of the methods you can call right now (asks the kernel: sdk.info.list())
 ```
+
+**The database.** The bundled `database` plugin provides `db`: one SQLite
+file. Any plugin may read any table; a plugin writes, creates and drops only
+tables named after itself (`notes` owns `notes_items`). The check is a SQLite
+authorizer, so it judges the real table behind a statement, not its text, and
+the owner is `sdk.caller`, which cannot be forged. `db.version()` and
+`db.set_version(n)` let `on_load` run a migration once. Create tables in
+`on_install` and drop them in `on_uninstall`; the database never drops a
+table by itself. Require `db` to use it; `sdk.plugins.describe("database")`
+lists its methods.
 
 ## Kinds
 
@@ -612,7 +624,7 @@ A definition may hold:
 
 `params` and `methods` cannot both be given; any other key is refused. A
 kind's name is written like a capability's, and may not be one of the
-kernel's (`dialog`, `approval_mode`). One definer per kind: of two plugins
+kernel's (`dialog`, `approval_mode`, `repl`). One definer per kind: of two plugins
 on disk that define the same kind, the first by plugin name wins and the
 other fails to load ("the kind 'parser' is already defined by 'parsers'").
 
@@ -758,17 +770,16 @@ kernel.
 ### The kernel's kinds
 
 The kernel defines three closed kinds of its own: `approval_mode`,
-`dialog` and `repl` (the terminal, below). For the first two: Their members are written like any other; the kernel lists them
-and calls them itself, on its own chain, outside the policy. This replaced
-the two decorators the kernel once had:
+`dialog` and `repl` (the terminal, below). Members of the first two are
+written like any other; the kernel lists them and calls them itself, on its
+own chain, outside the policy:
 
-```
-before                                     now
-@dialog                                    @capability("window", kind="dialog")
-def show(self, sdk, d): ...                def show(self, sdk, dialog): ...
+```python
+@capability("window", kind="dialog")
+def show(self, sdk, dialog): ...
 
-@approval_mode("careful")                  @capability("careful", kind="approval_mode")
-def careful(self, sdk, question): ...      def careful(self, sdk, question): ...
+@capability("careful", kind="approval_mode")
+def careful(self, sdk, question): ...
 ```
 
 The capability name is yours to choose, as for any method; nobody but the
@@ -890,7 +901,7 @@ mode the person chose, and `sdk.dialog.ask` is refused too. A plugin further
 down the chain cannot loosen it. What is free stays free, and what the person
 has always allowed still runs — their "Always allow" outranks a lockdown, as
 their "Always deny" outranks everything. It is `True` or left out; nothing
-else (the older `min_approval_mode` is refused with a note to write this).
+else.
 
 ## Judging your own methods
 
@@ -935,8 +946,9 @@ notes.delete"); pass `always=False` to offer no "always" at all — or
 calls the method.
 
 The kernel runs the policy in your plugin, **read-only**: it may call the
-reading built-ins (`fs.read`, `fs.list`, `fs.exists`, `config.read`,
-`paths.get`, `info`, `plugins.list`, `log`) and nothing else — a write, a
+reading built-ins (`fs.read`, `read_bytes`, `list`, `search`, `stat`,
+`exists`; `config.read`, `paths.get`, `info`, `plugins.list` and `describe`,
+`approvals.mode`, `log`) and nothing else — a write, a
 command, a request, a dialog or another plugin's method is refused with
 `read_only`. It has 10 seconds. If it raises, is late or returns something
 that is not an answer, the user is asked instead. A policy can only add
@@ -1067,7 +1079,11 @@ unloaded. Nothing needs restarting.
 
 A plugin loads only when everything in its `requires` is provided by an
 active plugin, and unloads when one of those goes away — so inside your
-methods the capabilities you require are always there. After writing or
+methods the capabilities you require are always there.
+
+Each reload starts a fresh instance: anything kept only in `self` is gone.
+Treat memory as a cache; keep what matters in a file, a setting or the
+database. After writing or
 editing a plugin, check `sdk.plugins.list()` before relying on it.
 
 ## Installing and uninstalling
@@ -1143,7 +1159,7 @@ every edit:
 | `self.sdk`, `x = sdk`, `db = sdk.db` | use `sdk` from the method's argument, and write calls out in full |
 | `sdk.call("cap.method")`, or any call by a computed name | write `sdk.cap.method(...)` (for a member chosen at run time: `sdk.kinds.call("tool", name, args)`) |
 | `async def` for `on_load` / `on_unload`, a `@capability` or `@policy` method, or a script's `main(sdk, ...)` | a plain `def` (the kernel calls it without awaiting) |
-| importing `kernel.manifest`, `.wire`, `.box`, `.loader`, or anything from `kernel` besides its exported names | `from kernel import Plugin, capability, ...` |
+| importing `kernel.manifest`, `.wire`, `.sandbox`, `.loader`, or anything from `kernel` besides its exported names | `from kernel import Plugin, capability, ...` |
 | `@capability` with no name, or with arguments that are not literals | `@capability("notes")`, `@capability("pdf", kind="parser", extensions=[".pdf"])` |
 | `sdk.kinds.call(kind, ...)` with a computed kind | the kind in quotes: `sdk.kinds.call("tool", name, args)` |
 | `def on_load(self)` | `def on_load(self, sdk)` |

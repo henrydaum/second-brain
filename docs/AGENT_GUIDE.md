@@ -1,13 +1,13 @@
 # Writing plugins for Second Brain — start here
 
-*For an AI agent (or a person) with no other context. Everything here was run
-against the code as it stands on 2026-11-21.*
+*For an AI agent (or a person) with no other context.*
 
 ## 1. What you are working with
 
 Second Brain is a small kernel, called **the kernel**, that runs **plugins**.
-There is no agent, no chat and no user interface yet: those will be plugins
-too. What exists today:
+Everything else is a plugin too: the agent loop, the conversations, the
+model backends, the tools and the terminal front end (`bundled/plugins/`).
+The basics:
 
 - A plugin is a Python file you drop into a folder. The kernel notices it
   within a second or two, checks it, and runs it in its own process.
@@ -152,7 +152,7 @@ What to notice:
 
 ## 4. Running the kernel and calling your plugins
 
-There is no front end yet, so you drive the kernel from a few lines of Python.
+To test plugins without the terminal front end, drive the kernel from a few lines of Python.
 Save this as `try.py` and run it with the repo on the path and the same data
 folder as in §2:
 `SECOND_BRAIN_DATA=/tmp/sb-play PYTHONPATH=/path/to/second-brain /path/to/second-brain/.venv/bin/python try.py`
@@ -198,16 +198,17 @@ finally:
 It prints each plugin's state, then the answers:
 
 ```
+agent active
+...                  (every bundled plugin, then yours)
 kv active
 todo active
-{'id': 1, 'text': 'buy milk', 'done': False, 'added': '2026-11-21'}
+...
+{'id': 1, 'text': 'buy milk', 'done': False, 'added': '2026-11-24'}
 ...
 Today: 1 open, 1 done
-user → todo
-Change files outside the workspace: 'workspace:todo' wants fs.write
-  path: '/tmp/todo.md'
-  ...
-  [Allow once]  [Always allow /tmp]  [Deny]
+Change files outside the workspace
+'todo' wants to write a file: /tmp/todo.md is not in a folder you allowed
+(started by you, through todo)
 /tmp/todo.md
 ```
 
@@ -225,14 +226,15 @@ Things to know about this harness:
 - Outside a plugin the two error classes are
   `from kernel import Failed, Denied`; `call` raises them like any
   SDK call does.
-- The first line of a question is the chain: who started the work and which
-  plugins it passed through (`user → todo`).
-- `python main.py` also runs the kernel, until Ctrl-C or `kill`, and logs
-  to the terminal — handy for watching plugins load while you edit them. Run
-  it from the repo with the same data folder:
+- The body ends with who started the work and which plugins it passed
+  through ("started by you, through todo").
+- `python main.py` runs Second Brain with its terminal front end, where
+  questions are answered by typing; `python main.py --no-repl` runs it
+  headless, logging to the terminal, with nobody to answer questions, so
+  anything that asks is refused. Run it from the repo with the same data
+  folder:
   `cd /path/to/second-brain && SECOND_BRAIN_DATA=/tmp/sb-play .venv/bin/python main.py`
   (Windows: `set SECOND_BRAIN_DATA=%TEMP%\sb-play` first, then `.venv\Scripts\python main.py`).
-  It has nobody to answer questions, so anything that asks is refused.
 
 ## 5. The loop: write, check, fix
 
@@ -268,8 +270,9 @@ the message, `exc.code` a short reason such as `not_found`,
 own record files, or `unavailable` when no active plugin provides the
 method — the message says so if the plugin exists but is pending or failed). **`sdk.Denied`** is the kind of `Failed` the security
 policy raises; never retry it. Its codes: `refused` (the user said no),
-`unattended` (nobody was there to ask), `never`, and
-`undeclared` (a call your code doesn't show). A `Failed` with code `closed`
+`unattended` (nobody was there to ask), `never`, `lockdown` (refused
+without asking: the person's lockdown mode, or a plugin's `lockdown = True`),
+and `undeclared` (a call your code doesn't show). A `Failed` with code `closed`
 means you called a member of a closed kind that only its definer may call.
 Catch a failure only when you can do something about it, as `kv._load` does.
 
@@ -359,11 +362,11 @@ its code needs a yes unless its libraries are on the allowed list**:
   **"always"** for a library you mean to use: then the plugin loads by itself,
   reloads by itself, and is called freely.
 
-Two more things to know today:
+Two more things:
 
-- `pip = ["rapidfuzz"]` is only a declaration; nothing installs it yet.
-  Install it yourself into the kernel's interpreter:
-  `.venv/bin/pip install rapidfuzz`.
+- `pip = ["rapidfuzz"]` is installed with pip the first time the plugin
+  loads, after one question to the person (docs/SDK.md, "Installing and
+  uninstalling").
 - Prefer the SDK to a library whenever it can do the job (`sdk.net.http`
   rather than `requests`): what goes through the SDK can be approved call by
   call.
@@ -416,14 +419,14 @@ can read the handle's text, but sending it or revealing it is refused
   `timeout = 60` on the class to change it, up to an hour), `on_load` the
   same `timeout` or one minute, whichever is longer; a plugin that runs over
   is stopped. A crash stays in its process.
-- **Every fixed limit** (sizes, timeouts) is listed in docs/LIMITS.md.
+- **Every fixed limit** (sizes, timeouts) is listed in docs/KERNEL.md, §10 "Limits".
 - **Other class attributes:** `autoload = False` (loaded only when asked),
   `subprocess = True` (always its own process), `memory_mb = 1024`.
 - **Kinds:** `@capability("weather", kind="tool")` says what a method is
   for. Whoever cares about tools lists them with `sdk.kinds.list("tool")`
   and calls one with `sdk.kinds.call("tool", name, args)`. A member is an
   ordinary method; a kind is defined by a plugin in its `kinds` attribute
-  (or by the kernel: `approval_mode`, `dialog`). A worked example:
+  (or by the kernel: `approval_mode`, `dialog`, `repl`). A worked example:
 
   ```python
   import datetime
@@ -456,7 +459,7 @@ can read the handle's text, but sending it or revealing it is refused
   see it. The whole story — defining a kind, closed kinds, approval modes
   and dialogs — is in docs/SDK.md, "Kinds".
 - **Answering dialogs, offering an approval mode:** members of the kernel's
-  kinds `dialog` and `approval_mode` (docs/SDK.md, "The kernel's two kinds").
+  kinds `dialog` and `approval_mode` (docs/SDK.md, "The kernel's kinds").
 - **A plain name for a method:** `@capability("notes", label="delete a note")`
   — what the user sees in approval questions instead of `notes.delete`.
 - **Your own rule for a method:** `@policy("notes.delete")` on a method
@@ -464,8 +467,6 @@ can read the handle's text, but sending it or revealing it is refused
   `sdk.never(...)`; the kernel runs it, read-only, before the method
   (docs/SDK.md, "Judging your own methods").
 
-## 10. Not there yet
+## 10. When this guide and the code disagree
 
-No front end or agent loop; no automatic `pip install`; no database
-capability (write one as a plugin, as `kv` does with a file). When something in this
-guide and the code disagree, the code and its tests (`tests/`) are right.
+The code and its tests (`tests/`) are right.
