@@ -141,7 +141,8 @@ def test_a_text_turn_streams_and_lands_in_the_log(life):
     events = call(life, "driver.run", c)
     assert [e["delta"] for e in events if e["type"] == "text"] == ["hello ", "there ", "world"]
     assert node_kinds(events) == ["TurnBegan", "ContextNoted", "ModelSaid", "TurnEnded"]
-    assert events[-1] == {"type": "done", "reason": "completed", "detail": ""}
+    assert {k: events[-1][k] for k in ("type", "reason", "detail")} == {"type": "done", "reason": "completed", "detail": ""}
+    assert events[-1]["usage"]["calls"] == 1 and events[-1]["usage"]["input"] > 0     # the turn's tokens, summed
     nodes = call(life, "conversations.read", c)
     assert kinds(nodes) == ["UserSaid", "TurnBegan", "ContextNoted", "ModelSaid", "TurnEnded"]
     said = nodes[3]

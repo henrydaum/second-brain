@@ -37,6 +37,16 @@ def dim(text, color=True):
     return f"{DIM}{text}{RESET}" if color else text
 
 
+def usage(u):
+    """One line for a turn's token use, or "" when there is none: "tokens: 12,340 in (11,900 cached, 96%), 120 out"."""
+    if not isinstance(u, dict) or not u.get("input"):
+        return ""
+    cached = int(u.get("cached") or 0)
+    share = f", {round(100 * cached / u['input'])}%" if u["input"] else ""
+    calls = f" over {u['calls']} model calls" if int(u.get("calls") or 0) > 1 else ""
+    return f"tokens: {u['input']:,} in ({cached:,} cached{share}), {int(u.get('output') or 0):,} out{calls}"
+
+
 def bold(text, color=True):
     return f"{BOLD}{text}{RESET}" if color else text
 

@@ -170,6 +170,14 @@ def test_an_approval_is_answered_through_the_console(life):
             person.type(asked[answered])
             answered += 1
         time.sleep(0.05)
+    quiet_until = time.monotonic() + 3                # after the turn: the checkpoint's own git questions, if any
+    while time.monotonic() < quiet_until:
+        asked = re.findall(r"^\s+(\d+)\. Allow once", person.screen, re.M)
+        if len(asked) > answered:
+            person.type(asked[answered])
+            answered += 1
+            quiet_until = time.monotonic() + 3
+        time.sleep(0.05)
     assert answered >= 1 and "Run a command" in person.screen
     person.sees("approved-run")
     results = [n["body"] for n in call(life, "conversations.read", c) if n["kind"] == "ToolAnswered"]

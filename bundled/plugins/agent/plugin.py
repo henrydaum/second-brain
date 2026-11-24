@@ -97,7 +97,8 @@ class Agent(Plugin):
                     reason, detail = "error", f"{type(exc).__name__}: {exc}"
                 ended = self._end(sdk, conversation, reason, detail)
                 yield {"type": "node", "node": ended}
-                yield self._publish(sdk, conversation, {"type": "done", "reason": reason, "detail": detail})
+                yield self._publish(sdk, conversation, {"type": "done", "reason": reason, "detail": detail,
+                                                        "usage": self._usage(sdk, conversation, began["id"])})
         finally:
             self._close(conversation)
 
@@ -285,7 +286,7 @@ class Agent(Plugin):
 
     def _vet(self, sdk, conversation, call, names):
         """Resolve a call's tool and let before_tool hooks change its args or deny it."""
-        address = names.get(call["name"])
+        address = names.get(call["name"]) or compose.resolve(call["name"], names)
         if address is None:
             return call, None, call["args"], f"no tool named {call['name']!r}; the tools are: " + ", ".join(sorted(names))
         args = call["args"] if isinstance(call["args"], dict) else {}
@@ -387,6 +388,24 @@ class Agent(Plugin):
             return {"kind": "TurnEnded", "body": body, "id": None, "conversation": conversation}
 
     # --- bookkeeping -------------------------------------------------------------------------------
+
+    @staticmethod
+    def _usage(sdk, conversation, began):
+        """The tokens this turn used, summed over its model calls: {input, output, cached, calls}."""
+        total, seen = {"input": 0, "output": 0, "cached": 0, "calls": 0}, False
+        try:
+            nodes = sdk.conversations.read(conversation)
+        except sdk.Failed:
+            return total
+        for node in nodes:
+            seen = seen or node["id"] == began
+            if seen and node["kind"] == "ModelSaid":
+                u = node["body"].get("usage") or {}
+                total["input"] += int(u.get("input_tokens") or 0)
+                total["output"] += int(u.get("output_tokens") or 0)
+                total["cached"] += int(u.get("cached_tokens") or 0)
+                total["calls"] += 1
+        return total
 
     def _open(self, conversation, turn):
         state = {"stop": False, "step": 0, "turn": turn}

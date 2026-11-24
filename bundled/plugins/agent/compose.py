@@ -31,10 +31,11 @@ def tool_list(members):
         names maps each model-facing name to the member's address ("tools.read_file").
     """
     tools, names = [], {}
-    for m in members:
+    methods = [m.get("method") or m["name"].rpartition(".")[2] for m in members]
+    for m, method in zip(members, methods):
         meta = m.get("meta") or {}
         schema = meta.get("schema") or m.get("schema") or {"type": "object", "properties": {}}
-        name = model_name(m["name"])
+        name = method if methods.count(method) == 1 else model_name(m["name"])   # "remember", unless two tools share it
         names[name] = m["name"]
         tools.append({"name": name, "description": (m.get("doc") or m.get("label") or "").strip(),
                       "parameters": schema})
@@ -42,6 +43,16 @@ def tool_list(members):
 
 
 # --- the transcript as messages ----------------------------------------------------------
+
+def resolve(name, names):
+    """The member for a tool name the model wrote in another spelling: "tools__read_file" or
+    "tools.read_file" for the offered "read_file". None when it names no tool."""
+    wanted = str(name).replace("__", ".")
+    for address in names.values():
+        if wanted == address:
+            return address
+    return None
+
 
 def messages(nodes):
     """The llm messages for a conversation's nodes (conversations.read, compaction folded).
@@ -152,4 +163,4 @@ def too_large(text):
 def preview(text, path):
     """What the model sees in place of a spilled result."""
     return (f"{text[:PREVIEW]}\n... [{len(text)} characters in all; the whole result is in {path} - "
-            f"read it with tools__read_file]")
+            f"read it with read_file]")

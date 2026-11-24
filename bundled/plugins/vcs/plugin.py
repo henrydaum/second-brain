@@ -25,7 +25,7 @@ import posixpath
 import re
 import time
 
-from secondbrain import Plugin, capability
+from secondbrain import Plugin, capability, policy
 
 from . import repo
 
@@ -93,6 +93,9 @@ class Vcs(Plugin):
         conversation = (event or {}).get("conversation") or node.get("conversation")
         if not node_id:
             return None
+        if sdk.context.get("by") in ("agent", "timekeeper"):
+            return None        # a helper's or a scheduled run: it may not run git (it never asks); the
+                               # next checkpoint of the person's own turn takes in what it changed
         return self._commit(sdk, self._describe(sdk, node_id, conversation), node_id, conversation)
 
     # --- the capability ------------------------------------------------------------------------
@@ -124,6 +127,52 @@ class Vcs(Plugin):
         made = self._commit(sdk, message, node, conversation or target.get("conversation"))
         return {"node": node, "sha": target["sha"], "saved": saved and saved["sha"],
                 "commit": made and made["sha"], "message": message}
+
+    # --- what the model sees -------------------------------------------------------------------
+
+    @capability("vcs", kind="tool", label="list the workspace checkpoints",
+                prompt="Every turn ends with a checkpoint of the workspace's files. If you broke something, "
+                       "checkpoints lists them and restore_checkpoint puts the files back (the person is asked).")
+    def checkpoints(self, sdk, limit: int = 10) -> str:
+        """List the workspace's checkpoints, newest first: one is made after every turn that changed files.
+
+        Use it to find the state to go back to when a change went wrong; then restore_checkpoint.
+
+        Args:
+            limit: How many to list, newest first (at most 50).
+        """
+        rows = self.history(sdk, max(1, min(int(limit), 50)))
+        if not rows:
+            return "No checkpoints yet: one is made after each turn that changes the workspace."
+        now = time.time()
+        return "\n".join(f"{i}. {r['message']}  ({_ago(now - float(r['at']))})" for i, r in enumerate(rows, 1))
+
+    @capability("vcs", kind="tool", label="put the workspace files back to a checkpoint")
+    def restore_checkpoint(self, sdk, number: int) -> str:
+        """Put the workspace's files back as they were at a checkpoint from the checkpoints list.
+
+        Files you or the person changed since are saved first as their own checkpoint, so this can be
+        undone too. Files added since are left in place. The person is asked before anything changes.
+
+        Args:
+            number: The checkpoint's number in the list checkpoints gave (1 = the newest).
+        """
+        rows = self.history(sdk, 50)
+        n = int(number)
+        if not 1 <= n <= len(rows):
+            raise sdk.Failed(f"there is no checkpoint {n}; checkpoints lists {len(rows)}", "not_found")
+        row = rows[n - 1]
+        self._ensure_repo(sdk)
+        self._commit(sdk, "your edits", None, None)
+        self._git(sdk, "checkout", "-q", row["sha"], "--", ":/")
+        self._commit(sdk, "back to " + row["message"], row.get("node"), row.get("conversation"))
+        return f"The workspace's files are back as they were at: {row['message']}."
+
+    @policy("vcs.restore_checkpoint")
+    def restore_policy(self, sdk, request):
+        """Putting files back changes the person's workspace: always ask."""
+        return sdk.ask("Put the workspace's files back to a checkpoint",
+                       f"checkpoint {request['args'].get('number')} from the list; files changed since are saved first")
 
     @capability("vcs", label="list the workspace checkpoints")
     def history(self, sdk, limit: int = 20) -> list:
@@ -227,3 +276,13 @@ class Vcs(Plugin):
         if not rows:
             raise sdk.Failed(f"no checkpoint at or before node {node!r}", "not_found")
         return rows[0]
+
+
+def _ago(seconds):
+    """'just now', '5 minutes ago', '3 hours ago', '2 days ago'."""
+    s = max(0, int(seconds))
+    for size, word in ((86400, "day"), (3600, "hour"), (60, "minute")):
+        if s >= size:
+            n = s // size
+            return f"{n} {word}{'s' if n != 1 else ''} ago"
+    return "just now"

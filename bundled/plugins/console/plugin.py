@@ -32,6 +32,7 @@ class Console(Plugin):
     settings = {
         "current": {"default": "", "description": "The conversation the console shows; it returns to it at the next start."},
         "color": {"default": True, "description": "Dim tool lines with terminal colour codes."},
+        "show_usage": {"default": True, "description": "After each turn, one dim line with the tokens it used and how many came from the prompt cache."},
     }
     kinds = {
         "command": {
@@ -237,9 +238,19 @@ class Console(Plugin):
         if item.get("reason") not in (None, "completed"):
             detail = f" - {item['detail']}" if item.get("detail") else ""
             self.write(sdk, render.dim(f"(turn ended: {item['reason']}{detail})", self._color()))
+        usage = render.usage(item.get("usage"))
+        if usage and self._show_usage(sdk):
+            self.write(sdk, render.dim(usage, self._color()))
         if self._reading:                             # the prompt was left off while the turn ran
             self.write(sdk, self._prompt, end="")
             self._midline = True
+
+    @staticmethod
+    def _show_usage(sdk):
+        try:
+            return bool(sdk.config.read("show_usage"))
+        except sdk.Failed:
+            return False
 
     def _wake(self, sdk, c):
         """An event to a conversation no longer shown, so its follower sees it and stops."""
@@ -257,6 +268,8 @@ class Console(Plugin):
             if dialog.get("id") in self._dialogs:
                 self._dialogs.discard(dialog.get("id"))           # its read still waits: the next line ends it
                 self.write(sdk, "(answered elsewhere - press Enter)")
+            return None
+        if getattr(self, "_context", None) is None:     # not holding the terminal (headless): leave it to others
             return None
         self._dialogs.add(dialog.get("id"))
         try:
@@ -282,7 +295,7 @@ class Console(Plugin):
     def show(self, sdk, event):
         """A notice for a conversation the console is not showing: one line, [its title] and what happened."""
         c = event.get("conversation")
-        if c is None or c == self.current or self.current is None:
+        if c is None or c == self.current or self.current is None or getattr(self, "_context", None) is None:
             return None
         text = render.notice(event)
         if text:

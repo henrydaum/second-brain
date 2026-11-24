@@ -91,12 +91,12 @@ def test_install_makes_the_repository_and_status_reports_it(life):
     assert not (paths.WORKSPACE.path / ".git").exists()                 # the person's folder is not made a repo
     exclude = (gitdir() / "info" / "exclude").read_text()
     assert ".secondbrain/" in exclude and "temp/" in exclude and ".venv/" in exclude and "node_modules/" in exclude
-    assert git("status", "--porcelain").strip() == "?? plugins/"       # the work tree is the workspace (driver.py is in it)
+    assert "?? plugins/" in git("status", "--porcelain")                 # the work tree is the workspace (driver.py is in it)
     hooks = {m["name"]: m for m in call(life, "kinds.list", "hook")}
     assert hooks["vcs.checkpoint"]["meta"]["points"] == ["TurnEnded"] and hooks["vcs.checkpoint"]["meta"]["order"] == 900
     st = call(life, "vcs.status")
     assert st["repository"] == str(gitdir()) and st["workspace"] == str(paths.WORKSPACE.path)
-    assert st["dirty"] is True and st["changes"] == ["?? plugins/"]      # driver.py, not yet checkpointed
+    assert st["dirty"] is True and "?? plugins/" in st["changes"]       # driver.py (and the seed skills), not yet checkpointed
     call(life, "driver.turn", call(life, "conversations.create"))
     assert call(life, "vcs.status")["dirty"] is False
     write("new.txt", "x\n")
