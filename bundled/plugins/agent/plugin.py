@@ -12,6 +12,9 @@ Kind defined here:
   tool   Any capability method the model may call. Its docstring and Args: become the schema;
          meta: exclusive (run alone, never alongside another tool), prompt (static text added to
          the system prompt), schema (a JSON schema of its own, when the annotations cannot say).
+  toolbox  Tools known only at run time (an MCP server's). A member called with no arguments answers
+           [{name, description, parameters}]; called with {name, args} it runs that tool. Its tools
+           join the list each step under their own names; a fixed tool keeps a name both offer.
 """
 
 from threading import Lock
@@ -40,6 +43,11 @@ class Agent(Plugin):
             "description": "A function the model may call. Any parameters; describe each under Args:. "
                            "Return a JSON value, or {text, attachments}. Raise Failed to fail.",
             "meta": {"exclusive": False, "prompt": "", "schema": None},
+        },
+        "toolbox": {
+            "description": "Tools known only at run time (an MCP server's): def x(self, sdk, name='', args=None). "
+                           "Called with no arguments it answers [{name, description, parameters}]; called with "
+                           "{name, args} it runs that tool and returns its result. Raise Failed to fail.",
         },
     }
 
@@ -215,6 +223,16 @@ class Agent(Plugin):
             loop can tell what landed after it; noted is the ContextNoted node appended, or None.
         """
         tools, names = compose.tool_list(sdk.kinds.list("tool"))
+        for box in sdk.kinds.list("toolbox"):
+            try:
+                offered = sdk.kinds.call("toolbox", box["name"])
+            except sdk.Failed as exc:                    # a toolbox that cannot list offers nothing this step
+                sdk.log.warning(f"agent: {box['name']} listed no tools: {exc}")
+                continue
+            for tool in offered if isinstance(offered, list) else []:
+                if tool["name"] not in names:            # a fixed tool keeps its name
+                    names[tool["name"]] = f"{box['name']}#{tool['name']}"
+                    tools.append(tool)
         built = sdk.prompt.build(conversation)
         nodes = sdk.conversations.read(conversation)
         noted = None
@@ -376,7 +394,9 @@ class Agent(Plugin):
         """One tool call under the turn's scope; a failure becomes an error text."""
         try:
             with sdk.scope(conversation=conversation, turn=turn):
-                result = sdk.kinds.call("tool", address, args)
+                box, sep, name = address.partition("#")   # "mcp.tools#mcp__docs__search": a toolbox's tool
+                result = sdk.kinds.call("toolbox", box, {"name": name, "args": args}) if sep else \
+                    sdk.kinds.call("tool", address, args)
                 if hasattr(result, "handle") and hasattr(result, "__iter__"):
                     result = list(result)                # a tool that yields: its items (reading to the end closes it)
                 return {"result": result}

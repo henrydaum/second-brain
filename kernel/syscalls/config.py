@@ -78,7 +78,7 @@ class Config:
             raise Failed(f"kernel.{short} must be at least {spec['min']}", "invalid_argument")
         store.update("settings", lambda s: s.__setitem__(f"{owner}.{short}", value))
         if owner in caller.dispatcher.boxes:             # its running plugin: self.settings follows, without a reload
-            caller.dispatcher.boxes[owner].setting(short, value)
+            caller.dispatcher.boxes[owner].setting(short, value, hook=owner != caller.name)
 
     @policy("config.write")
     def write_policy(self, caller: Caller, request: dict) -> Verdict:
@@ -126,9 +126,12 @@ def declared(dispatcher, owner: str) -> dict[str, dict[str, Any]]:
     if owner == KERNEL:
         return KERNEL_SETTINGS
     box = dispatcher.boxes.get(owner) if dispatcher is not None else None
-    if box is None:
-        raise Failed(f"no plugin '{owner}' is running, so its settings are unknown", "not_found")
-    return box.declared
+    if box is not None:
+        return box.declared
+    record = dispatcher.lifecycle.get(owner) if dispatcher is not None and dispatcher.lifecycle else None
+    if record is None or record.manifest is None:
+        raise Failed(f"no plugin '{owner}' is known, so its settings are unknown", "not_found")
+    return record.manifest.settings                   # not running: what its file declares
 
 
 def current(dispatcher, owner: str) -> dict[str, Any]:

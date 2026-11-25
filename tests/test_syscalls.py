@@ -6,6 +6,8 @@ carries a policy; settings: your own are free and a secret is revealed to its ow
 Tenet 9: the kernel names the caller; it cannot be passed in.
 """
 
+import time
+
 import pytest
 
 from conftest import log_lines
@@ -79,6 +81,9 @@ class Notes(Plugin):
         "secret_api_key": {"default": "", "description": "the key"},
     }
 
+    def on_setting(self, sdk, name, value):
+        sdk.log.info(f"heard {name}={value} now {self.settings[name]}")
+
     @capability("notes")
     def limit(self, sdk) -> int:
         return self.settings["max_results"]
@@ -106,13 +111,21 @@ class Notes(Plugin):
 
 
 @pytest.mark.parametrize("where", ("process", "inline"))
-def test_settings_read_write_and_secrets(d, where):
+def test_settings_read_write_and_secrets(d, where, logfile):
     store.write("settings", {"notes.max_results": 3})
     box = open_plugin(plugin("notes", SETTINGS), d, where=where)
     assert box.call("notes.limit") == 3                                          # stored settings reach the plugin
     assert box.call("notes.read") == {"max_results": 3, "secret_api_key": ""}    # an unset secret reads as empty
     box.call("notes.write", ["max_results", 25])
     assert box.call("notes.limit") == 25                                         # self.settings follows a write, no reload
+    d.dispatch(Chain("user"), "config.write", ["notes.max_results", 26], {})     # changed from outside: its hook hears it
+    for _ in range(200):
+        if "heard max_results=26 now 26" in logfile.read_text():
+            break
+        time.sleep(0.05)
+    assert "heard max_results=26 now 26" in logfile.read_text()
+    assert "heard max_results=25" not in logfile.read_text()                     # not for its own write
+    box.call("notes.write", ["max_results", 25])
     with pytest.raises(Failed) as err:                                           # a value is of its default's type
         box.call("notes.write", ["max_results", "many"])
     assert err.value.code == "invalid_argument"
@@ -171,7 +184,7 @@ def test_plugins_and_app_syscalls(d):
     listed = {p["name"]: p for p in d.dispatch(Chain("kernel"), "plugins.list", [], {})}
     assert listed["notes"]["running"] and not listed["idle"]["running"]
     desc = d.dispatch(Chain("kernel"), "plugins.describe", ["notes"], {})
-    assert desc["grants"] == ["config.read", "config.write", "paths.get", "secrets.reveal"]
+    assert desc["grants"] == ["config.read", "config.write", "log.info", "paths.get", "secrets.reveal"]
     bad = paths.WORKSPACE.path / "plugins" / "bad.py"
     bad.write_text("from kernel import Plugin\nclass B(Plugin):\n    name = 'bad'\n    def on_load(self, sdk):\n        eval('1')\n")
     assert d.dispatch(Chain("kernel"), "plugins.validate", ["bad.py"], {})["ok"] is False

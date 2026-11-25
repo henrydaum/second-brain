@@ -1,87 +1,111 @@
 # Known issues
 
-*The one list of known bugs and gaps in Second Brain. Last full hunt: 2026-11-24.*
+*The one list of known bugs and feature gaps in Second Brain. Last full hunt: 2026-11-24. Last entry added: 2026-11-25.*
 
-## How this list is used
+## How this list works
 
-Second Brain has bugs and always will. The rule for them is Henry's, by analogy with video games: the bugs worth fixing are the ones that **crash, hang, lose work, or add toil every time**. A loophole that nobody trips over in ordinary use is written down and left alone. So:
+This file does the job an issue tracker does for a team, kept in the repository so that it travels with the code. Every entry has the fields a tracker would give it:
 
-- **When you see a bug, add it here.** Give it the next number; numbers are never reused. Say what goes wrong in one or two sentences, where, and the smallest fix you can see.
-- **Do not fix a bug just because it is listed.** The owner picks. A fix that adds a mechanism is held to a higher bar than one that moves two lines.
-- **When a bug is fixed, move its line to "Fixed" at the end**, with the date.
-
-Each entry has a **kind**:
-
-| kind | meaning |
+| field | meaning |
 |---|---|
-| breaks | a crash, a hang, a stuck state or lost work; the first to fix |
-| toil | friction that repeats: a needless question, a missing command, a limit hit in ordinary use |
-| wrong | output or behaviour that misleads, without breaking anything |
-| loophole | a safety rule with a hole; it matters only if something walks through it |
+| **ID** | `KI-` and a number. Numbers are never reused; cite them in commits ("fixes KI-19"). |
+| **Severity** | How much it hurts when it happens, on the usual four-step scale (below). |
+| **Component** | Where the cause is: a kernel file, or a bundled plugin. |
+| **Issue** | A title in bold, then what goes wrong, when, and how likely it is in ordinary use. |
+| **Suggested fix** | The smallest change known to fix it, with its rough size. Not a promise. |
 
-Every entry below was reproduced by running it during the hunt of 2026-11-24, by one of two independent teams or by both. The fix sizes are estimates.
+Status is shown by where an entry sits: an open table, or "Fixed" at the end with its date.
+
+**Severity**
+
+| level | meaning | examples |
+|---|---|---|
+| Critical | Work is lost or the app cannot be used, on a main path, with no way round. | none open |
+| High | Something crashes, hangs, gets stuck or loses work; there is a way round (a restart, a reload, a command). | KI-7, KI-19 |
+| Medium | Friction every time it comes up, or a safety rule an honest mistake can get past. | KI-30, KI-58 |
+| Low | Misleading output, a wording fault, or a hole only deliberate misuse reaches. | KI-41, KI-67 |
+
+**Which bugs get fixed.** Second Brain has bugs and always will. The rule is the owner's, by analogy with video games: fix the bugs that crash, hang, lose work or add toil every time; write the rest down and leave them. A program patched against every loophole turns into a mess. So:
+
+- **When you see a bug, add it here** with the next number. Say what goes wrong in two or three sentences a newcomer could follow, and keep the evidence (a script, a transcript) somewhere you can name.
+- **Do not fix a bug because it is listed.** The owner picks. A fix that adds a mechanism is held to a higher bar than one that moves two lines.
+- **When a bug is fixed, move its line to "Fixed"** with the date.
+
+Every open entry was reproduced by running it: in the two bug hunts of 2026-11-24, or in the specification work that followed (KI-57 onward), and each was cross-checked on this code.
 
 ## Open: the kernel
 
-| # | kind | where | what goes wrong | smallest fix |
+| ID | Severity | Component | Issue | Suggested fix |
 |---|---|---|---|---|
-| 4 | loophole | kernel commands | **`uniq a.txt /any/path` is judged read-only**; its second operand is an output file it overwrites, anywhere, with no question. | 2 lines |
-| 5 | loophole | kernel rules | **One question for two places.** A download to a new site asks about the site only, and the same yes writes the file, unnamed. A move between two outside folders names only the source. | ~10 lines |
-| 6 | loophole | kernel config | **"Always allow" for one setting lets every plugin change every setting**, secrets included, silently; the question never shows the new value. | 1 to 4 lines |
-| 7 | breaks | kernel fs | **`fs.delete(".")` deletes the whole workspace**, vcs history included, without asking. | 2 to 3 lines |
-| 8 | breaks | kernel installs | **Editing a pip version uninstalls the package** (`six>=1.0` to `six>=1.1`), for good. The same fix makes a package that went missing get reinstalled. | ~4 lines |
-| 9 | loophole | kernel manifest | **A plugin named `kernel` writes the kernel's settings** at install: a setting default of "yolo" switches your approval mode, unasked. | 2 lines |
-| 10 | loophole | kernel installs | **Code you refused to load still runs at uninstall**: its `on_uninstall` executes with no question. | ~4 lines |
-| 11 | breaks | kernel registry | **A workspace plugin that provides a bundled capability (`web`, `tools`) takes it over at the next start**; the bundled one fails "already provided". Alphabetical load order decides. | 1 line: bundled first |
-| 12 | breaks | kernel discovery, docs | **A workspace plugin named like a bundled one replaces it without a word.** SDK.md's examples are named `agent`, `llm`, `mock`; a copied `console` locks you out at the next start. | ~10 lines, and rename the examples |
-| 13 | breaks | kernel proc | **Commands outlive what started them.** A command the agent runs survives /quit; a `proc.start` program survives its plugin's reload, deletion and uninstall. | ~12 lines |
-| 15 | breaks | kernel main | **One invalid byte typed or pasted ends the session.** | 1 line |
-| 19 | breaks | kernel | **One call over its time limit stops the whole plugin** until it is loaded by hand. The agent can lose its tools for the session. SDK.md never says so. | 1 line (say so) to ~8 (reload once) |
-| 20 | breaks | kernel | **`on_load`, `on_install` and `on_uninstall` get 300 s, not the documented 60**, and hold up every other load meanwhile. A hanging `on_uninstall` delays quitting by 5 minutes; a hanging `on_load` blanks the screen at start. | 1 line: no default timeout unless declared |
-| 21 | toil | kernel | **Quitting waits 5 + 5 s for each stuck plugin, one after another** (31 s seen), and a second Ctrl-C does nothing. | ~6 lines for a second Ctrl-C |
-| 22 | breaks | kernel | **Nested calls with equal limits kill the caller first**, and it never sees a timeout error. | ~7 lines |
-| 23 | breaks | kernel | **The loser of a capability or kind clash stays failed for ever** once the winner is gone, and so does a plugin that failed on load because its provider was broken. | ~8 lines |
-| 24 | breaks | kernel | **A first load that fails after pip or `on_install` leaves the install half done**: `on_install` runs again on every retry, and settings and packages are orphaned. | ~10 lines |
-| 25 | toil | kernel | **The settings of a plugin that is not running cannot be read or written**, so a plugin that fails for want of a key cannot be given one from inside the app. | ~4 lines |
-| 26 | toil | kernel | **A thread started in `on_load` can never ask the person anything** ("unattended"), though a timer tick can. | 1 to 3 lines |
-| 27 | breaks | kernel | **The chain limit of 8 is reached by ordinary layering**: a helper's `run_python` calling a plugin that calls another that calls `db` fails `too_deep`. | 1 line: 12 or 16 |
-| 28 | loophole | kernel | **Commands: the first argument counts as a sub-command for every program.** "Always allow" on `rm a1` also covers `rm a1 -rf ~/x`, while `touch t1` covers only `touch t1`. | ~5 lines |
-| 29 | toil | kernel | **vcs asks on every turn when the conversation's title has ( ) & ; |** in it, even after "Always allow git commit", and /fork titles do. | 1 line in vcs |
-| 30 | toil | kernel | **Common read-only commands ask every time**: `head -5`, `tail -20`, `git status -sb`, `git log -3`, `du -sh`, `grep`, `echo`, `date`. | ~7 lines |
-| 31 | toil | kernel | **A timer ticks before `on_load` has finished**, and a tick that needs approval asks at every tick after "Deny once". | 3 lines + ~4 |
-| 32 | breaks | kernel | **A handle that is dropped is never released.** After 1,000 the provider hands out nothing, streams included. `sdk.stream.close(handle)` works but is undocumented. | a doc line, or 3 lines |
-| 33 | breaks | kernel | **`fs.list` fails for a whole folder if one file name is not UTF-8**; `fs.search` too. | ~3 lines each |
-| 34 | breaks | kernel | **A workspace folder that cannot be created is used anyway**, unloading every workspace plugin. | 0 net lines |
-| 35 | loophole | kernel | **Under yolo, a command that reads settings.json runs unasked**, though `fs.read` refuses it outright. | 1 to 2 lines |
-| 36 | breaks | kernel | **Any plugin may unload the console**, leaving a dead terminal. | a few lines |
-| 37 | breaks | kernel | **Two copies of the app on one data folder** both load everything and both run uninstalls. | ~8 lines |
-| 38 | breaks | kernel | **A folder plugin that writes a data file beside its code is "changing" for ever**; its edits never load. | 1 line |
-| 39 | breaks | kernel | **Saving a plugin once without one of its settings discards the stored value**, an API key included. | 1 to 2 lines |
-| 40 | toil | kernel | **A script cannot declare pip packages**; `pip = [...]` in a script is silently ignored, so the approval is followed by ModuleNotFoundError. | ~4 lines |
-| 41 | wrong | kernel | "Always allow: install Python packages for 'one'" covers every plugin's packages. This is by design (POLICY.md); only the button's wording is wrong. | 1 line |
-| 42 | wrong | kernel | A broken workspace file named like a bundled plugin unloads the running bundled one. This is by design, and a test pins it. | leave, or ~6 lines |
+| KI-7 | High | fs | **`fs.delete(".")` deletes the whole workspace**, vcs history included, without asking. | 2 to 3 lines |
+| KI-8 | High | installs | **Editing a pip version uninstalls the package** (`six>=1.0` to `six>=1.1`), for good. The same fix makes a package that went missing get reinstalled. | ~4 lines |
+| KI-11 | High | registry | **A workspace plugin that provides a bundled capability (`web`, `tools`) takes it over at the next start**; the bundled one fails "already provided". Alphabetical load order decides. | 1 line: bundled first |
+| KI-12 | High | discovery, docs | **A workspace plugin named like a bundled one replaces it without a word.** SDK.md's examples are named `agent`, `llm`, `mock`; a copied `console` locks you out at the next start. | ~10 lines, and rename the examples |
+| KI-13 | High | proc | **Commands outlive what started them.** A command the agent runs survives /quit; a `proc.start` program survives its plugin's reload, deletion and uninstall. | ~12 lines |
+| KI-15 | High | main | **One invalid byte typed or pasted ends the session.** | 1 line |
+| KI-19 | High | boxes | **One call over its time limit stops the whole plugin** until it is loaded by hand. The agent can lose its tools for the session. SDK.md never says so. | 1 line (say so) to ~8 (reload once) |
+| KI-20 | High | lifecycle | **`on_load`, `on_install` and `on_uninstall` get 300 s, not the documented 60**, and hold up every other load meanwhile. A hanging `on_uninstall` delays quitting by 5 minutes; a hanging `on_load` blanks the screen at start. | 1 line: no default timeout unless declared |
+| KI-23 | High | lifecycle | **The loser of a capability or kind clash stays failed for ever** once the winner is gone, and so does a plugin that failed on load because its provider was broken. | ~8 lines |
+| KI-24 | High | installs | **A first load that fails after pip or `on_install` leaves the install half done**: `on_install` runs again on every retry, and settings and packages are orphaned. | ~10 lines |
+| KI-36 | High | plugins | **Any plugin may unload the console**, leaving a dead terminal. | a few lines |
+| KI-4 | Medium | commands | **`uniq a.txt /any/path` is judged read-only**; its second operand is an output file it overwrites, anywhere, with no question. | 2 lines |
+| KI-5 | Medium | rules | **One question for two places.** A download to a new site asks about the site only, and the same yes writes the file, unnamed. A move between two outside folders names only the source. | ~10 lines |
+| KI-6 | Medium | config | **"Always allow" for one setting lets every plugin change every setting**, secrets included, silently; the question never shows the new value. | 1 to 4 lines |
+| KI-9 | Medium | manifest | **A plugin named `kernel` writes the kernel's settings** at install: a setting default of "yolo" switches your approval mode, unasked. | 2 lines |
+| KI-21 | Medium | run | **Quitting waits 5 + 5 s for each stuck plugin, one after another** (31 s seen), and a second Ctrl-C does nothing. | ~6 lines for a second Ctrl-C |
+| KI-22 | Medium | boxes | **Nested calls with equal limits kill the caller first**, and it never sees a timeout error. | ~7 lines |
+| KI-26 | Medium | threads | **A thread started in `on_load` can never ask the person anything** ("unattended"), though a timer tick can. | 1 to 3 lines |
+| KI-28 | Medium | commands | **Commands: the first argument counts as a sub-command for every program.** "Always allow" on `rm a1` also covers `rm a1 -rf ~/x`, while `touch t1` covers only `touch t1`. | ~5 lines |
+| KI-29 | Medium | vcs, kernel commands | **vcs asks on every turn when the conversation's title has ( ) & ; |** in it, even after "Always allow git commit", and /fork titles do. | 1 line in vcs |
+| KI-30 | Medium | commands | **Common read-only commands ask every time**: `head -5`, `tail -20`, `git status -sb`, `git log -3`, `du -sh`, `grep`, `echo`, `date`. | ~7 lines |
+| KI-31 | Medium | timers | **A timer ticks before `on_load` has finished**, and a tick that needs approval asks at every tick after "Deny once". | 3 lines + ~4 |
+| KI-32 | Medium | handles | **A handle that is dropped is never released.** After 1,000 the provider hands out nothing, streams included. `sdk.stream.close(handle)` works but is undocumented. | a doc line, or 3 lines |
+| KI-33 | Medium | fs | **`fs.list` fails for a whole folder if one file name is not UTF-8**; `fs.search` too. | ~3 lines each |
+| KI-34 | Medium | paths | **A workspace folder that cannot be created is used anyway**, unloading every workspace plugin. | 0 net lines |
+| KI-37 | Medium | main | **Two copies of the app on one data folder** both load everything and both run uninstalls. | ~8 lines |
+| KI-38 | Medium | watcher | **A folder plugin that writes a data file beside its code is "changing" for ever**; its edits never load. | 1 line |
+| KI-39 | Medium | installs | **Saving a plugin once without one of its settings discards the stored value**, an API key included. | 1 to 2 lines |
+| KI-40 | Medium | manifest | **A script cannot declare pip packages**; `pip = [...]` in a script is silently ignored, so the approval is followed by ModuleNotFoundError. | ~4 lines |
+| KI-58 | Medium | commands | **Code piped into a bare interpreter runs without a question.** `cat prog.py | python3` (also `python` and `node`) is free with no standing answer: a bare interpreter has no words to judge, so it counts as read-only, and the pipe feeds it code. The piped code ran, wrote a file and read settings.json. A model can write this line in good faith. `python3.12`, `sh`, `bash` and `python3 -` do ask. | 1 line: a program that runs anything is never read-only |
+| KI-59 | Medium | wire, boxes | **A message the wire's reader cannot decode kills the reader thread silently.** The reader has no depth bound: nesting about 1,000 deep raises RecursionError, which `ProcessBox._read` does not catch. The thread dies with a traceback on the terminal, the box is not marked dead, and the call hangs to its time limit. A malformed `__bytes__` value does the same with nothing logged and the child left running. Through the SDK the writer refuses such messages first, so it takes a plugin that raised the recursion limit, or raw bytes on the pipe. The reader also accepts NaN, Infinity and lone surrogates that the writer refuses (harmless). | 1 line: decode errors become ProtocolError |
+| KI-61 | Medium | lifecycle, installs | **Deleting a plugin after it crashed skips its `on_uninstall`.** The dead box stays in the dispatcher's table, so the uninstall says "a box named X is running", does not run the hook, and still reports success. Removing a plugin because it keeps crashing is exactly this sequence. The crashed box's scratch folder is left behind too. | 1 line: forget the box when it dies |
+| KI-62 | Medium | rules, commands | **A command that reads a folder above the data folder prints the settings file.** `diff -r -N ../.. .` is free with no standing answer (diff is on the read-only table) and prints every secret; `grep -r KEY ~` does the same under "always allow grep". A folder above the data folder does not count as one of Second Brain's own files, and the default data folder is under the home folder, so an honest `grep -r word ~` reaches it. Separately, Python's glob and the shell's differ: `head ../[[:alpha:]]ettings.json` is free under "always allow head" (deliberate misuse only). | 1 to 2 lines for the folder half; about 2 for the glob half |
+| KI-10 | Low | installs | **Code you refused to load still runs at uninstall**: its `on_uninstall` executes with no question. | ~4 lines |
+| KI-35 | Low | rules | **Under yolo, a command that reads settings.json runs unasked**, though `fs.read` refuses it outright. | 1 to 2 lines |
+| KI-41 | Low | installs | **"Always allow: install Python packages for 'one'" covers every plugin's packages.** That is the documented design (POLICY.md); only the button's wording is wrong. | 1 line |
+| KI-42 | Low | discovery | **A broken workspace file named like a bundled plugin unloads the running bundled one.** By design, and a test pins it; listed because it is sharp. | leave, or ~6 lines |
+| KI-57 | Low | rules, fs | **A folder above the app's own code is an ordinary question**, so one yes, or yolo, lets `fs.delete` remove the checkout. The data folder's parents are refused outright; the checkout's are not. It bites only when the checkout is not under a parent of the data folder (with the default layout, both are under the home folder, which is refused). | 2 lines |
+| KI-60 | Low | registry, lifecycle | **For at least 50 ms after a box dies, the registry still names it as the provider.** A dependent added or reloaded in that window calls the dead provider in its `on_load`, is marked failed, and stays failed after the provider is back; it would normally wait as pending and load by itself. Rare: a crash and an edit of a dependent at the same moment. | 0 net lines: the provider lookup skips a record whose box is dead |
+| KI-63 | Low | syscalls | **A path through a symlink is read two ways.** `resolve_path` normalises `link/../x` textually before resolving, while the shell follows the link first. With a workspace symlink that points into the data folder, `cat link/../settings.json` is free under "always allow cat" and prints the file, and `tee` the same way overwrites the records. It needs the symlink to exist already; `fs.*` is not affected. | 0 net lines: normalise only where the last name is kept as typed |
+| KI-64 | Low | rules, docs | **An "always allow" for a command covers every flag of it, output flags included.** `git log -p` offers the answer "git log", which then frees `git log --output=FILE`, a write outside the workspace; `sort -o` likewise under "always allow sort". This is how a standing allow is defined (the name, with any flags); the documents do not say that a flag can write. | a sentence in POLICY.md; a real fix needs per-flag knowledge |
+| KI-65 | Low | rules, fs | **Two definitions of "Second Brain's own files".** `rules._protected` and `fs._protected` differ (on `.settings.lock` and on other `.json` files in the data folder). `fs.move(copy=True)` of settings.json is free at the policy and stopped only by the act's own guard. No path through was found; nothing is copied and nothing leaks. | one definition: 2 to 10 lines |
+| KI-66 | Low | docs | **POLICY.md overstates the `*` deny.** It says a standing deny of a whole method refuses every call to it. A question only the person may answer skips the standing answers by design, and a free call never reaches them. Reachable only by editing settings.json by hand. | one sentence |
+| KI-67 | Low | validator | **Two routes past the validator's reading, neither of which gains anything.** `operator.attrgetter("fs")(sdk)` hides a call from the plugin's declared grants, but then only free calls get through: anything that needs a verdict is refused as undeclared. `type(x).mro()[i].attr = ...` passes the shared-class guard, but a plugin outside the bundled tree runs in its own process and changes only its own copy. Deliberate misuse, recorded for completeness. | 2 lines each, if ever wanted |
+| KI-68 | Low | dispatch | **The "too deep" message lists one name more than the chain may hold.** The limit (16 since 2026-11-25) is enforced as documented; the message prints the refused chain. One real extra link exists: a plugin at the last link that reads a stream it holds runs the generator one deeper, where every SDK call is refused. Harmless. | wording |
 
 ## Open: the bundled plugins
 
-| # | kind | where | what goes wrong | smallest fix |
+| ID | Severity | Component | Issue | Suggested fix |
 |---|---|---|---|---|
-| 16 | wrong | plugin console | **After "Deny once" on loading an untrusted plugin, the console says "(loaded the plugin)".** My code from today: `plugins.load` returns rather than raises. | 3 lines |
-| 43 | toil | plugin | **/stop does not stop a running tool**; it waits up to 120 s, and words typed after /stop are never answered. | agent ~8, console ~6, or tools ~15 |
-| 44 | wrong | plugin | **/undo leaves the files the undone turn created** and says "files: unchanged". It restores the whole workspace, so it also reverts another conversation's later edits. Its approval shows a raw commit hash. | vcs ~6 |
-| 45 | toil | plugin | **While a question is showing, everything typed is its answer**: /quit, /stop, even a pasted key ("/quit" was stored as an API key). | console |
-| 46 | breaks | plugin | **A workspace tool named like a bundled one (`todo`, `info`) renames both**, and the name the model was taught stops working. A workspace command named `quit` or `stop` replaces the console's. | agent ~4, console ~3 |
-| 47 | wrong | plugin | **Hooks are not chained**: a second `before_model` hook gets the original messages and can undo compaction. | ~6 lines |
-| 48 | toil | plugin | **The `info` tool says "no plugin named X" for a plugin the validator refused**, though the prompt sends the agent there to learn why. | ~4 lines |
-| 49 | toil | plugin | **`/model add`, choosing Mock, asks to reach api.openai.com** when an OpenAI key is stored. | ~4 lines |
-| 50 | wrong | plugin | **The `info` tool numbers a document's sections its own way**: "KERNEL.md section 10" returns the wrong section. | ~3 lines |
-| 51 | wrong | plugin | **Tool arguments are not checked against their types**; the model gets a Python `AttributeError`. | ~10 lines |
-| 52 | toil | plugin | **Terminal input**: a line over 4,095 characters is cut, arrow keys type `^[[A`, and a multi-line paste becomes several messages, a "/" line among them run as a command. | console |
-| 53 | toil | plugin console | **A question answered in another front end leaves the terminal's prompt waiting** ("answered elsewhere - press Enter"), and each stale prompt swallows the next line typed. Seen with the console and the HTTP front end open together. | console |
-| 54 | wrong | plugin agent | **Some nodes reach a follower twice**: the agent publishes them as events as well as appending them. The HTTP front end drops the duplicate. | agent |
-| 55 | toil | plugin console | **After a restart that repaired an interrupted turn, /undo and /fork are refused** until a message is sent or /stop is typed. | console: a few lines |
-| 56 | wrong | plugin agent | **A turn that is larger than the model's context by itself still fails**; compaction only folds what came before the turn. | agent |
+| KI-46 | High | agent, console | **A workspace tool named like a bundled one (`todo`, `info`) renames both**, and the name the model was taught stops working. A workspace command named `quit` or `stop` replaces the console's. | agent ~4, console ~3 |
+| KI-43 | Medium | agent, tools, console | **/stop does not stop a running tool**; it waits up to 120 s, and words typed after /stop are never answered. | agent ~8, console ~6, or tools ~15 |
+| KI-44 | Medium | vcs | **/undo leaves the files the undone turn created** and says "files: unchanged". It restores the whole workspace, so it also reverts another conversation's later edits. Its approval shows a raw commit hash. | vcs ~6 |
+| KI-45 | Medium | console | **While a question is showing, everything typed is its answer**: /quit, /stop, even a pasted key ("/quit" was stored as an API key). | console |
+| KI-48 | Medium | tools | **The `info` tool says "no plugin named X" for a plugin the validator refused**, though the prompt sends the agent there to learn why. | ~4 lines |
+| KI-49 | Medium | console | **`/model add`, choosing Mock, asks to reach api.openai.com** when an OpenAI key is stored. | ~4 lines |
+| KI-52 | Medium | console, kernel terminal | **Terminal input**: a line over 4,095 characters is cut, arrow keys type `^[[A`, and a multi-line paste becomes several messages, a "/" line among them run as a command. | console |
+| KI-53 | Medium | console | **A question answered in another front end leaves the terminal's prompt waiting** ("answered elsewhere - press Enter"), and each stale prompt swallows the next line typed. Seen with the console and the HTTP front end open together. | console |
+| KI-55 | Medium | console | **After a restart that repaired an interrupted turn, /undo and /fork are refused** until a message is sent or /stop is typed. | console: a few lines |
+| KI-16 | Low | console | **After "Deny once" on loading an untrusted plugin, the console says "(loaded the plugin)".** `plugins.load` returns the plugin's entry rather than raising, and the console does not look at its state. | 3 lines |
+| KI-47 | Low | conversations, agent | **Hooks are not chained**: a second `before_model` hook gets the original messages and can undo compaction. | ~6 lines |
+| KI-50 | Low | tools | **The `info` tool numbers a document's sections its own way**: "KERNEL.md section 10" returns the wrong section. | ~3 lines |
+| KI-51 | Low | agent | **Tool arguments are not checked against their types**; the model gets a Python `AttributeError`. | ~10 lines |
+| KI-54 | Low | agent | **Some nodes reach a follower twice**: the agent publishes them as events as well as appending them. The HTTP front end drops the duplicate. | agent |
+| KI-56 | Low | agent | **A turn that is larger than the model's context by itself still fails**; compaction only folds what came before the turn. | agent |
 
-## Rough edges
+## Minor notes
+
+Small things, not worth an ID each. Give one an ID when it starts to matter.
 
 - Wording that leaks the machinery: "you did not allow 'bundled:console' to load pyg", "through console and console", "takes a int", "/mode bogus" naming `approvals.modes()`, a timer's log line naming its generated id.
 - Returning a stream you were given says "a Stream cannot cross the box boundary"; it should say "yield its items". `next(stream)` fails until `iter()`. A script entry that yields returns a dead handle.
@@ -99,13 +123,13 @@ Every entry below was reproduced by running it during the hunt of 2026-11-24, by
 - Time spent inside `sdk.proc.run` or `net.http` counts against the calling plugin's own time limit.
 - A fact about the design: a plugin's pip packages go into whatever Python runs the app.
 
-## Gaps: what the kernel cannot do yet
+## Feature gaps
 
 1. **A child process you can talk to.** `proc.start` gives no stdin and only a log file, so an MCP server, language server or persistent shell over stdio cannot be driven. About 50 lines.
 2. **Cancelling a call in flight.** Only streams can be closed; a slow tool runs to its end after /stop. About 40 lines, or 15 in the tools plugin.
 3. *(Closed 2026-11-24: `sdk.net.listen`, and the bundled `http` front end.)*
-4. **Settings from outside the plugin**: for a plugin that is not running (25), and a person-facing command to set any plugin's setting or secret; today only `/model key` exists.
-5. **Seeing and revoking standing answers.** An "Always deny" cannot be undone from inside the app, which is what makes 2 bite.
+4. *(Closed 2026-11-25: `/config` shows and changes any plugin's settings and secrets, running or not; `/permissions` lists and removes standing answers; a plugin's `on_setting` hook hears a change.)*
+5. *(Closed 2026-11-25: `/permissions` lists the standing answers and `/permissions remove <number>` takes one back, through `approvals.forget`.)*
 6. **Lifecycle events.** Plugins must poll `plugins.list()` and miss quick reloads; there is no hook when a setting changes.
 7. **An observer or middleware** over another plugin's capability. About 45 lines.
 8. Smaller:
@@ -120,11 +144,13 @@ Proved buildable on the SDK as it is: tool hooks, slash commands from plugins, s
 
 ## Fixed
 
-| # | what it was | fixed |
+| ID | what it was | fixed |
 |---|---|---|
-| 1 | A conversation is dead for good after an interrupted turn. | 2026-11-24 |
-| 2 | "Always deny: write a file — ~" makes the workspace unwritable | 2026-11-24 |
-| 3 | An error whose text cannot cross the wire hangs the caller for 300 s, then kills a healthy plugin. | 2026-11-24 |
-| 14 | Compaction works once per conversation. | 2026-11-24 |
-| 17 | The context limit ignores the model | 2026-11-24 |
-| 18 | The rename of `floor.*` settings to `kernel.*` dropped a stored approval mode. Not a bug in the code: a one-time key rename in settings.json restores it. | note only |
+| KI-27 | The chain limit of 8 was reached by ordinary layering; it is 16 now. | 2026-11-25 |
+| KI-25 | The settings of a plugin that is not running could not be read or written. | 2026-11-25 |
+| KI-1 | A conversation is dead for good after an interrupted turn. | 2026-11-24 |
+| KI-2 | "Always deny: write a file — ~" makes the workspace unwritable | 2026-11-24 |
+| KI-3 | An error whose text cannot cross the wire hangs the caller for 300 s, then kills a healthy plugin. | 2026-11-24 |
+| KI-14 | Compaction works once per conversation. | 2026-11-24 |
+| KI-17 | The context limit ignores the model | 2026-11-24 |
+| KI-18 | The rename of `floor.*` settings to `kernel.*` dropped a stored approval mode. Not a bug in the code: a one-time key rename in settings.json restores it. | note only |

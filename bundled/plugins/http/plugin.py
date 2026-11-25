@@ -1,32 +1,66 @@
-"""The HTTP front end: Second Brain for a web or desktop client on this computer.
+"""The HTTP front end: Second Brain for a web or desktop client, over a port on this computer.
 
 The kernel listens on 127.0.0.1 (sdk.net.listen) and calls _request for each request; everything
 here is routing. JSON in, JSON out; what happens in a conversation arrives as server-sent events.
+Every route is under /api, so a web app may own "/" one day. The curated routes do more than one
+call each:
 
-    GET  /conversations                        [{id, title, created, parent, running}], oldest first
-    POST /conversations             {title?}   201 {id, title}
-    GET  /conversations/<id>                   {id, title, running, nodes: [...]}
-    POST /conversations/<id>/messages  {text}  202 {node}: appended, and a turn started unless one is
-                                               running (a running turn reads it at its next step)
-    POST /conversations/<id>/stop              {stopped}
-    GET  /conversations/<id>/events            the stream: see below. ?after=<node id> (or the
-                                               Last-Event-ID header) first replays the nodes after it
-    GET  /events                               the stream of dialogs and notices only
-    GET  /dialogs                              the questions waiting for an answer
-    POST /dialogs/<id>              {answer}   answer one: for a choice, one of its options' "answer"
+    GET  /api/health                                {ok, name}; HEAD too
+    GET  /api/conversations                         [{id, title, created, parent, running}], oldest first
+    POST /api/conversations              {title?}   201 {id, title}
+    GET  /api/conversations/<id>                    {id, title, running, nodes: [...]}
+    POST /api/conversations/<id>/messages  {text}   202 {node}: appended, and a turn started unless one is
+                                                    running (a running turn reads it at its next step)
+    POST /api/conversations/<id>/stop               {stopped}
+    GET  /api/conversations/<id>/events             the stream: see below. ?after=<node id> (or the
+                                                    Last-Event-ID header) first replays the nodes after it
+    GET  /api/events                                the stream of dialogs and notices only
+    GET  /api/dialogs                               the questions waiting for an answer
+    POST /api/dialogs/<id>               {answer}   answer one: for a choice, one of its options' "answer"
+
+The bridge is one SDK call per request, for everything else a client needs:
+
+    POST /api/<capability>/<method>      {arguments by name}   {"value": ...}
+    GET  /api/<capability>/<method>                            the same, for a method that takes none
+
+It offers exactly these (the code names each, so the kernel grants them; anything else is 404
+"not offered over HTTP"):
+    conversations   create, act, read, phase, fork, undo, list, title, showing, publish, notify, fire
+                    (follow is a stream: use /api/conversations/<id>/events)
+    kinds           list {kind}; call {kind, name, args} for the kinds "tool" and "command" (a
+                    /command takes {"conversation", "args"}: kinds.list("command") shows each one)
+    config          read {key?}, write {key, value}
+    approvals       mode, modes, set_mode {name}
+    plugins         list, describe {name}, validate {path}, load {name}, unload {name}, reload {name}
+    info            list, describe {name}
+    scripts         list
+    timers          list
+    app             restart
+A call that fails answers {"error": message, "code": code} with a fitting status: 400 for bad
+arguments, 403 when the kernel refused it, 404 for what is not there, 409 busy, 503 unavailable.
+A value that cannot be sent as JSON (a stream, a handle) is a 400 that points at the event stream.
+Every request counts as the person's own work (the kernel roots it at "user"): what needs approval
+asks through the stream, and the answer goes to POST /api/dialogs/<id>.
 
 Every frame of a stream is one "data:" line of JSON with a "type":
     node          {"type": "node", "node": {id, kind, body, ...}}: appended to the conversation
     text, reasoning, tool_call, tool_result, done, hook_failed, undo: as the agent publishes them
     dialog        {"type": "dialog", "dialog": {id, kind, title, body, type, options, default, detail}}
     dialog_closed {"type": "dialog_closed", "id"}: answered, here or on another front end
-    notice        a turn ended in a conversation nobody is showing (on /events only)
+    notice        a turn ended in a conversation nobody is showing (on /api/events only)
 A line starting with ":" is a keep-alive. An error is {"error": text, "code": code} with a fitting status.
 
 Who may call: any program on this computer, and pages served from localhost or 127.0.0.1 (or an
 origin in the setting allowed_origins); a page from anywhere else is refused, so a site you visit
-cannot drive the agent. If the setting secret_token is set, every request must carry it, as
-"Authorization: Bearer <token>" or "?token=<token>" (a browser's EventSource cannot send headers).
+cannot drive the agent. A request must name this computer as its Host (127.0.0.1 or localhost).
+
+Through a proxy (tailscale serve, Caddy): set http.public_url to the address the proxy answers at,
+such as https://mini.tailnet.ts.net. Its host then passes the Host check and its origin the Origin
+check. Every request whose Host is not this computer's came through the proxy and must carry the
+token, http.secret_token, as "Authorization: Bearer <token>" or "?token=<token>" (a browser's
+EventSource cannot send headers); with no token set, proxied requests are refused, since the
+plugin cannot tell a device on the tailnet from the person. A local request needs the token only
+if one is set. Never publish the port to the open internet (tailscale funnel).
 
 It is off until the setting http.port names a port (8765, say). The first time it listens there the
 kernel asks the person ("listen for connections on this computer"); "always" settles it.
@@ -35,12 +69,13 @@ kernel asks the person ("listen for connections on this computer"); "always" set
 import json
 import re
 from threading import Event, Lock
-from urllib.parse import parse_qs, unquote
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from kernel import Plugin, capability
 
 LOCAL = re.compile(r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$")
-STATUS = {"not_found": 404, "invalid_argument": 400, "illegal": 409, "busy": 409, "unavailable": 503}
+STATUS = {"not_found": 404, "invalid_argument": 400, "illegal": 409, "busy": 409, "unavailable": 503, "too_many": 503}
+HERE = ("127.0.0.1", "localhost", "[::1]")       # the Host names that mean this computer
 BEAT = 15                        # seconds between keep-alives, which is also how soon a closed tab is noticed
 EVERYTHING = ""                  # the key of the streams that follow no conversation (GET /events)
 
@@ -57,7 +92,8 @@ class Http(Plugin):
     settings = {
         "port": {"default": 0, "description": "The port on 127.0.0.1 to listen on, such as 8765; 0 is off. Reload the plugin (or restart) after a change."},
         "allowed_origins": {"default": "", "description": "Web origins besides localhost whose pages may call it, comma-separated (https://app.example.com)."},
-        "secret_token": {"default": "", "description": "If set, every request must carry it: 'Authorization: Bearer <token>' or ?token=<token>."},
+        "public_url": {"default": "", "description": "The address a proxy in front answers at (https://mini.tailnet.ts.net): its host and origin are let in, with the token."},
+        "secret_token": {"default": "", "description": "Required on every request that came through a proxy; if set, on local ones too: 'Authorization: Bearer <token>' or ?token=<token>."},
     }
 
     def on_load(self, sdk):
@@ -85,16 +121,18 @@ class Http(Plugin):
     # --- one request ------------------------------------------------------------------------------
 
     def _request(self, sdk, request):
-        origin = request["headers"].get("origin", "")
+        origin, public = request["headers"].get("origin", ""), urlsplit(str(self.settings.get("public_url") or "").strip())
         allowed = [o.strip().rstrip("/") for o in str(self.settings.get("allowed_origins") or "").split(",") if o.strip()]
-        welcome = bool(LOCAL.match(origin)) or origin in allowed
+        if public.scheme and public.netloc:
+            allowed.append(f"{public.scheme}://{public.netloc}")
+        welcome = bool(LOCAL.match(origin)) or origin.lower() in [a.lower() for a in allowed]
         cors = {"Access-Control-Allow-Origin": origin, "Vary": "Origin",
                 "Access-Control-Allow-Headers": "Content-Type, Authorization, Last-Event-ID",
                 "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Access-Control-Max-Age": "600"} if welcome else {}
         try:
             if origin and not welcome:
                 raise Refused(403, f"pages from {origin} may not call Second Brain; the setting http.allowed_origins names who may")
-            self._check(request)
+            self._check(request, public.hostname or "")
             if request["method"] == "OPTIONS":
                 return {"status": 204, "headers": cors}
             status, answer = self._route(sdk, request)
@@ -109,23 +147,35 @@ class Http(Plugin):
                     "headers": {**cors, "Content-Type": "text/event-stream", "Cache-Control": "no-cache"}}
         return {"status": status, "headers": {**cors, "Content-Type": "application/json"}, "body": json.dumps(answer)}
 
-    def _check(self, request):
-        """Refuse a name that is not this computer's (a site that points its own name here), then ask for the token if one is set."""
-        host = request["headers"].get("host", "").rpartition(":")[0] or request["headers"].get("host", "")
-        if host not in ("127.0.0.1", "localhost", "[::1]"):
-            raise Refused(403, "call Second Brain as 127.0.0.1 or localhost")
+    def _check(self, request, public):
+        """Refuse a Host that is neither this computer's nor the proxy's (a site that points its own name here); a request
+        through the proxy must carry the token, a local one only if there is one."""
+        host = (request["headers"].get("host", "").rpartition(":")[0] or request["headers"].get("host", "")).lower()
+        local = host in HERE
+        if not local and host != public.lower():
+            raise Refused(403, "call Second Brain as 127.0.0.1 or localhost, or as the address in the setting http.public_url")
         token = self.settings.get("secret_token") or ""
-        given = parse_qs(request["query"]).get("token", [""])[0]
-        if token and request["method"] != "OPTIONS" and token not in (given, request["headers"].get("authorization", "")[7:]):
+        if request["method"] == "OPTIONS" or (local and not token):
+            return
+        if not token:
+            raise Refused(401, "requests through the proxy need a token, and none is set: set http.secret_token", "unauthorized")
+        if token not in (parse_qs(request["query"]).get("token", [""])[0], request["headers"].get("authorization", "")[7:]):
             raise Refused(401, "this needs the token: send 'Authorization: Bearer <token>'", "unauthorized")
 
     def _route(self, sdk, request):
         method, parts = request["method"], [unquote(p) for p in request["path"].strip("/").split("/")]
-        if method not in ("GET", "POST"):
+        if method not in ("GET", "HEAD", "POST"):
             raise Refused(405, f"{method} is not used here; GET reads and POST acts", "invalid_argument")
-        get = method == "GET"
-        if parts == [""] and get:
-            return 200, {"name": "Second Brain", "see": ["/conversations", "/dialogs", "/events"]}
+        get = method != "POST"
+        if parts in ([""], ["api"]) and get:
+            return 200, {"name": "Second Brain", "see": ["/api/health", "/api/conversations", "/api/dialogs", "/api/events"]}
+        if parts[0] != "api" or len(parts) == 1:
+            raise Refused(404, f"there is no {method} {request['path']} here; the routes are under /api (sdk.plugins.describe('http'))", "not_found")
+        parts = parts[1:]
+        if parts == ["health"] and get:
+            return 200, {"ok": True, "name": "Second Brain"}
+        if len(parts) == 2 and f"{parts[0]}.{parts[1]}" in self._offered(sdk):
+            return 200, {"value": self._bridge(sdk, f"{parts[0]}.{parts[1]}", {} if get else self._body(request))}
         if parts == ["conversations"]:
             if get:
                 return 200, [self._listed(sdk, row) for row in sdk.conversations.list()]
@@ -149,8 +199,72 @@ class Http(Plugin):
                 return 202, {"node": self._say(sdk, c, self._body(request).get("text"))}
             if what == "stop" and not get:
                 return 200, {"stopped": bool(sdk.agent.stop(c))}
+        if len(parts) == 2 and parts[0] not in ("conversations", "dialogs"):
+            raise Refused(404, f"{parts[0]}.{parts[1]} is not offered over HTTP; the http plugin's description lists what is "
+                               "(sdk.plugins.describe('http'))", "not_found")
         raise Refused(404, f"there is no {method} {request['path']} here; the routes are in the http plugin's description "
                            "(sdk.plugins.describe('http'))", "not_found")
+
+    # --- the bridge: one SDK call per request --------------------------------------------------------
+
+    @staticmethod
+    def _offered(sdk):
+        """Every call the bridge offers, each written out so the kernel sees it and the person's approval of
+        the plugin covers it. A call the person has not allowed still asks them, as any plugin's would."""
+        return {
+            "conversations.create": lambda **kw: sdk.conversations.create(**kw),
+            "conversations.act": lambda **kw: sdk.conversations.act(**kw),
+            "conversations.read": lambda **kw: sdk.conversations.read(**kw),
+            "conversations.phase": lambda **kw: sdk.conversations.phase(**kw),
+            "conversations.fork": lambda **kw: sdk.conversations.fork(**kw),
+            "conversations.undo": lambda **kw: sdk.conversations.undo(**kw),
+            "conversations.list": lambda **kw: sdk.conversations.list(**kw),
+            "conversations.title": lambda **kw: sdk.conversations.title(**kw),
+            "conversations.follow": lambda **kw: sdk.conversations.follow(**kw),
+            "conversations.showing": lambda **kw: sdk.conversations.showing(**kw),
+            "conversations.publish": lambda **kw: sdk.conversations.publish(**kw),
+            "conversations.notify": lambda **kw: sdk.conversations.notify(**kw),
+            "conversations.fire": lambda **kw: sdk.conversations.fire(**kw),
+            "kinds.list": lambda **kw: sdk.kinds.list(**kw),
+            "kinds.call": lambda kind="", name="", args=None: (
+                sdk.kinds.call("tool", name, args) if kind == "tool" else sdk.kinds.call("command", name, args)
+                if kind == "command" else _not_here(f"kinds.call reaches the kinds 'tool' and 'command' over HTTP, not {kind!r}")),
+            "config.read": lambda **kw: sdk.config.read(**kw),
+            "config.write": lambda **kw: sdk.config.write(**kw),
+            "approvals.mode": lambda **kw: sdk.approvals.mode(**kw),
+            "approvals.modes": lambda **kw: sdk.approvals.modes(**kw),
+            "approvals.set_mode": lambda **kw: sdk.approvals.set_mode(**kw),
+            "plugins.list": lambda **kw: sdk.plugins.list(**kw),
+            "plugins.describe": lambda **kw: sdk.plugins.describe(**kw),
+            "plugins.validate": lambda **kw: sdk.plugins.validate(**kw),
+            "plugins.load": lambda **kw: sdk.plugins.load(**kw),
+            "plugins.unload": lambda **kw: sdk.plugins.unload(**kw),
+            "plugins.reload": lambda **kw: sdk.plugins.reload(**kw),
+            "info.list": lambda **kw: sdk.info.list(**kw),
+            "info.describe": lambda **kw: sdk.info.describe(**kw),
+            "scripts.list": lambda **kw: sdk.scripts.list(**kw),
+            "timers.list": lambda **kw: sdk.timers.list(**kw),
+            "app.restart": lambda **kw: sdk.app.restart(**kw),
+        }
+
+    def _bridge(self, sdk, name, kw):
+        """Make the call 'name' with the arguments 'kw', as the person's own work in this front end."""
+        tags = {"by": "user", "frontend": "http"}
+        if isinstance(kw.get("conversation"), str):
+            tags["conversation"] = kw["conversation"]
+        try:
+            with sdk.scope(**tags):
+                value = self._offered(sdk)[name](**kw)
+        except TypeError as exc:                      # the lambda took the arguments: the names did not fit
+            raise Refused(400, f"{name} does not take these arguments: {exc}", "invalid_argument")
+        try:
+            json.dumps(value)
+        except (TypeError, ValueError):
+            if hasattr(value, "close"):
+                value.close()
+            raise Refused(400, f"{name} answers a stream or a handle, which cannot be sent as JSON; what happens in a "
+                               "conversation is on GET /api/conversations/<id>/events", "invalid_argument") from None
+        return value
 
     @staticmethod
     def _body(request):
@@ -356,6 +470,10 @@ class Http(Plugin):
         """A notice for a conversation nobody is showing: to the streams of GET /events."""
         self._send(sdk, EVERYTHING, event)
         return None
+
+
+def _not_here(text):
+    raise Refused(404, text, "not_found")
 
 
 def _frame(item):

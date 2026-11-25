@@ -229,13 +229,19 @@ Things to know about this harness:
 - The body ends with who started the work and which plugins it passed
   through ("started by you, through todo").
 - The bundled `http` plugin is a second front end, for a web or desktop
-  client on this computer: JSON routes for conversations, messages and
-  dialogs, and server-sent events for what happens in a turn (its routes:
+  client: JSON routes under `/api` for conversations, messages and
+  dialogs, server-sent events for what happens in a turn, and a bridge,
+  `POST /api/<capability>/<method>` with the arguments as a JSON object,
+  for a listed set of SDK calls (tools and /commands through `kinds.call`,
+  settings, approval modes, plugins) — its routes are in
   `sdk.plugins.describe("http")`, or the docstring of
-  `bundled/plugins/http/plugin.py`). It is off until the setting
-  `http.port` names a port (`sdk.config.write("http.port", 8765)`, then
+  `bundled/plugins/http/plugin.py`. A request over it counts as the
+  person's own work. It is off until the setting `http.port` names a port
+  (`sdk.config.write("http.port", 8765)`, then
   `sdk.plugins.reload("http")`); the first time it listens, the kernel asks
-  the person.
+  the person. To reach it from another device, the person puts a proxy in
+  front (`tailscale serve`) and sets `http.public_url` and
+  `http.secret_token`: a request through the proxy must carry the token.
 - `python main.py` runs Second Brain with its terminal front end, where
   questions are answered by typing; `python main.py --no-repl` runs it
   headless, logging to the terminal, with nobody to answer questions, so
@@ -307,6 +313,7 @@ The full reference, with every parameter, is **docs/SDK.md**. In short:
 | `sdk.dialog` | ask, approve | ask the person something: `ask(title, body, type="text"\|"choice"\|"boolean"\|"number"\|"integer", options=, default=)` → the answer or None; it waits until answered, with no time limit; `approve(reason)` → True/False, answered as the approval mode says |
 | `sdk.app` | shutdown, restart | always asks |
 | any plugin's capability | `sdk.<capability>.<method>(...)` | `sdk.available()` lists what can be called right now |
+| an MCP server's tools | `mcp__<server>__<tool>` | the bundled `mcp` plugin offers the tools of the servers in `mcp.servers` (HTTP only) to the agent by that name; each server/tool pair asks the person once. They are for the model to call, not for plugin code; a plugin calls one through `sdk.kinds.call("toolbox", "mcp.tools", {"name": ..., "args": {...}})` |
 
 Write every call out in full, `sdk.fs.read(...)`. Don't keep `sdk.fs` in a
 variable or build method names at run time: the kernel reads your code to see

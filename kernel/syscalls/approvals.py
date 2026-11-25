@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 
-from kernel import kinds, rules
+from kernel import kinds, rules, security
 from kernel.security import Verdict
 from kernel.syscalls import Caller
 from kernel.plugin import BUILTIN_MODES, capability, policy
@@ -63,6 +63,17 @@ class Approvals:
         caller.dispatcher.policy.choose(name, owner.name if owner else "")
         logger.info("approval mode set to %s%s by %s", name, f" (from '{owner.name}')" if owner else "", caller.key)
         return name
+
+    @capability("approvals", label="take back a standing answer")
+    def forget(self, caller: Caller, key: str, entry: str) -> bool:
+        """Remove one standing answer: the method's key ('proc.run', 'code') and the entry
+        ('git push', or '*' for the whole method). Only the person may approve it. True if it was there."""
+        return security.forget(key, entry)
+
+    @policy("approvals.forget")
+    def forget_policy(self, caller: Caller, request: dict) -> Verdict:
+        """Only the person decides what stands for them (kernel/rules.py)."""
+        return rules.forgets_answer(caller, request)
 
     @policy("approvals.set_mode")
     def set_mode_policy(self, caller: Caller, request: dict) -> Verdict:

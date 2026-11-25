@@ -155,6 +155,8 @@ class Plugin:
       on_install(self, sdk)   once, the first time it loads (before on_load)
       on_uninstall(self, sdk) once, when it is uninstalled (its files may be
                               gone: it runs from a copy; no on_load first)
+      on_setting(self, sdk, name, value)  after one of its settings was changed
+                              from outside (self.settings already holds it)
       @capability("x") methods: def name(self, sdk, ...)
       @policy("cap.method") methods: def name(self, sdk, request) -> None | sdk.ask(...) | sdk.never(...)
       The kernel's own two kinds, for plugins that answer for the person:

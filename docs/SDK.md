@@ -81,6 +81,9 @@ class Notes(Plugin):
     def on_unload(self, sdk):            # optional: release threads or sockets you started
         pass
 
+    def on_setting(self, sdk, name, value):   # optional: a setting was changed from outside (/config, another plugin)
+        pass                             # self.settings already holds the new value; runs as the plugin's own work
+
     @capability("notes")                 # provides notes.search
     def search(self, sdk, query: str, limit: int = 10) -> list:
         """Find notes mentioning the query."""
@@ -353,10 +356,16 @@ class Status(Plugin):
   once the reply is over: closed, the client gone, or not taking what is
   written within 30 seconds. A client that leaves is only noticed at a push,
   so push a comment line (`": still here\n\n"`) now and then from a timer.
-- The handler runs as the plugin's own work, like a timer's tick: the chain
-  is "plugin → name", its calls are judged one by one, and one that needs
-  approval asks the person if someone is there. Requests run at the same
-  time, each on its own thread: guard shared state with a lock.
+- Whose work a request is depends on where the plugin lives. A plugin in
+  the bundled or installed tree is a front end: its requests run as the
+  person's own work, on the chain "user → name" (approvals read "started by
+  you, through http", and the request may do what only the person may, such
+  as restart the app), so guard the port: a token, and the Host and Origin
+  checks the bundled http plugin makes. A workspace plugin's handler runs
+  as its own work, like a timer's tick, on the chain "plugin → name". Either
+  way its calls are judged one by one, and one that needs approval asks the
+  person if someone is there. Requests run at the same time, each on its
+  own thread: guard shared state with a lock.
 - `port` is 1024 to 65535, or 0 for any free port; the port in use is the
   return value. The address is always 127.0.0.1: to be reached from another
   computer, the person puts a tunnel or a proxy in front. No TLS.
@@ -560,6 +569,7 @@ sdk.app.restart()                            # ...and start it again; always ask
 sdk.approvals.modes()                        # the approval modes: lockdown, ask, yolo, and any a plugin offers (see "Kinds")
 sdk.approvals.mode()                         # the person's choice; it outlasts a restart
 sdk.approvals.set_mode(name)                 # tightening is free (to lockdown; to ask, unless from lockdown); anything looser asks
+sdk.approvals.forget(key, entry)             # take back one standing answer ("proc.run", "git push"); only the person may allow it
 sdk.dialog.ask(title, body="", type="text")  # ask the person; the answer, or None. See "Asking the person"
 sdk.dialog.approve(reason)                   # yes or no from the person: True / False; grants nothing
 sdk.kinds.list(kind)                         # the running members of a kind: [{name, label, doc, params, schema, ...}]

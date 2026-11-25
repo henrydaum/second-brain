@@ -35,7 +35,7 @@ DECLARATIONS = ("name", "description", "requires", "pip", "settings", "autoload"
 BASE_NAMES = ("Plugin", "kernel.Plugin", "kernel.plugin.Plugin")
 CAPABILITY_NAMES = ("capability", "kernel.capability", "kernel.plugin.capability")
 POLICY_NAMES = ("policy", "kernel.policy", "kernel.plugin.policy")
-HOOKS = ("on_load", "on_unload", "on_install", "on_uninstall")
+HOOKS = ("on_load", "on_unload", "on_install", "on_uninstall", "on_setting")
 CONTRACT_NAMES = ("Plugin", "capability", "policy")
 SDK_NAMES = ("Failed", "Denied", "available", "ask", "never", "caller", "context", "scope")   # sdk attributes that are not capabilities
 KIND_GRANT = "kind:"          # a grant "kind:tool": the code calls members of the kind 'tool' chosen at run time
@@ -402,8 +402,9 @@ def _methods(path: Path, cls: ast.ClassDef) -> tuple[list[Method], list[str], li
         if node.name in HOOKS:
             _not_async(at, node, f"def {node.name}(self, sdk):")
             a = node.args
-            if [x.arg for x in a.args] != ["self", "sdk"] or a.vararg or a.kwarg or a.kwonlyargs or a.posonlyargs:
-                raise ManifestError(f"{at}: {node.name} must be written 'def {node.name}(self, sdk):'")
+            shape = ["self", "sdk", "name", "value"] if node.name == "on_setting" else ["self", "sdk"]
+            if [x.arg for x in a.args] != shape or a.vararg or a.kwarg or a.kwonlyargs or a.posonlyargs:
+                raise ManifestError(f"{at}: {node.name} must be written 'def {node.name}({', '.join(shape)}):'")
             hooks.append(node.name)
         policy_marks = [d for d in node.decorator_list if _dotted(d) in POLICY_NAMES]
         if policy_marks:

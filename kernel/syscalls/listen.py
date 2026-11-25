@@ -2,8 +2,10 @@
 
 sdk.net.listen(port, "handle") binds 127.0.0.1:port here, in the kernel; a plugin
 never holds a socket. Each request is one more call into the plugin's box,
-self.handle(sdk, request), on the chain "plugin → name" (work nobody started, as
-for a timer's tick: it may ask the person), and what it returns is sent back:
+self.handle(sdk, request), and what it returns is sent back. A bundled or installed
+plugin's request is the person's own work, "user → name" (a front end speaks with the
+person's authority: "started by you, through http"); a workspace plugin's is
+"plugin → name", work nobody started, as for a timer's tick.
 
     request  {"id", "method", "path", "query" (as sent), "headers" (lower-case names), "body" (bytes)}
     return   {"status": 200, "headers": {...}, "body": text or bytes}
@@ -120,8 +122,9 @@ class _Handler(BaseHTTPRequestHandler):
         request = {"id": id, "method": self.command, "path": path, "query": query,
                    "headers": {k.lower(): v for k, v in self.headers.items()}, "body": body}
         try:
-            try:        # Chain("plugin"): the box adds its own name, as for a timer's tick
-                value = server.box.call(OWN + server.method, [], {"request": request}, Chain("plugin"),
+            try:        # the box adds its own name; a workspace plugin's listener is its own work, as a timer's tick
+                root = "user" if server.box.tree in ("bundled", "installed") else "plugin"
+                value = server.box.call(OWN + server.method, [], {"request": request}, Chain(root),
                                         timeout=call_limit(server.box))
             except Exception as e:  # noqa: BLE001 — a handler that fails is an answer to the client, and a line in the log
                 logger.warning("%s: %s %s failed: %s", server.box.name, self.command, path, e)

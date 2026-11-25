@@ -147,6 +147,21 @@ def test_new_list_switch_and_the_setting(life):
     assert runs[0]["show_to_model"] is False
     person.type("/nonsense")
     person.sees("no command /nonsense")
+    person.type("/config console.show_usage off")               # /config shows and changes a plugin's settings
+    person.sees("show_usage = off")
+    person.type("/config console")
+    person.sees("current = (kept by the plugin)")               # and never shows an id
+    person.type("/permissions")
+    person.sees("no standing answers")
+    from kernel import security                                 # a standing answer, then taken back by hand
+    security.remember("proc.run", ["git push"])
+    person.type("/permissions")
+    person.sees("1. always allow: run the command git push")
+    person.type("/permissions remove 1")
+    person.sees("taken back: always allow: run the command git push")
+    assert security.standing("proc.run") == {"allow": [], "deny": []}
+    person.type("/config agent.max_steps 30")                    # another plugin's setting, by your own hand: no question
+    person.sees("max_steps = 30")
     person.type("/switch shop")
     person.sees("now in Shopping")
     person.end()                                                # end of input leaves like /quit

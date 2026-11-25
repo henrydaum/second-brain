@@ -51,7 +51,8 @@ rather than in a box with the 10-second limit — the only differences.
 | net.listen | | always (offer: always allow this plugin on this port, stored as "name:port"); bundled plugins are asked too | |
 | net.push / close | always (they reach only a reply the caller itself left open) | | |
 | proc.run / start | every command on the line only reads (git status, git log, ls, cat of a file fs.read would return, wc, head, …) or is on the allowed list ("git push", or "git" for all of git) | anything else (offer: always allow the commands not yet covered — all of them together, or no offer if one has no name); always asks, with no offer, when the command names one of Second Brain's own files | |
-| config.write | your own settings | anyone else's; kernel.workspace only the person | the standing answers (§4), kernel.approval_mode |
+| config.write | your own settings; any setting by the person's own hand (a command typed at the front end holding the terminal) | anyone else's; kernel.workspace only the person | the standing answers (§4), kernel.approval_mode |
+| approvals.forget | by the person's own hand | anyone else: only the person may allow it | |
 | secrets.reveal | its own secrets | | anyone else's, including a plugin it calls (a secret handle in net.http likewise: only its owner's requests carry the real value) |
 | app.shutdown, app.restart | | always, only the person | |
 | plugins.uninstall | | always | |
@@ -104,7 +105,8 @@ The person's "Always allow …" and "Always deny …" answers are the only
 consent (or refusal) that outlasts a call. They are kept in one table in the
 kernel's settings, `kernel.standing`, read live on every call, written only by
 those answers (`security.remember`) — `config.write` refuses it, so no plugin
-can widen its own permissions. The table is keyed by **capability method**,
+can widen its own permissions — and taken back one at a time by the person
+(`approvals.forget`, behind `/permissions remove`). The table is keyed by **capability method**,
 and each method has an allow list and a deny list:
 
 ```json
@@ -200,7 +202,11 @@ workspace).
 started (`sdk.threading`: a thread acts on the chain of the call that
 started it), or from a tick of one of its timers (`sdk.timers.every`) — a
 tick runs under the chain "plugin → name", `Chain("plugin", (name,))`: work
-nobody started. Only the kernel's own work — loading plugins
+nobody started. A request to a port a plugin listens on (`sdk.net.listen`)
+is the person's own work, `Chain("user", (name,))`, when the plugin lives in
+the bundled or installed tree — a front end speaks with the person's
+authority, and its approvals read "started by you, through http" — and a
+workspace plugin's own, "plugin → name". Only the kernel's own work — loading plugins
 at startup, `Chain("kernel")` — may not; what it would have to ask about waits
 instead ("needs your approval"). If nobody can answer, the call is refused
 (`unattended`) at once, never left waiting. Once asked, a question has no

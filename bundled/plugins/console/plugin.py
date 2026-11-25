@@ -115,6 +115,8 @@ class Console(Plugin):
             output = f"/{name}: {exc}"
         if output:
             self.write(sdk, output)
+        if name == "config" and ".secret_" in args and " " in args:      # a secret typed after the command: not kept
+            args = args.split(" ", 1)[0] + " (not kept)"
         record = {"command": name, "args": args, "output": output,
                   "show_to_model": bool(member["meta"].get("show_to_model", True))}
         try:
@@ -391,6 +393,16 @@ class Console(Plugin):
     def plugins(self, sdk, conversation, args):
         """What is loaded, and why anything isn't; 'load <name>' tries one again (and asks you if it needs to)."""
         return commands.plugins(self, sdk, conversation, args)
+
+    @capability("console", kind="command", usage="[plugin[.name [value]]]", show_to_model=False)
+    def config(self, sdk, conversation, args):
+        """Show a plugin's settings, or change one (a secret is asked for, never typed after the command)."""
+        return commands.settings(self, sdk, conversation, args)
+
+    @capability("console", kind="command", usage="[remove <number>]", show_to_model=False)
+    def permissions(self, sdk, conversation, args):
+        """What you have always allowed and always denied; 'remove <number>' takes one back."""
+        return commands.permissions(self, sdk, conversation, args)
 
     @capability("console", kind="command", show_to_model=False)
     def help(self, sdk, conversation, args):

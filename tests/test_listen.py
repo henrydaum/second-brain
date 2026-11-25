@@ -1,8 +1,9 @@
 """Listening: inbound HTTP for plugins (kernel/syscalls/listen.py, sdk.net.listen / push / close).
 
 Tenet 5 (boxes alike): a request is one more call into the plugin, the same in a process box and inline.
-Tenet 3/4: that call is the plugin's own work (chain root 'plugin'), and opening a port is the person's
-decision, once per plugin and port. A listener ends with its plugin: the port is free when it has stopped.
+Tenet 3/4: that call is the person's own work (chain root 'user') for a plugin in the bundled or installed
+tree, a front end, and the plugin's own (root 'plugin') for a workspace plugin; opening a port is the
+person's decision, once per plugin and port. A listener ends with its plugin: the port is free when it has stopped.
 """
 import http.client
 import socket
@@ -138,12 +139,18 @@ def test_opening_a_port_is_asked_once_per_plugin_and_port(d):
     assert d.dispatch(Chain("user"), "srv.start", [], {}) != port and len(asker.asked) == 1    # the answer stands
 
 
-def test_a_request_is_the_plugins_own_work_and_may_ask_the_person(d):
-    _, port = serve(d)
-    asker = Asker("once")
+def test_a_request_is_the_persons_work_for_a_front_end_and_the_plugins_own_for_a_workspace_one(d):
+    box, port = serve(d)
+    asker = Asker("once", "once", "once")
     d.dialogs.add(asker)
     assert ask(port, "GET", "/risky")[2] == b"deleted the archive"
-    assert str(asker.asked[0].chain) == "plugin → srv"
+    assert str(asker.asked[0].chain) == "user → srv"                       # bundled (or installed): a front end
+    box.stop()
+    box = open_plugin(plugin("srv", SERVER, tree="workspace"), d, chain=Chain("user"))    # (loading it asks)
+    port = d.dispatch(Chain("user"), "srv.start", [], {})
+    assert ask(port, "GET", "/risky")[2] == b"deleted the archive"
+    assert str(asker.asked[-1].chain) == "plugin → srv"                     # a workspace plugin's own work
+    box.stop()
 
 
 def test_a_listener_ends_with_its_plugin(d):

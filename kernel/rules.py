@@ -206,9 +206,25 @@ def writes_setting(caller, request: dict) -> Verdict:
     if owner == KERNEL and short == "workspace":
         return Ask(f"Move the workspace to {args.get('value')!r}", "everything in that folder could then be "
                    "changed without asking; only you may decide this", person=True)
-    if owner == caller.name:
+    if owner == caller.name or by_hand(caller):
         return FREE
     return Ask("Change another plugin's setting", f"{owner}.{short}")
+
+
+def by_hand(caller) -> bool:
+    """The person's own act: a chain rooted at them that passed only through the plugin holding
+    the terminal (a command they typed). Nothing asks them to approve what they just asked for."""
+    from kernel.syscalls import terminal
+    holder = terminal.of(caller.dispatcher).holder if caller.dispatcher else ""
+    return caller.chain.root == "user" and bool(holder) and set(caller.chain.links) == {holder}
+
+
+def forgets_answer(caller, request: dict) -> Verdict:
+    """approvals.forget: free by the person's own hand; otherwise only they may allow it."""
+    if by_hand(caller):
+        return FREE
+    args = request["args"]
+    return Ask("Take back a standing answer", f"{args.get('key')}: {args.get('entry')}", person=True)
 
 
 def reveals_secret(caller, request: dict) -> Verdict:

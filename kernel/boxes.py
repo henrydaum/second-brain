@@ -133,13 +133,22 @@ class Box:
         self.dead = True
         self.dispatcher.forget(self)
 
-    def setting(self, key: str, value: Any) -> None:
-        """One of the plugin's settings was written: its self.settings follows, without a reload.
+    def setting(self, key: str, value: Any, hook: bool = True) -> None:
+        """One of the plugin's settings was written: its self.settings follows, without a reload, and
+        its on_setting hook hears of it ('hook' is False for the plugin's own write: it knows).
         The write stands whatever happens here (a value too big to send, a plugin that replaced its dict)."""
         try:
             self._setting(key, value)
         except Exception as e:  # noqa: BLE001
             self.log.warning("self.settings did not follow the new '%s': %s", key, e)
+        if hook and self.manifest and "on_setting" in self.manifest.hooks and not self.dead:   # its hook, as its own work
+            threading.Thread(target=self._hook, args=("on_setting", {"name": key, "value": value}), daemon=True).start()
+
+    def _hook(self, name: str, kwargs: dict) -> None:
+        try:
+            self.call(name, [], kwargs, Chain("plugin"), timeout=self.timeout or 300.0)
+        except Exception as e:  # noqa: BLE001
+            self.log.warning("%s(%s) failed: %s", name, ", ".join(kwargs), e)
 
     def _enter(self, chain: Chain) -> Chain:
         """The chain of a call into this box: one link longer, and in lockdown if the plugin declares it."""

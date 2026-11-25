@@ -26,7 +26,7 @@ from kernel.sandbox import is_policy_answer
 from kernel.plugin import BUILTIN_MODES
 from kernel.sdk import Denied, Failed, check_tags
 
-MAX_DEPTH = 8                  # longest chain of plugins calling plugins
+MAX_DEPTH = 16                 # longest chain of plugins calling plugins
 MODE_SETTING = "kernel.approval_mode"     # where the chosen approval mode is kept
 MODE_FROM = "kernel.approval_mode_from"   # the plugin it was chosen from ("" for the kernel's own modes); the kernel's own note
 YOURS = "your setting"                   # why a chain is in lockdown when the person chose it (Policy.locked)
@@ -200,6 +200,22 @@ def remember(key: str, entries: Iterable[str], kind: str = "allow") -> None:
             entry[other] = [e for e in entry.get(other, []) if e not in entries]
             settings[STANDING_SETTING] = table
         store.update("settings", change)
+
+
+def forget(key: str, entry: str) -> bool:
+    """Take one standing answer back (approvals.forget, on the person's own say-so): True if it was there."""
+    with _lists_lock:
+        found = []
+
+        def change(settings: dict) -> None:
+            table = _standing_table(settings)
+            for kind in ("allow", "deny"):
+                if entry in table.get(key, {}).get(kind, []):
+                    table[key][kind] = [e for e in table[key][kind] if e != entry]
+                    found.append(kind)
+            settings[STANDING_SETTING] = table
+        store.update("settings", change)
+    return bool(found)
 
 
 # --- what the user is asked ---------------------------------------------------------
