@@ -228,6 +228,14 @@ Things to know about this harness:
   SDK call does.
 - The body ends with who started the work and which plugins it passed
   through ("started by you, through todo").
+- The bundled `http` plugin is a second front end, for a web or desktop
+  client on this computer: JSON routes for conversations, messages and
+  dialogs, and server-sent events for what happens in a turn (its routes:
+  `sdk.plugins.describe("http")`, or the docstring of
+  `bundled/plugins/http/plugin.py`). It is off until the setting
+  `http.port` names a port (`sdk.config.write("http.port", 8765)`, then
+  `sdk.plugins.reload("http")`); the first time it listens, the kernel asks
+  the person.
 - `python main.py` runs Second Brain with its terminal front end, where
   questions are answered by typing; `python main.py --no-repl` runs it
   headless, logging to the terminal, with nobody to answer questions, so
@@ -283,7 +291,7 @@ The full reference, with every parameter, is **docs/SDK.md**. In short:
 | capability | methods | notes |
 |---|---|---|
 | `sdk.fs` | read, read_bytes, write, write_bytes, list, search, stat, exists, move, delete, mkdir, temp | reading is free anywhere except Second Brain's own records; writing is free in the workspace and the temp folder |
-| `sdk.net` | http | one call for everything: `sdk.net.http(url, method="GET", headers=, params=, json=, parse="json", to_file=, timeout=)` → `{status, body, headers}`; a 404 is an answer, not an error; `stream=True` gives a stream instead: `{status, headers}`, then each line as it arrives |
+| `sdk.net` | http, listen, push, close | one call for everything: `sdk.net.http(url, method="GET", headers=, params=, json=, parse="json", to_file=, timeout=)` → `{status, body, headers}`; a 404 is an answer, not an error; `stream=True` gives a stream instead: `{status, headers}`, then each line as it arrives. To serve HTTP on this computer: `sdk.net.listen(port, "_handle")` calls `self._handle(sdk, request)` per request and sends the `{status, headers, body}` it returns (docs/SDK.md, "Listening") |
 | `sdk.proc` | run, start, status, stop | `sdk.proc.run(["git", "status"])` → `{code, stdout, stderr}` |
 | `sdk.scripts` | run, run_code, list | `sdk.scripts.run("summary.py", title="Today")` waits and returns `{"value": the script's value, "printed": what it printed}`; `run_code(source, ...)` does the same for source text; a folder script (`scripts/tidy/main.py` + helpers) runs as `run("tidy")` |
 | `sdk.caller`, `sdk.context`, `sdk.scope` | (attributes) | `sdk.caller` is the plugin that called you; `with sdk.scope(conversation="c12"):` tags every call made inside the block, and `sdk.context` reads the tags (docs/SDK.md, "Who called, and for what") |

@@ -26,6 +26,7 @@ Applications folder), or every call to a model provider fails with a certificate
                      SDK.md          the plugin author's reference
                      POLICY.md       the security policy
                      AGENT_GUIDE.md  what the running agent reads about itself
+                     KNOWN_ISSUES.md the one list of known bugs and gaps
                      templates/      a worked example plugin and script
     tests/           README.md says what the tests pin
     AGENTS.md        read before changing the code

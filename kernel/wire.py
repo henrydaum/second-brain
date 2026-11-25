@@ -41,6 +41,7 @@ from typing import Any, BinaryIO
 from kernel.sdk import Denied, Failed, Handle
 
 MAX_MESSAGE = 16 * 1024 * 1024            # bytes per line; bigger data goes by file path
+MAX_ERROR = 100_000                       # characters of an error's message that cross; the rest is cut
 RESERVED = ("__bytes__", "__handle__", "__stream__")   # dict keys the wire uses for itself
 
 
@@ -142,12 +143,18 @@ def read(stream: BinaryIO) -> dict | None:
 
 
 def error_of(exc: BaseException) -> dict:
-    """The wire form of an exception: {"kind": "denied"|"failed", "message", "code"}."""
+    """The wire form of an exception: {"kind": "denied"|"failed", "message", "code"}. The message
+    is made safe to send (half an emoji, or megabytes of text, must not stop the answer)."""
+    def safe(value: Any) -> str:
+        try:
+            return str(value)[:MAX_ERROR].encode("utf-8", "backslashreplace").decode("utf-8")
+        except Exception:  # noqa: BLE001 — an exception whose own str() fails
+            return type(value).__name__
     if isinstance(exc, Denied):
-        return {"kind": "denied", "message": str(exc), "code": exc.code}
+        return {"kind": "denied", "message": safe(exc), "code": safe(exc.code)}
     if isinstance(exc, Failed):
-        return {"kind": "failed", "message": str(exc), "code": exc.code, "retryable": exc.retryable}
-    return {"kind": "failed", "message": f"{type(exc).__name__}: {exc}", "code": "error"}
+        return {"kind": "failed", "message": safe(exc), "code": safe(exc.code), "retryable": bool(exc.retryable)}
+    return {"kind": "failed", "message": f"{type(exc).__name__}: {safe(exc)}", "code": "error"}
 
 
 def raise_error(error: dict) -> None:

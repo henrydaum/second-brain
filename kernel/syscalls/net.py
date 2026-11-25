@@ -20,8 +20,9 @@ from pathlib import Path
 from typing import Any
 
 from kernel import rules
-from kernel.security import Verdict
+from kernel.security import Ask, Verdict
 from kernel.syscalls import Caller, resolve_path
+from kernel.syscalls.listen import Listeners
 from kernel.syscalls.config import KERNEL, KERNEL_SETTINGS, HANDLE_RE, reveal_handles, values
 from kernel.plugin import capability, policy
 from kernel.sdk import Failed, when_closed
@@ -70,6 +71,9 @@ FORBIDDEN_HEADERS = ("host", "content-length", "transfer-encoding")      # the k
 
 class Net:
     name = "net"
+
+    def __init__(self) -> None:
+        self._listeners = Listeners()
 
     @capability("net", label="reach a website")
     def http(self, caller: Caller, url: str, method: str = "GET", headers: dict | None = None,
@@ -163,6 +167,48 @@ class Net:
         """Free for a site you always allowed (and its subdomains); otherwise ask. A
         download must also be a free write; a secret in the request must be the caller's own."""
         return rules.reaches(caller, request)
+
+    # --- inbound: kernel/syscalls/listen.py ---------------------------------------------
+    @capability("net", label="listen for connections on this computer")
+    def listen(self, caller: Caller, port: int, method: str) -> int:
+        """Listen for HTTP on 127.0.0.1:port (1024 to 65535, or 0 for any free port) and
+        answer the port. Each request runs one of your own methods ('handle':
+        self.handle(sdk, request)) with {id, method, path, query, headers, body (bytes)};
+        it returns {status, headers, body}, or {..., "stream": True} to leave the reply
+        open for push(id, chunk) and close(id). Listening ends with the plugin."""
+        return self._listeners.listen(caller, port, method)
+
+    @policy("net.listen")
+    def listen_policy(self, caller: Caller, request: dict) -> Verdict:
+        """Ask, once per plugin and port if the person answers "always"."""
+        port = request["args"].get("port")
+        return Ask("Listen for connections on this computer", f"port {port}, reachable from this computer only",
+                   (f"{caller.name}:{port}",))
+
+    @capability("net", label="write to a reply left open")
+    def push(self, caller: Caller, id: str, chunk: str | bytes) -> bool:
+        """Write a chunk to one of your replies left open (text goes as UTF-8). False once
+        the reply is over: closed, the client gone, or not taking what is written."""
+        if not isinstance(chunk, (str, bytes)):
+            raise Failed("a chunk is text or bytes", "invalid_argument")
+        reply = self._listeners.reply(caller, id)
+        return reply is not None and reply.write(chunk.encode("utf-8") if isinstance(chunk, str) else chunk)
+
+    @capability("net", label="end a reply left open")
+    def close(self, caller: Caller, id: str) -> bool:
+        """End one of your replies left open; False if it was over already."""
+        reply = self._listeners.reply(caller, id)
+        if reply is None or reply.done.is_set():
+            return False
+        reply.done.set()
+        return True
+
+    def _drop(self, box) -> None:
+        """A box is going: its listeners go with it (kernel/dispatch.py, withdraw)."""
+        self._listeners.drop(box)
+
+    def _close(self) -> None:
+        self._listeners.drop()
 
 
 def _with_params(url: str, params: Any) -> str:

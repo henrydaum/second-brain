@@ -164,6 +164,8 @@ def test_writes(caller, tmp_path):
         assert isinstance(rule({"path": str(own)}), Never), own
     (paths.WORKSPACE.path / "link").symlink_to(paths.DATA_DIR / "settings.json")
     assert isinstance(rule({"path": "link"}), Never)                              # judged where it really points
+    security.remember("fs.write", [str(paths.DATA_DIR)], kind="deny")              # an "always deny" above the workspace
+    assert rule({"path": "notes/today.md"}) is FREE                               # leaves the workspace free
 
 
 def test_reaches(caller, tmp_path):

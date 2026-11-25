@@ -250,7 +250,7 @@ def test_one_turn_at_a_time_but_the_person_can_type_during_it(life):
     assert nodes[4]["body"]["text"] == "one two three four five" and nodes[5]["body"]["text"] == "late answer"
 
 
-def test_compaction_when_the_context_limit_is_tiny(life):
+def test_compaction_when_the_context_limit_is_tiny(life, logfile):
     store.write("settings", {"kernel.approval_mode": "yolo", "agent.max_steps": 2, "agent.context_limit": 10})
     life.stop()
     life.start()
@@ -268,6 +268,51 @@ def test_compaction_when_the_context_limit_is_tiny(life):
     assert compacted["body"]["covers"] == [nodes[1]["parent"], nodes[1]["parent"]]     # it stands for the first UserSaid
     before_model = [e for e in call(life, "driver.events") if e["point"] == "before_model"]
     assert before_model                                                            # the driver's hook still ran
+    for word in ("iota", "kappa", "lambda"):                                       # and again, turn after turn: the new
+        call(life, "conversations.act", c, "UserSaid", {"text": f"say {word}"})    # summary takes the old one's place
+        assert call(life, "driver.run", c)[-1]["reason"] == "completed"
+        nodes = call(life, "conversations.read", c)
+        assert kinds(nodes).count("Compacted") == 1 and nodes[0]["kind"] == "Compacted" and len(nodes) < 12, kinds(nodes)
+    assert "not legal" not in logfile.read_text()                                  # no compaction was refused on the way
+
+
+def test_a_turn_left_open_by_a_run_that_died_is_closed_by_the_next(life):
+    c = call(life, "driver.say", "say " + " ".join(f"w{i}" for i in range(40)))
+    turn = call(life, "agent.turn", c)                                             # a turn starts, and the app dies under it:
+    while call(life, "stream.next", turn)["items"][0]["type"] != "text":           # nothing ever reads this stream again
+        pass
+    d = Dispatcher()
+    again = Lifecycle(d)                                                           # the next start, on the same data folder
+    again.start()
+    try:
+        assert call(again, "conversations.phase", c)["turn_open"] is True
+        call(again, "conversations.act", c, "UserSaid", {"text": "say after restart"})
+        events = call(again, "driver.run", c)
+        assert events[-1]["reason"] == "completed"
+        nodes = call(again, "conversations.read", c)
+        assert kinds(nodes) == ["UserSaid", "TurnBegan", "ContextNoted", "UserSaid", "TurnEnded", "TurnBegan", "ModelSaid",
+                                "TurnEnded"]
+        assert nodes[4]["body"]["reason"] == "cancelled" and nodes[-1]["body"]["reason"] == "completed"
+        assert nodes[-2]["body"]["text"] == "after restart"
+    finally:
+        again.stop()
+        d.close()
+
+
+def test_a_conversation_longer_than_the_model_can_read_is_compacted(life):
+    long = "say " + " ".join(w * 2000 for w in "abc")                              # about 1,500 tokens; mock-small reads 8,000,
+    for model in ("mock-small", "mock-unlisted"):                                  # far below the default context_limit
+        store.write("settings", {"kernel.approval_mode": "yolo", "agent.max_steps": 2,
+                                 "llm.profiles": {"default": {"backend": "mock", "model": model, "params": {}}}})
+        life.stop()
+        life.start()
+        c = call(life, "driver.say", long)
+        reasons = [call(life, "driver.run", c)[-1]["reason"]]
+        for _ in range(5):                                                         # the size is known and kept under; or it is
+            call(life, "conversations.act", c, "UserSaid", {"text": long})         # not (the mock reads an unlisted model as
+            reasons.append(call(life, "driver.run", c)[-1]["reason"])              # mock-small), and its refusal is answered
+        assert reasons == ["completed"] * 6, (model, reasons)                      # by compacting and asking once more
+        assert "Compacted" in kinds(call(life, "conversations.read", c))
 
 
 def test_spawn_subagent_forks_runs_and_reports(life):

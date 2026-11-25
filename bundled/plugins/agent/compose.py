@@ -83,7 +83,11 @@ def messages(nodes):
             out.append(m)
         elif kind == "ToolAnswered":
             content = body["error"] if body.get("error") else render(body["result"])
-            out.append({"role": "tool", "tool_call_id": body["call_id"], "content": content})
+            at = next((i + 1 for i in range(len(out) - 1, -1, -1)          # straight after the assistant message that
+                       if any(c.get("id") == body["call_id"] for c in out[i].get("tool_calls") or [])), len(out))
+            while at < len(out) and out[at]["role"] == "tool":              # made the call (and its other answers), even
+                at += 1                                                     # if the person typed while the tool ran
+            out.insert(at, {"role": "tool", "tool_call_id": body["call_id"], "content": content})
         elif kind == "CommandRun" and body.get("show_to_model", True):
             args = body.get("args") or {}
             shown = f"/{body['command']}" + (" " + json.dumps(args, ensure_ascii=False) if args else "")

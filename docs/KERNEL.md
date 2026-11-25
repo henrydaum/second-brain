@@ -146,7 +146,7 @@ Some capabilities are provided by the kernel itself — the **syscalls**, in
 ones to plugin code. They are always there and no plugin may provide one of
 the same name. Each receives a **Caller** from the kernel (who is asking, and
 through which chain), so a plugin can't act under another's name. They are
-the only doors to the outside world: `log`, `fs`, `net.http`, `proc`,
+the only doors to the outside world: `log`, `fs`, `net.http` / `listen`, `proc`,
 `scripts`, `config` / `secrets`, `paths.get`, `plugins`, `app.shutdown` /
 `restart`, `info`, `approvals`, `dialog`, `kinds`, `timers`, `threading`,
 `terminal` — plus `stream.next` / `close`, which the SDK calls itself. The
@@ -161,6 +161,14 @@ the chain "plugin → name"; a plugin's timers go when it unloads.
 box on the chain of the call that started it, and `join(ids)` collects the
 results; a plugin's threads are forgotten when it unloads. A syscall that
 yields (`net.http(stream=True)`) answers a stream the kernel itself owns.
+`net.listen(port, "_handle")` is the way in (`syscalls/listen.py`): the
+kernel binds 127.0.0.1:port itself, with the standard library's threaded
+HTTP server (one thread accepting, one per connection), and each request is
+a call into the plugin's box under the chain "plugin → name", whose return
+value is the reply. A reply left open (`"stream": True`) is a socket the
+kernel keeps, named by an id only its plugin can `push` to or `close`:
+that is how server-sent events are served. A plugin's listeners stop when it
+unloads or dies (`Net._drop`, from `withdraw`), before its box stops.
 Everything else (the database, conversations) is a plugin, most of them
 bundled with the app (§9).
 
@@ -575,6 +583,7 @@ one's design is in the docstring at the top of its `plugin.py`.
 | tools, code, web, memory, skills | the model's tools (`code` runs Python against the SDK) |
 | subagents, timekeeper | work nobody watches, so both declare `lockdown = True` |
 | console | the terminal front end; defines the kind `command` |
+| http | the HTTP front end for a web or desktop client on this computer: conversations, turns and dialogs as JSON, events as server-sent events; off until `http.port` is set |
 | vcs | a git checkpoint of the workspace after every turn |
 | database | the `db` capability: one SQLite file; any plugin reads any table and writes only its own |
 
@@ -601,6 +610,7 @@ what a person is likely to change; the list is at the end.)
 | plugins calling plugins, deepest | 8 | `MAX_DEPTH`, kernel/security.py |
 | tags on a chain (`sdk.scope`) | 16 tags, 1024 bytes as JSON | `MAX_TAGS`, `MAX_TAG_BYTES`, kernel/sdk.py |
 | one message between a box and the kernel | 16 MB | `MAX_MESSAGE`, kernel/wire.py |
+| an error's message that crosses | 100,000 characters; the rest is cut | `MAX_ERROR`, kernel/wire.py |
 | a script run | 60 s and 4096 MB by default; the script's own `timeout` (at most 3600 s) and `memory_mb` (64 to 16384) | `read_script`, kernel/manifest.py |
 | a plugin's approval mode judging one question | 30 s, then the person is asked | `JUDGE_TIMEOUT`, kernel/dispatch.py |
 | a wildcard in a command, followed to see whether it names one of Second Brain's own files | the first 2,000 files it matches | `MAX_GLOB`, kernel/rules.py |
@@ -639,6 +649,11 @@ what a person is likely to change; the list is at the end.)
 | one line of a streamed reply | 1 MB | `MAX_LINE`, kernel/syscalls/net.py |
 | redirects a download follows (same host) | 5 | `MAX_HOPS`, kernel/syscalls/net.py |
 | a download (`to_file`) | 200 MB — the one limit that is a setting, `kernel.max_download_mb` | kernel/syscalls/config.py |
+| where a plugin may listen | 127.0.0.1 only; ports 1024 to 65535 (or 0: any free one); 4 ports per plugin | `Listener`, `MAX_LISTENERS`, kernel/syscalls/listen.py |
+| an inbound request's body | 4 MB, then 413 | `MAX_BODY`, kernel/syscalls/listen.py |
+| requests in flight plus replies left open, per port | 64, then 503 | `MAX_OPEN`, kernel/syscalls/listen.py |
+| a client sending a request, or taking what is written to it | 30 s, then the connection is closed | `WAIT`, kernel/syscalls/listen.py |
+| a request's handler | the plugin's call limit (300 s unless it sets `timeout`), then 504 | `call_limit`, kernel/handles.py |
 
 ### Timers (`sdk.timers`)
 

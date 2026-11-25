@@ -73,8 +73,8 @@ def run(argv: list[str] = ()) -> int:
     for p in kernel.lifecycle.list():
         print(f"  {p['name']:<20} {p['state']:<8} {p['tree']:<10} {p['error']}")
     print(f"watching {paths.WORKSPACE.path / 'plugins'} - Ctrl-C to stop")
-    for sig in (signal.SIGINT, signal.SIGTERM):        # Ctrl-C and 'kill' both shut down gracefully
-        signal.signal(sig, lambda *_: kernel.request_stop())
+    for sig in (signal.SIGINT, signal.SIGTERM, getattr(signal, "SIGHUP", signal.SIGTERM)):
+        signal.signal(sig, lambda *_: kernel.request_stop())   # Ctrl-C, 'kill' and a closed terminal all shut down gracefully
     if repl:
         threading.Thread(target=hand_over, args=(kernel,), name="repl", daemon=True).start()
     while not kernel.stop_requested:                    # short waits, so signals are noticed on every platform

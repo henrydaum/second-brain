@@ -45,3 +45,6 @@ def test_errors_keep_their_kind_code_and_retryable():
     with pytest.raises(Failed) as raised:
         wire.raise_error(wire.error_of(Failed("busy", "timeout", retryable=True)))
     assert raised.value.retryable is True
+    sent = wire.error_of(Failed("half an emoji \ud83d" + "x" * (2 * wire.MAX_ERROR)))   # still crosses: made safe, and cut
+    assert len(wire.pack({"error": sent})) < 2 * wire.MAX_ERROR and "emoji" in sent["message"]
+    assert wire.pack({"error": wire.error_of(Failed("could not", ValueError("x")))})      # a code that is no text crosses too

@@ -297,6 +297,78 @@ connection. `parse=` and `to_file=` cannot be combined with `stream=True`
 (`invalid_argument`). A line over 1 MB, or a body over 10 MB, ends the stream
 with `Failed`, code `too_large`.
 
+### Listening — `sdk.net.listen`
+```python
+sdk.net.listen(port, method) -> int          # listen on 127.0.0.1:port; requests go to one of your own methods
+sdk.net.push(id, chunk) -> bool              # write to a reply you left open; False once it is over
+sdk.net.close(id) -> bool                    # end a reply you left open
+```
+A plugin that serves HTTP (a web front end, a webhook on this computer, an
+OAuth redirect) asks the kernel to listen for it; it never holds a socket.
+Each request is a call of the method you named, and what it returns is the
+reply:
+
+```python
+import json
+
+from kernel import Plugin
+
+
+class Status(Plugin):
+    name = "status"
+    description = "Answers GET /status on this computer."
+
+    def on_load(self, sdk):
+        self.watchers = []
+        sdk.net.listen(8900, "_handle")                   # asks the person, once for this plugin and port
+
+    def _handle(self, sdk, request):
+        if request["path"] == "/status":
+            return {"status": 200, "headers": {"Content-Type": "application/json"},
+                    "body": json.dumps({"ok": True})}
+        if request["path"] == "/events":                  # server-sent events: leave the reply open
+            self.watchers.append(request["id"])
+            return {"headers": {"Content-Type": "text/event-stream"}, "stream": True}
+        return {"status": 404, "body": "no such page"}
+
+    def _tell(self, sdk, text):                           # later, from any of your methods
+        self.watchers = [id for id in self.watchers if sdk.net.push(id, f"data: {text}\n\n")]
+```
+
+- `request` is `{"id", "method", "path", "query", "headers", "body"}`:
+  `path` without the query, `query` as it was sent (`urllib.parse.parse_qs`
+  reads it), header names in lower case, `body` as bytes (`json.loads` takes
+  them as they are).
+- Return `{"status": 200, "headers": {...}, "body": text or bytes}`; every
+  key may be left out. The kernel adds Content-Length, and closes the
+  connection after each reply. A handler that raises
+  is a 500 for the client and a line in the log; one that overruns the
+  plugin's `timeout` is a 504 (and a plugin in its own process is then
+  stopped, as for any call over its limit).
+- Return `"stream": True` to leave the reply open. `push(id, chunk)` then
+  writes text or bytes as they are (the kernel knows nothing of their format:
+  for server-sent events write `"data: ...\n\n"` yourself), from any thread
+  or call of yours, and `close(id)` ends it. A chunk pushed before your
+  handler has returned is sent right after the head. `push` answers False
+  once the reply is over: closed, the client gone, or not taking what is
+  written within 30 seconds. A client that leaves is only noticed at a push,
+  so push a comment line (`": still here\n\n"`) now and then from a timer.
+- The handler runs as the plugin's own work, like a timer's tick: the chain
+  is "plugin → name", its calls are judged one by one, and one that needs
+  approval asks the person if someone is there. Requests run at the same
+  time, each on its own thread: guard shared state with a lock.
+- `port` is 1024 to 65535, or 0 for any free port; the port in use is the
+  return value. The address is always 127.0.0.1: to be reached from another
+  computer, the person puts a tunnel or a proxy in front. No TLS.
+- Listening asks the person ("Listen for connections on this computer");
+  "Always allow" covers that plugin and port from then on. In `on_load` at
+  startup nobody is there to answer, so the plugin waits as `pending` until
+  the person loads it (the console asks by itself).
+- A listener ends with its plugin, and the port is free when the plugin has
+  stopped. At most 4 ports per plugin; a request body up to 4 MB (413
+  beyond); at most 64 requests in flight or replies left open per port (503
+  beyond).
+
 ### Commands — `sdk.proc`
 ```python
 sdk.proc.run(argv, timeout=120, cwd=None, shell=None) -> {code, stdout, stderr, command, truncated}
@@ -1168,7 +1240,7 @@ every edit:
 | `open()` | `sdk.fs.read` / `sdk.fs.write` |
 | importing `os`, `pathlib`, `shutil`, `glob`, `tempfile` | `sdk.fs` (string paths; `posixpath` builds them), `sdk.paths.get`, `sdk.fs.temp` |
 | importing `subprocess`, `multiprocessing` | `sdk.proc.run` / `sdk.proc.start` |
-| importing `socket`, `urllib.request`, `http`, `requests`, `httpx` | `sdk.net.http` (`urllib.parse` is fine) |
+| importing `socket`, `urllib.request`, `http`, `requests`, `httpx` | `sdk.net.http` to call out, `sdk.net.listen` to serve (`urllib.parse` is fine) |
 | importing `sys`, `logging` | `sdk.log`, `sdk.config.read` |
 | `eval`, `exec`, `compile`, `__import__`, `globals()`, `locals()`, `vars()` | build the value directly (`json.loads`, `ast.literal_eval` for data) |
 | importing `importlib`, `ctypes`, `inspect`, `gc`, `pickle`, `runpy`, `timeit` | — |

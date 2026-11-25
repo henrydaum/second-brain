@@ -32,7 +32,8 @@ class Agent(Plugin):
                       "description": "Model calls a turn may make before it ends as 'blocked'."},
         "context_limit": {"default": 60000,
                           "description": "Rough token count (characters / 4) above which the oldest half of the "
-                                         "transcript is compacted into a summary before the model is called."},
+                                         "transcript is compacted into a summary before the model is called. "
+                                         "A model that reads less is compacted for at three quarters of its size."},
     }
     kinds = {
         "tool": {
@@ -44,7 +45,7 @@ class Agent(Plugin):
 
     def on_load(self, sdk):
         self._lock = Lock()
-        self._turns = {}                         # conversation -> {"stop": bool, "step": int, "turn": node id}
+        self._turns = {}                         # conversation -> {"stop", "step", "turn": node id, "profile"}
 
     # --- the turn ---------------------------------------------------------------------------
 
@@ -70,11 +71,12 @@ class Agent(Plugin):
 
     def _turn(self, sdk, conversation, profile):
         """The turn itself: open, loop, close — whatever happens."""
-        with sdk.scope(conversation=conversation):
-            began = self._begin(sdk, conversation)
-        state = self._open(conversation, began["id"])
+        state = self._open(sdk, conversation, profile)
         when_closed(lambda: self.stop(sdk, conversation))     # the reader let go mid-step: what has not started does not
         try:
+            with sdk.scope(conversation=conversation):
+                began = self._begin(sdk, conversation)
+            state["turn"] = began["id"]
             with sdk.scope(conversation=conversation, turn=began["id"]):
                 yield {"type": "node", "node": began}
                 try:
@@ -106,10 +108,13 @@ class Agent(Plugin):
         """
         with self._lock:
             state = self._turns.get(conversation)
-            if state is None:
-                return False
-            state["stop"] = True
-            return True
+            if state is not None:
+                state["stop"] = True
+                return True
+        try:
+            return self._end_orphan(sdk, conversation)   # no turn runs here; one a dead run left open is closed
+        except sdk.Failed:
+            return False
 
     @capability("agent", label="ask whether a turn is running")
     def status(self, sdk, conversation: str) -> dict:
@@ -131,14 +136,32 @@ class Agent(Plugin):
     # --- the steps, one function each ------------------------------------------------------------
 
     def _begin(self, sdk, conversation):
-        """Step 1: open the turn. Failed "busy" when one is open already."""
+        """Step 1: open the turn. This agent runs no turn here (_open saw to that), so a turn found open
+        was left by a run that died mid-turn (a quit, a crash, a closed window): it is ended first."""
         try:
             return sdk.conversations.act(conversation, "TurnBegan", {})
         except sdk.Failed as exc:
-            if exc.code == "illegal":
-                raise sdk.Failed(f"a turn is already running in this conversation: {exc}", "busy",
-                                 retryable=True) from None
+            if exc.code != "illegal":
+                raise
+        try:
+            self._end_orphan(sdk, conversation)
+            return sdk.conversations.act(conversation, "TurnBegan", {})
+        except sdk.Failed as exc:
+            if exc.code == "illegal":                    # open, and not ours to end: another plugin's turn
+                raise sdk.Failed("a turn is already running in this conversation", "busy", retryable=True) from None
             raise
+
+    def _end_orphan(self, sdk, conversation):
+        """End a turn that is open on disk though nothing runs it, its unanswered tool calls first. True if one was."""
+        phase = sdk.conversations.phase(conversation)
+        if not phase["turn_open"]:
+            return False
+        for call_id in phase["pending_calls"]:
+            sdk.conversations.act(conversation, "ToolAnswered", {"call_id": call_id, "result": None, "error":
+                                  "cancelled: Second Brain stopped before this tool finished"})
+        sdk.conversations.act(conversation, "TurnEnded", {"reason": "cancelled",
+                                                          "detail": "Second Brain stopped during this turn"})
+        return True
 
     def _loop(self, sdk, conversation, profile, state):
         """Steps 2-5 until the model answers in text, the step budget runs out, or stop() is seen."""
@@ -154,7 +177,13 @@ class Agent(Plugin):
             messages, tools, names, seen, noted = self._assemble(sdk, conversation, step)
             if noted is not None:
                 yield {"type": "node", "node": noted}
-            said = yield from self._model(sdk, conversation, messages, tools, profile, state)
+            try:
+                said = yield from self._model(sdk, conversation, messages, tools, profile, state)
+            except sdk.Failed as exc:                    # too long for the model after all: fold the older half, ask once more
+                shorter = self._compact(sdk, conversation, messages) if exc.code == "context_limit" else None
+                if shorter is None:
+                    raise
+                said = yield from self._model(sdk, conversation, shorter["messages"], tools, profile, state)
             if said["body"]["interrupted"]:
                 return "cancelled", "stopped while the model was answering"
             calls = said["body"]["tool_calls"]
@@ -419,9 +448,12 @@ class Agent(Plugin):
                 total["calls"] += 1
         return total
 
-    def _open(self, conversation, turn):
-        state = {"stop": False, "step": 0, "turn": turn}
+    def _open(self, sdk, conversation, profile):
+        """Take the conversation for one turn; Failed "busy" when this agent already runs one on it."""
+        state = {"stop": False, "step": 0, "turn": None, "profile": profile}
         with self._lock:
+            if conversation in self._turns:
+                raise sdk.Failed("a turn is already running in this conversation", "busy", retryable=True)
             self._turns[conversation] = state
         return state
 
@@ -451,7 +483,8 @@ class Agent(Plugin):
 
     @capability("agent", kind="hook", points=["before_model"], order=10, label="compact a long transcript")
     def compact(self, sdk, event: dict) -> dict | None:
-        """Before the model is called: when the messages exceed context_limit, summarize the oldest half.
+        """Before the model is called: when the messages exceed context_limit, or three quarters of what the
+        turn's model can read when that is less, summarize the oldest half.
 
         Appends Compacted{summary, covers} to the conversation (the old nodes stay; read() folds
         them) and returns the shortened messages.
@@ -463,8 +496,25 @@ class Agent(Plugin):
             {"messages": the shortened list} when it compacted, else None.
         """
         conversation, messages = event.get("conversation"), event.get("messages") or []
-        if not conversation or compose.tokens(messages) <= self._setting_int("context_limit", 60000):
+        if not conversation or compose.tokens(messages) <= self._limit(sdk, conversation):
             return None
+        return self._compact(sdk, conversation, messages)
+
+    def _limit(self, sdk, conversation):
+        """The rough token count to compact above: the setting, or less when the turn's model reads less."""
+        limit, state = self._setting_int("context_limit", 60000), self._turns.get(conversation) or {}
+        if "context" not in state:                       # asked once a turn: a backend may go to its provider for this
+            try:
+                profiles = sdk.llm.profiles()
+                p = profiles.get(state.get("profile")) or next((v for v in profiles.values() if v["default"]), {})
+                state["context"] = next((int(m["context"]) for m in sdk.llm.models()
+                                         if (m["backend"], m["id"]) == (p.get("backend"), p.get("model"))), 0)
+            except (sdk.Failed, TypeError, ValueError):
+                state["context"] = 0                     # not known: the setting alone decides
+        return min(limit, state["context"] * 3 // 4) if state["context"] > 0 else limit
+
+    def _compact(self, sdk, conversation, messages):
+        """Fold the older half of what came before this turn into a Compacted node; None when there is too little."""
         nodes = sdk.conversations.read(conversation)
         phase = sdk.conversations.phase(conversation)
         if phase["turn_open"]:                           # only what came before this turn
@@ -473,9 +523,12 @@ class Agent(Plugin):
         if len(speaking) < 2:
             return None                                  # nothing to fold that would leave something behind
         last = speaking[max(1, len(speaking) // 2) - 1]
+        if last["kind"] == "Compacted":
+            return None                                  # only an earlier summary is old enough: nothing new to fold
         covered = nodes[: nodes.index(last) + 1]
-        summary = self._summarize(sdk, covered)
-        sdk.conversations.act(conversation, "Compacted", {"summary": summary, "covers": [covered[0]["id"], last["id"]]})
+        summary = self._summarize(sdk, covered)          # an earlier summary is in it; the new one starts where that did
+        first = covered[0]["body"]["covers"][0] if covered[0]["kind"] == "Compacted" else covered[0]["id"]
+        sdk.conversations.act(conversation, "Compacted", {"summary": summary, "covers": [first, last["id"]]})
         system = [m for m in messages[:1] if m.get("role") == "system"]
         return {"messages": system + compose.messages(sdk.conversations.read(conversation))}
 

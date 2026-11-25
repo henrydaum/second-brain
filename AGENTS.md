@@ -4,7 +4,7 @@
 
 ## What it is
 
-Second Brain is an operating system that AI agents are installed onto. The **kernel** (`kernel/`, about 9,300 lines of pure Python) loads plugins, runs each in a box, and mediates every single SDK call a plugin makes: who started the work, which plugins it passed through, and whether this call may happen now. Everything else is a plugin in `bundled/plugins/`, including the agent loop, the conversation store, the model backends, the tools and the terminal front end. An agent can write a new plugin, and the kernel loads it live and asks the person before it runs code it cannot see inside.
+Second Brain is an operating system that AI agents are installed onto. The **kernel** (`kernel/`, about 9,550 lines of pure Python) loads plugins, runs each in a box, and mediates every single SDK call a plugin makes: who started the work, which plugins it passed through, and whether this call may happen now. Everything else is a plugin in `bundled/plugins/`, including the agent loop, the conversation store, the model backends, the tools, the terminal front end and the HTTP front end. An agent can write a new plugin, and the kernel loads it live and asks the person before it runs code it cannot see inside.
 
 Read these four files, in this order:
 
@@ -24,6 +24,7 @@ Read these four files, in this order:
 - **Nothing becomes a setting unless someone is likely to change it.**
 - **Output is for people.** Human-readable everywhere, no generated ids ever shown, and plain ASCII on the terminal.
 - **Tests are tripwires on the tenets, not a specification.** Add a test only when breaking it would break a promise in `tests/README.md`. Do not pile them on.
+- **Write bugs down; fix few.** `docs/KNOWN_ISSUES.md` is the one list. When you see a bug, add it there. Fix only the ones that crash, hang, lose work or add toil every time, and only when the owner picks them: a program patched against every loophole turns into a mess.
 - **Mutable data never lives in the checkout.** The data folder (settings, installed plugins, the agent's workspace, logs) sits outside it. Use `SECOND_BRAIN_DATA=/tmp/something` for experiments.
 - **The owner commits himself.** Leave changes uncommitted and say which files changed.
 
