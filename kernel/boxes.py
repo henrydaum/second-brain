@@ -1,17 +1,12 @@
 """Boxes, from the kernel's side: start one, call into it, stop it.
 
-A box runs one plugin (or one script run) with an SDK, and every SDK call the
-code makes comes back to the kernel's dispatcher (kernel/dispatch.py). Two kinds,
-one interface (docs/KERNEL.md §4). A ProcessBox is a child process (python -I)
-talking over the wire: a crash, a leak or a runaway loop stays inside it and it
-can be killed — but it is NOT a security wall: the child runs as the same user.
-An InlineBox is the same loader and SDK inside the kernel's own process, only
-for code that ships with the app: inline means trusted.
-
-Both JSON-normalise every value that crosses, so a plugin sees the same data
-wherever it runs. open_plugin() picks the kind; run_script() always uses a
-process. Timeouts count everything a call does, including the plugins it
-calls, except time spent waiting for the person to answer.
+A box runs one plugin (or one script run) with an SDK; every SDK call it makes
+comes back to the dispatcher (kernel/dispatch.py). A ProcessBox is a child
+process (python -I) on the wire: a crash or a runaway loop stays inside it, but
+it is NOT a security wall (same user). An InlineBox is the same loader and SDK
+in the kernel's process, only for code that ships with the app: inline means
+trusted. open_plugin() picks the kind; run_script() always uses a process.
+Timeouts count everything a call does, except waiting for the person.
 """
 from __future__ import annotations
 

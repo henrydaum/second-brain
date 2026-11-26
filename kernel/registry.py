@@ -1,16 +1,12 @@
 """The registry: what the kernel knows about every plugin.
 
 One record per plugin name: where it lives, its manifest, its state, its box
-while it runs, its last error, and — while ACTIVE — which plugin it loaded
-against for each capability it requires. It answers the two questions that
-order loading and unloading: who provides a capability, and who depends on a
-plugin. It lives in memory and is rebuilt from the plugin folders at every
-start: the folders are the truth. The registry never loads or stops anything;
-only the lifecycle (kernel/lifecycle.py) changes a record's state.
-
-The states, after Cordis (docs/KERNEL.md §6): PENDING (known, not running),
-LOADING, ACTIVE, UNLOADING, FAILED (left alone until the file changes or
-someone asks again), DISPOSED (the file is gone; the record is dropped).
+while it runs, its last error and, while ACTIVE, which plugin it loaded against
+for each capability it requires. It answers who provides a capability and who
+depends on a plugin, lives in memory and is rebuilt from the plugin folders at
+every start. It never loads or stops anything; only the lifecycle changes a
+record's state. The states (docs/KERNEL.md §6): PENDING, LOADING, ACTIVE,
+UNLOADING, FAILED (left alone until the file changes), DISPOSED (file gone).
 """
 from __future__ import annotations
 

@@ -1,17 +1,12 @@
 """config and secrets — settings, the kernel's and every plugin's.
 
-A setting is declared by its owner — a plugin in its 'settings', the kernel in
-KERNEL_SETTINGS below — and its value lives in the kernel's settings.json
-(kernel/store.py), falling back to the declared default. 'max_results' is the
-caller's own setting; 'notes.max_results' the plugin notes's;
-'kernel.max_download_mb' the kernel's.
-
-A setting whose name starts with 'secret_' is a credential. config.read never
-returns its value but a handle, '<secret:owner.secret_key>', which net.http
-swaps for the real value on the way out — so a plugin can use a credential it
-never holds. secrets.reveal hands over the plaintext, for libraries that open
-their own connections. (A plugin receives its own settings, secrets included,
-as self.settings when it loads, and they are kept current.)
+A setting is declared by its owner (a plugin's 'settings', KERNEL_SETTINGS
+below) and its value lives in settings.json (kernel/store.py), falling back to
+the default: 'max_results' is the caller's own, 'notes.max_results' the plugin
+notes's, 'kernel.max_download_mb' the kernel's. A 'secret_' setting is a
+credential: config.read returns a handle '<secret:owner.secret_key>' that
+net.http swaps for the value on the way out; secrets.reveal hands over the
+plaintext. A plugin gets its own settings, secrets included, as self.settings.
 """
 from __future__ import annotations
 

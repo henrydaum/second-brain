@@ -1,19 +1,13 @@
 """threading — run your own methods at the same time as the call that started them.
 
-The replacement for Python's threading.Thread in a plugin or script:
-
     id = sdk.threading.start("_poll", {"folder": "inbox"})      # self._poll(sdk, folder="inbox"), on a thread
     values = sdk.threading.join([id1, id2], timeout=None)       # their return values, or None if time ran out
 
-The method is any method of the plugin's own class, private ones included (in a
-script: any function that takes sdk first); arguments and results cross as
-JSON, like every call. The thread is the kernel's, and what runs on it is one
-more call into the plugin's box, on the chain of the call that started it: the
-same root, the same callers, the same tags (sdk.scope included) and the same
-clocks, so a question it raises pauses its starter's timeout too. It has no
-time limit of its own — a join is inside its caller's — and it ends when the
-method returns or the plugin stops (kernel/boxes.py: stop() does not wait for it).
-At most MAX_THREADS run at once per plugin; a finished one waits to be joined.
+The method is any method of the plugin's own class (in a script: any function
+taking sdk first). The thread is the kernel's, and what runs on it is one more
+call into the box, on the chain of the call that started it: same root, callers,
+tags and clocks. It has no time limit of its own and ends when the method
+returns or the plugin stops. At most MAX_THREADS run at once per plugin.
 """
 from __future__ import annotations
 

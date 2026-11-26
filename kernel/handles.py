@@ -1,16 +1,12 @@
 """Handles: references to things that stay with the plugin that made them.
 
-A plugin's method may return a live object wrapped in handle(obj), or be a
-generator (a stream). The object stays in the provider's box; the box hands
-the kernel a *local* id, and the kernel gives callers a token of its own —
-unguessable, meaningful only here — and swaps it back for the local id when it
-returns as an argument to its owner. Streams are read through two core methods
-the SDK calls for you: stream.next(handle) -> {"items": [the next item],
-"done": bool} and stream.close(handle) (the provider's finally runs).
-
-A token dies when its owner stops. Streams a plugin still holds when it stops
-are closed, and so are those it was providing (first, so their finally can
-still use the SDK). docs/KERNEL.md §4, "Objects".
+A method may return a live object wrapped in handle(obj), or be a generator (a
+stream). The object stays in the provider's box; the kernel gives callers a
+token of its own — unguessable, meaningful only here — and swaps it back for
+the box's local id when it returns to its owner. Streams are read through
+stream.next(handle) -> {"items": [...], "done": bool} and stream.close(handle).
+A token dies when its owner stops; streams it holds or provides are closed
+(provided ones first, so their finally can still use the SDK). docs/KERNEL.md §4.
 """
 from __future__ import annotations
 

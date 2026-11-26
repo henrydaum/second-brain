@@ -280,8 +280,8 @@ class Console(Plugin):
         seen = {}
         while not self._quit and self._context:
             time.sleep(2)
-            if not self._reading:                        # a question asked before the main loop's read would
-                continue                                 # lose its answer to it (the newest read gets the line)
+            if not self._reading or self._busy():        # not before the main loop reads (the newest read gets the
+                continue                                 # line), nor mid-turn: the agent may be loading it itself
             for p in sdk.plugins.list():
                 why = p.get("error") or ""
                 fresh = p["state"] == "pending" and why.endswith("nobody was there to give it") and seen.get(p["name"]) != why

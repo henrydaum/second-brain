@@ -158,10 +158,12 @@ def test_new_list_switch_and_the_setting(life):
     person.type("/permissions")
     person.sees("1. always allow: run the command git push")
     person.type("/permissions remove 1")
+    person.sees("Take back a standing answer")                   # only you may, and it asks every time
+    person.type("1")
     person.sees("taken back: always allow: run the command git push")
     assert security.standing("proc.run") == {"allow": [], "deny": []}
-    person.type("/config agent.max_steps 30")                    # another plugin's setting, by your own hand: no question
-    person.sees("max_steps = 30")
+    person.type("/config agent.max_steps 30")                    # another plugin's setting: an approval like any
+    person.sees("max_steps = 30")                                # (this fixture runs in yolo, so it is allowed)
     person.type("/switch shop")
     person.sees("now in Shopping")
     person.end()                                                # end of input leaves like /quit

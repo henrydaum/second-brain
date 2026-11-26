@@ -1,16 +1,12 @@
 """dialog — ask the person something.
 
     sdk.dialog.ask("Which folder?", type="text")                -> "~/notes", or None
-    sdk.dialog.ask("Format", type="choice", options=["md", "txt"])
     sdk.dialog.approve("Send the draft to Ann?")                 -> True / False
 
-The question goes to whoever answers the person's dialogs — the front end, or a
-plugin with a member of the kind "dialog" (kernel/dialogs.py) — and the first answer wins.
-Asking is free, but it needs someone there: with nobody to answer, or under a
-plugin's lockdown, it is refused, never left waiting (the person's own lockdown
-mode is about approvals; it leaves ordinary questions alone). dialog.approve is an approval
-like any other — the mode in force decides how it is answered — but it grants
-nothing: it is the plugin's own question, answered yes or no.
+The question goes to whoever answers the person's dialogs (kernel/dialogs.py);
+the first answer wins. Asking is free but needs someone there: with nobody to
+answer, or under a plugin's lockdown, it is refused, never left waiting.
+dialog.approve is an approval like any other, but grants nothing.
 """
 from __future__ import annotations
 

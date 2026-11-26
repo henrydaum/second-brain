@@ -4,7 +4,7 @@
 
 ## What it is
 
-Second Brain is an operating system that AI agents are installed onto. The **kernel** (`kernel/`, about 9,550 lines of pure Python) loads plugins, runs each in a box, and mediates every single SDK call a plugin makes: who started the work, which plugins it passed through, and whether this call may happen now. Everything else is a plugin in `bundled/plugins/`, including the agent loop, the conversation store, the model backends, the tools, the terminal front end and the HTTP front end. An agent can write a new plugin, and the kernel loads it live and asks the person before it runs code it cannot see inside.
+Second Brain is an operating system that AI agents are installed onto. The **kernel** (`kernel/`, about 9,450 lines of pure Python) loads plugins, runs each in a box, and mediates every single SDK call a plugin makes: who started the work, which plugins it passed through, and whether this call may happen now. Everything else is a plugin in `bundled/plugins/`, including the agent loop, the conversation store, the model backends, the tools, the terminal front end and the HTTP front end. An agent can write a new plugin, and the kernel loads it live and asks the person before it runs code it cannot see inside.
 
 Read these four files, in this order:
 

@@ -1,16 +1,12 @@
 """Read a plugin's declarations from its source without importing it.
 
-The kernel never runs plugin code outside a box, so everything it needs to
-decide whether and when a plugin may load — and which calls an approval covers
-('grants') — is parsed with 'ast'. read(path) returns a Manifest or raises
-ManifestError naming the file and what to fix. A plugin is one file, or a
-folder whose entry is plugin.py plus the helpers it imports relatively; the
-reader follows those imports, so the manifest lists every file that will run.
-
-Every use of the SDK the reader can see is 'sdk.<capability>.<method>(...)'. It
-refuses what it cannot see through (renamed imports, storing the SDK, computed
-names) rather than guessing. It is not the security boundary: the kernel checks
-every call at dispatch time, so anything missed here costs a prompt, never a hole.
+Everything the kernel needs to decide whether and when a plugin may load, and
+which calls an approval covers ('grants'), is parsed with 'ast'. read(path)
+returns a Manifest or raises ManifestError naming the file and what to fix. A
+plugin is one file, or a folder whose entry is plugin.py plus the helpers it
+imports relatively. The reader refuses what it cannot see through (renamed
+imports, a stored SDK, computed names) rather than guessing. It is not the
+security boundary: every call is checked at dispatch time; a miss costs a prompt.
 """
 from __future__ import annotations
 

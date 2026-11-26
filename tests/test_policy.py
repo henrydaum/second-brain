@@ -201,7 +201,8 @@ def test_settings_and_secrets(caller):
     def rule(args):
         return rules.writes_setting(caller, request("config.write", args))
     assert rule({"key": "max_results"}) is FREE                                     # its own
-    assert isinstance(rule({"key": "mail.smtp_host"}), Ask)
+    asked = rule({"key": "mail.smtp_host", "value": "x"})
+    assert isinstance(asked, Ask) and asked.grant == ("mail.smtp_host",)            # an "always" covers that setting alone
     assert isinstance(rule({"key": "kernel.max_download_mb"}), Ask)
     for name in ("standing", "approval_mode"):
         assert isinstance(rule({"key": f"kernel.{name}"}), Never)

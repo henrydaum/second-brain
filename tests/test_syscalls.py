@@ -14,6 +14,7 @@ from conftest import log_lines
 from kernel import paths, store, syscalls
 from kernel.boxes import open_plugin
 from kernel.dispatch import Dispatcher
+from kernel.lifecycle import Lifecycle
 from kernel.security import Chain
 from kernel import Denied, Failed
 from test_boxes import plugin
@@ -179,10 +180,13 @@ def test_a_secret_is_revealed_to_its_owner_only_not_to_a_plugin_it_calls(d):
 # --- plugins and app -----------------------------------------------------------------
 
 def test_plugins_and_app_syscalls(d):
-    open_plugin(plugin("notes", SETTINGS), d)
-    plugin("idle", "from kernel import Plugin\nclass I(Plugin):\n    name = 'idle'\n", tree="workspace")
+    plugin("notes", SETTINGS)
+    plugin("idle", "from kernel import Plugin\nclass I(Plugin):\n    name = 'idle'\n    autoload = False\n", tree="workspace")
+    life = Lifecycle(d)                                                  # plugins.list is the lifecycle's answer
+    life.start()
     listed = {p["name"]: p for p in d.dispatch(Chain("kernel"), "plugins.list", [], {})}
     assert listed["notes"]["running"] and not listed["idle"]["running"]
+    life.stop()
     desc = d.dispatch(Chain("kernel"), "plugins.describe", ["notes"], {})
     assert desc["grants"] == ["config.read", "config.write", "log.info", "paths.get", "secrets.reveal"]
     bad = paths.WORKSPACE.path / "plugins" / "bad.py"

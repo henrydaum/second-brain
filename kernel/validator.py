@@ -1,16 +1,12 @@
 """The validator: reads a plugin's or script's files with ast, never imports
-them, and decides whether the code may run at all, whether it can be trusted,
-and what to tell the author when it can't (docs/SDK.md, "What gets refused").
+them, and decides whether the code may run, whether it can be trusted, and
+what to tell the author when it can't (docs/SDK.md, "What gets refused").
 
-An error — reaching the outside world where the SDK has a way, or into the
-interpreter — will not load, and says what to use instead. A warning — a
-library or module it can't vouch for, code it can't see through — loads
-untrusted, in its own process. Trusted is neither: PURE_MODULES, the plugin API
-and its own files, so the kernel sees and judges every effect.
-
-It is an allow-list: a module is trusted only if it is on the list. It is a
-linter for honest code written in a hurry; the process box and the kernel's
-dispatch-time checks are what limit someone determined to hide things.
+An error (reaching the outside world where the SDK has a way, or into the
+interpreter) will not load, and says what to use instead. A warning (a module
+it can't vouch for, code it can't see through) loads untrusted, in its own
+process. Trusted is an allow-list: PURE_MODULES, the plugin API and its own
+files. It is a linter for honest code; dispatch-time checks limit the determined.
 """
 from __future__ import annotations
 

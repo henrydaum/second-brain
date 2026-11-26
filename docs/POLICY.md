@@ -51,8 +51,8 @@ rather than in a box with the 10-second limit — the only differences.
 | net.listen | | always (offer: always allow this plugin on this port, stored as "name:port"); bundled plugins are asked too | |
 | net.push / close | always (they reach only a reply the caller itself left open) | | |
 | proc.run / start | every command on the line only reads (git status, git log, ls, cat of a file fs.read would return, wc, head, …) or is on the allowed list ("git push", or "git" for all of git) | anything else (offer: always allow the commands not yet covered — all of them together, or no offer if one has no name); always asks, with no offer, when the command names one of Second Brain's own files | |
-| config.write | your own settings; any setting by the person's own hand (a command typed at the front end holding the terminal) | anyone else's; kernel.workspace only the person | the standing answers (§4), kernel.approval_mode |
-| approvals.forget | by the person's own hand | anyone else: only the person may allow it | |
+| config.write | your own settings | anyone else's, one setting at a time (an "always" covers that setting); kernel.workspace only the person | the standing answers (§4), kernel.approval_mode |
+| approvals.forget | | always; only the person may allow it | |
 | secrets.reveal | its own secrets | | anyone else's, including a plugin it calls (a secret handle in net.http likewise: only its owner's requests carry the real value) |
 | app.shutdown, app.restart | | always, only the person | |
 | plugins.uninstall | | always | |

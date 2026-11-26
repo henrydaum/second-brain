@@ -41,10 +41,10 @@ def write_verdict(path: Any, standing: dict, link: bool = False) -> Verdict:
     """The verdict on writing one path, 'standing' being the person's standing
     answers for the method: folders always allowed (and everything under them)
     and folders always denied (likewise)."""
-    from kernel.syscalls import resolve_path
+    from kernel.syscalls import fs, resolve_path
     target = resolve_path(path, link=link)
-    if _protected(target):
-        return Never(f"{target} belongs to Second Brain itself")
+    if (why := fs._protected(target, follow=not link, writing=True)):
+        return Never(f"{target}: {why}")
     if any(paths.fold(target).is_relative_to(paths.fold(place)) for place in (paths.WORKSPACE.path, paths.TEMP)):
         return FREE                                      # what is free stays free, whatever was denied above it
     for entry in standing.get("deny", []):
@@ -57,18 +57,6 @@ def write_verdict(path: Any, standing: dict, link: bool = False) -> Verdict:
     folder = target if target.is_dir() else target.parent
     offer = (str(folder),) if folder != Path(folder.anchor) else None
     return Ask("Change files outside the workspace", f"{target} is not in a folder you allowed", offer, always=False)
-
-
-def _protected(target: Path) -> bool:
-    """The app's code, and the kernel's own part of the data folder: the folder
-    itself, its records (settings.json, installed.json), its logs, the installed
-    plugins and the uninstall copies. The rest is a folder like any other."""
-    def fold(p: Path) -> Path:                           # a case-insensitive disk (a Mac's) has no second spelling
-        return Path(str(p).casefold())
-    target, data = fold(target), fold(paths.DATA_DIR)
-    own = (paths.ROOT_DIR, paths.LOGS, paths.INSTALLED.path, paths.DATA_DIR / "uninstall")
-    records = target.parent == data and target.suffix in (".json", ".tmp")
-    return records or target == data or any(target.is_relative_to(fold(place)) for place in own)
 
 
 def _folder(entry: str) -> Path | None:
@@ -162,7 +150,7 @@ command_prefix = commands.command_prefix                 # 'git push' for ['git'
 
 def _names_own_file(parts: list[list[str]], cwd: Any) -> bool:
     """Whether a command names, written out, one of Second Brain's own files:
-    the app's code, the kernel's own part of the data folder (_protected), or a
+    the app's code, the kernel's own part of the data folder (fs._protected), or a
     link to the kernel's records. Without this, one "always allow cat" would also
     allow 'cat settings.json' — every secret, no question: what fs refuses must
     not have a cheaper door here. It only takes the free pass away; the command
@@ -186,7 +174,7 @@ def _names_own_file(parts: list[list[str]], cwd: Any) -> bool:
                         target = resolve_path(written, base=folder)
                     except Exception:
                         continue                         # not something a path can be, so not one of our files either
-                    if _protected(target) or fs._protected(target):
+                    if fs._protected(target, writing=True):
                         return True
     return False
 
@@ -206,23 +194,14 @@ def writes_setting(caller, request: dict) -> Verdict:
     if owner == KERNEL and short == "workspace":
         return Ask(f"Move the workspace to {args.get('value')!r}", "everything in that folder could then be "
                    "changed without asking; only you may decide this", person=True)
-    if owner == caller.name or by_hand(caller):
+    if owner == caller.name:
         return FREE
-    return Ask("Change another plugin's setting", f"{owner}.{short}")
-
-
-def by_hand(caller) -> bool:
-    """The person's own act: a chain rooted at them that passed only through the plugin holding
-    the terminal (a command they typed). Nothing asks them to approve what they just asked for."""
-    from kernel.syscalls import terminal
-    holder = terminal.of(caller.dispatcher).holder if caller.dispatcher else ""
-    return caller.chain.root == "user" and bool(holder) and set(caller.chain.links) == {holder}
+    shown = "(hidden)" if short.startswith("secret_") else repr(args.get("value"))
+    return Ask("Change another plugin's setting", f"{owner}.{short} = {shown}", (f"{owner}.{short}",), always=False)
 
 
 def forgets_answer(caller, request: dict) -> Verdict:
-    """approvals.forget: free by the person's own hand; otherwise only they may allow it."""
-    if by_hand(caller):
-        return FREE
+    """approvals.forget: only the person may allow it, and never for good."""
     args = request["args"]
     return Ask("Take back a standing answer", f"{args.get('key')}: {args.get('entry')}", person=True)
 

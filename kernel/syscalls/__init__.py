@@ -1,16 +1,12 @@
 """Syscalls: the SDK methods the kernel itself provides to every plugin.
 
-A plugin reaches anything outside itself — files, the network, processes, the
-kernel's settings — only through these. They look like methods other plugins
-provide, but they are always there, no plugin may provide one of the same
-name, and the kernel implements them itself, so the policy sees every door.
-
-Each capability is one class in its own module, written the way a plugin is:
-a 'name', one @capability("fs") method per SDK method, and beside a method
-that needs judging a @policy("fs.write") method — its rule (kernel/rules.py). A
-method with no policy is free; one without the @capability mark is a helper.
-Every method receives a Caller first — who is asking, filled in by the kernel —
-then what the plugin passed. The reference for every method is docs/SDK.md.
+A plugin reaches anything outside itself only through these. They look like
+methods other plugins provide, but they are always there, no plugin may provide
+one of the same name, and the kernel implements them, so the policy sees every
+door. Each capability is one class in its own module, written like a plugin: a
+'name', one @capability("fs") method per SDK method and, beside a method that
+needs judging, a @policy("fs.write") method — its rule (kernel/rules.py). Every
+method receives a Caller first, then what the plugin passed. docs/SDK.md.
 """
 from __future__ import annotations
 

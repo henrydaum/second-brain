@@ -1,14 +1,10 @@
 """proc — run commands, and start ones that keep running.
 
 The kernel builds the invocation from 'shell' rather than letting a plugin wrap
-its own ("cmd /c ..." mangles the quotes subprocess produces): None runs the
-argv as given, with no shell; "default" is /bin/sh (cmd.exe on Windows);
-"powershell" is pwsh (powershell.exe on Windows); "cmd" is Windows only.
-Commands get the kernel's own environment, as in the user's terminal, minus
-variables that look like credentials (…KEY, …TOKEN, …SECRET, …PASSWORD). The
-desktop's own variables (DISPLAY, XAUTHORITY, DBUS_SESSION_BUS_ADDRESS, XDG_…)
-are kept, so desktop tools work.
-
+its own: None runs the argv as given; "default" is /bin/sh (cmd.exe on
+Windows); "powershell" is pwsh; "cmd" is Windows only. Commands get the
+kernel's own environment minus variables that look like credentials (…KEY,
+…TOKEN, …SECRET, …PASSWORD); the desktop's own (DISPLAY, DBUS_…, XDG_…) stay.
 Started processes live in their own process group, so stop reaches what they
 spawn. The registry is in memory: a restart forgets them, the log files stay.
 """

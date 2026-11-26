@@ -1,21 +1,12 @@
 """Listening: inbound HTTP for plugins, on this computer only.
 
-sdk.net.listen(port, "handle") binds 127.0.0.1:port here, in the kernel; a plugin
+sdk.net.listen(port, "handle") binds 127.0.0.1:port in the kernel; a plugin
 never holds a socket. Each request is one more call into the plugin's box,
-self.handle(sdk, request), and what it returns is sent back. A bundled or installed
-plugin's request is the person's own work, "user → name" (a front end speaks with the
-person's authority: "started by you, through http"); a workspace plugin's is
-"plugin → name", work nobody started, as for a timer's tick.
-
-    request  {"id", "method", "path", "query" (as sent), "headers" (lower-case names), "body" (bytes)}
-    return   {"status": 200, "headers": {...}, "body": text or bytes}
-             {"status": 200, "headers": {...}, "stream": True}   # left open: push(id, chunk)..., close(id)
-
-A reply left open is how server-sent events are served: the kernel writes the
-chunks as they are pushed and knows nothing of their format. Threads: one per
-listener accepting and one per connection (the standard library's), all the
-kernel's. A listener ends with its plugin (Net._drop), and the port is free
-when the unload returns. docs/SDK.md, "Listening".
+self.handle(sdk, request) -> {"status", "headers", "body"} or {"stream": True}
+(left open: push(id, chunk)..., close(id), how server-sent events are served).
+A bundled or installed plugin's request is the person's own work, "user → name";
+a workspace plugin's is "plugin → name". The threads are the kernel's; a
+listener ends with its plugin (Net._drop). docs/SDK.md, "Listening".
 """
 from __future__ import annotations
 

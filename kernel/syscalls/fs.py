@@ -35,7 +35,6 @@ MAX_SCAN = 20_000                                    # entries one walk may visi
 MAX_HITS = 500
 IGNORED_DIRS = frozenset({".git", ".hg", ".svn", "node_modules", "__pycache__", ".venv", "venv", ".tox",
                           ".eggs", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".cache", "dist", "build", ".idea"})
-STORE_FILES = ("settings", "installed")     # kernel/store.py's files: never read or written through fs
 
 
 class Fs:
@@ -236,7 +235,7 @@ class Fs:
     def move(self, caller: Caller, src: str, dst: str, copy: bool = False) -> dict:
         """Move (or with copy=True, copy) a file or folder to exactly 'dst'. A file
         already at 'dst' is replaced; a folder already at 'dst' is refused."""
-        s, d = _writable(src, link=not copy), _writable(dst, link=True)
+        s, d = (_source(src) if copy else _writable(src, link=True)), _writable(dst, link=True)
         if not s.exists() and not s.is_symlink():
             raise _missing(src, s)
         if d.is_dir() and not d.is_symlink():
@@ -290,15 +289,23 @@ class Fs:
 
 # --- helpers ---------------------------------------------------------------------------
 
-def _protected(p: Path, follow: bool = True) -> str | None:
-    """Why the kernel keeps this file to itself, or None: one of its own records,
-    by real path. follow=False judges a link itself rather than what it points at."""
-    home = Path(os.path.realpath(paths.DATA_DIR))
+def _protected(p: Path, follow: bool = True, writing: bool = False) -> str:
+    """Why the kernel keeps this path to itself, or "" — by real path, folded
+    (a Mac's disk ignores case). Its own records (settings.json, installed.json
+    and their temp files) are never read or written through the SDK; the app's
+    code, the data folder itself, its logs, the installed plugins and the
+    uninstall copies are never written ('writing'). The rest of the data folder
+    is a folder like any other. follow=False judges a link itself."""
+    def fold(q: Path) -> Path:
+        return Path(str(q).casefold())
     real = Path(os.path.realpath(p)) if follow else Path(os.path.realpath(p.parent)) / p.name
-    folder, name = str(real.parent).casefold(), real.name.casefold()    # folded: a Mac's disk ignores case
-    if folder == str(home).casefold() and any(name == f"{n}.json" or name.startswith(f".{n}.") for n in STORE_FILES):
+    target, data = fold(real), fold(Path(os.path.realpath(paths.DATA_DIR)))
+    if target.parent == data and target.suffix in (".json", ".tmp"):
         return "it is one of the kernel's own records"
-    return None
+    own = (paths.ROOT_DIR, paths.LOGS, paths.INSTALLED.path, paths.DATA_DIR / "uninstall")
+    if writing and (target == data or any(target.is_relative_to(fold(place)) for place in own)):
+        return "it belongs to Second Brain itself"
+    return ""
 
 
 def _readable(path: str) -> Path:
@@ -322,9 +329,17 @@ def _regular(path: str) -> Path:
     return p
 
 
+def _source(path: str) -> Path:
+    """A copy's source is only read: the app's own code may be copied, its records never."""
+    p = resolve_path(path)
+    if (why := _protected(p)):
+        raise Failed(f"{path} can't be read: {why}", "protected")
+    return p
+
+
 def _writable(path: str, link: bool = False) -> Path:
     p = resolve_path(path, link=link)
-    if (why := _protected(p, follow=not link)):
+    if (why := _protected(p, follow=not link, writing=True)):
         raise Failed(f"{path} can't be changed: {why}", "protected")
     home = paths.fold(Path(os.path.realpath(paths.DATA_DIR)))
     if paths.fold(p) == home or paths.fold(p) in home.parents:    # deleting or moving the data folder takes the records with it

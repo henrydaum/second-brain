@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from kernel import discovery, installs, kinds, paths, store, validator
+from kernel import discovery, kinds, paths, validator
 from kernel.security import Ask, Verdict
 from kernel.syscalls import Caller, resolve_path
 from kernel.syscalls.fs import _protected
@@ -23,24 +23,10 @@ class Plugins:
     def list(self, caller: Caller) -> list[dict]:
         """Every plugin found in the three trees, with its state (pending, loading,
         active, unloading, failed) and, if it is not running, why."""
-        if caller.dispatcher.lifecycle is not None:
-            return caller.dispatcher.lifecycle.list()
-        found = discovery.discover(paths.dirs("plugins"))
-        known = kinds.definitions(found.plugins.values())
-        running = caller.dispatcher.boxes
-        installed = store.read(installs.RECORD)
-        out = []
-        for m in found.plugins.values():
-            located = paths.locate(m.path, resolve=False)
-            box = running.get(m.name)
-            out.append({"name": m.name, "description": m.description, "provides": list(m.provides),
-                        "requires": list(m.requires), "tree": located.tree.name if located else "elsewhere",
-                        "path": str(m.path), "running": bool(box and not box.dead),
-                        "state": "active" if box and not box.dead else "pending",
-                        "where": box.where if box and not box.dead else None, "error": "",
-                        "kinds": list(m.kinds), "members": {x.full_name: x.kind for x in m.methods if x.kind},
-                        "notes": kinds.notes(m, known), "installed": m.name in installed})
-        return out
+        life = caller.dispatcher.lifecycle
+        if life is None:
+            raise Failed("nothing here is managing plugins", "unavailable")
+        return life.list()
 
     @capability("plugins", label="describe a plugin")
     def describe(self, caller: Caller, name: str) -> dict:

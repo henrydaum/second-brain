@@ -1,17 +1,12 @@
 """The security policy: may this call happen now? (docs/POLICY.md)
 
-Every SDK call a plugin or script makes — a kernel syscall, or another plugin's
-method — comes here before it runs, and so does running a plugin's or a
-script's code at all. The answer is free, ask (the approval mode decides how;
-with nobody there to decide, refused) or never. It is worked out fresh for
-every call from the chain, the call's own arguments, what the validator saw in
-the code, and the person's standing answers; a yes covers that one call.
-
-A syscall's rule is beside it (kernel/rules.py); running code is free if the
-validator trusts it, it ships with the app, or its unseen libraries are always
-allowed. The standing answers are in the kernel's settings, written only by the
-person's "always". An "ask" that reaches the person goes as an approval dialog
-(kernel/dialogs.py). Only the kernel's own work may not ask: it is refused.
+Every SDK call a plugin or script makes comes here before it runs, and so does
+running its code at all. The answer is free, ask (the approval mode decides
+how; with nobody to decide, refused) or never, worked out fresh for every call
+from the chain, the arguments, what the validator saw and the person's standing
+answers; a yes covers that one call. A syscall's rule is beside it
+(kernel/rules.py). The standing answers are written only by the person's
+"always". Only the kernel's own work may not ask: it is refused.
 """
 from __future__ import annotations
 

@@ -1,16 +1,12 @@
 """timers — run one of your own methods every so often.
 
-A plugin that must poll (a mailbox, a folder, a feed) asks the kernel to call
-one of its own methods every N seconds instead of keeping a thread of its own:
-sdk.timers.every(60, "_poll"). Any method of its class will do, private ones
-included, as for sdk.threading (a capability's full name, "mail.poll", works
-too). The kernel keeps one scheduler thread; each tick is one more call into
-the plugin's box, started by nobody — the chain is Chain("plugin", (name,)) —
-so what a tick does is judged call by call when it runs.
-
-A tick still running when the next is due is skipped (ticks do not overlap); one
-that fails is noted in last_error and logged, and the timer keeps going. A
-plugin's timers are cancelled when it unloads, dies or reloads.
+A plugin that must poll asks the kernel to call one of its methods every N
+seconds instead of keeping a thread: sdk.timers.every(60, "_poll"). Any method
+of its class will do, as for sdk.threading. One scheduler thread; each tick is
+one more call into the box, started by nobody (Chain("plugin", (name,))), so
+what it does is judged call by call. A tick still running when the next is due
+is skipped; one that fails is noted in last_error and the timer keeps going.
+A plugin's timers are cancelled when it unloads, dies or reloads.
 """
 from __future__ import annotations
 

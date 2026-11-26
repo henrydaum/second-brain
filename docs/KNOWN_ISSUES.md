@@ -50,7 +50,6 @@ Every open entry was reproduced by running it: in the two bug hunts of 2026-11-2
 | KI-36 | High | plugins | **Any plugin may unload the console**, leaving a dead terminal. | a few lines |
 | KI-4 | Medium | commands | **`uniq a.txt /any/path` is judged read-only**; its second operand is an output file it overwrites, anywhere, with no question. | 2 lines |
 | KI-5 | Medium | rules | **One question for two places.** A download to a new site asks about the site only, and the same yes writes the file, unnamed. A move between two outside folders names only the source. | ~10 lines |
-| KI-6 | Medium | config | **"Always allow" for one setting lets every plugin change every setting**, secrets included, silently; the question never shows the new value. | 1 to 4 lines |
 | KI-9 | Medium | manifest | **A plugin named `kernel` writes the kernel's settings** at install: a setting default of "yolo" switches your approval mode, unasked. | 2 lines |
 | KI-21 | Medium | run | **Quitting waits 5 + 5 s for each stuck plugin, one after another** (31 s seen), and a second Ctrl-C does nothing. | ~6 lines for a second Ctrl-C |
 | KI-22 | Medium | boxes | **Nested calls with equal limits kill the caller first**, and it never sees a timeout error. | ~7 lines |
@@ -78,7 +77,6 @@ Every open entry was reproduced by running it: in the two bug hunts of 2026-11-2
 | KI-60 | Low | registry, lifecycle | **For at least 50 ms after a box dies, the registry still names it as the provider.** A dependent added or reloaded in that window calls the dead provider in its `on_load`, is marked failed, and stays failed after the provider is back; it would normally wait as pending and load by itself. Rare: a crash and an edit of a dependent at the same moment. | 0 net lines: the provider lookup skips a record whose box is dead |
 | KI-63 | Low | syscalls | **A path through a symlink is read two ways.** `resolve_path` normalises `link/../x` textually before resolving, while the shell follows the link first. With a workspace symlink that points into the data folder, `cat link/../settings.json` is free under "always allow cat" and prints the file, and `tee` the same way overwrites the records. It needs the symlink to exist already; `fs.*` is not affected. | 0 net lines: normalise only where the last name is kept as typed |
 | KI-64 | Low | rules, docs | **An "always allow" for a command covers every flag of it, output flags included.** `git log -p` offers the answer "git log", which then frees `git log --output=FILE`, a write outside the workspace; `sort -o` likewise under "always allow sort". This is how a standing allow is defined (the name, with any flags); the documents do not say that a flag can write. | a sentence in POLICY.md; a real fix needs per-flag knowledge |
-| KI-65 | Low | rules, fs | **Two definitions of "Second Brain's own files".** `rules._protected` and `fs._protected` differ (on `.settings.lock` and on other `.json` files in the data folder). `fs.move(copy=True)` of settings.json is free at the policy and stopped only by the act's own guard. No path through was found; nothing is copied and nothing leaks. | one definition: 2 to 10 lines |
 | KI-66 | Low | docs | **POLICY.md overstates the `*` deny.** It says a standing deny of a whole method refuses every call to it. A question only the person may answer skips the standing answers by design, and a free call never reaches them. Reachable only by editing settings.json by hand. | one sentence |
 | KI-67 | Low | validator | **Two routes past the validator's reading, neither of which gains anything.** `operator.attrgetter("fs")(sdk)` hides a call from the plugin's declared grants, but then only free calls get through: anything that needs a verdict is refused as undeclared. `type(x).mro()[i].attr = ...` passes the shared-class guard, but a plugin outside the bundled tree runs in its own process and changes only its own copy. Deliberate misuse, recorded for completeness. | 2 lines each, if ever wanted |
 | KI-68 | Low | dispatch | **The "too deep" message lists one name more than the chain may hold.** The limit (16 since 2026-11-25) is enforced as documented; the message prints the refused chain. One real extra link exists: a plugin at the last link that reads a stream it holds runs the generator one deeper, where every SDK call is refused. Harmless. | wording |
@@ -106,6 +104,8 @@ Every open entry was reproduced by running it: in the two bug hunts of 2026-11-2
 ## Minor notes
 
 Small things, not worth an ID each. Give one an ID when it starts to matter.
+
+- The test `test_stop_does_not_wait_out_a_hanging_on_load` (tests/test_lifecycle.py) fails now and then in a full run on a loaded machine and passes alone; it measures a stop against a 30-second bound.
 
 - Wording that leaks the machinery: "you did not allow 'bundled:console' to load pyg", "through console and console", "takes a int", "/mode bogus" naming `approvals.modes()`, a timer's log line naming its generated id.
 - Returning a stream you were given says "a Stream cannot cross the box boundary"; it should say "yield its items". `next(stream)` fails until `iter()`. A script entry that yields returns a dead handle.
@@ -147,6 +147,8 @@ Proved buildable on the SDK as it is: tool hooks, slash commands from plugins, s
 | ID | what it was | fixed |
 |---|---|---|
 | KI-27 | The chain limit of 8 was reached by ordinary layering; it is 16 now. | 2026-11-25 |
+| KI-6 | "Always allow" for one setting allowed every plugin to change every setting; the answer now covers that one setting, and the question shows the new value. | 2026-11-25 |
+| KI-65 | Two definitions of "Second Brain's own files"; there is one now (fs._protected). | 2026-11-25 |
 | KI-25 | The settings of a plugin that is not running could not be read or written. | 2026-11-25 |
 | KI-1 | A conversation is dead for good after an interrupted turn. | 2026-11-24 |
 | KI-2 | "Always deny: write a file — ~" makes the workspace unwritable | 2026-11-24 |
