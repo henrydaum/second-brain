@@ -5,7 +5,8 @@ Tenets 3 and 9: it is one more call into the plugin's box on the chain of the ca
 — same caller, same tags — and it keeps that chain after the starting call has returned.
 Tenet 5: the same in either kind of box; a failure is the joiner's, with its code; stopping a
 plugin does not wait for its threads. A cancel (threading.cancel, or closing the stream the work
-runs in) ends the command or join it waits in, beneath it on the chain.
+runs in, or stopping the plugin it is a call into) ends the command, join or script it waits in,
+beneath it on the chain.
 """
 import os
 import threading
@@ -13,7 +14,7 @@ import time
 
 import pytest
 
-from kernel import paths, security
+from kernel import paths, security, store
 from kernel.boxes import open_plugin
 from kernel.dispatch import Dispatcher
 from kernel.security import Chain
@@ -91,6 +92,13 @@ class Worker(Plugin):
         return sdk.other.size(thing)
 
     def _long(self, sdk, argv):
+        return sdk.proc.run(argv, timeout=60)
+
+    def _script(self, sdk, argv):
+        return sdk.scripts.run_code("import time\\n\\ndef main(sdk):\\n    time.sleep(30)\\n")
+
+    @capability("worker")
+    def wait_in(self, sdk, argv: list) -> object:
         return sdk.proc.run(argv, timeout=60)
 
     def _joins(self, sdk, argv):
@@ -215,8 +223,9 @@ LONG = ["ping", "-n", "30", "127.0.0.1"] if os.name == "nt" else ["sleep", "30"]
 @BOXES
 def test_a_cancel_ends_the_command_or_join_the_work_waits_in(d, tree):
     security.remember("proc.run", [LONG[0]])
-    open_plugin(plugin("worker", WORKER, tree=tree), d)
-    for method in ("_long", "_joins"):                                     # a command; a join on a thread in one
+    store.write("settings", {"kernel.approval_mode": "yolo"})              # the script's code would ask
+    box = open_plugin(plugin("worker", WORKER, tree=tree), d)
+    for method in ("_long", "_joins", "_script"):                          # a command; a join on a thread in one; a script
         began = time.monotonic()
         with pytest.raises(Failed) as err:
             call(d, "worker.cancel_after", method, {"argv": LONG}, 0.5)
@@ -232,3 +241,10 @@ def test_a_cancel_ends_the_command_or_join_the_work_waits_in(d, tree):
     while call(d, "worker.seen_now") != [["finally", True]] and time.monotonic() < deadline:
         time.sleep(0.05)
     assert call(d, "worker.seen_now") == [["finally", True]]               # its finally ran, and could use the SDK
+    waiting = threading.Thread(target=lambda: pytest.raises(Failed, call, d, "worker.wait_in", LONG), daemon=True)
+    waiting.start()                                                        # a call in flight, in a command,
+    time.sleep(0.5)
+    began = time.monotonic()
+    box.stop()                                                             # when its plugin stops: the command ends
+    waiting.join(5)
+    assert not waiting.is_alive() and time.monotonic() - began < 3

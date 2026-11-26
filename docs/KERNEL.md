@@ -163,9 +163,13 @@ box on the chain of the call that started it, and `join(ids)` collects the
 results; a plugin's threads are forgotten when it unloads. Each thread adds a
 `Cancel` flag to its chain (security.py), among the clocks, so every call
 beneath it carries it, across boxes; `threading.cancel(id)` sets it, and so
-does closing a stream, for the read inside its generator (handles.py). Only
-the calls that wait check it: `proc.run`, a dialog, `join`. Dispatch never
-does, so cleanup after a cancel can still use the SDK. A syscall that
+does closing a stream, for the read inside its generator (handles.py). The
+clock of every call into a box (`_Call`, boxes.py) is one too: `Box.stop`
+sets it on every call in flight before it waits `STOP_GRACE` for them, so
+quitting or reloading does not wait out a command a tool is in. Only the
+calls that wait check it: `proc.run`, a dialog, `join`, and a script's run,
+whose process is ended (one process per run). Dispatch never does, so
+cleanup after a cancel can still use the SDK. A syscall that
 yields (`net.http(stream=True)`) answers a stream the kernel itself owns.
 `net.listen(port, "_handle")` is the way in (`syscalls/listen.py`): the
 kernel binds 127.0.0.1:port itself, with the standard library's threaded
@@ -288,9 +292,10 @@ CPU-heavy inline plugin slows every call in the app; give such a plugin
 - Timeouts (plugin-to-plugin calls: 300 s, or the plugin's own `timeout`; `on_load`: the
   plugin's `timeout`, at least 60 s and at most 10 minutes; scripts: their own `timeout`, 60 s by
   default) count everything a call does, including the plugins it calls, except
-  time spent waiting for the user to answer a dialog — which has no time limit. A process box
-  that runs over is killed; an inline call can only be abandoned (it keeps its
-  thread). Reading a stream has no limit ("Objects" below: a stream may be quiet for as
+  time spent waiting for the user to answer a dialog — which has no time limit. A call that
+  runs over fails with `timeout`, and what it waits in is cancelled (its command, question,
+  join: the `_Call` clock is a `Cancel`); only one still running `TIMEOUT_GRACE` (2 s) later
+  is ended: a process box is killed, an inline call abandoned (it keeps its thread). Reading a stream has no limit ("Objects" below: a stream may be quiet for as
   long as its reader will wait); closing one is held to the provider's
   per-call limit.
 - Errors cross unchanged: `Denied` stays `Denied`, with its code, through any

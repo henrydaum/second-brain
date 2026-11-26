@@ -72,7 +72,8 @@ class Notes(Plugin):
     # optional, shown with their defaults:
     # autoload = True                    # False: not loaded at startup, only by sdk.plugins.load("notes")
     # subprocess = False                 # True: always its own process, even if it ships with the app
-    # timeout = 300                      # seconds one call into it may run (at most 3600); on_load gets it too (up to 600)
+    # timeout = 300                      # seconds one call into it may run (at most 3600); on_load gets it too (up to 600);
+    #                                      a call over it fails "timeout", and the plugin is stopped only if it runs on 2 s more
     # memory_mb = 4096                   # its memory ceiling in its own process (64 to 16384)
 
     def on_load(self, sdk):              # optional: runs when everything in requires is available
@@ -346,8 +347,8 @@ class Status(Plugin):
   key may be left out. The kernel adds Content-Length, and closes the
   connection after each reply. A handler that raises
   is a 500 for the client and a line in the log; one that overruns the
-  plugin's `timeout` is a 504 (and a plugin in its own process is then
-  stopped, as for any call over its limit).
+  plugin's `timeout` is a 504 (and a plugin in its own process that is
+  still running it 2 s later is stopped, as for any call over its limit).
 - Return `"stream": True` to leave the reply open. `push(id, chunk)` then
   writes text or bytes as they are (the kernel knows nothing of their format:
   for server-sent events write `"data: ...\n\n"` yourself), from any thread
@@ -424,7 +425,8 @@ can't take a keyword argument with that name. `list` names every script there
 is to run, files and folders alike: `functions` are its entries, `error` says
 why it can't be run (`""` when it can), and a folder script also has
 `files` (`main.py` first). A folder without `main.py` is listed with an
-error.
+error. When the work that ran a script is cancelled (see Threads), its
+process is ended and `run` raises `sdk.Failed`, code `cancelled`.
 
 ### Timers — `sdk.timers`
 ```python
@@ -529,8 +531,10 @@ The rules:
   beneath it on the chain, in any plugin: the waits in it end with
   `sdk.Failed`, code `cancelled` — `proc.run` kills its command,
   `dialog.ask` withdraws its question (an approval counts as no answer),
-  `join` stops waiting. Closing a stream from another thread does the same
-  to the read inside its generator. Python that never calls the SDK is not
+  `join` stops waiting, `scripts.run` ends the script's process. Closing a
+  stream from another thread does the same to the read inside its
+  generator, and stopping a plugin (a reload, an unload, quitting) does it
+  to every call in flight into it before it waits for them. Python that never calls the SDK is not
   interrupted: a long loop of your own asks `sdk.threading.cancelled()`.
   Every other SDK call still works after a cancel, so cleanup (closing,
   logging, writing state) runs as usual. `join` still returns the thread's
@@ -1223,7 +1227,8 @@ Plugins you write run in a **separate process**. A crash, a memory leak or
 an endless loop stays inside it, and a call that runs too long (5 minutes for
 a call from another plugin unless the plugin sets `timeout`; the plugin's
 `timeout` or 1 minute, whichever is longer, up to 10 minutes, for `on_load`; 1 minute by
-default for a script) is stopped. Plugins that ship with
+default for a script) fails with `timeout`. What it was waiting in is cancelled first (a
+command, a question); only if it is still running 2 s later is the plugin stopped. Plugins that ship with
 the app may run inside Second Brain itself; `subprocess = True` keeps one in
 its own process. This does not change what your code may do: what is
 allowed is decided per call by the security policy.

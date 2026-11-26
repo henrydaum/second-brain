@@ -21,7 +21,7 @@ Status is shown by where an entry sits: an open table, or "Fixed" at the end wit
 | level | meaning | examples |
 |---|---|---|
 | Critical | Work is lost or the app cannot be used, on a main path, with no way round. | none open |
-| High | Something crashes, hangs, gets stuck or loses work; there is a way round (a restart, a reload, a command). | KI-7, KI-19 |
+| High | Something crashes, hangs, gets stuck or loses work; there is a way round (a restart, a reload, a command). | KI-7, KI-13 |
 | Medium | Friction every time it comes up, or a safety rule an honest mistake can get past. | KI-30, KI-58 |
 | Low | Misleading output, a wording fault, or a hole only deliberate misuse reaches. | KI-41, KI-67 |
 
@@ -41,9 +41,9 @@ Every open entry was reproduced by running it: in the two bug hunts of 2026-11-2
 | KI-8 | High | installs | **Editing a pip version uninstalls the package** (`six>=1.0` to `six>=1.1`), for good. The same fix makes a package that went missing get reinstalled. | ~4 lines |
 | KI-11 | High | registry | **A workspace plugin that provides a bundled capability (`web`, `tools`) takes it over at the next start**; the bundled one fails "already provided". Alphabetical load order decides. | 1 line: bundled first |
 | KI-12 | High | discovery, docs | **A workspace plugin named like a bundled one replaces it without a word.** SDK.md's examples are named `agent`, `llm`; a copied `console` locks you out at the next start. | ~10 lines, and rename the examples |
-| KI-13 | High | proc | **Commands outlive what started them.** A command the agent runs survives /quit; a `proc.start` program survives its plugin's reload, deletion and uninstall. | ~12 lines |
+| KI-13 | High | proc | **A `proc.start` program outlives what started it**: it survives its plugin's reload, deletion and uninstall. (A command a tool waits in now ends with the app or its plugin: see Fixed.) | ~12 lines |
 | KI-15 | High | main | **One invalid byte typed or pasted ends the session.** | 1 line |
-| KI-19 | High | boxes | **One call over its time limit stops the whole plugin** until it is loaded by hand. The agent can lose its tools for the session. SDK.md never says so. | 1 line (say so) to ~8 (reload once) |
+| KI-19 | Medium | boxes | **A call over its time limit that runs on in its own Python stops the whole plugin** until it is loaded by hand. (A call that was waiting in an SDK call no longer does: see Fixed.) | ~8 lines (reload once) |
 | KI-20 | High | lifecycle | **`on_load`, `on_install` and `on_uninstall` get 300 s, not the documented 60**, and hold up every other load meanwhile. A hanging `on_uninstall` delays quitting by 5 minutes; a hanging `on_load` blanks the screen at start. | 1 line: no default timeout unless declared |
 | KI-23 | High | lifecycle | **The loser of a capability or kind clash stays failed for ever** once the winner is gone, and so does a plugin that failed on load because its provider was broken. | ~8 lines |
 | KI-24 | High | installs | **A first load that fails after pip or `on_install` leaves the install half done**: `on_install` runs again on every retry, and settings and packages are orphaned. | ~10 lines |
@@ -51,7 +51,7 @@ Every open entry was reproduced by running it: in the two bug hunts of 2026-11-2
 | KI-4 | Medium | commands | **`uniq a.txt /any/path` is judged read-only**; its second operand is an output file it overwrites, anywhere, with no question. | 2 lines |
 | KI-5 | Medium | rules | **One question for two places.** A download to a new site asks about the site only, and the same yes writes the file, unnamed. A move between two outside folders names only the source. | ~10 lines |
 | KI-9 | Medium | manifest | **A plugin named `kernel` writes the kernel's settings** at install: a setting default of "yolo" switches your approval mode, unasked. | 2 lines |
-| KI-21 | Medium | run | **Quitting waits 5 + 5 s for each stuck plugin, one after another** (31 s seen), and a second Ctrl-C does nothing. | ~6 lines for a second Ctrl-C |
+| KI-21 | Medium | run | **Quitting waits 5 + 5 s for each plugin stuck in its own Python**, one after another, and a second Ctrl-C does nothing. A plugin waiting in an SDK call (a command, a question, a join, a script) is no longer stuck: its call is cancelled first (0.35 s to quit during a 30 s command, from 10.15 s). | ~6 lines for a second Ctrl-C |
 | KI-22 | Medium | boxes | **Nested calls with equal limits kill the caller first**, and it never sees a timeout error. | ~7 lines |
 | KI-26 | Medium | threads | **A thread started in `on_load` can never ask the person anything** ("unattended"), though a timer tick can. | 1 to 3 lines |
 | KI-28 | Medium | commands | **Commands: the first argument counts as a sub-command for every program.** "Always allow" on `rm a1` also covers `rm a1 -rf ~/x`, while `touch t1` covers only `touch t1`. | ~5 lines |
@@ -84,14 +84,13 @@ Every open entry was reproduced by running it: in the two bug hunts of 2026-11-2
 | KI-66 | Low | docs | **POLICY.md overstates the `*` deny.** It says a standing deny of a whole method refuses every call to it. A question only the person may answer skips the standing answers by design, and a free call never reaches them. Reachable only by editing settings.json by hand. | one sentence |
 | KI-67 | Low | validator | **Two routes past the validator's reading, neither of which gains anything.** `operator.attrgetter("fs")(sdk)` hides a call from the plugin's declared grants, but then only free calls get through: anything that needs a verdict is refused as undeclared. `type(x).mro()[i].attr = ...` passes the shared-class guard, but a plugin outside the bundled tree runs in its own process and changes only its own copy. Deliberate misuse, recorded for completeness. | 2 lines each, if ever wanted |
 | KI-68 | Low | dispatch | **The "too deep" message lists one name more than the chain may hold.** The limit (16 since 2026-11-25) is enforced as documented; the message prints the refused chain. One real extra link exists: a plugin at the last link that reads a stream it holds runs the generator one deeper, where every SDK call is refused. Harmless. | wording |
-| KI-71 | Low | boxes | **An inline call that overruns its timeout leaks a kernel thread for good.** KERNEL.md says an inline call can only be abandoned, and `_with_grace` leaves the thread running ("left running"); a bundled plugin that loops without touching the SDK then spins for ever, and each retry leaks another thread until the kernel stalls. Only a restart clears them. By design (a thread cannot be killed); listed because it is sharp, since an accidental loop in a bundled plugin is the ordinary way to meet it. | A doc line (prefer `subprocess = True` for bundled plugins that can loop), or a bounded pool for inline timeouts. About 8 lines for the pool. |
+| KI-71 | Low | boxes | **An inline call that overruns its timeout in its own Python leaks a kernel thread for good** (one waiting in an SDK call is cancelled and ends). KERNEL.md says an inline call can only be abandoned, and `_with_grace` leaves the thread running ("left running"); a bundled plugin that loops without touching the SDK then spins for ever, and each retry leaks another thread until the kernel stalls. Only a restart clears them. By design (a thread cannot be killed); listed because it is sharp, since an accidental loop in a bundled plugin is the ordinary way to meet it. | A doc line (prefer `subprocess = True` for bundled plugins that can loop), or a bounded pool for inline timeouts. About 8 lines for the pool. |
 
 ## Open: the bundled plugins
 
 | ID | Severity | Component | Issue | Suggested fix |
 |---|---|---|---|---|
 | KI-46 | High | agent, console | **A workspace tool named like a bundled one (`todo`, `info`) renames both**, and the name the model was taught stops working. A workspace command named `quit` or `stop` replaces the console's. | agent ~4, console ~3 |
-| KI-43 | Medium | agent, console | **Words typed during a turn that is then stopped are never answered.** The agent picks up words typed while it runs only when it ends a turn normally, and the console answers only words typed after TurnEnded. (/stop itself now stops a running tool at once: see Fixed.) | agent ~3 or console ~6 |
 | KI-44 | Medium | vcs | **/undo leaves the files the undone turn created** and says "files: unchanged". It restores the whole workspace, so it also reverts another conversation's later edits. Its approval shows a raw commit hash. | vcs ~6 |
 | KI-45 | Medium | console | **While a question is showing, everything typed is its answer**: /quit, /stop, even a pasted key ("/quit" was stored as an API key). | console |
 | KI-48 | Medium | tools | **The `info` tool says "no plugin named X" for a plugin the validator refused**, though the prompt sends the agent there to learn why. | ~4 lines |
@@ -134,7 +133,7 @@ Small things, not worth an ID each. Give one an ID when it starts to matter.
 ## Feature gaps
 
 1. **A child process you can talk to.** `proc.start` gives no stdin and only a log file, so an MCP server, language server or persistent shell over stdio cannot be driven. About 50 lines.
-2. *(Closed 2026-11-26: `sdk.threading.cancel` and closing a stream cancel what the work waits in: a command, a question, a join. Not yet used for quitting (KI-13, KI-21), a call over its time limit (KI-19) or a script.)*
+2. *(Closed 2026-11-26: `sdk.threading.cancel`, closing a stream, stopping a plugin and a call running out of time cancel what the work waits in: a command, a question, a join, a script.)*
 3. *(Closed 2026-11-24: `sdk.net.listen`, and the bundled `http` front end.)*
 4. *(Closed 2026-11-25: `/config` shows and changes any plugin's settings and secrets, running or not; `/permissions` lists and removes standing answers; a plugin's `on_setting` hook hears a change.)*
 5. *(Closed 2026-11-25: `/permissions` lists the standing answers and `/permissions remove <number>` takes one back, through `approvals.forget`.)*
@@ -155,6 +154,9 @@ Proved buildable on the SDK as it is: tool hooks, slash commands from plugins, s
 | ID | what it was | fixed |
 |---|---|---|
 | KI-43 | (The /stop half.) /stop waited for a running tool (up to its 120 s, or 600 s with a longer timeout) and for a quiet model. The agent now runs every tool on a thread and `stop` cancels those threads and closes the model's reply: a stopped `ping -n 30` turn ended 0.45 s after /stop instead of at 29.5 s, a quiet model 0.3 s after instead of at 30.2 s. Kernel +63 lines (cancel flags on the chain). | 2026-11-26 |
+| KI-43 | (The other half.) Words typed during a turn that is then stopped are not answered by that turn; the model sees them with the next message. By design: /stop means stop. | by design |
+| KI-13 | (The command half.) A command a tool was waiting in kept running after /quit or a reload. Stopping a plugin now cancels its calls in flight first, and the command is killed with them. | 2026-11-26 |
+| KI-19 | (The SDK half.) A call over its time limit stopped its whole plugin, even when it was only waiting in an SDK call (a command longer than the call's limit). Now its waits are cancelled first and the call fails with `timeout`; the plugin is stopped only if the call is still running 2 s later. | 2026-11-26 |
 | KI-72 | On Windows, closing a `net.http` stream from another thread did not end a read waiting on it: Windows wakes a blocked `recv` only when the socket is really closed, and `close()` waits for the response's reader to let go. `_hang_up` now detaches and closes the socket after the shutdown, on Windows only (2 kernel lines). | 2026-11-26 |
 | KI-49 | `/model add`, choosing Mock, asked to reach api.openai.com when an OpenAI key was stored. Gone with the mock backend, removed this day. | 2026-11-26 |
 | KI-74 | On Windows `list_files` showed `deep\b.txt` and vcs showed its repository as `...\workspace/.secondbrain/vcs.git`; both now use the path's own separator. | 2026-11-26 |

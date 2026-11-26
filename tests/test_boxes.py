@@ -295,6 +295,35 @@ def test_a_runaway_call_is_killed(dispatcher):
         box.call("env.keys")
 
 
+WAITER = '''
+from kernel import Plugin, capability
+
+class Waiter(Plugin):
+    name = "waiter"
+
+    @capability("waiter")
+    def wait(self, sdk, argv: list) -> dict:
+        return sdk.proc.run(argv, timeout=60)
+
+    @capability("waiter")
+    def ping(self, sdk) -> str:
+        return "alive"
+'''
+
+
+@pytest.mark.parametrize("where", WHERE)
+def test_a_call_over_its_time_in_an_sdk_wait_fails_and_the_plugin_lives(dispatcher, where):
+    """Its waits are cancelled first; only a call that runs on after that is killed (above)."""
+    long = ["ping", "-n", "30", "127.0.0.1"] if os.name == "nt" else ["sleep", "30"]
+    security.remember("proc.run", [long[0]])
+    box = open_(dispatcher, plugin("waiter", WAITER), where)
+    start = time.monotonic()
+    with pytest.raises(Failed) as err:
+        box.call("waiter.wait", [long], timeout=0.5)
+    assert err.value.code == "timeout" and time.monotonic() - start < 2, err.value
+    assert box.call("waiter.ping") == "alive"
+
+
 # --- loading checks ---------------------------------------------------------------
 
 FOLDER = {

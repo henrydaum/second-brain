@@ -28,7 +28,7 @@ from typing import Any
 from kernel import paths, security, validator
 from kernel.syscalls import config
 from kernel.dispatch import Dispatcher
-from kernel.security import Chain
+from kernel.security import Cancel, Chain
 from kernel import loader, wire
 from kernel.sandbox import OWN, Owned, invoke, prepare
 from kernel.manifest import Manifest, read_script
@@ -40,6 +40,7 @@ START_TIMEOUT = 60.0       # seconds to import the code and answer 'ready'
 LOAD_TIMEOUT = 60.0        # seconds on_load may run — or the plugin's own 'timeout', when that is longer...
 LOAD_TIMEOUT_MAX = 600.0   # ...up to this: a hanging on_load holds up every other load, and shutdown
 STOP_GRACE = 5.0           # seconds for calls in flight to finish, then for on_unload, then to exit
+TIMEOUT_GRACE = 2.0        # seconds a call over its time limit gets to end once its waits are cancelled
 MEMORY_MB = 4096           # memory ceiling for a process box (Linux)
 MAX_REQUESTS = 64          # requests one process box may have waiting on the kernel at once
 MAX_CALLS = 128            # calls one box may be running at once; more are refused as 'busy'
@@ -82,6 +83,7 @@ class Box:
         self.log = logging.getLogger(f"box.{name.replace(':', '.')}")
         self._busy = 0
         self._idle = threading.Condition()
+        self.calls: dict = {}                             # the calls in flight into it: stop() cancels their waits
 
     # --- the interface ------------------------------------------------------------
     def start(self) -> None:
@@ -114,8 +116,11 @@ class Box:
 
     def stop(self, unload: bool = True) -> None:
         """Hide its capabilities, let calls in flight finish, run on_unload
-        (unless 'unload' is False, e.g. when on_load itself failed), end it."""
+        (unless 'unload' is False, e.g. when on_load itself failed), end it.
+        The calls in flight are cancelled first: a command or question they wait in ends now."""
         self.dispatcher.withdraw(self)
+        for state in list(self.calls.values()):
+            state.event.set()
         self.dispatcher.handles.end(self, STOP_GRACE)    # its open streams: or a read waiting in one would hold the stop up
         with self._idle:
             self._idle.wait_for(lambda: self._busy == 0, STOP_GRACE)
@@ -171,11 +176,12 @@ class Box:
 
 # --- process boxes -------------------------------------------------------------
 
-class _Call:
-    """One call in flight into a process box, with a clock that stops while the
-    user is being asked something (see Chain.clocks)."""
+class _Call(Cancel):
+    """One call in flight into a box, with a clock that stops while the user is
+    being asked something (see Chain.clocks); a Cancel too, set when the box stops."""
 
     def __init__(self, chain: Chain) -> None:
+        super().__init__()
         self.chain = chain
         self.done = threading.Event()
         self.answer: dict | None = None
@@ -210,7 +216,6 @@ class ProcessBox(Box):
         super().__init__(*a, **kw)
         self.memory_mb = memory_mb
         self.proc: subprocess.Popen | None = None
-        self.calls: dict[int, _Call] = {}
         self.ids = itertools.count(1)
         self.write_lock = threading.Lock()
         self.ready = threading.Event()
@@ -249,8 +254,16 @@ class ProcessBox(Box):
         try:
             self._send({"k": "call", "id": cid, "caller": chain.caller, "tags": dict(chain.tags),
                         "method": method, "args": args, "kwargs": kwargs})
+            cut = None                                   # when it ran out of time and what it waits in was cancelled
             while not state.done.wait(0.05):
-                if timeout is not None and state.running_time() > timeout:
+                if self.mode == "script" and state.chain.cancelled:    # a script's process is its run alone: end it
+                    self._kill()
+                    raise Failed(f"{self.name}: stopped, because the work that ran it was cancelled", "cancelled")
+                if timeout is not None and cut is None and self.mode != "script" and state.running_time() > timeout:
+                    self.log.warning("%s ran longer than %.0fs; cancelling what it waits in", method, timeout)
+                    state.event.set()                    # a command or question ends; only a call that runs on is killed
+                    cut = time.monotonic()
+                elif timeout is not None and state.running_time() > timeout and (cut is None or time.monotonic() - cut > TIMEOUT_GRACE):
                     self.why = f"{method} ran longer than {timeout:.0f}s, so the box was stopped"
                     self.log.error("%s", self.why)
                     self._kill()
@@ -258,6 +271,8 @@ class ProcessBox(Box):
         finally:
             self.calls.pop(cid, None)
         answer = state.answer or {}
+        if cut is not None:                              # over its time, however it ended: the limit holds; the box lives
+            raise Failed(f"{self.name}: {method} ran longer than {timeout:.0f}s and was cancelled", "timeout")
         if answer.get("ok"):
             self.stderr_tail.clear()                     # keep crash reports about what came after
             return answer.get("value")
@@ -419,6 +434,7 @@ class InlineBox(Box):
 
     def _call(self, method, args, kwargs, chain, timeout):
         clock = _Call(self._enter(chain))                 # the same pausable clock a process box's call has
+        self.calls[id(clock)] = clock
         token = _current.set(clock.chain.timed(clock))
         who = (chain.caller, dict(chain.tags))           # for sdk.caller and sdk.context
         try:
@@ -437,6 +453,7 @@ class InlineBox(Box):
             self.log.exception("%s raised", method)
             raise Failed(f"{type(e).__name__}: {e}", "error") from e
         finally:
+            self.calls.pop(id(clock), None)
             _current.reset(token)
 
     def _setting(self, key: str, value: Any) -> None:
@@ -478,6 +495,11 @@ def _with_grace(fn, timeout: float, clock: _Call, box: Box):
     t.start()
     while t.is_alive() and not box.dead and clock.running_time() < timeout:
         t.join(0.05)
+    if t.is_alive() and not box.dead:                # over its time: cancel what it waits in, and give it a moment
+        clock.event.set()
+        t.join(TIMEOUT_GRACE)
+        if not t.is_alive():
+            raise Failed(f"did not finish within {timeout:.0f}s and was cancelled", "timeout")
     if t.is_alive() and box.dead:
         raise Terminated()
     if t.is_alive():
