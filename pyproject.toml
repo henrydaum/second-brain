@@ -6,7 +6,7 @@ requires-python = ">=3.12"
 dependencies = []
 
 [project.optional-dependencies]
-dev = ["pytest"]
+dev = ["pytest", "pytest-xdist"]
 
 [tool.setuptools]
 packages = []   # nothing is installed: main.py and the tests run from the checkout, and a box must not find kernel/ on its path

@@ -30,13 +30,13 @@ Read these four files, in this order:
 
 ## How to run and check things
 
-    python -m venv .venv && .venv/bin/pip install -e .[dev]   # no runtime dependencies; dev adds pytest
+    python -m venv .venv && .venv/bin/pip install -e .[dev]   # no runtime dependencies; dev adds pytest and pytest-xdist
     .venv/bin/python main.py                                  # the REPL; /help lists the commands
-    .venv/bin/python -m pytest -q -p no:cacheprovider         # about 460 tests, about 5 minutes
+    .venv/bin/python -m pytest -q -p no:cacheprovider -n 8    # about 460 tests: under a minute on 8 workers, 5 one at a time
 
 On Windows: `py -3 -m venv .venv`, then `.venv\Scripts\python` wherever `.venv/bin/python` is written. The tests about symlinks are skipped unless the account may make them (Developer Mode, or an administrator). To script a REPL session there, `pip install pywinpty` into the venv for a pseudo-console. Python's temp folder must be outside the checkout: the kernel refuses to write test data into its own code folder, and Python falls back to the current folder when it cannot write to `%TEMP%`.
 
-- While you work, run the test files for what you touched. Run the full suite once at the end, and never two full runs at once: several tests are timing-sensitive and fail under load. If a test fails once, run it alone before you believe it.
+- While you work, run the test files for what you touched. Run the full suite once at the end, on 8 workers (`-n 8`), and never two full runs at once: several tests are timing-sensitive and fail under load. 8 workers ran clean three times out of three on a 20-core machine; 20 (`-n auto`) took 25 s but failed a test or two most runs (KI-77, and the runaway-call note in KNOWN_ISSUES). If a test fails once, run it alone before you believe it.
 - **Drive the REPL after any change a person would see.** The bundled `mock` backend answers without a network. Type `use <tool> args {json}` to make it call a tool (`use read_file args {"path": "notes.md"}`). To script a session, run `main.py` under a pseudo-terminal with a scratch `SECOND_BRAIN_DATA`. The vcs plugin asks before its first `git add` and `git commit`; answer "2" (always) once.
 - No real model has been run end to end in the build environment, which had no internet. The OpenAI-compatible and Anthropic backends are tested against a fake server only. Try one with a real key before you trust it.
 
