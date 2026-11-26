@@ -11,6 +11,8 @@ the person's last message (see script.py for the full list):
     "fail rate_limit" / "fail auth" / "fail context"   that error, once
     anything else                "mock: <the text>"
 
+A summary request (a system message that starts "Summarize") gets at most 160 characters.
+
 Models: mock-small (8000 tokens), mock-large (200000) and mock-thinker (32000; it streams a few
 reasoning lines first). Usage is characters / 4; cached_tokens is the longest prefix this request
 shares with an earlier one, so a prompt whose start stays the same shows up as cached.

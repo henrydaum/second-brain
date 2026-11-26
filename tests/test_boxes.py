@@ -290,6 +290,7 @@ def test_a_runaway_call_is_killed(dispatcher):
     with pytest.raises(Failed) as err:
         box.call("env.slow", [30], timeout=0.5)
     assert err.value.code == "timeout" and time.monotonic() - start < 5
+    box.proc.wait(5)                                  # killed: on Windows the kill returns before the process has stopped
     with pytest.raises(Failed):
         box.call("env.keys")
 

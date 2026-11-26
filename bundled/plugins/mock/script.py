@@ -13,7 +13,8 @@ What the mock reads is the person's last message (context notes skipped):
     "fail rate_limit|auth|context"   that error, once for this request
     anything else                "mock: <the text>"
 
-After the last planned calls have answered, the reply quotes what the tools said.
+After the last planned calls have answered, the reply quotes what the tools said. A request
+whose system message asks to "summarize" (compaction) gets a short reply, as from a real model.
 """
 
 import json
@@ -44,7 +45,8 @@ FAILURES = {
     "context": ("mock: the conversation is too long for the model (asked for in the message)", "context_limit", False),
 }
 PREFERRED = ("path", "pattern", "query", "command", "name", "prompt", "text")
-SUMMARY_CHARS = 160                            # how much of each tool result the answer quotes
+SUMMARY_CHARS = 160                            # how much of each tool result the answer quotes, and of a summary
+SUMMARIZE = re.compile(r"\s*summari[sz]e\b", re.IGNORECASE)
 
 
 class MockFailure(Exception):
@@ -411,6 +413,8 @@ def reply(request, seen=None, failed=None, sleep=time.sleep):
     else:
         say = SAY_STEP.match(text) or SAY.search(text)
         full = " ".join(say.group(1).split()) if say else f"mock: {text}"
+        if any(m.get("role") == "system" and SUMMARIZE.match(str(m.get("content") or "")) for m in messages):
+            full = full if len(full) <= SUMMARY_CHARS else full[:SUMMARY_CHARS - 3] + "..."   # a summary is short
     for i, piece in enumerate(pieces(full)):
         if i:
             sleep(PAUSE)

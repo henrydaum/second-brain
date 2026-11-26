@@ -102,7 +102,8 @@ def under(path: str, root: str) -> str:
         return "."
     for sep in ("/", "\\"):
         if path.startswith(root + sep):
-            return path[len(root) + 1:]
+            rel = path[len(root) + 1:]
+            return rel.replace("\\", "/") if "\\" in root else rel     # a Windows path: show one separator
     return path
 
 

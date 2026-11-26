@@ -230,7 +230,9 @@ class Vcs(Plugin):
         return f"{title}, turn {turns}" if turns else f"{title}, before its first turn"
 
     def _gitdir(self, sdk):
-        return posixpath.join(sdk.paths.get("workspace"), repo.FOLDER, repo.NAME)
+        workspace = sdk.paths.get("workspace")
+        sep = "\\" if "\\" in workspace else "/"                  # shown to people: one separator on Windows
+        return sep.join((workspace.rstrip(sep), repo.FOLDER, repo.NAME))
 
     def _ensure_repo(self, sdk):
         gitdir = self._gitdir(sdk)
