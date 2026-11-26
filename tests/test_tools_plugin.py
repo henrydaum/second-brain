@@ -66,7 +66,7 @@ def put(folder, name, text):
     folder = paths.WORKSPACE.path / folder
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / name
-    path.write_text(textwrap.dedent(text))
+    path.write_text(textwrap.dedent(text), encoding="utf-8", newline="\n")     # the same bytes on every platform
     return path
 
 

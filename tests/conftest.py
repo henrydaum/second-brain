@@ -1,5 +1,7 @@
 import logging
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -7,6 +9,20 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from kernel import log, paths  # noqa: E402
+
+
+def _symlinks_work() -> bool:
+    """Windows lets an account make symlinks only with Developer Mode on, or as an administrator."""
+    with tempfile.TemporaryDirectory() as d:
+        try:
+            os.symlink(d, os.path.join(d, "link"))
+            return True
+        except OSError:
+            return False
+
+
+SYMLINKS = _symlinks_work()
+needs_symlinks = pytest.mark.skipif(not SYMLINKS, reason="this account may not make symlinks (Windows without Developer Mode)")
 
 
 @pytest.fixture(autouse=True)

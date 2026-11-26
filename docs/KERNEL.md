@@ -693,6 +693,22 @@ On Windows, `proc.stop` and shutdown end a command's tree only while the command
 | the watcher looks at the plugin folders | every 1 s; compares file hashes every 30th look | `INTERVAL`, `RESYNC`, kernel/watcher.py |
 | the log file | 5 MB, 3 old copies kept | `MAX_BYTES`, `BACKUPS`, kernel/log.py |
 
+### What differs on Windows
+
+Run on Windows 11 with Python 3.14 (2026-11-26): the test suite, and a REPL
+session with the mock backend. The kernel and the bundled plugins work
+there; these are the differences.
+
+| what | on Windows | where |
+|---|---|---|
+| a plugin's memory ceiling (`memory_mb`) | not applied | `MEMORY_MB`, kernel/boxes.py |
+| `proc.stop` and shutdown | end a command's tree only while the command itself is still running (above) | kernel/syscalls/proc.py |
+| `shell="default"` | cmd.exe, not /bin/sh: only a line of plain words is read, so a line with `&&` or `|` always asks, with no "always" (POLICY.md §2; KI-73). A list with no shell is judged as on Linux | `WINDOWS`, kernel/commands.py; `_invocation`, kernel/syscalls/proc.py |
+| symlinks | an account may make them only with Developer Mode on, or as an administrator; without that, the guards against links were not exercised there (their tests skip) | kernel/manifest.py, kernel/syscalls/fs.py |
+| closing a `net.http` stream from another thread | does not end a read waiting on it: the read ends at the server's next line or at the read limit (KI-72) | `_hang_up`, kernel/syscalls/net.py |
+| a connection to a closed port on this computer | refused after about 2 s of retries, not at once; below that `timeout=` it is reported as `timeout`, not `unreachable` | kernel/syscalls/net.py |
+| the data folder | `%LOCALAPPDATA%\Second Brain` | kernel/paths.py |
+
 ### The settings, for comparison
 
 Five, all the kernel's own, kept in settings.json: `kernel.workspace`,

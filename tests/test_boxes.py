@@ -18,7 +18,7 @@ import time
 
 import pytest
 
-from conftest import log_lines
+from conftest import log_lines, needs_symlinks
 from kernel import paths
 from kernel.syscalls.log import Log
 from kernel.boxes import InlineBox, ProcessBox, boot, open_plugin, run_script
@@ -67,11 +67,11 @@ def plugin(name, source, tree="bundled", folder=None):
         for rel, text in source.items():
             p = base / folder / rel
             p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(textwrap.dedent(text))
+            p.write_text(textwrap.dedent(text), encoding="utf-8")
         return manifest.read(base / folder)
     base.mkdir(parents=True, exist_ok=True)
     p = base / f"{name}.py"
-    p.write_text(textwrap.dedent(source))
+    p.write_text(textwrap.dedent(source), encoding="utf-8")       # Python reads source as UTF-8, whatever the locale
     return manifest.read(p)
 
 
@@ -336,6 +336,7 @@ def test_what_runs_is_what_was_checked(dispatcher, logfile):
 
 
 
+@needs_symlinks
 def test_symlinked_plugin_files_are_refused(tmp_path):
     real = tmp_path / "real.py"
     real.write_text("from kernel import Plugin\nclass P(Plugin):\n    name = 'p'\n")

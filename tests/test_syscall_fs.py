@@ -6,6 +6,8 @@ call's own promises: relative paths mean the workspace, and reads, listings and 
 bounded and never follow links out or block.
 """
 import os
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -15,6 +17,7 @@ from kernel.dispatch import Dispatcher
 from kernel.security import Chain
 from kernel import Failed
 from test_boxes import plugin
+from conftest import SYMLINKS, needs_symlinks
 
 
 @pytest.fixture
@@ -59,23 +62,26 @@ def test_files_and_folders_round_trip_in_the_workspace(fs, monkeypatch):
     assert code(lambda: fs("write", "x.txt", b"bytes")) == "invalid_argument"
     import kernel.syscalls.fs as fsmod
     monkeypatch.setattr(fsmod, "MAX_READ", 10)
-    assert code(lambda: fs("read", "/proc/self/status")) == "too_large"     # small-looking files too
+    if sys.platform == "linux":
+        assert code(lambda: fs("read", "/proc/self/status")) == "too_large"     # small-looking files too
 
 
 def test_list_and_search_stay_inside_and_never_block(fs, tmp_path):
     for rel in ("p/a.py", "p/sub/c.py", "p/.git/objects/x"):
         fs("write", rel, "alpha")
     deep = fs("list", "p", glob="**/*.py", recursive=True)
-    assert [os.path.relpath(e, paths.WORKSPACE.path / "p") for e in deep["entries"]] == ["a.py", "sub/c.py"]
+    assert [Path(e).relative_to(paths.WORKSPACE.path / "p").as_posix() for e in deep["entries"]] == ["a.py", "sub/c.py"]
     assert not any(".git" in e for e in fs("list", "p", recursive=True, files_only=True)["entries"])
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "secret.txt").write_text("alpha")
-    os.symlink(outside, paths.WORKSPACE.path / "p" / "link")
-    os.mkfifo(paths.WORKSPACE.path / "p" / "fifo")
+    if SYMLINKS:
+        os.symlink(outside, paths.WORKSPACE.path / "p" / "link")
+    if hasattr(os, "mkfifo"):                                                  # not on Windows
+        os.mkfifo(paths.WORKSPACE.path / "p" / "fifo")
+        assert code(lambda: fs("read", "p/fifo")) == "invalid_argument"
     assert not any("secret" in e for e in fs("list", "p", recursive=True)["entries"])   # links are not followed
     assert sorted(fs("search", "alpha", path="p", mode="files")["results"]) == ["a.py", "sub/c.py"]
-    assert code(lambda: fs("read", "p/fifo")) == "invalid_argument"
 
 
 def test_the_kernels_own_files_are_out_of_reach(fs):
@@ -92,6 +98,7 @@ def test_the_kernels_own_files_are_out_of_reach(fs):
     assert fs("search", "hunter2", path=str(paths.DATA_DIR))["results"] == []
 
 
+@needs_symlinks
 def test_no_link_or_move_reaches_the_kernels_own_files(fs, tmp_path):
     store.write("settings", {"notes.secret_api_key": "hunter2"})
     os.symlink(paths.DATA_DIR, paths.WORKSPACE.path / "data_link")

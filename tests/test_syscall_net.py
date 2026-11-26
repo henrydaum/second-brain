@@ -162,6 +162,7 @@ def test_no_reply_is_a_retryable_failure(http, server, monkeypatch):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         closed = s.getsockname()[1]
+    monkeypatch.setattr(net, "TIMEOUT", 5.0)        # Windows retries a refused connection for about 2 s before saying so
     err = failure(http, f"http://127.0.0.1:{closed}/")
     assert (err.code, err.retryable) == ("unreachable", True)
 

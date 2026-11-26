@@ -14,6 +14,13 @@ from kernel.security import FREE, Ask, Chain, Never, Refused
 from kernel.syscalls import Caller
 
 
+@pytest.fixture(autouse=True)
+def posix_default(monkeypatch):
+    """"default" is /bin/sh here, wherever the tests run: the sh rules are pure, so they are pinned
+    on Windows too. test_other_shells_are_not_split sets it back to cmd.exe for itself."""
+    monkeypatch.setattr(commands, "WINDOWS", False)
+
+
 @pytest.fixture
 def caller(data_dir):
     paths.ensure_layout()

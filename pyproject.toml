@@ -8,5 +8,8 @@ dependencies = []
 [project.optional-dependencies]
 dev = ["pytest"]
 
+[tool.setuptools]
+packages = []   # nothing is installed: main.py and the tests run from the checkout, and a box must not find kernel/ on its path
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

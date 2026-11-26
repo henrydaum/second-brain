@@ -6,6 +6,8 @@ Plugin tests (see tests/README.md): the agent's turn end to end. Subagents under
 (nobody to answer means no; a child is refused what its parent was asked).
 """
 import json
+import os
+import sys
 import textwrap
 
 import pytest
@@ -371,13 +373,14 @@ def asking(tmp_path, logfile, monkeypatch):
 
 
 def test_a_subagent_is_refused_what_its_parent_is_asked(asking, tmp_path):
-    command = '{"command": ["python3", "-c", "print(41 + 1)"]}'
+    python = "python3" if os.name != "nt" else sys.executable                       # on Windows python3 may be a Store stub
+    command = json.dumps({"command": [python, "-c", "print(41 + 1)"]})
     asking.person.answers = ["once"]
     c = call(asking, "driver.say", "use tools__run_command args " + command)
     events = call(asking, "driver.run", c)
     result = [e for e in events if e["type"] == "tool_result"][0]
     assert "42" in result["result"], result                                        # the parent's own tool asked, and ran
-    asked = lambda: [q for q in asking.person.asked if "python3" in q.detail]     # (the vcs hook asks about git too)
+    asked = lambda: [q for q in asking.person.asked if "41 + 1" in q.detail]      # (the vcs hook asks about git too)
     assert len(asked()) == 1
     prompt = json.dumps({"prompt": "use tools__run_command args " + command})
     c = call(asking, "driver.say", "use subagents__spawn_subagent args " + prompt)

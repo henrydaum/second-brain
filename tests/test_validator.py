@@ -3,6 +3,8 @@
 Pure standard library plus the SDK is trusted; a way around the SDK is refused with the SDK way named;
 a library the validator cannot see into (or code it cannot follow) loads, but untrusted.
 """
+import shlex
+
 import pytest
 
 from kernel.validator import ALLOWED_DUNDERS, PURE_MODULES, validate
@@ -129,11 +131,14 @@ def test_only_the_plugin_api_names_are_reachable_through_the_kernel(tmp_path, so
     assert not r.ok and "kernel" in r.errors[0].message, r.render()
 
 
+_SHLEX_OS = pytest.mark.skipif(not hasattr(shlex, "os"), reason="shlex no longer imports os (Python 3.14)")
+
+
 @pytest.mark.parametrize("source,what", [
-    ("import shlex\nshlex.os.remove('x')", "shlex.os"),
+    pytest.param("import shlex\nshlex.os.remove('x')", "shlex.os", marks=_SHLEX_OS),
     ("import random as r\nr._os.system('x')", "random._os"),
     ("import io\nio.FileIO('x')", "io.FileIO"),
-    ("import shlex\ngetattr(shlex, 'os')", "shlex.os"),
+    pytest.param("import shlex\ngetattr(shlex, 'os')", "shlex.os", marks=_SHLEX_OS),
     ("import posixpath\nposixpath.exists('/etc')", "posixpath.exists"),
     ("import traceback\nx = traceback.FrameSummary('/etc/hostname', 1, 'x').line", "traceback.FrameSummary"),
     ("import codecs\ncodecs.open('x')", "codecs.open"),

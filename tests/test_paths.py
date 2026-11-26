@@ -1,6 +1,9 @@
 """Where things live: data outside the checkout, and the three trees in the order that shadows
 (tenet 6: the workspace shadows installed, which shadows bundled)."""
+import os
 from pathlib import Path
+
+import pytest
 
 from kernel import paths
 
@@ -24,6 +27,7 @@ def test_trees_in_precedence_order(data_dir):
         assert d.is_dir(), d
 
 
+@pytest.mark.skipif(os.name == "nt", reason="'/srv/data' is not an absolute path on Windows")
 def test_an_empty_or_relative_xdg_data_home_is_ignored(monkeypatch):
     monkeypatch.setattr(paths.sys, "platform", "linux")
     monkeypatch.delenv("SECOND_BRAIN_DATA", raising=False)

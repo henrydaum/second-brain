@@ -112,7 +112,7 @@ def test_an_approval_is_put_on_the_stream_and_answered_over_http(base, tmp_path)
     c = ask(f"{base}/api/conversations", {})[1]["id"]
     stream = Stream(f"{base}/api/conversations/{c}/events")
     target = tmp_path / "outside.txt"
-    ask(f"{base}/api/conversations/{c}/messages", {"text": 'use write_file args {"path": "%s", "text": "x"}' % target})
+    ask(f"{base}/api/conversations/{c}/messages", {"text": 'use write_file args {"path": %s, "text": "x"}' % json.dumps(str(target))})
     dialog = stream.sees(lambda e: e["type"] == "dialog")["dialog"]
     assert dialog["kind"] == "approval" and str(target) in dialog["body"]
     assert {"once", "no"} <= {o["answer"] for o in dialog["options"]}

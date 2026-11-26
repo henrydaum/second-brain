@@ -15,6 +15,7 @@ from kernel.security import FREE, Ask, Chain, Never, Policy, Refused
 from kernel.syscalls import Caller
 from kernel.validator import validate
 from kernel import Denied, manifest
+from conftest import SYMLINKS
 
 USER = Chain("user", ("cleaner",))
 ASK = Ask("Delete something", "a.txt")
@@ -162,8 +163,9 @@ def test_writes(caller, tmp_path):
                 paths.DATA_DIR / ".settings.x.tmp", paths.DATA_DIR / "Settings.JSON", paths.LOGS / "x.log", paths.INSTALLED.path / "p" / "plugin.py",
                 paths.DATA_DIR / "uninstall" / "p.py", paths.ROOT_DIR / "kernel" / "security.py"):
         assert isinstance(rule({"path": str(own)}), Never), own
-    (paths.WORKSPACE.path / "link").symlink_to(paths.DATA_DIR / "settings.json")
-    assert isinstance(rule({"path": "link"}), Never)                              # judged where it really points
+    if SYMLINKS:
+        (paths.WORKSPACE.path / "link").symlink_to(paths.DATA_DIR / "settings.json")
+        assert isinstance(rule({"path": "link"}), Never)                          # judged where it really points
     security.remember("fs.write", [str(paths.DATA_DIR)], kind="deny")              # an "always deny" above the workspace
     assert rule({"path": "notes/today.md"}) is FREE                               # leaves the workspace free
 
