@@ -91,7 +91,7 @@ Every open entry was reproduced by running it: in the two bug hunts of 2026-11-2
 | ID | Severity | Component | Issue | Suggested fix |
 |---|---|---|---|---|
 | KI-46 | High | agent, console | **A workspace tool named like a bundled one (`todo`, `info`) renames both**, and the name the model was taught stops working. A workspace command named `quit` or `stop` replaces the console's. | agent ~4, console ~3 |
-| KI-43 | Medium | agent, tools, console | **/stop does not stop a running tool**; it waits up to 120 s, and words typed after /stop are never answered. | agent ~8, console ~6, or tools ~15 |
+| KI-43 | Medium | agent, console | **Words typed during a turn that is then stopped are never answered.** The agent picks up words typed while it runs only when it ends a turn normally, and the console answers only words typed after TurnEnded. (/stop itself now stops a running tool at once: see Fixed.) | agent ~3 or console ~6 |
 | KI-44 | Medium | vcs | **/undo leaves the files the undone turn created** and says "files: unchanged". It restores the whole workspace, so it also reverts another conversation's later edits. Its approval shows a raw commit hash. | vcs ~6 |
 | KI-45 | Medium | console | **While a question is showing, everything typed is its answer**: /quit, /stop, even a pasted key ("/quit" was stored as an API key). | console |
 | KI-48 | Medium | tools | **The `info` tool says "no plugin named X" for a plugin the validator refused**, though the prompt sends the agent there to learn why. | ~4 lines |
@@ -134,7 +134,7 @@ Small things, not worth an ID each. Give one an ID when it starts to matter.
 ## Feature gaps
 
 1. **A child process you can talk to.** `proc.start` gives no stdin and only a log file, so an MCP server, language server or persistent shell over stdio cannot be driven. About 50 lines.
-2. **Cancelling a call in flight.** Only streams can be closed; a slow tool runs to its end after /stop. About 40 lines, or 15 in the tools plugin.
+2. *(Closed 2026-11-26: `sdk.threading.cancel` and closing a stream cancel what the work waits in: a command, a question, a join. Not yet used for quitting (KI-13, KI-21), a call over its time limit (KI-19) or a script.)*
 3. *(Closed 2026-11-24: `sdk.net.listen`, and the bundled `http` front end.)*
 4. *(Closed 2026-11-25: `/config` shows and changes any plugin's settings and secrets, running or not; `/permissions` lists and removes standing answers; a plugin's `on_setting` hook hears a change.)*
 5. *(Closed 2026-11-25: `/permissions` lists the standing answers and `/permissions remove <number>` takes one back, through `approvals.forget`.)*
@@ -154,6 +154,7 @@ Proved buildable on the SDK as it is: tool hooks, slash commands from plugins, s
 
 | ID | what it was | fixed |
 |---|---|---|
+| KI-43 | (The /stop half.) /stop waited for a running tool (up to its 120 s, or 600 s with a longer timeout) and for a quiet model. The agent now runs every tool on a thread and `stop` cancels those threads and closes the model's reply: a stopped `ping -n 30` turn ended 0.45 s after /stop instead of at 29.5 s, a quiet model 0.3 s after instead of at 30.2 s. Kernel +63 lines (cancel flags on the chain). | 2026-11-26 |
 | KI-72 | On Windows, closing a `net.http` stream from another thread did not end a read waiting on it: Windows wakes a blocked `recv` only when the socket is really closed, and `close()` waits for the response's reader to let go. `_hang_up` now detaches and closes the socket after the shutdown, on Windows only (2 kernel lines). | 2026-11-26 |
 | KI-49 | `/model add`, choosing Mock, asked to reach api.openai.com when an OpenAI key was stored. Gone with the mock backend, removed this day. | 2026-11-26 |
 | KI-74 | On Windows `list_files` showed `deep\b.txt` and vcs showed its repository as `...\workspace/.secondbrain/vcs.git`; both now use the path's own separator. | 2026-11-26 |

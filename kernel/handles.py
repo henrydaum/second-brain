@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from typing import Any, TYPE_CHECKING
 
 from kernel import wire
+from kernel.security import Cancel
 from kernel.sandbox import RELEASE, STREAM_NEXT, Owned, check_arguments
 from kernel.sdk import Failed, Handle
 
@@ -30,6 +31,7 @@ class _Entry:
     local: str
     stream: bool
     holders: set[str] = field(default_factory=set)
+    reading: Cancel | None = None          # the read inside the generator now: close() cancels its waits
 
 
 class Kernel:
@@ -107,7 +109,11 @@ class Handles:
         entry = self._use(handle, chain.caller)
         if not entry.stream:
             raise Failed("that handle is not a stream", "invalid_argument")
-        batch = entry.owner.call(STREAM_NEXT, [Handle(entry.local, True)], {}, chain)
+        entry.reading = cancel = Cancel()
+        try:                                              # a close from another thread cancels what the body waits in
+            batch = entry.owner.call(STREAM_NEXT, [Handle(entry.local, True)], {}, chain.timed(cancel))
+        finally:
+            entry.reading = None
         if chain.caller not in entry.holders:             # its provider (or this reader) stopped while the read was inside
             raise Failed(f"the stream was cut: '{entry.owner.name}' or its reader stopped", "unknown_handle")
         if batch.get("done"):
@@ -116,9 +122,12 @@ class Handles:
         return batch
 
     def close(self, chain: "Chain", handle: Any) -> None:
-        """End a stream early; the provider's generator finishes (its finally runs)."""
+        """End a stream early; the provider's generator finishes (its finally runs). A read
+        in it now has its waits cancelled: a command, a question, a join."""
         entry = self._use(handle, chain.caller)
         self._forget(handle.token)
+        if entry.reading is not None:
+            entry.reading.event.set()
         if not entry.owner.dead:
             entry.owner.call(RELEASE, [Handle(entry.local, entry.stream)], {}, chain, timeout=call_limit(entry.owner))
 

@@ -160,7 +160,12 @@ the chain "plugin → name"; a plugin's timers go when it unloads.
 `threading` runs a plugin's own methods on kernel threads:
 `sdk.threading.start("_fetch", {...})` is one more call into the plugin's
 box on the chain of the call that started it, and `join(ids)` collects the
-results; a plugin's threads are forgotten when it unloads. A syscall that
+results; a plugin's threads are forgotten when it unloads. Each thread adds a
+`Cancel` flag to its chain (security.py), among the clocks, so every call
+beneath it carries it, across boxes; `threading.cancel(id)` sets it, and so
+does closing a stream, for the read inside its generator (handles.py). Only
+the calls that wait check it: `proc.run`, a dialog, `join`. Dispatch never
+does, so cleanup after a cancel can still use the SDK. A syscall that
 yields (`net.http(stream=True)`) answers a stream the kernel itself owns.
 `net.listen(port, "_handle")` is the way in (`syscalls/listen.py`): the
 kernel binds 127.0.0.1:port itself, with the standard library's threaded

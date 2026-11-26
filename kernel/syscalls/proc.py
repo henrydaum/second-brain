@@ -59,7 +59,13 @@ class Proc:
         out, err = _Capped(popen.stdout), _Capped(popen.stderr)
         deadline = time.monotonic() + timeout
         try:
-            popen.wait(timeout)
+            while popen.poll() is None:                 # in steps, so a cancelled caller is seen
+                if caller.chain.cancelled:
+                    _end([popen], grace=0)
+                    raise Failed(f"'{command}' was stopped: the work it was part of was cancelled", "cancelled")
+                if time.monotonic() > deadline:
+                    raise subprocess.TimeoutExpired(command, timeout)
+                time.sleep(0.05)
             for reader in (out, err):           # something it left running may still hold the pipes
                 reader.join(max(0.0, deadline - time.monotonic()))
                 if reader.is_alive():

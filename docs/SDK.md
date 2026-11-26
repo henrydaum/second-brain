@@ -484,6 +484,8 @@ The rules:
 ```python
 sdk.threading.start(method, args=None) -> str      # run one of your own methods on a thread; the thread's id
 sdk.threading.join(ids, timeout=None)              # their return values in order; None if the time ran out
+sdk.threading.cancel(id) -> bool                   # cancel one: what it waits in ends; True if it was running
+sdk.threading.cancelled() -> bool                  # was the work you are in cancelled? (for a loop of your own)
 ```
 To do several things at once, or to keep something going after a call has
 returned, start your own methods on threads — the kernel's threads, so it
@@ -523,6 +525,16 @@ The rules:
 - Threads end with the plugin: stopping or reloading it does not wait for
   them, their ids are forgotten, and one still running ends at its next SDK
   call. Tell yours to finish in `on_unload` (an `Event` they check).
+- `cancel(id)` cancels a thread of yours, and everything it does
+  beneath it on the chain, in any plugin: the waits in it end with
+  `sdk.Failed`, code `cancelled` — `proc.run` kills its command,
+  `dialog.ask` withdraws its question (an approval counts as no answer),
+  `join` stops waiting. Closing a stream from another thread does the same
+  to the read inside its generator. Python that never calls the SDK is not
+  interrupted: a long loop of your own asks `sdk.threading.cancelled()`.
+  Every other SDK call still works after a cancel, so cleanup (closing,
+  logging, writing state) runs as usual. `join` still returns the thread's
+  result, or raises its failure; an id that is not yours is `not_found`.
 - At most 32 threads of one plugin run at once; a `start` beyond that
   raises `too_many` (retryable) — run that piece on the thread you are on
   instead, or wait for one to finish. Finished threads wait to be joined

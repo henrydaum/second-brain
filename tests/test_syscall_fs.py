@@ -103,7 +103,8 @@ def test_no_link_or_move_reaches_the_kernels_own_files(fs, tmp_path):
     store.write("settings", {"notes.secret_api_key": "hunter2"})
     os.symlink(paths.DATA_DIR, paths.WORKSPACE.path / "data_link")
     os.symlink(store.path("settings"), paths.WORKSPACE.path / "file_link")
-    for sneaky in ("data_link/settings.json", "file_link", f"/proc/self/root{store.path('settings')}"):
+    linux = [f"/proc/self/root{store.path('settings')}"] if sys.platform.startswith("linux") else []
+    for sneaky in ["data_link/settings.json", "file_link", *linux]:
         assert code(lambda: fs("read", sneaky)) == "protected", sneaky
         assert code(lambda: fs("write", sneaky, "{}")) == "protected", sneaky
     fs("write", "evil/settings.json", "{}")

@@ -101,8 +101,8 @@ class Dialogs:
 
     def ask(self, dialog: Dialog, chain: Chain | None = None) -> Any:
         """Put the dialog to every answerer; return the first valid answer, or
-        None if nobody gave one (nobody could, every answerer passed, or the
-        kernel stopped). Time spent here does not count against the callers'
+        None if nobody gave one (nobody could, every answerer passed, the
+        kernel stopped, or the chain's work was cancelled). Time spent here does not count against the callers'
         timeouts."""
         chain = chain or Chain()
         with chain.paused(), self._lock:
@@ -131,8 +131,8 @@ class Dialogs:
             try:
                 label, value = answers.get(timeout=POLL)
             except queue.Empty:
-                if self._closed.is_set():
-                    logger.info("dialog %s (%s): the kernel is stopping; no answer", dialog.id, dialog.title)
+                if self._closed.is_set() or chain.cancelled:
+                    logger.info("dialog %s (%s): the kernel is stopping or the work was cancelled; no answer", dialog.id, dialog.title)
                     break
                 # A dialog plugin that went away mid-question (unloaded, died) will not answer;
                 # an inline one cannot even fail, its thread just stays wherever it was.

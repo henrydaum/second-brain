@@ -2,6 +2,8 @@
 
     id = sdk.threading.start("_poll", {"folder": "inbox"})      # self._poll(sdk, folder="inbox"), on a thread
     values = sdk.threading.join([id1, id2], timeout=None)       # their return values, or None if time ran out
+    sdk.threading.cancel(id)                                    # what it waits in ends with Failed 'cancelled'
+    if sdk.threading.cancelled(): ...                           # asked by a loop of your own that stops politely
 
 The method is any method of the plugin's own class (in a script: any function
 taking sdk first). The thread is the kernel's, and what runs on it is one more
@@ -17,6 +19,7 @@ import secrets
 import threading
 import time
 
+from kernel.security import Cancel
 from kernel.syscalls import Caller
 from kernel.sandbox import OWN
 from kernel.plugin import capability
@@ -45,7 +48,8 @@ class Threading:
             raise Failed(f"threads run your own methods by name, like '_poll'; not {method!r}", "invalid_argument")
         if not isinstance(args, (dict, type(None))):
             raise Failed("args must be a dict of keyword arguments, e.g. {'folder': 'inbox'}", "invalid_argument")
-        entry = {"id": secrets.token_urlsafe(12), "owner": box.key, "done": threading.Event(), "value": None, "error": None}
+        entry = {"id": secrets.token_urlsafe(12), "owner": box.key, "done": threading.Event(), "value": None, "error": None,
+                 "cancel": Cancel()}
         with self._lock:
             mine = [e for e in self._threads.values() if e["owner"] == box.key]
             done = [e for e in mine if e["done"].is_set()]
@@ -55,7 +59,7 @@ class Threading:
                 logger.debug("%s: a finished thread nobody joined is forgotten", caller.name)
                 del self._threads[done[0]["id"]]
             self._threads[entry["id"]] = entry
-        chain = dataclasses.replace(caller.chain, links=caller.chain.links[:-1])     # box.call adds the plugin back
+        chain = dataclasses.replace(caller.chain, links=caller.chain.links[:-1]).timed(entry["cancel"])   # box.call adds the plugin back
 
         def run() -> None:
             try:
@@ -72,7 +76,7 @@ class Threading:
     def join(self, caller: Caller, ids: list, timeout: float | None = None) -> list | None:
         """Wait for these threads of yours: their return values, in order, once all have
         finished (then they are forgotten), or None if 'timeout' seconds pass first. The
-        first one that failed raises its failure here."""
+        first one that failed raises its failure here; Failed 'cancelled' if your own work is cancelled meanwhile."""
         with self._lock:
             entries = [self._threads.get(i) if isinstance(i, str) else None for i in ids] if isinstance(ids, list) else [None]
         if any(e is None or e["owner"] != caller.key for e in entries):
@@ -81,8 +85,10 @@ class Threading:
             raise Failed("timeout is a number of seconds, or None to wait as long as it takes", "invalid_argument")
         end = None if timeout is None else time.monotonic() + timeout
         for e in entries:
-            if not e["done"].wait(None if end is None else max(0.0, end - time.monotonic())):
-                return None
+            while not e["done"].wait(0.1 if end is None else max(0.0, min(0.1, end - time.monotonic()))):
+                caller.chain.check()
+                if end is not None and time.monotonic() >= end:
+                    return None
         with self._lock:
             for e in entries:
                 self._threads.pop(e["id"], None)
@@ -90,6 +96,23 @@ class Threading:
             if e["error"] is not None:
                 raise e["error"]
         return [e["value"] for e in entries]
+
+    @capability("threading", label="cancel one of your threads")
+    def cancel(self, caller: Caller, id: str) -> bool:
+        """Cancel a thread of yours: the command, question, join or stream read it waits in, now or
+        later, ends with Failed 'cancelled'. True if it was still running. Its code runs on until then
+        (or until it asks cancelled()), and join still gives its result."""
+        with self._lock:
+            e = self._threads.get(id) if isinstance(id, str) else None
+        if e is None or e["owner"] != caller.key:
+            raise Failed("cancel takes an id that start() gave you", "not_found")
+        e["cancel"].event.set()
+        return not e["done"].is_set()
+
+    @capability("threading", label="ask whether your work was cancelled")
+    def cancelled(self, caller: Caller) -> bool:
+        """Whether the work you are in was cancelled (threading.cancel, or the stream it runs in was closed)."""
+        return caller.chain.cancelled
 
     def _drop(self, box) -> None:
         """A box is going: forget its threads (kernel/dispatch.py, withdraw). Those still

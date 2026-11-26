@@ -103,6 +103,7 @@ class DialogSyscall:
             raise Denied(f"'{caller.name}' asked you \"{dialog.title}\", and nobody was there to answer",
                          "unattended")
         answer = dialogs.ask(dialog, caller.chain)
+        caller.chain.check()                         # cancelled while it was open: not "nobody answered"
         if answer is None and dialogs.closed:
             raise Failed(f"'{caller.name}' asked you \"{dialog.title}\", and Second Brain stopped before it was answered",
                          "cancelled")

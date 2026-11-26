@@ -100,6 +100,21 @@ def strictest(*verdicts: Verdict) -> Verdict:
 
 # --- the call chain -----------------------------------------------------------------
 
+class Cancel:
+    """A flag that rides among a chain's clocks: once set, every wait beneath the
+    point it was added (a command, a question, a join) ends with Failed 'cancelled'.
+    threading.cancel and closing a stream set it. It is never checked by dispatch:
+    cleanup after a cancel still needs the SDK."""
+
+    def __init__(self) -> None:
+        self.event = threading.Event()
+
+    def pause(self) -> None:                # a clock among clocks: waiting for the person changes nothing
+        pass
+
+    resume = pause
+
+
 @dataclass(frozen=True)
 class Chain:
     """Who started the work, and the plugins it passed through, last = the caller.
@@ -129,6 +144,15 @@ class Chain:
 
     def timed(self, clock) -> "Chain":
         return replace(self, clocks=self.clocks + (clock,))
+
+    @property
+    def cancelled(self) -> bool:
+        """Was the work this chain is part of cancelled, anywhere along it?"""
+        return any(isinstance(c, Cancel) and c.event.is_set() for c in self.clocks)
+
+    def check(self) -> None:
+        if self.cancelled:
+            raise Failed(f"cancelled: the work '{self.caller}' was doing was stopped", "cancelled")
 
     def tagged(self, more: Any) -> "Chain":
         """This chain with more tags on top: they add or shadow, never remove."""

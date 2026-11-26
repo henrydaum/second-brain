@@ -4,13 +4,16 @@ Tenet 10 (threads): a thread runs one of your own methods, and only you can join
 Tenets 3 and 9: it is one more call into the plugin's box on the chain of the call that started it
 — same caller, same tags — and it keeps that chain after the starting call has returned.
 Tenet 5: the same in either kind of box; a failure is the joiner's, with its code; stopping a
-plugin does not wait for its threads.
+plugin does not wait for its threads. A cancel (threading.cancel, or closing the stream the work
+runs in) ends the command or join it waits in, beneath it on the chain.
 """
+import os
+import threading
 import time
 
 import pytest
 
-from kernel import paths
+from kernel import paths, security
 from kernel.boxes import open_plugin
 from kernel.dispatch import Dispatcher
 from kernel.security import Chain
@@ -86,6 +89,27 @@ class Worker(Plugin):
 
     def _size(self, sdk, thing):
         return sdk.other.size(thing)
+
+    def _long(self, sdk, argv):
+        return sdk.proc.run(argv, timeout=60)
+
+    def _joins(self, sdk, argv):
+        return sdk.threading.join([sdk.threading.start("_long", {"argv": argv})])
+
+    @capability("worker")
+    def cancel_after(self, sdk, method: str, args: dict, wait: float) -> object:
+        tid = sdk.threading.start(method, args)
+        time.sleep(wait)
+        sdk.threading.cancel(tid)
+        return sdk.threading.join([tid])
+
+    @capability("worker")
+    def long_stream(self, sdk, argv: list):
+        try:
+            yield "started"
+            yield sdk.proc.run(argv, timeout=60)
+        finally:
+            self.seen.append(["finally", sdk.threading.cancelled()])
 '''
 
 OTHER = '''
@@ -183,3 +207,28 @@ def test_stopping_a_plugin_does_not_wait_for_its_threads(d, tree):
     box.stop()
     assert time.monotonic() - began < 3
     assert next(o for o in d.syscall_objects if o.name == "threading")._threads == {}   # and they are forgotten
+
+
+LONG = ["ping", "-n", "30", "127.0.0.1"] if os.name == "nt" else ["sleep", "30"]
+
+
+@BOXES
+def test_a_cancel_ends_the_command_or_join_the_work_waits_in(d, tree):
+    security.remember("proc.run", [LONG[0]])
+    open_plugin(plugin("worker", WORKER, tree=tree), d)
+    for method in ("_long", "_joins"):                                     # a command; a join on a thread in one
+        began = time.monotonic()
+        with pytest.raises(Failed) as err:
+            call(d, "worker.cancel_after", method, {"argv": LONG}, 0.5)
+        assert err.value.code == "cancelled" and time.monotonic() - began < 3, (method, err.value)
+    chain = Chain("user").tagged({"by": "user"})
+    stream = call(d, "worker.long_stream", LONG)                           # a stream closed from another thread
+    assert d.dispatch(chain, "stream.next", [stream], {})["items"] == ["started"]
+    threading.Timer(0.5, lambda: d.dispatch(chain, "stream.close", [stream], {})).start()
+    began = time.monotonic()
+    assert d.dispatch(chain, "stream.next", [stream], {})["items"] == []   # its own reader let go: it just ends,
+    assert time.monotonic() - began < 3                                    # at once, not when the command would have
+    deadline = time.monotonic() + 5
+    while call(d, "worker.seen_now") != [["finally", True]] and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert call(d, "worker.seen_now") == [["finally", True]]               # its finally ran, and could use the SDK

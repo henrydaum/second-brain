@@ -103,10 +103,12 @@ class Agent(Plugin):
 
     @capability("agent", label="stop a running turn")
     def stop(self, sdk, conversation: str) -> bool:
-        """Ask the turn running on a conversation to stop at its next step or tool.
+        """Stop the turn running on a conversation, now.
 
-        The model call in flight is cut short (ModelSaid is marked interrupted), tools not yet
-        started are answered "cancelled", and the turn ends with reason "cancelled".
+        The model call in flight is cut short (ModelSaid is marked interrupted), even while the
+        model is quiet; a tool in flight has what it waits in cancelled (a command is killed, a
+        question withdrawn) and is answered with that error; tools not yet started are answered
+        "cancelled"; and the turn ends with reason "cancelled".
 
         Args:
             conversation: The conversation whose turn should stop.
@@ -118,7 +120,12 @@ class Agent(Plugin):
             state = self._turns.get(conversation)
             if state is not None:
                 state["stop"] = True
-                return True
+                model, threads = state["model"], list(state["threads"])
+        if state is not None:                            # cut what it waits in now: the model's reply, the tools' commands
+            if model is not None:
+                model.close()
+            self._cancel(sdk, threads)
+            return True
         try:
             return self._end_orphan(sdk, conversation)   # no turn runs here; one a dead run left open is closed
         except sdk.Failed:
@@ -272,7 +279,7 @@ class Agent(Plugin):
         sent back to the model. A backend's opaque "replay" (e.g. signed thinking blocks) is kept as
         body "replay" and goes back on that assistant message. Its "model" and "stop" are what the backend said ("" when it said nothing)."""
         text, thought, calls, usage, done, interrupted = [], [], [], {}, None, False
-        stream = sdk.llm.chat(messages, tools, profile)
+        stream = state["model"] = sdk.llm.chat(messages, tools, profile)    # stop() closes it: a quiet model is cut too
         for event in stream:
             if state["stop"]:
                 interrupted = True
@@ -290,6 +297,7 @@ class Agent(Plugin):
                 yield self._publish(sdk, conversation, dict(call, type="tool_call"))
             elif kind == "done":
                 done = event
+        state["model"] = None
         if interrupted:
             stream.close()
         interrupted = interrupted or done is None      # no last word: the stream was closed under us, with the turn
@@ -365,30 +373,43 @@ class Agent(Plugin):
             else:
                 answers[i] = self._call_tool(sdk, conversation, turn, address, args)
 
-        parallel = [i for i, p in enumerate(planned) if p[1] not in exclusive]
-        alone = [i for i, p in enumerate(planned) if p[1] in exclusive]
-        if len(parallel) == 1:
-            run(parallel[0])
-        elif parallel:
+        def on_threads(indices):                     # each on a thread of its own, so stop() can cancel what it waits in
             ids = {}
-            for i in parallel:
+            for i in indices:
                 if planned[i][3] is None and not state["stop"]:
                     try:
                         ids[i] = sdk.threading.start("_call_tool", {"conversation": conversation, "turn": turn,
                                                                     "address": planned[i][1], "args": planned[i][2]})
                     except sdk.Failed:               # no thread to be had (too many at once): it runs here, below
-                        pass
+                        continue
+                    with self._lock:
+                        state["threads"].add(ids[i])
+                        stopping = state["stop"]
+                    if stopping:                     # stop() came between the start and the line above
+                        self._cancel(sdk, [ids[i]])
             for i, thread in ids.items():
                 try:
                     answers[i] = sdk.threading.join([thread])[0]
                 except sdk.Failed as exc:            # the answer could not be carried back: that tool's error, not the turn's
                     answers[i] = {"error": f"failed ({exc.code}): {exc}"}
-            for i in parallel:
+                with self._lock:
+                    state["threads"].discard(thread)
+            for i in indices:
                 if answers[i] is None:
                     run(i)
-        for i in alone:
-            run(i)
+
+        on_threads([i for i, p in enumerate(planned) if p[1] not in exclusive])
+        for i in [i for i, p in enumerate(planned) if p[1] in exclusive]:
+            on_threads([i])
         return answers
+
+    @staticmethod
+    def _cancel(sdk, threads):
+        for thread in threads:
+            try:
+                sdk.threading.cancel(thread)
+            except sdk.Failed:                           # already joined and forgotten
+                pass
 
     def _call_tool(self, sdk, conversation, turn, address, args):
         """One tool call under the turn's scope; a failure becomes an error text."""
@@ -470,7 +491,7 @@ class Agent(Plugin):
 
     def _open(self, sdk, conversation, profile):
         """Take the conversation for one turn; Failed "busy" when this agent already runs one on it."""
-        state = {"stop": False, "step": 0, "turn": None, "profile": profile}
+        state = {"stop": False, "step": 0, "turn": None, "profile": profile, "model": None, "threads": set()}
         with self._lock:
             if conversation in self._turns:
                 raise sdk.Failed("a turn is already running in this conversation", "busy", retryable=True)
