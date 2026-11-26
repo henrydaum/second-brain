@@ -129,6 +129,10 @@ Small things, not worth an ID each. Give one an ID when it starts to matter.
 - settings.json is re-parsed from disk on the security hot path (`security.standing`, `Policy.mode` and `Policy.chosen`, and `security.code` for untrusted plugins). "Read live" is the reason, but it is an O(1 file) on the hottest path if call volume grows.
 - `Dispatcher.provide` finds a kind definer by iterating `self.offering` (a set), while `kinds.definitions` sorts by name; the lifecycle's name-ordered loading makes it converge, so this is latent only.
 - One unanswered dialog blocks every later dialog and approval (`Dialogs.ask` holds one lock across an unbounded wait). By design ("one person"), but it stalls the whole surface while one question is open.
+- `proc.run` checks for a cancel by polling every 50 ms and sleeping in between (kernel/syscalls/proc.py), so a command can return up to 50 ms after it ended; vcs runs a few `git` commands every turn. Inferred from the code, not measured. Fix: wait on the process for the 50 ms instead of sleeping (2 lines).
+- `net.http` does not watch the cancel flag: /stop during a slow non-streamed fetch or a download waits for its own timeout or its end. A streamed reply is cut (`_hang_up`).
+- A cancelled approval reads as "nobody answered" in the refusal (the tool's error after a /stop says "refused: ... and nobody answered"); the security check does not look at `chain.cancelled`.
+- `proc.run` on a chain that is already cancelled starts the command, then kills it at the first poll. A check before `_popen` would avoid the start (1 line).
 
 ## Feature gaps
 
