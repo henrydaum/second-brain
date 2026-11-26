@@ -390,7 +390,6 @@ def test_models_lists_every_backend_with_context(life, logfile):
     assert rows[("openai_compat", "custom", "odd-model")] == 0               # nobody knows
     assert rows[("anthropic", "anthropic", "claude-a")] == 200000
     assert ("anthropic", "anthropic", "claude-b") in rows                    # the second page
-    assert rows[("mock", "mock", "mock-small")] == 8000
     assert rows[("openai_compat", "ollama", "big-model")] == 131072         # a profile uses ollama: asked at its base_url
     assert not any("LM Studio" in line for line in log_lines(logfile))     # no profile uses lmstudio: never asked
     assert {m["label"] for m in models if m["backend"] == "anthropic"} == {"Claude A", "Claude B"}

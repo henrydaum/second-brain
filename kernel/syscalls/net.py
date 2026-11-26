@@ -390,6 +390,8 @@ def _hang_up(response) -> None:
     sock = getattr(getattr(response.fp, "raw", None), "_sock", None)
     if sock is not None:
         sock.shutdown(socket.SHUT_RDWR)
+        if os.name == "nt":                         # Windows wakes the read only when the socket is really closed,
+            socket.close(sock.detach())             # and close() waits for the reader to let go of it first
 
 
 # --- downloads ----------------------------------------------------------------------------

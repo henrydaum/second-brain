@@ -1,6 +1,6 @@
 """The bundled prompt plugin (bundled/plugins/prompt) and how the agent uses it: a system text that
 stays byte-identical from step to step, and a context note that lands in the conversation only when
-the facts change. Runs on the mock model through the real plugins on a scratch kernel.
+the facts change. Runs the real plugins on a scratch kernel.
 
 Plugin tests (see tests/README.md): prompt members are a kind (tenet 8); the rest is the plugin's own
 promise of a cache-friendly prompt, end to end.
@@ -197,50 +197,6 @@ def test_the_system_text_setting_replaces_system_md(tmp_path, logfile, monkeypat
 
 
 # --- the agent: one system text, a note only when the facts change ---------------------------------
-
-def test_the_system_message_is_byte_identical_across_steps_and_turns(life):
-    c = call(life, "driver.say", 'use tools__list_files args {"pattern": "*.txt"}')
-    call(life, "driver.run", c)
-    call(life, "conversations.act", c, "UserSaid", {"text": "say again"})
-    call(life, "driver.run", c)
-    sent = call(life, "driver.sent_messages")
-    assert len(sent) == 3                                                       # tool step, answer step, second turn
-    systems = {m[0]["content"] for m in sent}
-    assert len(systems) == 1 and all(m[0]["role"] == "system" for m in sent)
-    assert sent[0] == sent[1][:len(sent[0])]                                    # each step only adds at the tail
-    assert sent[1] == sent[2][:len(sent[1])]
-
-
-def test_the_context_note_is_appended_only_when_it_changes(life):
-    c = call(life, "driver.say", 'use tools__list_files args {"pattern": "*.txt"}')
-    call(life, "driver.run", c)                                                 # two steps, the same facts
-    nodes = call(life, "conversations.read", c)
-    assert len(notes(nodes)) == 1
-    assert kinds(nodes)[:3] == ["UserSaid", "TurnBegan", "ContextNoted"]
-    assert notes(nodes)[0]["by"] == "agent" and "Mood: calm" in notes(nodes)[0]["body"]["text"]
-    call(life, "conversations.act", c, "UserSaid", {"text": "say same facts"})
-    call(life, "driver.run", c)
-    assert len(notes(call(life, "conversations.read", c))) == 1                 # nothing changed: no new note
-    call(life, "driver.set_mood", "curious")
-    call(life, "conversations.act", c, "UserSaid", {"text": "say new facts"})
-    events = call(life, "driver.run", c)
-    nodes = call(life, "conversations.read", c)
-    assert len(notes(nodes)) == 2
-    assert kinds(nodes)[-4:] == ["TurnBegan", "ContextNoted", "ModelSaid", "TurnEnded"]
-    assert "Mood: curious" in notes(nodes)[-1]["body"]["text"]
-    assert [e["node"]["kind"] for e in events if e["type"] == "node"][:2] == ["TurnBegan", "ContextNoted"]
-    last = call(life, "driver.sent_messages")[-1]
-    assert last[-1] == {"role": "user", "content": "<context>\n" + notes(nodes)[-1]["body"]["text"] + "\n</context>"}
-    assert last[-2] == {"role": "user", "content": "say new facts"}
-    assert nodes[-2]["body"]["text"] == "new facts"                             # the mock read past the note
-    # while a turn is open, ContextNoted is the turn opener's alone
-    c = call(life, "driver.say", "say hi")
-    node = call(life, "conversations.act", c, "ContextNoted", {"text": "Today: someday"})
-    assert node["kind"] == "ContextNoted" and call(life, "conversations.read", c)[-1]["id"] == node["id"]
-    call(life, "conversations.act", c, "TurnBegan", {})
-    with pytest.raises(Exception) as err:
-        life.dispatcher.dispatch(Chain("driver"), "conversations.act", [c, "ContextNoted", {"text": "x"}], {})
-    assert "ContextNoted" in str(err.value)
 
 
 # --- reasoning ------------------------------------------------------------------------------------

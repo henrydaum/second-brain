@@ -1,8 +1,8 @@
 """The bundled llm plugin: one door to every language model.
 
 The router owns the *profiles* (a name -> which backend, which model, which
-parameters) and the kind `llm_backend`; a backend plugin (the bundled `mock`,
-an OpenAI or Anthropic plugin) is a member of that kind and talks to one
+parameters) and the kind `llm_backend`; a backend plugin (the bundled
+openai_compat or anthropic) is a member of that kind and talks to one
 provider. Callers write `sdk.llm.chat(messages, tools)` and read a stream of
 events; which provider answers is the person's settings, not the caller's code.
 """
@@ -58,8 +58,8 @@ class Llm(Plugin):
     description = "Routes chat requests to the language-model backend a profile names."
     settings = {
         "profiles": {
-            "default": {"default": {"backend": "mock", "model": "mock-small", "params": {}}},
-            "description": ("Profiles by name: {backend: the backend plugin's capability (mock, openai_compat, anthropic), "
+            "default": {"default": {"backend": "anthropic", "model": "claude-sonnet-5-5", "params": {}}},
+            "description": ("Profiles by name: {backend: the backend plugin's capability (openai_compat, anthropic), "
                             "provider: a preset of that backend (openai, deepseek, ollama...; optional), model: its model id, "
                             "base_url: a different server address (optional), params: {temperature, max_output_tokens, "
                             "reasoning_effort, top_p, stop, extra}}."),
@@ -212,7 +212,7 @@ class Llm(Plugin):
 
         Args:
             name: The profile's name: up to 64 printable characters.
-            backend: The backend plugin's capability: mock, openai_compat, anthropic...
+            backend: The backend plugin's capability: openai_compat, anthropic...
             provider: A preset of that backend (openai, deepseek, ollama...); "" when it has none.
             model: The model id the provider knows it by.
             base_url: A different server address; "" for the provider's own.

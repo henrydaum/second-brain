@@ -32,12 +32,12 @@ Read these four files, in this order:
 
     python -m venv .venv && .venv/bin/pip install -e .[dev]   # no runtime dependencies; dev adds pytest and pytest-xdist
     .venv/bin/python main.py                                  # the REPL; /help lists the commands
-    .venv/bin/python -m pytest -q -p no:cacheprovider -n 8    # about 460 tests: under a minute on 8 workers, 5 one at a time
+    .venv/bin/python -m pytest -q -p no:cacheprovider -n 8    # about 435 tests: under a minute on 8 workers, a few one at a time
 
 On Windows: `py -3 -m venv .venv`, then `.venv\Scripts\python` wherever `.venv/bin/python` is written. The tests about symlinks are skipped unless the account may make them (Developer Mode, or an administrator). To script a REPL session there, `pip install pywinpty` into the venv for a pseudo-console. Python's temp folder must be outside the checkout: the kernel refuses to write test data into its own code folder, and Python falls back to the current folder when it cannot write to `%TEMP%`.
 
 - While you work, run the test files for what you touched. Run the full suite once at the end, on 8 workers (`-n 8`), and never two full runs at once: several tests are timing-sensitive and fail under load. 8 workers ran clean three times out of three on a 20-core machine; 20 (`-n auto`) took 25 s but failed a test or two most runs (KI-77). If a test fails once, run it alone before you believe it.
-- **Drive the REPL after any change a person would see.** The bundled `mock` backend answers without a network. Type `use <tool> args {json}` to make it call a tool (`use read_file args {"path": "notes.md"}`). To script a session, run `main.py` under a pseudo-terminal with a scratch `SECOND_BRAIN_DATA`. The vcs plugin asks before its first `git add` and `git commit`; answer "2" (always) once.
+- **Drive the REPL after any change a person would see.** It needs a real model: the default profile is Anthropic (`claude-sonnet-5-5`); `/model add` sets up another provider and its key. There is no offline model since 2026-11-26, so no test runs a model turn, and the agent loop is checked here by hand. To script a session, run `main.py` under a pseudo-terminal with a scratch `SECOND_BRAIN_DATA`. The vcs plugin asks before its first `git add` and `git commit`; answer "2" (always) once.
 - No real model has been run end to end in the build environment, which had no internet. The OpenAI-compatible and Anthropic backends are tested against a fake server only. Try one with a real key before you trust it.
 
 ## How the kernel fits together
@@ -63,5 +63,5 @@ On Windows: `py -3 -m venv .venv`, then `.venv\Scripts\python` wherever `.venv/b
 
 - **Plan kernel work with line counts before you write it.** Then build it in parts, reporting after each, rather than in one long sweep.
 - **Have someone else review every kernel change.** Independent reviewers, whether people or sub-agents reading the code cold and running experiments, found real bugs in every round of this project: a silently truncated stream, a thread cap that failed whole turns, a glob that read the secrets, a lockdown that lapsed when its plugin stopped.
-- **Say what you ran and what you inferred, in different words.** Linux is where it was built. Windows 11 (Python 3.14) was run on 2026-11-26: the full suite, and a REPL session under a pseudo-console with the mock backend (chat, the vcs questions, files, a command, `run_python`, `/help`, `/quit`). It works there; `docs/KERNEL.md` §10, "Limits", says what differs, and KI-72, KI-73 and KI-77 are what is still open. Nothing has run on macOS.
+- **Say what you ran and what you inferred, in different words.** Linux is where it was built. Windows 11 (Python 3.14) was run on 2026-11-26: the full suite, and a REPL session under a pseudo-console with the mock backend (chat, the vcs questions, files, a command, `run_python`, `/help`, `/quit`). It works there; `docs/KERNEL.md` §10, "Limits", says what differs, and KI-73 and KI-77 are what is still open. Nothing has run on macOS.
 - **Keep experiments in a scratch folder.** Leave nothing stray in `bundled/`, `docs/` or the data folder.

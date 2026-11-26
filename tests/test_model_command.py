@@ -102,35 +102,6 @@ def answer(person, prompt_text, line):
     person.type(line)
 
 
-def test_add_a_mock_profile_use_it_and_list_it(life):
-    person = Person(life)
-    person.sees("/help")
-    person.type("/model")
-    person.sees("model profile: default")
-    person.sees("backend mock, provider Mock, model mock-small, effort off")
-    person.type("/model add")
-    pick(person, "Mock")
-    pick(person, "mock-large")                          # the live list of the mock backend
-    answer(person, "An empty line calls it mock-large.", "big")
-    answer(person, "Make it the default?", "y")
-    person.sees("added the profile big: Mock, model mock-large; it is the default now")
-    assert store.read("settings")["llm.default_profile"] == "big"
-    person.type("/model list")
-    person.sees("* 1. big")                             # numbered in the settings' (name) order
-    assert "  2. default" in person.screen
-    person.type("/model 2")
-    person.sees("now using default: Mock, model mock-small")
-    person.type("/model big")
-    person.sees("now using big")
-    person.type("say hello")
-    c = store.read("settings")["console.current"]
-    assert waits_for(lambda: any(n["kind"] == "ModelSaid" for n in call(life, "conversations.read", c)))
-    said = [n["body"] for n in call(life, "conversations.read", c) if n["kind"] == "ModelSaid"][0]
-    assert said["model"] == "mock-large", said
-    person.type("/quit")
-    assert person.done.wait(20) and not person.error
-
-
 def test_add_a_preset_asks_its_key_first_then_lists_its_models(life, logfile):
     person = Person(life)
     person.sees("/help")

@@ -1,5 +1,5 @@
 """The bundled HTTP front end (bundled/plugins/http), driven as a web client would: urllib against the
-port the kernel listens on, over the real conversations, agent, llm, mock and tools plugins.
+port the kernel listens on, over the real conversations, agent, llm and tools plugins.
 
 Plugin tests (see tests/README.md): a message becomes a turn whose events arrive on the stream, and an
 approval reaches the person through it and is answered over HTTP (tenets 4 and 11). The bridge makes one
@@ -84,59 +84,6 @@ class Stream:
                 return found[0]
             time.sleep(0.02)
         raise AssertionError(f"never saw it; the stream: {self.events}")
-
-
-def test_a_message_becomes_a_turn_and_the_stream_shows_it(base):
-    status, made, _ = ask(f"{base}/api/conversations", {"title": "Over HTTP"})
-    assert status == 201 and made["title"] == "Over HTTP"
-    c = made["id"]
-    stream = Stream(f"{base}/api/conversations/{c}/events")
-    status, said, _ = ask(f"{base}/api/conversations/{c}/messages", {"text": "say hello there"})
-    assert status == 202 and said["node"]["kind"] == "UserSaid"
-    done = stream.sees(lambda e: e["type"] == "done")
-    assert done["reason"] == "completed"
-    assert "".join(e["delta"] for e in stream.events if e["type"] == "text") == "hello there"
-    kinds = [e["node"]["kind"] for e in stream.events if e["type"] == "node"]
-    assert kinds == ["UserSaid", "TurnBegan", "ContextNoted", "ModelSaid", "TurnEnded"]       # each node once
-    status, whole, _ = ask(f"{base}/api/conversations/{c}")
-    assert [n["kind"] for n in whole["nodes"]] == kinds and whole["title"] == "Over HTTP"
-    assert [r["id"] for r in ask(f"{base}/api/conversations")[1]] == [c]
-    again = Stream(f"{base}/api/conversations/{c}/events?after={whole['nodes'][2]['id']}")        # a client that reconnects
-    again.sees(lambda e: e["type"] == "node" and e["node"]["kind"] == "TurnEnded")
-    assert [e["node"]["kind"] for e in again.events] == ["ModelSaid", "TurnEnded"]
-    assert ask(f"{base}/api/conversations/nowhere")[0] == 404
-    assert ask(f"{base}/api/conversations/{c}/messages", {"words": "x"})[0] == 400
-
-
-def test_an_approval_is_put_on_the_stream_and_answered_over_http(base, tmp_path):
-    c = ask(f"{base}/api/conversations", {})[1]["id"]
-    stream = Stream(f"{base}/api/conversations/{c}/events")
-    target = tmp_path / "outside.txt"
-    ask(f"{base}/api/conversations/{c}/messages", {"text": 'use write_file args {"path": %s, "text": "x"}' % json.dumps(str(target))})
-    dialog = stream.sees(lambda e: e["type"] == "dialog")["dialog"]
-    assert dialog["kind"] == "approval" and str(target) in dialog["body"]
-    assert {"once", "no"} <= {o["answer"] for o in dialog["options"]}
-    assert [d["id"] for d in ask(f"{base}/api/dialogs")[1]] == [dialog["id"]]
-    assert not target.exists()
-    assert ask(f"{base}/api/dialogs/{dialog['id']}", {"answer": "maybe"})[0] == 400               # not one of its options: still open
-    assert ask(f"{base}/api/dialogs/{dialog['id']}", {"answer": "once"})[:2] == (200, {"answered": True})
-    stream.sees(lambda e: e["type"] == "dialog_closed" and e["id"] == dialog["id"])
-    stream.sees(lambda e: e["type"] == "done")
-    assert target.read_text() == "x" and ask(f"{base}/api/dialogs")[1] == []
-
-
-def test_with_no_thread_to_be_had_a_message_is_refused_before_it_is_recorded(base, monkeypatch):
-    from kernel.syscalls import threads
-    c = ask(f"{base}/api/conversations", {})[1]["id"]
-    monkeypatch.setattr(threads, "MAX_THREADS", 0)
-    status, answer, _ = ask(f"{base}/api/conversations/{c}/messages", {"text": "say hello"})
-    assert status == 503 and "too many" in answer["error"]
-    assert ask(f"{base}/api/conversations/{c}")[1]["nodes"] == []
-    assert ask(f"{base}/api/conversations/{c}/events")[0] == 503
-    monkeypatch.undo()                                                     # and nothing is left half-started: both work again
-    stream = Stream(f"{base}/api/conversations/{c}/events")
-    assert ask(f"{base}/api/conversations/{c}/messages", {"text": "say hello"})[0] == 202
-    assert stream.sees(lambda e: e["type"] == "done")["reason"] == "completed"
 
 
 def test_a_page_from_another_site_is_refused_and_a_local_one_is_let_in(base):

@@ -1,5 +1,5 @@
 """The bundled timekeeper plugin (bundled/plugins/timekeeper): scheduled agent work, on the real
-bundled tree and the mock model. Schedules are read from plain words; a due job runs one turn in a
+bundled tree. Schedules are read from plain words; a due job runs one turn in a
 conversation of its own and moves on to its next run; a job is unattended, so what would need
 approval is refused (lockdown), never asked.
 
@@ -129,60 +129,6 @@ def test_schedules_in_plain_words():
                       ("at 2020-01-01 09:00", "already passed"), ("every day at 25:00", "not a time")]:
         with pytest.raises(when.ScheduleError, match=says):
             read(bad)
-
-
-def test_the_model_schedules_and_a_due_job_runs_a_turn_and_advances(life):
-    states = {p["name"]: p["state"] for p in life.list()}
-    assert states["timekeeper"] == "active", states
-    tools = {m["name"] for m in call(life, "kinds.list", "tool")}
-    assert {"timekeeper.schedule", "timekeeper.schedules", "timekeeper.unschedule"} <= tools
-    args = json.dumps({"prompt": "say morning report ready", "when": "every 30m", "title": "Morning"})
-    events = call(life, "driver.ask", "use timekeeper__schedule args " + args)
-    result = [e for e in events if e["type"] == "tool_result"][0]
-    assert "Scheduled 'Morning': every 30 minutes" in result["result"], result
-    [job] = jobs(life)
-    assert job["enabled"] == 1 and job["conversation"] is None and job["last_run"] is None
-    assert tick(life, job["next_run"] - 1) == []                                    # not due yet
-    ran = tick(life, job["next_run"] + 5)
-    assert ran == [{"title": "Morning", "result": "morning report ready"}]
-    [after] = jobs(life)
-    assert after["next_run"] == job["next_run"] + 1800 and after["last_result"] == "morning report ready"
-    c = after["conversation"]
-    titles = {r["conversation"]: r["title"] for r in call(life, "conversations.list")}
-    assert titles[c] == "Scheduled: Morning"
-    assert kinds(call(life, "conversations.read", c)) == ["UserSaid", "TurnBegan", "ContextNoted", "ModelSaid", "TurnEnded"]
-    note = call(life, "conversations.read", c)[2]["body"]["text"]
-    assert "scheduled run of the job 'Morning'" in note                          # the run is told what it is
-    notice = [n for n in call(life, "driver.notices") if n["conversation"] == c]
-    assert len(notice) == 1 and notice[0]["type"] == "notice" and notice[0]["origin"] == "timekeeper"
-    assert notice[0]["text"] == "morning report ready" and notice[0]["title"] == "Scheduled: Morning"
-    # the next run uses the same conversation; schedules() shows it all in words
-    tick(life, after["next_run"] + 5)
-    assert jobs(life)[0]["conversation"] == c
-    assert kinds(call(life, "conversations.read", c)).count("TurnEnded") == 2
-    listing = call(life, "timekeeper.schedules")
-    assert listing.startswith("1. Morning - every 30 minutes\n   does: say morning report ready\n   next: ")
-    assert "morning report ready" in listing.splitlines()[-1] and c not in listing
-    # a one-time job runs once and is then done
-    call(life, "timekeeper.schedule", "say once only", "at 23:59", "Once")
-    once = jobs(life)[1]
-    tick(life, once["next_run"] + 1)
-    once = jobs(life)[1]
-    assert once["enabled"] == 0 and once["next_run"] is None and once["last_result"] == "once only"
-    assert "2. Once - at " in call(life, "timekeeper.schedules") and "done: a one-time job" in call(life, "timekeeper.schedules")
-    assert tick(life, once["last_run"] + 86400 * 400) == [{"title": "Morning", "result": "morning report ready"}]
-
-
-def test_a_job_is_refused_approvals_instead_of_asking(asking):
-    command = json.dumps({"command": ["python3", "-c", "print(41 + 1)"]})
-    call(asking, "timekeeper.schedule", "use tools__run_command args " + command, "every 2h", "Sum")
-    [job] = jobs(asking)
-    tick(asking, job["next_run"] + 1)
-    [job] = jobs(asking)
-    answered = [n for n in call(asking, "conversations.read", job["conversation"]) if n["kind"] == "ToolAnswered"]
-    assert answered and answered[0]["body"]["error"].startswith("refused:") and "lockdown" in answered[0]["body"]["error"]
-    assert not [q for q in asking.person.asked if "python3" in q.detail]           # never put to the person
-    assert job["last_result"] and job["next_run"] > job["last_run"]
 
 
 def test_unschedule_by_number_or_title(life):

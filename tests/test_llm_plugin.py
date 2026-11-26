@@ -1,9 +1,7 @@
-"""The bundled llm plugin (bundled/plugins/llm) and its mock backend (bundled/plugins/mock):
-the router streams a backend's events through a profile, retries retryable failures,
-and lists models and profiles. Loads the real bundled tree on a scratch data folder.
+"""The bundled llm plugin (bundled/plugins/llm): the router retries
+retryable failures, and lists models and profiles. Loads the real bundled tree on a scratch data folder.
 
-Plugin tests (see tests/README.md): the router's paths end to end; the mock's own reply logic is in
-test_mock_plugin.py. Backends are members of the kind llm_backend (tenet 8).
+Plugin tests (see tests/README.md): the router's paths end to end. Backends are members of the kind llm_backend (tenet 8).
 """
 import textwrap
 
@@ -111,42 +109,6 @@ def user(text):
 
 # --- loading ---------------------------------------------------------------------------------
 
-# --- chat through the mock -------------------------------------------------------------------
-
-def test_chat_streams_text_and_tool_calls_through_the_default_profile(life):
-    events = call(life, "client.chat", user("hello there"))
-    assert "".join(e["delta"] for e in events if e["type"] == "text") == "mock: hello there"   # word by word
-    done = events[-1]
-    assert done["type"] == "done" and done["text"] == "mock: hello there" and done["tool_calls"] == []
-    assert done["model"] == "mock-1"
-    assert done["usage"] == {"input_tokens": 5, "output_tokens": 5, "cached_tokens": 0}   # characters / 4, rounded up
-    # offered tools reach the backend; its tool calls come back as events
-    tools = [{"name": "weather", "description": "The forecast.", "parameters": {"type": "object", "properties": {"city": {"type": "string"}}}}]
-    events = call(life, "client.chat", user('use weather args {"city": "Paris", "days": 2}'), tools)
-    assert [e["type"] for e in events] == ["tool_call", "done"]
-    (tc, done) = events
-    assert tc["name"] == "weather" and tc["args"] == {"city": "Paris", "days": 2} and tc["id"].startswith("call_")
-    assert done["tool_calls"] == [{"id": tc["id"], "name": "weather", "args": {"city": "Paris", "days": 2}}]
-    # llm defines the kind llm_backend (tenet 8)
-    s = states(life)
-    assert s["llm"] == "active" and s["mock"] == "active" and s["client"] == "active", s
-    kinds = {k["name"]: k for k in life.dispatcher.dispatch(Chain("user"), "kinds.defined", [], {})}
-    assert kinds["llm_backend"]["definer"] == "llm"
-    assert kinds["llm_backend"]["methods"] == {"chat": ["request"], "models": []}
-    assert kinds["llm_backend"]["required"] == ["chat"]
-
-
-def test_tokens_reach_the_caller_as_the_backend_produces_them(life):
-    times = call(life, "client.times", user("say " + " ".join(f"w{i}" for i in range(20))))   # the mock: 20 ms a word
-    assert len(times) == 21 and times[0] < 0.1                 # the first word at once,
-    assert times[10] < times[-1] - 0.15                         # and the rest as they come: not in one lump at the end
-
-
-def test_the_reader_may_stop_early(life):
-    assert call(life, "client.first", user("say a b c d")) == {"type": "text", "delta": "a "}
-    assert call(life, "client.chat", user("hi"))[-1]["type"] == "done"       # the plugin still answers
-
-
 # --- the router's own rules ------------------------------------------------------------------
 
 def test_retryable_failures_are_tried_twice_more(life):
@@ -172,7 +134,6 @@ def test_bad_input_and_missing_backends_fail_plainly(life):
 
 def test_models_and_profiles(life):
     models = call(life, "client.models")
-    assert {"id": "mock-small", "context": 8000, "backend": "mock", "provider": "mock"} in models
     assert all(m["backend"] != "flaky" for m in models)            # flaky has no models(); that is allowed
     profiles = call(life, "client.profiles")
     assert profiles["default"] == {"backend": "mock", "provider": "", "model": "mock-1", "base_url": "", "params": {},

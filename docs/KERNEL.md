@@ -581,7 +581,7 @@ one's design is in the docstring at the top of its `plugin.py`.
 |---|---|
 | conversations | each conversation is an append-only log of typed actions, a DAG with a head; every change goes through `act`, which checks the action is legal now. Defines the kinds `hook` and `frontend`. |
 | agent | the loop; it keeps nothing in memory but the current step. Defines the kinds `tool` and `toolbox` (tools known only at run time: a member lists them each step and runs one by name). |
-| llm | the router: profiles and the kind `llm_backend`, whose members are mock, openai_compat and anthropic |
+| llm | the router: profiles and the kind `llm_backend`, whose members are openai_compat and anthropic |
 | prompt | the system prompt |
 | tools, code, web, memory, skills | the model's tools (`code` runs Python against the SDK) |
 | subagents, timekeeper | work nobody watches, so both declare `lockdown = True` |
@@ -705,7 +705,7 @@ there; these are the differences.
 | `proc.stop` and shutdown | end a command's tree only while the command itself is still running (above) | kernel/syscalls/proc.py |
 | `shell="default"` | cmd.exe, not /bin/sh: only a line of plain words is read, so a line with `&&` or `|` always asks, with no "always" (POLICY.md §2; KI-73). A list with no shell is judged as on Linux | `WINDOWS`, kernel/commands.py; `_invocation`, kernel/syscalls/proc.py |
 | symlinks | an account may make them only with Developer Mode on, or as an administrator; without that, the guards against links were not exercised there (their tests skip) | kernel/manifest.py, kernel/syscalls/fs.py |
-| closing a `net.http` stream from another thread | does not end a read waiting on it: the read ends at the server's next line or at the read limit (KI-72) | `_hang_up`, kernel/syscalls/net.py |
+| closing a `net.http` stream from another thread | ends a read waiting on it only once the socket is really closed, so `_hang_up` detaches and closes it after the shutdown (on Linux the shutdown alone does it) | `_hang_up`, kernel/syscalls/net.py |
 | a connection to a closed port on this computer | refused after about 2 s of retries, not at once; below that `timeout=` it is reported as `timeout`, not `unreachable` | kernel/syscalls/net.py |
 | the data folder | `%LOCALAPPDATA%\Second Brain` | kernel/paths.py |
 

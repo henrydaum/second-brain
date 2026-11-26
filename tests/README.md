@@ -46,7 +46,8 @@ A test earns its place if breaking it would mean Second Brain broke a promise be
 
 ## The bundled plugins
 
-Each plugin's tests show its main paths work end to end on a real kernel (with the mock model): a
-conversation's DAG and legality rules, the agent's turn, the tools, the console and its commands, the
-backends against a fake server, install hooks. They are fewer and broader than the kernel's, and are
+Each plugin's tests show its main paths work end to end on a real kernel: a conversation's DAG and
+legality rules, the tools, the console and its commands, the backends against a fake server, install
+hooks. No test runs a model turn: the offline mock model was removed on 2026-11-26, so the agent's
+turn, subagents, compaction and the front ends' turns are checked by hand in the REPL. They are fewer and broader than the kernel's, and are
 expected to change with the plugins.
