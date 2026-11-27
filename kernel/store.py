@@ -14,12 +14,27 @@ import json
 import os
 import tempfile
 import threading
+import time
 from pathlib import Path
 from typing import Any, Callable
 
 from kernel import paths
 
 _lock = threading.RLock()
+RETRY = 1.0         # seconds a swap is retried on Windows while another program holds the file (KI-77)
+
+
+def replace(src: str | Path, dst: str | Path) -> None:
+    """os.replace (a file or a folder). On Windows a virus scanner or indexer may hold
+    a file just written for a moment, and the swap fails 'Access denied': try again."""
+    deadline = time.monotonic() + RETRY
+    while True:
+        try:
+            return os.replace(src, dst)
+        except PermissionError:
+            if os.name != "nt" or time.monotonic() > deadline:
+                raise
+            time.sleep(0.05)
 
 
 def path(name: str) -> Path:
@@ -53,7 +68,7 @@ def write(name: str, data: dict[str, Any]) -> None:
                 f.write(text)
                 f.flush()
                 os.fsync(f.fileno())
-            os.replace(tmp, target)
+            replace(tmp, target)
         except BaseException:
             Path(tmp).unlink(missing_ok=True)
             raise

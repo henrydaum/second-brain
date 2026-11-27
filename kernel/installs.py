@@ -129,7 +129,7 @@ def rename(old: str, new: str) -> None:
     store.update("settings", move)
     for a, b in ((_copy(old), _copy(new)), (paths.STORAGE / old, paths.STORAGE / new)):
         if a.is_dir() and not b.exists():
-            a.rename(b)
+            store.replace(a, b)
     store.update(RECORD, lambda d: d.__setitem__(new, d.pop(old)) if old in d else None)
     logger.info("%s: renamed to %s; kept installed", old, new)
 
@@ -197,7 +197,7 @@ def keep_copy(m: Manifest) -> bool:
         (tmp / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(m.root / rel, tmp / rel)
     shutil.rmtree(dest, ignore_errors=True)
-    tmp.rename(dest)
+    store.replace(tmp, dest)
     return True
 
 

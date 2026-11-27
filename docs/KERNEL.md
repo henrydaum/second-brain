@@ -722,6 +722,7 @@ On Windows, `proc.stop` and shutdown end a command's tree only while the command
 | the watcher looks at the plugin folders | every 1 s; compares file hashes every 30th look | `INTERVAL`, `RESYNC`, kernel/watcher.py |
 | a plugin whose box died while running is started again | 3 times, then it stays failed; an edit, or loading it by hand, starts the count again | `RESTARTS`, kernel/lifecycle.py |
 | the log file | 5 MB, 3 old copies kept | `MAX_BYTES`, `BACKUPS`, kernel/log.py |
+| swapping a record, or an install's folder, into place while another program holds it ("Access denied") | retried for 1 s, on Windows only | `RETRY`, kernel/store.py |
 
 ### What differs on Windows
 
@@ -738,6 +739,7 @@ there; these are the differences.
 | closing a `net.http` stream from another thread | ends a read waiting on it only once the socket is really closed, so `_hang_up` detaches and closes it after the shutdown (on Linux the shutdown alone does it) | `_hang_up`, kernel/syscalls/net.py |
 | a connection to a closed port on this computer | refused after about 2 s of retries, not at once; below that `timeout=` it is reported as `timeout`, not `unreachable` | kernel/syscalls/net.py |
 | the data folder | `%LOCALAPPDATA%\Second Brain` | kernel/paths.py |
+| a virus scanner or indexer holding a file just written | the kernel's own swaps into place wait for it, up to 1 s; a plugin's `fs.move` does not | `replace`, kernel/store.py |
 
 ### The settings, for comparison
 
