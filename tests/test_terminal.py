@@ -135,8 +135,8 @@ def test_end_of_input_and_stopping_close_the_terminal(life, how):
     t, out = reading(life, "console.echo", "")
     keys.end() if how == "end of input" else term.close()
     t.join(5)
-    assert out == ["closed"]
-    assert _try(call, life, "console.echo", "") == "closed"                   # and it stays closed
+    assert out == ["ended"]
+    assert _try(call, life, "console.echo", "") == "ended"                    # and it stays ended
 
 
 def test_waiting_for_the_person_does_not_count_against_the_timeout(life):

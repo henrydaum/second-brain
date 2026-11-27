@@ -123,7 +123,7 @@ class Web(Plugin):
                 url = urllib.parse.urljoin(url, location)
                 continue
             return reply, url
-        raise sdk.Failed(f"{url} redirected more than {MAX_HOPS} times; giving up", "too_many_redirects")
+        raise sdk.Failed(f"{url} redirected more than {MAX_HOPS} times; giving up", "bad_response")
 
     # --- web_search -------------------------------------------------------------------------
 

@@ -98,10 +98,11 @@ When validating or loading:
 When it runs (these are answers, not bugs to work around):
 - sdk.Denied "refused": the person said no. "lockdown": the approval mode refuses without
   asking. "unattended": nobody was there to ask (a helper, a scheduled job, startup). "never":
-  it is never allowed (Second Brain's own files, another plugin's secrets). "undeclared": the
-  code makes a call the kernel could not see in it. Never retry a Denied; say what was refused.
-- sdk.Failed "unavailable": nothing active provides that capability right now; "closed": only
-  the kind's definer may call that member.
+  it is never allowed (another plugin's secrets). "protected": reading one of Second Brain's own files (changing one is "never").
+  "undeclared": the code makes a call the kernel could not see in it. "closed": only the kind's
+  definer may call that member. Never retry a Denied; say what was refused.
+- sdk.Failed "unavailable": nothing active provides that capability right now. Every code, and
+  whether trying again can help, is in docs/SDK.md, "Error codes".
 - An HTTP error status (404, 429) is an answer in reply["status"], not an exception.
 
 ## Before you say it works

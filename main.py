@@ -79,7 +79,7 @@ def run(argv: list[str] = ()) -> int:
         threading.Thread(target=hand_over, args=(kernel,), name="repl", daemon=True).start()
     while not kernel.stop_requested:                    # short waits, so signals are noticed on every platform
         kernel.wait(timeout=0.5)
-    terminal.of(kernel.dispatcher).close()              # a read waiting on the person fails "closed" now
+    terminal.of(kernel.dispatcher).close()              # a read waiting on the person fails "ended" now
     restart = kernel.restart
     kernel.stop()
     if restart and os.name == "nt":                    # execv there leaves the old process beside the new one

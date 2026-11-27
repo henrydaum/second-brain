@@ -243,7 +243,7 @@ def run_uninstall_hook(name: str, e: dict, dispatcher) -> None:
     if "on_uninstall" not in m.hooks:
         return
     if name in dispatcher.boxes:
-        raise Failed(f"not run: a box named '{name}' is running", "busy")
+        raise Failed(f"not run: a box named '{name}' is running", "busy", True)
     tree, _, report = _where(name, m.root, m.files)
     chain = Chain("kernel")
     if not from_copy:                           # code nobody approved to load: judge it like any code

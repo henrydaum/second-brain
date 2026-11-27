@@ -19,7 +19,7 @@ THINKING_BUDGET = {"low": 2048, "medium": 8192, "high": 24576}
 STOPS = {"end_turn": "end", "stop_sequence": "end", "tool_use": "tool_calls", "max_tokens": "max_tokens"}
 ERRORS = {"authentication_error": ("auth", False), "permission_error": ("auth", False),
           "rate_limit_error": ("rate_limited", True), "overloaded_error": ("unavailable", True),
-          "api_error": ("network", True), "invalid_request_error": ("bad_request", False),
+          "api_error": ("unavailable", True), "invalid_request_error": ("bad_request", False),
           "not_found_error": ("bad_request", False), "request_too_large": ("context_limit", False)}
 
 
@@ -199,7 +199,7 @@ class Reader:
             self._usage(data.get("usage") or {})
         elif kind == "error":
             err = data.get("error") or {}
-            code, retry = ERRORS.get(err.get("type"), ("network", True))
+            code, retry = ERRORS.get(err.get("type"), ("unavailable", True))
             msg = str(err.get("message") or err.get("type") or "error")
             if code == "bad_request" and "context" in msg.lower():
                 code = "context_limit"
@@ -246,7 +246,7 @@ def classify(status, message):
         return "bad_request", False
     if status == 529:
         return "unavailable", True
-    return "network", True
+    return "unavailable", True
 
 
 def error_text(lines):

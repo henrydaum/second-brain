@@ -91,10 +91,10 @@ class Reader(Plugin):
             try:
                 return len(list(sdk.docs.count(1))) + n
             except sdk.Failed as exc:
-                if exc.code != "too_many_handles":
+                if exc.code != "too_many":
                     raise
                 time.sleep(0.05)
-        raise sdk.Failed("the dropped streams were never given back", "too_many_handles")
+        raise sdk.Failed("the dropped streams were never given back", "too_many")
 
     @capability("reader")
     def start_stream(self, sdk, text: str) -> str:

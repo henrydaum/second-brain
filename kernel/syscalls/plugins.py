@@ -13,7 +13,7 @@ from kernel.syscalls.fs import _protected
 from kernel import manifest
 from kernel.manifest import ManifestError
 from kernel.plugin import capability, policy
-from kernel.sdk import Failed
+from kernel.sdk import Denied, Failed
 
 
 class Plugins:
@@ -46,7 +46,7 @@ class Plugins:
         if target.name == manifest.ENTRY and target.parent not in paths.dirs("plugins"):
             target = target.parent                            # a folder plugin, named by its entry file
         if _protected(target):
-            raise Failed(f"{path} is one of the kernel's own records, not a plugin", "protected")
+            raise Denied(f"{path} is one of the kernel's own records, not a plugin", "protected")
         known = kinds.definitions_of(caller.dispatcher)       # the kinds its members must fit
         try:
             m = manifest.read(target)
@@ -96,7 +96,7 @@ class Plugins:
         if life.get(name) is None:
             raise Failed(f"no plugin named '{name}'", "not_found")
         if not life.can_wait(caller.chain.links, name, stops=True):
-            raise Failed(f"'{name}' cannot be installed from inside its own work; ask again afterwards", "busy")
+            raise Failed(f"'{name}' cannot be installed from inside its own work; ask again afterwards", "busy", True)
         return life.install(name, chain=caller.chain)
 
     @capability("plugins", label="uninstall a plugin")

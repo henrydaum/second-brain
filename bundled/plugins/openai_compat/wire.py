@@ -169,7 +169,7 @@ def classify(status, message):
         message: The provider's error message.
 
     Returns:
-        (code, retryable): "auth", "rate_limited", "context_limit", "bad_request", "network" or "unavailable".
+        (code, retryable): "auth", "rate_limited", "context_limit", "bad_request" or "unavailable".
     """
     low = (message or "").lower()
     if status in (401, 403):
@@ -180,7 +180,7 @@ def classify(status, message):
         return "context_limit", False
     if 400 <= status < 500:
         return "bad_request", False
-    return "network", True
+    return "unavailable", True
 
 
 def error_text(lines):

@@ -77,7 +77,7 @@ class Console(Plugin):
             try:
                 line = sdk.terminal.read("" if self._busy() else render.plain(self._prompt))
             except sdk.Failed as exc:
-                if exc.code == "closed":
+                if exc.code == "ended":
                     break
                 raise
             finally:

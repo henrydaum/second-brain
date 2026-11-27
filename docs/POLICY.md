@@ -73,7 +73,7 @@ sub-command, flags): an unknown flag asks, and nothing that runs other code
 not against a hostile checkout.
 
 The fs calls never read the kernel's own record files (settings.json,
-installed.json): they fail with `protected`, because settings.json holds every
+installed.json): they are refused (`Denied`, code `protected`), because settings.json holds every
 secret in plain text and the person's standing answers.
 
 Paths are resolved first (symlinks followed), so the rule judges what the act
@@ -239,7 +239,7 @@ kind="approval_mode")` on `def careful(self, sdk, question)`. The mode's
 name is the method's name; it may not be one of the kernel's three; one
 running plugin per mode name (the second to load fails). The method gets
 `Question.data()` and nothing it does itself may ask the person. The kind is
-closed: only the kernel calls these methods (`closed` for anyone else), and
+closed: only the kernel calls these methods (`Denied`, code `closed`, for anyone else), and
 `approvals.modes()` lists them from the running members.
 
 **A plugin's lockdown.** A plugin that declares `lockdown = True` in its

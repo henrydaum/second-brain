@@ -418,7 +418,7 @@ def _download(request, host: str, scheme: str, shown: str, dest: Path, cap: int,
                     "content_type": answer["headers"].get("content-type", ""), "final_url": final}
         with response:
             return {**_save(response, dest, cap, timeout), "final_url": final}
-    raise Failed(f"{shown} redirected more than {MAX_HOPS} times within {host}", "too_many_redirects")
+    raise Failed(f"{shown} redirected more than {MAX_HOPS} times within {host}", "bad_response")
 
 
 def _redirected(request: urllib.request.Request, url: str, status: int) -> urllib.request.Request:

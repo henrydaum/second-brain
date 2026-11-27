@@ -78,7 +78,7 @@ class Handles:
             with self._lock:
                 if sum(1 for e in self._entries.values() if e.owner is owner) >= self.LIMIT:
                     raise Failed(f"'{owner.name}' has handed out {self.LIMIT} handles that are still open; "
-                                 "close some (end streams, release handles) first", "too_many_handles")
+                                 "close some (end streams, release handles) first", "too_many")
                 self._entries[token] = _Entry(owner, h.token, h.stream, {holder})
             return Handle(token, h.stream)
         return wire.walk(value, mint)

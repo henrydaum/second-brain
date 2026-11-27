@@ -281,14 +281,16 @@ Things to know about this harness:
 
 A call either returns its value or raises **`sdk.Failed`** (`exc.error` is
 the message, `exc.code` a short reason such as `not_found`,
-`invalid_argument`, `timeout`, `protected` for one of Second Brain's
-own record files, or `unavailable` when no active plugin provides the
-method — the message says so if the plugin exists but is pending or failed). **`sdk.Denied`** is the kind of `Failed` the security
-policy raises; never retry it. Its codes: `refused` (the user said no),
+`invalid_argument`, `timeout`, or `unavailable` when no active plugin provides the
+method — the message says so if the plugin exists but is pending or failed;
+`exc.retryable` says whether trying again later could help). **`sdk.Denied`** is the kind of `Failed` raised
+when a call may not happen; never retry it. Its codes: `refused` (the user said no),
 `unattended` (nobody was there to ask), `never`, `lockdown` (refused
 without asking: the person's lockdown mode, or a plugin's `lockdown = True`),
-and `undeclared` (a call your code doesn't show). A `Failed` with code `closed`
-means you called a member of a closed kind that only its definer may call.
+`undeclared` (a call your code doesn't show), `protected` (one of Second
+Brain's own files), `closed` (a member of a closed kind that only its
+definer may call) and `read_only` (a policy doing more than reading).
+Every code is in docs/SDK.md, "Error codes".
 Catch a failure only when you can do something about it, as `kv._load` does.
 
 ## 6. What the SDK offers

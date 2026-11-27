@@ -4,7 +4,7 @@ When Second Brain starts on a terminal, main.py lends it to the running plugin
 with a member of the kernel's kind "repl": the kernel calls its run(self, sdk)
 once, on a chain rooted at the person, and only that plugin may then use
 
-    line = sdk.terminal.read("> ")     # the next line typed; Failed "closed" at end of input
+    line = sdk.terminal.read("> ")     # the next line typed; Failed "ended" at end of input
     sdk.terminal.write("hello")
 
 Several reads may wait at once (the main loop's, and a dialog's): the newest
@@ -44,13 +44,13 @@ class Terminal:
     def read(self, caller: Caller, prompt: str = "") -> str:
         """Print the prompt and return the next line typed, without its newline.
         Waits as long as it takes, and the caller's time stops meanwhile. At the
-        end of input, or when Second Brain stops: Failed, code "closed"."""
+        end of input, or when Second Brain stops: Failed, code "ended"."""
         if not isinstance(prompt, str):
             raise Failed("the prompt must be text", "invalid_argument")
         me = {"prompt": prompt, "line": None, "dropped": False}
         with self._changed:
             if self._closed:
-                raise Failed("the terminal is closed", "closed")
+                raise Failed("the terminal is closed", "ended")
             self._reads.append(me)
             if self._reader is None:            # one thread reads every line
                 self._reader = threading.Thread(target=self._read_lines, name="terminal", daemon=True)
@@ -62,7 +62,7 @@ class Terminal:
             self._reads.remove(me)
             older = self._waiting()[-1]["prompt"] if self._waiting() and me["line"] is not None else ""
         if me["line"] is None:
-            raise Failed("the terminal is closed", "closed")
+            raise Failed("the terminal is closed", "ended")
         self.write(caller, older, end="")
         return me["line"]
 
@@ -86,7 +86,7 @@ class Terminal:
 
     # --- the kernel's side ----------------------------------------------------------
     def close(self) -> None:
-        """Every read waiting, and every read after, fails "closed" (the kernel is stopping)."""
+        """Every read waiting, and every read after, fails "ended" (the kernel is stopping)."""
         with self._changed:
             self._closed = True
             self._changed.notify_all()

@@ -206,7 +206,7 @@ class Dispatcher:
             known = kinds.definitions_of(self)
             why = kinds.closed_to(chain.caller, member.kind, known)
             if why:
-                raise Failed(f"'{method}' is a member of {kinds.closed_phrase(member.kind, known)}; {why}", "closed")
+                raise Denied(f"'{method}' is a member of {kinds.closed_phrase(member.kind, known)}; {why}", "closed")
         if len(chain.links) >= MAX_DEPTH:              # this call would make the chain one plugin longer
             raise Failed(f"calls nested more than {MAX_DEPTH} plugins deep: {chain} → {box.name}", "too_deep")
         if chain.links:

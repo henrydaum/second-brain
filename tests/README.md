@@ -40,9 +40,13 @@ A test earns its place if breaking it would mean Second Brain broke a promise be
     Brain's own files never. Network: a new site asks; secrets travel as handles only the declaring
     plugin can reveal. Commands: what is safe runs, the rest asks. Settings: your own are free, another's
     ask, the kernel's protected ones never. Scripts: judged call by call. Timers and threads: your own
-    methods only; a thread keeps the chain of the call that started it. Terminal: only its holder.
+    methods only; a thread keeps the chain of the call that started it (one started in on_load or
+    on_install is the plugin's own work, as a tick is). Terminal: only its holder.
 11. **Dialogs reach every answerer, and the first answer wins**; they wait until answered and are
     cancelled when the app stops.
+12. **Errors have one list.** Every code the kernel raises is in docs/SDK.md, "Error codes", and comes
+    as the class and with the retryable the table gives it: `Denied` when a call may not happen,
+    `Failed` when it could not be done.
 
 ## The bundled plugins
 

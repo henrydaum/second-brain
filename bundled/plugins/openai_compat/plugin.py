@@ -136,7 +136,7 @@ class OpenaiCompat(Plugin):
             raise sdk.Failed(f"{preset['label']}: {msg}", code, retryable=retry) from None
         except sdk.Failed as exc:
             if exc.code in ("timeout", "unreachable"):
-                raise sdk.Failed(f"{preset['label']} did not answer ({exc})", "network", retryable=True) from None
+                raise sdk.Failed(f"{preset['label']} did not answer ({exc})", exc.code, retryable=True) from None
             raise
         if status != 200:
             msg = error_text(rest) or f"HTTP {status}"

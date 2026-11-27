@@ -140,11 +140,12 @@ sdk.notes.search("tax")                    # another plugin's capability, the sa
 
 **A call returns its value or raises.** Two exceptions, both on `sdk`:
 
-- `sdk.Failed` — anything went wrong: `exc.error` is the message,
+- `sdk.Failed` — it could not be done: `exc.error` is the message,
   `exc.code` a short reason (`not_found`, `invalid_argument`, `too_large`,
-  `too_many`, `timeout`, `unavailable`, `closed`, `cancelled`…), `exc.retryable`
-  whether trying again later could work.
-- `sdk.Denied` — the user or the security policy said no. It is a kind of
+  `timeout`, `unavailable`, `cancelled`…), `exc.retryable` whether trying
+  again later could work. Every code is in "Error codes", below.
+- `sdk.Denied` — it may not be done: the person, a standing answer, the
+  approval mode or the kernel's own rules said no. It is a kind of
   `Failed`, so `except sdk.Failed` catches both; catch `Denied` first to
   tell them apart. Never retry a `Denied`.
 
@@ -158,6 +159,61 @@ try:
 except sdk.Failed:
     chart = ""
 ```
+
+### Error codes
+
+Every code the kernel raises, and nothing else, is in this table; a test
+holds the kernel to it (tests/test_error_codes.py). **As** is the exception
+it comes as. **Retry** is the `exc.retryable` it carries: yes, no, or
+depending on the case (the row says when).
+
+| code | as | retry | what it means |
+|---|---|---|---|
+| `bad_response` | Failed | no | a server's reply could not be read: not the JSON asked for, corrupt, or redirected in a loop |
+| `box_exited` | Failed | no | the plugin's process ended while the call was in it |
+| `busy` | Failed | yes | the plugin cannot take the call now: it is running as many as it may (128), has too many waiting, or is out of threads; or an install or uninstall cannot run while its plugin is busy |
+| `cancelled` | Failed | no | the work was stopped: /stop, a cancelled thread, or the plugin stopping |
+| `changed` | Failed | no | a plugin's file changed after the kernel read it |
+| `closed` | Denied | no | a member of a closed kind, which only the kind's definer may list or call |
+| `conflict` | Failed | no | the name is taken: a capability, a kind, an approval mode or a running plugin |
+| `denied` | Denied | no | a `Denied` raised without a code (the kernel always gives one) |
+| `ended` | Failed | no | the terminal's input has ended, or Second Brain is stopping |
+| `error` | Failed | no | an exception that was not a `Failed`: a bug, in a plugin or the kernel; the message names the exception |
+| `exists` | Failed | no | the path is already there |
+| `failed` | Failed | no | a `Failed` raised without a code (the kernel always gives one) |
+| `in_use` | Failed | yes | an earlier read of the same stream is still under way |
+| `invalid` | Failed | no | a plugin or script refused as written: by the validator, its manifest, the kind it claims, or because it must run in a process |
+| `invalid_argument` | Failed | no | an argument is missing, of the wrong type, or out of range; the message says which |
+| `io_error` | Failed | depends | the operating system failed a file, pipe or socket operation; yes when the cause passes (a busy or locked file) |
+| `lockdown` | Denied | no | it needs approval, and lockdown refuses without asking: your lockdown mode, or a plugin's `lockdown = True` |
+| `mismatch` | Failed | no | a plugin's code does not match what the kernel read of it (its class, methods or policies) |
+| `never` | Denied | no | the policy never allows this call |
+| `not_crossable` | Failed | no | a value cannot cross between plugins as JSON |
+| `not_found` | Failed | no | what was named is not there: a file, plugin, setting, kind, timer, thread or process |
+| `not_installed` | Failed | no | the plugin is not installed |
+| `pip_failed` | Failed | no | installing the plugin's pip packages failed |
+| `protected` | Denied | no | reading or copying one of Second Brain's own files: settings.json, which holds the secrets, and its other records (changing one is `never`) |
+| `read_only` | Denied | no | a policy may only read, and this call would do more |
+| `refused` | Denied | no | you said no, a standing "always deny" covers it, or the approval mode refused it |
+| `timeout` | Failed | depends | the call, command or request ran over its time limit; yes for a request that got no reply, or a call given up on and left running |
+| `too_deep` | Failed | no | plugins calling plugins more than 16 deep |
+| `too_large` | Failed | no | a file, body, message or value is over its size limit |
+| `too_many` | Failed | depends | the plugin holds as many as it may: threads (32; yes, they end by themselves), timers (32), ports (4), handles and streams (1,000) |
+| `unattended` | Denied | no | it needs the person, and nobody can answer: the kernel's own work, or nobody there |
+| `unavailable` | Failed | depends | the method or plugin is not there now: not loaded, stopped or not provided; yes when it is coming back (a port in use) |
+| `undeclared` | Denied | no | the caller's code does not show this call written out as `sdk.<capability>.<method>(...)` |
+| `unknown_handle` | Failed | no | the handle is unknown or expired: its owner stopped, or it was never given to you |
+| `unreachable` | Failed | yes | the server could not be reached |
+| `unsupported` | Failed | no | the server sent something the kernel cannot handle |
+
+`failed` and `error` are not the same: `failed` is a plugin that raised
+`Failed` and gave no reason, `error` one that crashed.
+
+Your own plugin may raise any code. Reuse one of these where it fits, so
+that callers can branch on it, and give `retryable=True` only when the same
+call could work later. A kind may name the codes its members raise: the
+model backends (the kind `llm`) raise `auth`, `rate_limited`,
+`context_limit`, `bad_request`, `unreachable`, `timeout` or `unavailable`.
 
 List a capability in `requires` only if the plugin can't work at all
 without it; the kernel then loads the plugin only once it is available.
@@ -858,7 +914,7 @@ itself gives `{}`; for such a case a definer may declare a meta keyword
 ### Closed kinds
 
 A kind with `"closed": True` may be listed and called only by its definer.
-Anyone else is refused with `Failed`, code `closed`: through `kinds.list`
+Anyone else is refused with `Denied`, code `closed`: through `kinds.list`
 or `kinds.call`, "the kind 'frontend' is closed; only 'chat', which defines
 it, calls it"; by the member's own address, "'x.y' is a member of the
 closed kind 'frontend'; only 'chat', which defines it, calls it". Closed members
@@ -904,7 +960,7 @@ def run(self, sdk):
 ```
 
 `sdk.terminal.read(prompt="")` returns the next line the person types; at the
-end of input, or when the app stops, it raises `Failed`, code `closed`. If
+end of input, or when the app stops, it raises `Failed`, code `ended`. If
 two reads wait at once (the main loop's, and a dialog's), the newest gets the
 next line and the older one's prompt is shown again. `sdk.terminal.write(text,
 end="\n")` prints, from any of the plugin's threads. Only the plugin holding
@@ -983,7 +1039,7 @@ dialog to the others. An answer that does not fit the type is ignored. One
 dialog member per plugin.
 
 Both kinds are closed: a plugin that calls `sdk.careful.careful(...)` or
-`sdk.window.show(...)` is refused with code `closed` ("'window.show' is a
+`sdk.window.show(...)` is refused with `Denied`, code `closed` ("'window.show' is a
 member of the kernel's kind 'dialog'; only the kernel calls it"), and neither shows
 in `sdk.info.list()`.
 
@@ -1162,7 +1218,7 @@ provides a stream stops while you read it, the read raises `sdk.Failed`
 
 A handle works only with the plugin that made it, and dies when that plugin
 stops. A plugin may have 1,000 handles and streams out at once; one more
-fails with `too_many_handles`. A stream is given back when it is read to
+fails with `too_many`. A stream is given back when it is read to
 the end, left with `break`, or dropped unread. A plain handle is given back
 only when you say so: `sdk.stream.close(doc)` once you are done with it.
 
@@ -1327,7 +1383,7 @@ writes the question itself — you can't change what asks:
   allows without asking, a plugin's mode decides for itself.
 - **never:** Second Brain's own files, the user's lists, another
   plugin's secrets. (Reading or copying Second Brain's own records —
-  settings.json and the like — fails with `sdk.Failed`, code `protected`.)
+  settings.json and the like — is refused with `sdk.Denied`, code `protected`.)
 
 When the answer is no, the call raises `sdk.Denied` with a code: `refused`
 (the user, or a mode, said no — or the user chose "always deny" for your

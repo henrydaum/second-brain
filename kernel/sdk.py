@@ -284,7 +284,7 @@ class SDK:
     def call(self, name: str, /, *args: Any, **kwargs: Any) -> Any:   # '/' so a method may take a 'name' argument
         parts = name.split(".") if isinstance(name, str) else []
         if len(parts) != 2 or not all(_PART.match(p) for p in parts):
-            raise Failed(f"{name!r} is not a method name like 'db.insert'", "invalid")
+            raise Failed(f"{name!r} is not a method name like 'db.insert'", "invalid_argument")
         return _streams(self, self._transport(name, list(args), kwargs))
 
     def __getattr__(self, capability: str) -> Namespace:

@@ -214,7 +214,7 @@ def test_a_download_lands_in_the_workspace_and_stays_on_the_same_host(http, serv
     assert (a["status"], a["path"]) == (301, "") and not (paths.WORKSPACE.path / "d" / "else.bin").exists()
     a = http(f"{server}/to-file", to_file="d/host.txt")                      # never out of http
     assert a["path"] == "" and not (paths.WORKSPACE.path / "d" / "host.txt").exists()
-    assert failure(http, f"{server}/loop", to_file="d/loop.bin").code == "too_many_redirects"
+    assert failure(http, f"{server}/loop", to_file="d/loop.bin").code == "bad_response"
     a = http(f"{server}/missing", to_file="d/x.txt")
     assert (a["status"], a["path"]) == (404, "") and not (paths.WORKSPACE.path / "d" / "x.txt").exists()
 

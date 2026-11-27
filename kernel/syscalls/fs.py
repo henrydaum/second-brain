@@ -26,7 +26,7 @@ from kernel.security import Verdict
 from kernel.syscalls import Caller, resolve_path
 from kernel import wire
 from kernel.plugin import capability, policy
-from kernel.sdk import Failed
+from kernel.sdk import Denied, Failed
 
 MAX_READ = 10 * 1024 * 1024                          # one text read
 MAX_READ_BYTES = (wire.MAX_MESSAGE - 1024 * 1024) * 3 // 4   # one binary answer, base64 must fit a message
@@ -311,7 +311,7 @@ def _protected(p: Path, follow: bool = True, writing: bool = False) -> str:
 def _readable(path: str) -> Path:
     p = resolve_path(path)
     if (why := _protected(p)):
-        raise Failed(f"{path} can't be read: {why}", "protected")
+        raise Denied(f"{path} can't be read: {why}", "protected")
     return p
 
 
@@ -333,17 +333,17 @@ def _source(path: str) -> Path:
     """A copy's source is only read: the app's own code may be copied, its records never."""
     p = resolve_path(path)
     if (why := _protected(p)):
-        raise Failed(f"{path} can't be read: {why}", "protected")
+        raise Denied(f"{path} can't be read: {why}", "protected")
     return p
 
 
 def _writable(path: str, link: bool = False) -> Path:
     p = resolve_path(path, link=link)
     if (why := _protected(p, follow=not link, writing=True)):
-        raise Failed(f"{path} can't be changed: {why}", "protected")
+        raise Denied(f"{path} can't be changed: {why}", "protected")
     home = paths.fold(Path(os.path.realpath(paths.DATA_DIR)))
     if paths.fold(p) == home or paths.fold(p) in home.parents:    # deleting or moving the data folder takes the records with it
-        raise Failed(f"{path} can't be changed: it holds the kernel's own records", "protected")
+        raise Denied(f"{path} can't be changed: it holds the kernel's own records", "protected")
     return p
 
 

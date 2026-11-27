@@ -11,7 +11,7 @@ Read these four files, in this order:
 1. `docs/KERNEL.md`: the map, with every kernel file listed by the system it belongs to.
 2. `docs/SDK.md`: the plugin author's reference. Everything a plugin can call is here.
 3. `docs/POLICY.md`: the security policy. It is the part most often got wrong.
-4. `tests/README.md`: the eleven tenets the kernel promises, which the tests pin.
+4. `tests/README.md`: the twelve tenets the kernel promises, which the tests pin.
 
 `docs/AGENT_GUIDE.md` is what the running agent reads about itself. Keep it true whenever you change a tool or a plugin.
 

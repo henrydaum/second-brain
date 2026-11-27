@@ -18,7 +18,7 @@ from typing import Any
 from kernel import kinds
 from kernel.syscalls import Caller
 from kernel.plugin import capability
-from kernel.sdk import Failed
+from kernel.sdk import Denied, Failed
 
 
 class Kinds:
@@ -63,5 +63,5 @@ class Kinds:
         why = kinds.closed_to(caller.name, kind, known)
         if why:
             what = "the kernel's own" if known[kind]["definer"] == kinds.KERNEL else "closed"
-            raise Failed(f"the kind '{kind}' is {what}; {why}", "closed")
+            raise Denied(f"the kind '{kind}' is {what}; {why}", "closed")
         return known

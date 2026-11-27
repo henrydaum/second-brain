@@ -76,7 +76,7 @@ class Llm(Plugin):
                 "{model, messages, tools, params, provider, base_url}; it yields {type: 'text', delta}, "
                 "{type: 'reasoning', delta}, {type: 'tool_call', id, name, args} and finally "
                 "{type: 'done', text, reasoning, tool_calls, usage, model, stop}. Errors are sdk.Failed with code "
-                "auth, rate_limited, context_limit, bad_request, network or unavailable. "
+                "auth, rate_limited, context_limit, bad_request, unreachable, timeout or unavailable. "
                 "models() lists [{id, context, provider?}]."
             ),
             "methods": {"chat": ["request"], "models": []},

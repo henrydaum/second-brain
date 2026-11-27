@@ -319,6 +319,7 @@ class Lifecycle:
                 logger.warning("%s: not loaded, %s", record.name, record.held)
             else:
                 record.state, record.error = State.FAILED, str(e)
+                logger.warning("%s: failed to load: %s", record.name, e)
         except Failed as e:
             record.state, record.error, record.against = State.FAILED, str(e), {}
             logger.warning("%s: failed to load: %s", record.name, e)
