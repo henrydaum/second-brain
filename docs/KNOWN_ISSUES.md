@@ -41,7 +41,6 @@ Every open entry was reproduced by running it: in the two bug hunts of 2026-11-2
 | KI-8 | High | installs | **Editing a pip version uninstalls the package** (`six>=1.0` to `six>=1.1`), for good. The same fix makes a package that went missing get reinstalled. | ~4 lines |
 | KI-11 | High | registry | **A workspace plugin that provides a bundled capability (`web`, `tools`) takes it over at the next start**; the bundled one fails "already provided". Alphabetical load order decides. | 1 line: bundled first |
 | KI-12 | High | discovery, docs | **A workspace plugin named like a bundled one replaces it without a word.** SDK.md's examples are named `agent`, `llm`; a copied `console` locks you out at the next start. | ~10 lines, and rename the examples |
-| KI-13 | High | proc | **A `proc.start` program outlives what started it**: it survives its plugin's reload, deletion and uninstall. (A command a tool waits in now ends with the app or its plugin: see Fixed.) | ~12 lines |
 | KI-15 | High | main | **One invalid byte typed or pasted ends the session.** | 1 line |
 | KI-19 | Medium | boxes | **A call over its time limit that runs on in its own Python stops the whole plugin** until it is loaded by hand. (A call that was waiting in an SDK call no longer does: see Fixed.) | ~8 lines (reload once) |
 | KI-23 | High | lifecycle | **The loser of a capability or kind clash stays failed for ever** once the winner is gone, and so does a plugin that failed on load because its provider was broken. | ~8 lines |
@@ -139,7 +138,7 @@ Small things, not worth an ID each. Give one an ID when it starts to matter.
 
 ## Feature gaps
 
-1. **A child process you can talk to.** `proc.start` gives no stdin and only a log file, so an MCP server, language server or persistent shell over stdio cannot be driven. About 50 lines.
+1. *(Closed 2026-11-27: `proc.start(stdio=True)` with `proc.write` and `proc.read`, and `env` to add a server's API key; the mcp plugin reaches stdio servers. Kernel +96 lines.)*
 2. *(Closed 2026-11-26: `sdk.threading.cancel`, closing a stream, stopping a plugin and a call running out of time cancel what the work waits in: a command, a question, a join, a script.)*
 3. *(Closed 2026-11-24: `sdk.net.listen`, and the bundled `http` front end.)*
 4. *(Closed 2026-11-25: `/config` shows and changes any plugin's settings and secrets, running or not; `/permissions` lists and removes standing answers; a plugin's `on_setting` hook hears a change.)*
@@ -160,6 +159,7 @@ Proved buildable on the SDK as it is: tool hooks, slash commands from plugins, s
 
 | ID | what it was | fixed |
 |---|---|---|
+| KI-13 | A `proc.start` program outlived what started it: it survived its plugin's reload, deletion and uninstall. Now every program a plugin starts ends when the plugin stops (`Proc._drop`, at withdraw); one a script starts in the background still outlives the script, since a script ending is not its work going away. Kernel +3 lines. | 2026-11-27 |
 | KI-77 | On Windows, swapping a file or folder into place (`store.write`'s JSON records, the uninstall copy in `installs.keep_copy`, a renamed plugin's copy and storage) failed "Access denied" when a virus scanner or indexer had just opened what was written; a plugin then "failed to load". `store.replace` now retries for up to a second (`RETRY`). `tests/plugins` alone on 8 workers: 0 failed runs in 25, was 2 in about 25; the full suite on 20 workers: none in 3 runs, was a test or two most runs. Kernel +15 lines. | 2026-11-27 |
 | KI-20 | `on_load`, `on_install` and `on_uninstall` got 300 s, not the documented 60: a plugin that declares no `timeout` was given 300 by its manifest. Undeclared now means none: calls still get the kernel's 300 s, the hooks 60 s. | 2026-11-26 |
 | KI-26 | A thread started in `on_load` at startup could never ask the person anything ("unattended"), though a timer tick could. A thread started from the kernel's own work is now the plugin's own work, as a tick is. | 2026-11-26 |

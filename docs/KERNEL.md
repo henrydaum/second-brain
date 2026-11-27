@@ -556,7 +556,7 @@ the workspace tree, unloads the old workspace's plugins and loads the new.
 ## 7. Undo: unload only
 
 Everything a plugin sets up through the kernel while loaded (capabilities it
-provides, timers, threads) is undone on unload. Work it does *with* its
+provides, timers, threads, the programs it started with `proc.start`) is undone on unload. Work it does *with* its
 capabilities (rows inserted, files written) is not. Henry, 2026-11-20: undoing
 a plugin's whole history "would not only defeat the purpose of ever using them,
 but also would be nearly impossible to implement since actions can be
@@ -618,7 +618,7 @@ one's design is in the docstring at the top of its `plugin.py`.
 | http | the HTTP front end for a web or desktop client, and a web page at `/` (plain HTML/CSS/JS in `ui/`): under `/api`, conversations, turns and dialogs as JSON, events as server-sent events, and a bridge (`POST /api/<capability>/<method>`) for a listed set of SDK calls; a request counts as the person's own work; off until `http.port` is set; behind a proxy (`http.public_url`) every request needs `http.secret_token` |
 | vcs | a git checkpoint of the workspace after every turn |
 | database | the `db` capability: one SQLite file, in its storage folder (so uninstalling it deletes every table); any plugin reads any table and writes only its own |
-| mcp | MCP, client side, with no kernel code: it speaks MCP's Streamable HTTP transport through `net.http` (JSON-RPC 2.0; a reply may be JSON or an event stream) to the servers in `mcp.servers`, and offers their tools to the agent as a `toolbox`, named `mcp__<server>__<tool>`. A call asks once per server and tool; a bearer token per server lives in the secret `mcp.secret_tokens`. What a server sends (tool descriptions, results) is outside text that reaches the model. `/mcp` lists the servers and their tools; `/mcp refresh` reconnects. Stdio servers are not reached (that needs a kernel addition: feature gap 1 in docs/KNOWN_ISSUES.md). |
+| mcp | MCP, client side, with no kernel code: it speaks JSON-RPC 2.0 to the servers in `mcp.servers`, over MCP's Streamable HTTP transport through `net.http` (a reply may be JSON or an event stream) or over stdio to a program it starts (`proc.start` with `stdio=True`; a thread of its own reads each server), and offers their tools to the agent as a `toolbox`, named `mcp__<server>__<tool>`. A call asks once per server and tool; a bearer token per server lives in the secret `mcp.secret_tokens`. What a server sends (tool descriptions, results) is outside text that reaches the model. An API key a started server reads from its environment lives in the secret `mcp.secret_env`. `/mcp` lists the servers and their tools; `/mcp refresh` reconnects (and ends the started ones). |
 
 ## 10. Limits
 
@@ -712,6 +712,7 @@ what a person is likely to change; the list is at the end.)
 | output kept from `proc.run` | the last 1 MB of each stream | `OUTPUT_CAP`, kernel/syscalls/proc.py |
 | finished processes remembered | 64 | `KEEP`, kernel/syscalls/proc.py |
 | between stop and kill | 3 s | `GRACE`, kernel/syscalls/proc.py |
+| a program's output not yet read (`stdio=True`) | 1000 lines; then the program waits for its reader | `LINES`, kernel/syscalls/proc.py |
 
 On Windows, `proc.stop` and shutdown end a command's tree only while the command itself is still running: the grandchildren of one that has already finished may outlive it.
 

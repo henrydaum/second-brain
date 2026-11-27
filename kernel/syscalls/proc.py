@@ -7,10 +7,14 @@ kernel's own environment minus variables that look like credentials (…KEY,
 …TOKEN, …SECRET, …PASSWORD); the desktop's own (DISPLAY, DBUS_…, XDG_…) stay.
 Started processes live in their own process group, so stop reaches what they
 spawn. The registry is in memory: a restart forgets them, the log files stay.
+One started with stdio=True is talked to over its standard input and output:
+proc.write sends to its input and proc.read streams its output by lines (its
+errors still go to the log). A plugin's programs end when it stops.
 """
 from __future__ import annotations
 
 import os
+import queue
 import re
 import secrets
 import shlex
@@ -27,9 +31,10 @@ from kernel import rules
 from kernel.security import Verdict
 from kernel.syscalls import Caller, resolve_path
 from kernel.plugin import capability, policy
-from kernel.sdk import Failed
+from kernel.sdk import Failed, when_closed
 
 WINDOWS = os.name == "nt"
+LINES = 1000                    # lines of a stdio process's output held for proc.read; then it waits for the reader
 SHELLS = (None, "default", "powershell", "cmd")
 OUTPUT_CAP = 1_000_000          # bytes of stdout / stderr run() keeps (the last ones)
 MAX_TIMEOUT = 600.0
@@ -95,10 +100,17 @@ class Proc:
 
     @capability("proc", label="start a program in the background")
     def start(self, caller: Caller, argv: list[str] | str, cwd: str | None = None,
-              shell: str | None = None, label: str = "") -> dict:
-        """Start a command and leave it running; its output goes to a log file."""
+              shell: str | None = None, label: str = "", stdio: bool = False, env: dict | None = None) -> dict:
+        """Start a command and leave it running; its output goes to a log file. With stdio=True
+        its input and output are yours instead, through proc.write and proc.read (its errors
+        still go to the log), and it ends when your plugin stops. env: variables to add, such as
+        an API key the program expects (the kernel's own credentials are never passed on)."""
         cmd, command = _invocation(argv, shell)
         folder = _folder(cwd)
+        if env is not None and not (isinstance(env, dict) and all(isinstance(v, str) for v in env.values())):
+            raise Failed("env must map variable names to text", "invalid_argument")
+        if clash := sorted(k for k in env or {} if k.upper() in {e.upper() for e in _env()}):    # PATH would change what runs
+            raise Failed(f"env may only add variables, not change {', '.join(clash)}", "invalid_argument")
         key = secrets.token_urlsafe(12)
         log = paths.TEMP / "proc" / f"{key}.log"
         log.parent.mkdir(parents=True, exist_ok=True)
@@ -106,13 +118,18 @@ class Proc:
             f.write(f"$ {command}\n# cwd: {folder}\n\n")
             f.flush()
             try:
-                popen = _popen(cmd, folder, stdout=f, stderr=subprocess.STDOUT)
+                popen = _popen(cmd, folder, env=env, **({"stdin": subprocess.PIPE, "stdout": subprocess.PIPE, "stderr": f}
+                                                        if stdio else {"stdout": f, "stderr": subprocess.STDOUT}))
             except Failed:
                 log.unlink()
                 raise
         threading.Thread(target=popen.wait, name=f"proc-{popen.pid}", daemon=True).start()   # reaps it
         entry = {"id": key, "popen": popen, "owner": caller.key, "command": command, "log": str(log),
-                 "label": str(label or ""), "started": time.time()}
+                 "label": str(label or ""), "started": time.time(), "lines": None, "reading": False,
+                 "writing": threading.Lock()}
+        if stdio:
+            entry["lines"] = queue.Queue(LINES)
+            threading.Thread(target=_drain, args=(popen.stdout, entry["lines"]), daemon=True).start()
         with self._lock:
             self._procs[key] = entry
             self._forget_oldest()
@@ -120,7 +137,7 @@ class Proc:
 
     @policy("proc.start")
     def start_policy(self, caller: Caller, request: dict) -> Verdict:
-        """As proc.run."""
+        """As proc.run; with env, a command that only reads asks too, unless always allowed."""
         return rules.runs(caller, request)
 
     @capability("proc", label="check on a program")
@@ -145,6 +162,43 @@ class Proc:
             with self._lock:
                 self._procs.pop(id, None)
         return {"id": id, "code": code, "stopped": code is not None, "log": entry["log"]}
+
+    @capability("proc", label="write to a program")
+    def write(self, caller: Caller, id: str, data: str) -> dict:
+        """Send text to the input of a program you started with stdio=True (add the newline yourself)."""
+        entry = self._piped(caller, id)
+        if not isinstance(data, str):
+            raise Failed("data must be text", "invalid_argument")
+        raw = data.encode("utf-8")
+        try:
+            with entry["writing"]:                     # two threads' messages never interleave
+                entry["popen"].stdin.write(raw)
+                entry["popen"].stdin.flush()
+        except (OSError, ValueError) as e:             # it has ended, or closed its input
+            raise Failed(f"'{entry['command']}' is not taking input any more ({e})", "io_error") from None
+        return {"id": id, "bytes": len(raw)}
+
+    @capability("proc", label="read from a program")
+    def read(self, caller: Caller, id: str):
+        """The output of a program you started with stdio=True, as a stream of lines (without their
+        line endings); it ends when the program does. One reader at a time."""
+        return _lines(self._piped(caller, id), self._lock)
+
+    def _piped(self, caller: Caller, id: Any) -> dict:
+        entry = self._mine(caller, id)
+        if entry["lines"] is None:
+            raise Failed(f"process {id!r} was not started with stdio=True", "invalid_argument")
+        return entry
+
+    def _drop(self, box) -> None:
+        """A box is going: the programs it started go with it (kernel/dispatch.py, withdraw). A script's
+        background programs outlive it (a script ending is not its work going away); its stdio ones do not."""
+        script = box.name.startswith("script:")
+        with self._lock:
+            popens = [e["popen"] for e in self._procs.values() if e["owner"] == box.key
+                      and not (script and e["lines"] is None)
+                      and (e["popen"].poll() is None or _group_alive(e["popen"]))]   # as _close: never one long gone
+        _end(popens)
 
     def _close(self) -> None:
         """End every process still running — for the kernel, at shutdown."""
@@ -236,13 +290,52 @@ def _folder(cwd: Any) -> Path:
     return folder
 
 
-def _popen(cmd: list[str] | str, folder: Path, **streams: Any) -> subprocess.Popen:
+def _drain(pipe, lines: queue.Queue) -> None:
+    """A stdio process's output into its queue, line by line; None when it ends."""
+    with pipe:
+        for raw in iter(pipe.readline, b""):
+            lines.put(raw.decode("utf-8", errors="replace").rstrip("\r\n"))
+    try:
+        lines.put(None, timeout=GRACE)
+    except queue.Full:                                 # full, and nobody reading: make room for the end
+        try:
+            lines.get_nowait()
+        except queue.Empty:                            # a reader took one after all
+            pass
+        lines.put_nowait(None)
+
+
+def _lines(entry: dict, lock: threading.Lock):
+    """proc.read's stream: the queued lines, until the end; closing it lets go of the queue.
+    It claims the process at its first read, so a stream never read holds nothing."""
+    with lock:
+        if entry["reading"]:
+            raise Failed("this process is being read already; one reader at a time", "in_use", True)
+        entry["reading"] = True
+    gone = threading.Event()
+    when_closed(gone.set)
+    try:
+        while not gone.is_set():
+            try:
+                line = entry["lines"].get(timeout=0.1)
+            except queue.Empty:
+                continue
+            if line is None:
+                entry["lines"].put(None)               # the next reader is told it ended, too
+                return
+            yield line
+    finally:
+        entry["reading"] = False
+
+
+def _popen(cmd: list[str] | str, folder: Path, stdin: Any = subprocess.DEVNULL, env: dict | None = None,
+           **streams: Any) -> subprocess.Popen:
     program = cmd if isinstance(cmd, str) else cmd[0]
     if WINDOWS and isinstance(cmd, list):          # Popen finds only .exe by itself; npm is npm.cmd
         cmd = [shutil.which(cmd[0]) or cmd[0], *cmd[1:]]
     try:
-        return subprocess.Popen(cmd, cwd=folder, shell=isinstance(cmd, str), stdin=subprocess.DEVNULL,
-                                env=_env(), **streams, **GROUP)
+        return subprocess.Popen(cmd, cwd=folder, shell=isinstance(cmd, str), stdin=stdin,
+                                env=_env() | (env or {}), **streams, **GROUP)
     except FileNotFoundError:
         raise Failed(f"no program '{program}' found on PATH; check the spelling, or give its full path",
                      "not_found") from None
@@ -250,6 +343,8 @@ def _popen(cmd: list[str] | str, folder: Path, **streams: Any) -> subprocess.Pop
         raise Failed(f"'{program}' is not executable", "invalid_argument") from None
     except OSError as e:
         raise Failed(f"could not run the command: {e}", "io_error") from None
+    except ValueError as e:                            # an env name with '=', a NUL in a value
+        raise Failed(f"could not run the command: {e}", "invalid_argument") from None
 
 
 class _Capped(threading.Thread):

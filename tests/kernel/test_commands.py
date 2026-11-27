@@ -31,8 +31,8 @@ def caller(data_dir):
 def run(caller):
     """The verdict of the rule for proc.run on one call, given the request a
     built-in's policy receives (the arguments, who asks, proc.run's standing answers)."""
-    def verdict(argv, shell=None, cwd=None):
-        request = {"args": {"argv": argv, "shell": shell, "cwd": cwd}, "caller": {"name": "notes", "chain": "user → notes"},
+    def verdict(argv, shell=None, cwd=None, env=None):
+        request = {"args": {"argv": argv, "shell": shell, "cwd": cwd, "env": env}, "caller": {"name": "notes", "chain": "user → notes"},
                    "standing": security.standing("proc.run")}
         return rules.runs(caller, request)
     return verdict
@@ -106,6 +106,13 @@ def test_a_standing_prefix_covers_any_arguments_and_every_command_must_be_covere
     assert offered(run("git push && rm -rf x", "default")) == ("rm",)
     security.remember("proc.run", ["make"])
     assert run("git push && make all", "default") is FREE
+
+
+def test_setting_variables_makes_a_command_that_only_reads_ask_unless_always_allowed(run):
+    asked = run(["git", "diff"], env={"GIT_EXTERNAL_DIFF": "x"})       # a variable can make git run something else
+    assert offered(asked) == ("git diff",) and "GIT_EXTERNAL_DIFF" in asked.detail
+    security.remember("proc.run", ["git diff"])
+    assert run(["git", "diff"], env={"GIT_EXTERNAL_DIFF": "x"}) is FREE
 
 
 def test_a_denied_name_refuses_every_line_it_covers(run):

@@ -301,7 +301,7 @@ The full reference, with every parameter, is **docs/SDK.md**. In short:
 |---|---|---|
 | `sdk.fs` | read, read_bytes, write, write_bytes, list, search, stat, exists, move, delete, mkdir, temp | reading is free anywhere except Second Brain's own records; writing is free in the workspace, the temp folder and the plugin's own storage folder |
 | `sdk.net` | http, listen, push, close | one call for everything: `sdk.net.http(url, method="GET", headers=, params=, json=, parse="json", to_file=, timeout=)` → `{status, body, headers}`; a 404 is an answer, not an error; `stream=True` gives a stream instead: `{status, headers}`, then each line as it arrives. To serve HTTP on this computer: `sdk.net.listen(port, "_handle")` calls `self._handle(sdk, request)` per request and sends the `{status, headers, body}` it returns (docs/SDK.md, "Listening") |
-| `sdk.proc` | run, start, status, stop | `sdk.proc.run(["git", "status"])` → `{code, stdout, stderr}` |
+| `sdk.proc` | run, start, status, stop, write, read (a program started with `stdio=True`) | `sdk.proc.run(["git", "status"])` → `{code, stdout, stderr}` |
 | `sdk.scripts` | run, run_code, list | `sdk.scripts.run("summary.py", title="Today")` waits and returns `{"value": the script's value, "printed": what it printed}`; `run_code(source, ...)` does the same for source text; a folder script (`scripts/tidy/main.py` + helpers) runs as `run("tidy")` |
 | `sdk.caller`, `sdk.context`, `sdk.scope` | (attributes) | `sdk.caller` is the plugin that called you; `with sdk.scope(conversation="c12"):` tags every call made inside the block, and `sdk.context` reads the tags (docs/SDK.md, "Who called, and for what") |
 | `sdk.timers` | every, cancel, list | `every(60, "mail.poll", {"folder": "inbox"})` has the kernel call one of your own methods every 60 s (1 to 86400) — any method of your class by name, `"_poll"` too; cancelled when you unload |
@@ -316,7 +316,7 @@ The full reference, with every parameter, is **docs/SDK.md**. In short:
 | `sdk.dialog` | ask, approve | ask the person something: `ask(title, body, type="text"\|"choice"\|"boolean"\|"number"\|"integer", options=, default=)` → the answer or None; it waits until answered, with no time limit; `approve(reason)` → True/False, answered as the approval mode says |
 | `sdk.app` | shutdown, restart | always asks |
 | any plugin's capability | `sdk.<capability>.<method>(...)` | `sdk.available()` lists what can be called right now |
-| an MCP server's tools | `mcp__<server>__<tool>` | the bundled `mcp` plugin offers the tools of the servers in `mcp.servers` (HTTP only) to the agent by that name; each server/tool pair asks the person once. They are for the model to call, not for plugin code; a plugin calls one through `sdk.kinds.call("toolbox", "mcp.tools", {"name": ..., "args": {...}})` |
+| an MCP server's tools | `mcp__<server>__<tool>` | the bundled `mcp` plugin offers the tools of the servers in `mcp.servers` (over HTTP, or a program it starts) to the agent by that name; each server/tool pair asks the person once. They are for the model to call, not for plugin code; a plugin calls one through `sdk.kinds.call("toolbox", "mcp.tools", {"name": ..., "args": {...}})` |
 
 Write every call out in full, `sdk.fs.read(...)`. Don't keep `sdk.fs` in a
 variable or build method names at run time: the kernel reads your code to see

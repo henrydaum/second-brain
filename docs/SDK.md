@@ -444,9 +444,11 @@ class Status(Plugin):
 ### Commands — `sdk.proc`
 ```python
 sdk.proc.run(argv, timeout=120, cwd=None, shell=None) -> {code, stdout, stderr, command, truncated}
-sdk.proc.start(argv, cwd=None, shell=None, label="") -> {id, pid, command, label, log, running, code}
+sdk.proc.start(argv, cwd=None, shell=None, label="", stdio=False, env=None) -> {id, pid, command, label, log, running, code}
 sdk.proc.status(id=None, tail=4000)          # one process (+ output tail), or a list of yours
 sdk.proc.stop(id) -> {id, code, stopped, log}
+sdk.proc.write(id, data) -> {id, bytes}      # stdio=True only: send text to its input (add the newline yourself)
+sdk.proc.read(id)                            # stdio=True only: a stream of its output, line by line
 ```
 `argv` is a list run directly, with no shell. For pipes or `&&`, pass a
 string and `shell="default"`. Commands that only look — `git status`,
@@ -463,8 +465,43 @@ other records, its logs, the installed plugins) always asks. Commands get Second
 Brain's environment minus variables that look like credentials (the desktop's own — DISPLAY, WAYLAND_DISPLAY, XAUTHORITY, DBUS_SESSION_BUS_ADDRESS, XDG_*, LC_*, SSH_AUTH_SOCK, GPG_AGENT_INFO — are kept). A started
 process's output goes to its `log` file, which begins with a header the kernel
 writes (`$ command`, `# cwd: ...`); once stopped with `proc.stop` a process
-is forgotten, so `proc.status(id)` then says `not_found`. Reach for a script before a command:
+is forgotten, so `proc.status(id)` then says `not_found`. A started program ends when the plugin
+that started it stops (a reload, a crash, an uninstall): keep one running by keeping the plugin
+running. One a script starts outlives the script, unless it was started with `stdio=True`.
+Reach for a script before a command:
 a command is a program the kernel can't see into.
+
+**Talking to a program over stdio.** `stdio=True` is for a program that holds a
+conversation over its input and output: an MCP server, a language server, a
+REPL. Its output comes to you instead of the log, through `proc.read(id)`, a
+stream of lines without their line endings that ends when the program does
+(one reader at a time: a second gets `in_use`). Its error output still goes
+to the log, so `proc.status` shows what went wrong. `proc.write(id, data)`
+sends to its input; two threads' writes never interleave. Only the plugin
+that started it may read or write, and the program ends when that plugin
+stops (reload, crash, uninstall). A program that answers each line with one
+line can be read where you ask, as below; one that may speak at any time, or
+answers several callers at once (MCP), is best read by a thread of your own
+(`sdk.threading.start`) for as long as it runs, as the bundled mcp plugin
+does. Up to 1000 unread lines wait for you; then the program waits too.
+
+```python
+    @capability("repl")
+    def ask(self, sdk, question: str) -> str:
+        if not self.pid:
+            self.pid = sdk.proc.start(["my-server", "--stdio"], stdio=True)["id"]
+            self.lines = iter(sdk.proc.read(self.pid))     # one stream for the program's life
+        sdk.proc.write(self.pid, question + "\n")
+        return next(self.lines)
+```
+
+**`env`** adds variables to a started program's environment, such as the API
+key a server reads (`{"GITHUB_TOKEN": token}`; keep the token in a secret and
+reveal it yourself). It may only add: a name Second Brain already passes on
+(`PATH`) is refused, since changing it changes what runs. A start that sets
+variables is free only for a command you always allowed, never for one that
+merely reads: a variable can make `git diff` run another program
+(`GIT_EXTERNAL_DIFF`). The question names the variables, never their values.
 
 ### Scripts — `sdk.scripts`
 ```python

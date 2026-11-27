@@ -120,10 +120,14 @@ def runs(caller, request: dict) -> Verdict:
 
     No "always" is offered when any part has no name: a line with a
     redirection or $(...), a program given by path, a shell or an interpreter.
-    Remembering the rest would leave the question coming back anyway."""
+    Remembering the rest would leave the question coming back anyway.
+    A start that sets variables (env) is free only when always allowed: a variable
+    can make a command that only reads run something else (GIT_EXTERNAL_DIFF)."""
     args = request["args"]
-    argv, shell, cwd = args["argv"], args.get("shell"), args.get("cwd")
+    argv, shell, cwd, env = args["argv"], args.get("shell"), args.get("cwd"), args.get("env")
     line = argv if isinstance(argv, str) else shlex.join(map(str, argv)) if isinstance(argv, list) else repr(argv)
+    if env and isinstance(env, dict):
+        line += f" (setting {', '.join(sorted(map(str, env)))})"
     parts = commands.segments(argv, shell)
     if not parts:
         return Ask("Run a command", line, always=False)
@@ -139,7 +143,7 @@ def runs(caller, request: dict) -> Verdict:
         if refused:                                  # a denied command anywhere on the line refuses the line
             return Refused(f"you chose to always deny the command {refused!r}")
         listed = prefix and any(prefix == a or prefix.startswith(a + " ") for a in allowed)
-        if not listed and not commands.read_only(part, shell, cwd):
+        if not listed and (env or not commands.read_only(part, shell, cwd)):
             missing.append(prefix)
     if not missing:
         return FREE

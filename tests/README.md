@@ -45,7 +45,8 @@ tree belongs in `plugins/`.
    call beneath and end with the block.
 10. **The built-in calls keep their rules.** Files: the workspace and a plugin's own storage folder
     are free, elsewhere asks, Second Brain's own files never. Network: a new site asks; secrets travel as handles only the declaring
-    plugin can reveal. Commands: what is safe runs, the rest asks. Settings: your own are free, another's
+    plugin can reveal. Commands: what is safe runs, the rest asks; a start that sets variables only adds them, and is free
+    only when always allowed. Settings: your own are free, another's
     ask, the kernel's protected ones never. Scripts: judged call by call. Timers and threads: your own
     methods only; a thread keeps the chain of the call that started it (one started in on_load or
     on_install is the plugin's own work, as a tick is). Terminal: only its holder.
