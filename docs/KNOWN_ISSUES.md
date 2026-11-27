@@ -129,10 +129,13 @@ Small things, not worth an ID each. Give one an ID when it starts to matter.
 - settings.json is re-parsed from disk on the security hot path (`security.standing`, `Policy.mode` and `Policy.chosen`, and `security.code` for untrusted plugins). "Read live" is the reason, but it is an O(1 file) on the hottest path if call volume grows.
 - `Dispatcher.provide` finds a kind definer by iterating `self.offering` (a set), while `kinds.definitions` sorts by name; the lifecycle's name-ordered loading makes it converge, so this is latent only.
 - One unanswered dialog blocks every later dialog and approval (`Dialogs.ask` holds one lock across an unbounded wait). By design ("one person"), but it stalls the whole surface while one question is open.
-- `proc.run` checks for a cancel by polling every 50 ms and sleeping in between (kernel/syscalls/proc.py), so a command can return up to 50 ms after it ended; vcs runs a few `git` commands every turn. Inferred from the code, not measured. Fix: wait on the process for the 50 ms instead of sleeping (2 lines).
 - `net.http` does not watch the cancel flag: /stop during a slow non-streamed fetch or a download waits for its own timeout or its end. A streamed reply is cut (`_hang_up`).
 - A cancelled approval reads as "nobody answered" in the refusal (the tool's error after a /stop says "refused: ... and nobody answered"); the security check does not look at `chain.cancelled`.
-- `proc.run` on a chain that is already cancelled starts the command, then kills it at the first poll. A check before `_popen` would avoid the start (1 line).
+- Speed, measured 2026-11-26 on Windows with a scripted instant model (a turn is about 127 ms outside the model, 231 ms by turn 40 of one conversation). Three kernel changes, tried in a scratch copy with the full suite passing, together bring that to about 98 and 185 ms; left out as not worth the lines yet:
+  - `fs.read` and `fs.read_bytes` ask for 10 MB + 1 (about 7.5 MB for bytes), and Python sets aside that much for every read, however small the file: 2.2 ms per read instead of 0.3. Fix: read the whole file when its size is under the cap (0 net lines).
+  - Every call into an inline box starts a thread (`_with_grace`), about 150 a turn at 81 us each, about 20 ms a turn. Fix: reuse idle threads; a hung call keeps its own (~21 lines). A plugin's `threading.local` would then carry over between calls on one thread.
+  - A value from one inline plugin to another is copied through JSON twice each way: the caller's `_transport` copies the answer again after the provider's `_call` did. Nothing on short conversations; about 26 ms a turn by turn 40, growing with the transcript. Fix: skip the caller's copy for plugin methods and `kinds.call` (~4 lines).
+  - Not the kernel: the vcs checkpoint's `git` at the end of every turn is the largest single cost, about 22 ms on Windows (process start), more when files changed.
 
 ## Feature gaps
 

@@ -55,17 +55,22 @@ class Proc:
         if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0 < timeout <= MAX_TIMEOUT:
             raise Failed(f"timeout must be a number of seconds, more than 0 and at most {MAX_TIMEOUT:g}; "
                          "for anything longer use proc.start and proc.status", "invalid_argument")
+        caller.chain.check()                            # the work was cancelled already: start nothing
         popen = _popen(cmd, _folder(cwd), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         out, err = _Capped(popen.stdout), _Capped(popen.stderr)
         deadline = time.monotonic() + timeout
         try:
-            while popen.poll() is None:                 # in steps, so a cancelled caller is seen
+            while True:                                 # in steps, so a cancelled caller is seen; ends as the command does
+                try:
+                    popen.wait(0.05)
+                    break
+                except subprocess.TimeoutExpired:
+                    pass
                 if caller.chain.cancelled:
                     _end([popen], grace=0)
                     raise Failed(f"'{command}' was stopped: the work it was part of was cancelled", "cancelled")
                 if time.monotonic() > deadline:
                     raise subprocess.TimeoutExpired(command, timeout)
-                time.sleep(0.05)
             for reader in (out, err):           # something it left running may still hold the pipes
                 reader.join(max(0.0, deadline - time.monotonic()))
                 if reader.is_alive():
