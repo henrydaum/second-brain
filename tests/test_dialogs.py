@@ -38,6 +38,9 @@ class Screen(Plugin):
             return None
         if d["title"].startswith("pass"):
             return None
+        if d["title"].startswith("thread"):          # a question from a thread started while answering
+            done = sdk.threading.join([sdk.threading.start("_ask_inside")], 5)
+            return "hung" if done is None else done[0]
         if d["type"] == "choice":
             answers = [o["answer"] for o in d["options"]]
             return "always" if "always" in answers else answers[0]
@@ -46,6 +49,13 @@ class Screen(Plugin):
     @capability("screen")
     def ask_myself(self, sdk) -> object:
         return sdk.dialog.ask("a question of my own")
+
+    def _ask_inside(self, sdk) -> str:
+        try:
+            sdk.dialog.ask("inner")
+            return "asked"
+        except sdk.Denied as exc:
+            return exc.code
 '''
 
 ASKER = '''
@@ -265,6 +275,7 @@ def test_asking_needs_someone_there(stop):
         call(life, "asker.ask", "Name?", chain=Chain("kernel"))         # not started by the person
     assert err.value.code == "unattended"
     assert call(life, "screen.ask_myself") == "from screen"             # its own question: it may be the person's channel
+    assert call(life, "asker.ask", "thread: name?") == "unattended"     # answering, even from a thread: never queued (POLICY.md)
 
 
 @pytest.mark.parametrize("kwargs,error", [

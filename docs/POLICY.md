@@ -200,7 +200,8 @@ workspace).
 
 **Who may ask.** Every plugin: on the person's behalf, from a thread it
 started (`sdk.threading`: a thread acts on the chain of the call that
-started it), or from a tick of one of its timers (`sdk.timers.every`) — a
+started it, except that one started from `on_load` or `on_install` at
+startup is the plugin's own work, as a tick is), or from a tick of one of its timers (`sdk.timers.every`) — a
 tick runs under the chain "plugin → name", `Chain("plugin", (name,))`: work
 nobody started. A request to a port a plugin listens on (`sdk.net.listen`)
 is the person's own work, `Chain("user", (name,))`, when the plugin lives in

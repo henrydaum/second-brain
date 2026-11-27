@@ -50,6 +50,8 @@ class Docs(Plugin):
 '''
 
 USER = '''
+import time
+
 from kernel import Plugin, capability
 
 class Reader(Plugin):
@@ -80,6 +82,19 @@ class Reader(Plugin):
     @capability("reader")
     def use(self, sdk, doc) -> int:
         return sdk.docs.length(doc)
+
+    @capability("reader")
+    def drop_unread(self, sdk, n: int) -> int:
+        for _ in range(n):
+            sdk.docs.count(1)                      # a stream, dropped without a read
+        for _ in range(100):                       # each is closed on a thread of its own: give them a moment
+            try:
+                return len(list(sdk.docs.count(1))) + n
+            except sdk.Failed as exc:
+                if exc.code != "too_many_handles":
+                    raise
+                time.sleep(0.05)
+        raise sdk.Failed("the dropped streams were never given back", "too_many_handles")
 
     @capability("reader")
     def start_stream(self, sdk, text: str) -> str:
@@ -133,6 +148,12 @@ def test_made_up_handles_are_refused_and_handles_die_with_their_owner(d):
     with pytest.raises(Failed) as err:
         reader.call("reader.use", [doc])
     assert err.value.code in ("unknown_handle", "unavailable")
+
+
+def test_a_stream_dropped_unread_is_given_back(d):
+    open_plugin(plugin("docs", OWNER), d, where="inline")
+    reader = open_plugin(plugin("reader", USER), d, where="process")
+    assert reader.call("reader.drop_unread", [1000]) == 1001      # one more than an owner may have out at once
 
 
 @pytest.mark.parametrize("where", WHERE)

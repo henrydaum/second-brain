@@ -1,6 +1,6 @@
 # Known issues
 
-*The one list of known bugs and feature gaps in Second Brain. Last full hunt: 2026-11-24. Last entry added: 2026-11-26.*
+*The one list of known bugs and feature gaps in Second Brain. Last full hunt: 2026-11-24. Last entry added: 2026-11-26; KI-20, KI-26 and halves of KI-31 and KI-32 fixed the same day.*
 
 ## How this list works
 
@@ -44,7 +44,6 @@ Every open entry was reproduced by running it: in the two bug hunts of 2026-11-2
 | KI-13 | High | proc | **A `proc.start` program outlives what started it**: it survives its plugin's reload, deletion and uninstall. (A command a tool waits in now ends with the app or its plugin: see Fixed.) | ~12 lines |
 | KI-15 | High | main | **One invalid byte typed or pasted ends the session.** | 1 line |
 | KI-19 | Medium | boxes | **A call over its time limit that runs on in its own Python stops the whole plugin** until it is loaded by hand. (A call that was waiting in an SDK call no longer does: see Fixed.) | ~8 lines (reload once) |
-| KI-20 | High | lifecycle | **`on_load`, `on_install` and `on_uninstall` get 300 s, not the documented 60**, and hold up every other load meanwhile. A hanging `on_uninstall` delays quitting by 5 minutes; a hanging `on_load` blanks the screen at start. | 1 line: no default timeout unless declared |
 | KI-23 | High | lifecycle | **The loser of a capability or kind clash stays failed for ever** once the winner is gone, and so does a plugin that failed on load because its provider was broken. | ~8 lines |
 | KI-24 | High | installs | **A first load that fails after pip or `on_install` leaves the install half done**: `on_install` runs again on every retry, and settings and packages are orphaned. | ~10 lines |
 | KI-36 | High | plugins | **Any plugin may unload the console**, leaving a dead terminal. | a few lines |
@@ -53,12 +52,11 @@ Every open entry was reproduced by running it: in the two bug hunts of 2026-11-2
 | KI-9 | Medium | manifest | **A plugin named `kernel` writes the kernel's settings** at install: a setting default of "yolo" switches your approval mode, unasked. | 2 lines |
 | KI-21 | Medium | run | **Quitting waits 5 + 5 s for each plugin stuck in its own Python**, one after another, and a second Ctrl-C does nothing. A plugin waiting in an SDK call (a command, a question, a join, a script) is no longer stuck: its call is cancelled first (0.35 s to quit during a 30 s command, from 10.15 s). | ~6 lines for a second Ctrl-C |
 | KI-22 | Medium | boxes | **Nested calls with equal limits kill the caller first**, and it never sees a timeout error. | ~7 lines |
-| KI-26 | Medium | threads | **A thread started in `on_load` can never ask the person anything** ("unattended"), though a timer tick can. | 1 to 3 lines |
 | KI-28 | Medium | commands | **Commands: the first argument counts as a sub-command for every program.** "Always allow" on `rm a1` also covers `rm a1 -rf ~/x`, while `touch t1` covers only `touch t1`. | ~5 lines |
 | KI-29 | Medium | vcs, kernel commands | **vcs asks on every turn when the conversation's title has ( ) & ; |** in it, even after "Always allow git commit", and /fork titles do. | 1 line in vcs |
 | KI-30 | Medium | commands | **Common read-only commands ask every time**: `head -5`, `tail -20`, `git status -sb`, `git log -3`, `du -sh`, `grep`, `echo`, `date`. | ~7 lines |
-| KI-31 | Medium | timers | **A timer ticks before `on_load` has finished**, and a tick that needs approval asks at every tick after "Deny once". | 3 lines + ~4 |
-| KI-32 | Medium | handles | **A handle that is dropped is never released.** After 1,000 the provider hands out nothing, streams included. `sdk.stream.close(handle)` works but is undocumented. | a doc line, or 3 lines |
+| KI-31 | Medium | timers | **A tick that needs approval asks at every tick after "Deny once".** (The other half, a tick before `on_load` had finished, is fixed: see Fixed.) | ~4 lines |
+| KI-32 | Medium | handles | **A plain handle that is dropped is never released.** After 1,000 the provider hands out nothing, streams included. Streams dropped unread are now released (see Fixed), and SDK.md says to release a handle with `sdk.stream.close(handle)`; a plain handle cannot simply be closed when the holder drops it, because each crossing makes another copy of the token and a holder may have passed it on to another plugin. | per-holder release: the kernel drops one holder, and closes the handle when none is left (~20 lines) |
 | KI-33 | Medium | fs | **`fs.list` fails for a whole folder if one file name is not UTF-8**; `fs.search` too. | ~3 lines each |
 | KI-34 | Medium | paths | **A workspace folder that cannot be created is used anyway**, unloading every workspace plugin. | 0 net lines |
 | KI-37 | Medium | main | **Two copies of the app on one data folder** both load everything and both run uninstalls. | ~8 lines |
@@ -108,14 +106,15 @@ Every open entry was reproduced by running it: in the two bug hunts of 2026-11-2
 
 Small things, not worth an ID each. Give one an ID when it starts to matter.
 
-- The test `test_stop_does_not_wait_out_a_hanging_on_load` (tests/test_lifecycle.py) fails now and then in a full run on a loaded machine and passes alone; it measures a stop against a 30-second bound.
+- The test `test_stop_does_not_wait_out_a_hanging_on_load` (tests/test_lifecycle.py) fails now and then in a full run on a loaded machine and passes alone; it measures a stop against a 30-second bound. Probable cause (read from the code, not reproduced): `Lifecycle.stop` looks once for a plugin inside `on_load`, so a stop that lands after the box is enlisted but before `on_load` has begun misses the abort and waits out the `on_load` limit (62 s in a full run on 2026-11-26: the 60 s limit).
 
+- A stream left half read inside a reference cycle is closed by its generator's `finally` on whatever thread the garbage collector runs on; in a process box that can be the reader thread, which then waits for a reply only it could read (found in review 2026-11-26 by forcing a collection there: the call hung until its limit). Rare: it needs the cycle. A dropped stream that was never read is closed on a thread of its own and is not affected.
+- Two `Stream` objects in one box can share a token (a stream's handle passed to another plugin and handed back); dropping one, unread, closes it under the other. Not a documented use.
 - Wording that leaks the machinery: "you did not allow 'bundled:console' to load pyg", "through console and console", "takes a int", "/mode bogus" naming `approvals.modes()`, a timer's log line naming its generated id.
 - Returning a stream you were given says "a Stream cannot cross the box boundary"; it should say "yield its items". `next(stream)` fails until `iter()`. A script entry that yields returns a dead handle.
 - A script over its memory limit says only "MemoryError".
 - Ctrl-C during start-up prints a traceback; so does a settings.json with a trailing comma, which POLICY.md invites people to hand-edit.
 - Two files declaring one plugin name: the loser is never mentioned.
-- Unknown keys in a setting's declaration are silently ignored.
 - A failing timer logs a 14-line traceback on every tick.
 - Questions are asked before arguments are checked (a string command without a shell, an ftp URL).
 - `cat ~/x`, `ls ~` and `cat *.md` can never be "always allowed". The command question never shows the working folder.
@@ -160,6 +159,11 @@ Proved buildable on the SDK as it is: tool hooks, slash commands from plugins, s
 
 | ID | what it was | fixed |
 |---|---|---|
+| KI-20 | `on_load`, `on_install` and `on_uninstall` got 300 s, not the documented 60: a plugin that declares no `timeout` was given 300 by its manifest. Undeclared now means none: calls still get the kernel's 300 s, the hooks 60 s. | 2026-11-26 |
+| KI-26 | A thread started in `on_load` at startup could never ask the person anything ("unattended"), though a timer tick could. A thread started from the kernel's own work is now the plugin's own work, as a tick is. | 2026-11-26 |
+| KI-31 | (The on_load half.) A timer ticked before its plugin's `on_load` had finished. A tick due then is skipped. | 2026-11-26 |
+| KI-32 | (The stream half.) A stream dropped without being read held one of its provider's 1,000 handles for good. It is now closed when it is dropped, on a thread of its own (closing in place could deadlock a process box when the collector ran on its reader thread: found in review). | 2026-11-26 |
+| — | Unknown keys in a setting's declaration were ignored without a word (`"descripton"`); the manifest now refuses them, naming the key. | 2026-11-26 |
 | KI-43 | (The /stop half.) /stop waited for a running tool (up to its 120 s, or 600 s with a longer timeout) and for a quiet model. The agent now runs every tool on a thread and `stop` cancels those threads and closes the model's reply: a stopped `ping -n 30` turn ended 0.45 s after /stop instead of at 29.5 s, a quiet model 0.3 s after instead of at 30.2 s. Kernel +63 lines (cancel flags on the chain). | 2026-11-26 |
 | KI-43 | (The other half.) Words typed during a turn that is then stopped are not answered by that turn; the model sees them with the next message. By design: /stop means stop. | by design |
 | KI-13 | (The command half.) A command a tool was waiting in kept running after /quit or a reload. Stopping a plugin now cancels its calls in flight first, and the command is killed with them. | 2026-11-26 |

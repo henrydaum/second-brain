@@ -78,6 +78,7 @@ class Box:
         self.declared = declared or {}            # the settings the plugin declares
         self.package = f"{loader.PREFIX}{re.sub(r'[^a-z0-9_]', '_', name)}_{next(_numbers)}"
         self.dead = False
+        self.loading = False                         # in on_install / on_load: its threads are its own work (threads.py)
         self.timeout: float | None = None            # how long one call may run; a plugin's manifest sets it
         self.why = ""                                    # why it stopped, for error messages
         self.log = logging.getLogger(f"box.{name.replace(':', '.')}")
@@ -565,9 +566,11 @@ def open_plugin(manifest: Manifest, dispatcher: Dispatcher, where: str | None = 
             box.setting(key, value)
     try:
         limit = max(LOAD_TIMEOUT, min(box.timeout or 0, LOAD_TIMEOUT_MAX))
+        box.loading = True
         if install and "on_install" in manifest.hooks:
             box.call("on_install", chain=chain, timeout=limit)
         box.call("on_load", chain=chain, timeout=limit)
+        box.loading = False
         dispatcher.provide(box)
     except BaseException:
         box.stop(unload=False)

@@ -5,7 +5,8 @@ seconds instead of keeping a thread: sdk.timers.every(60, "_poll"). Any method
 of its class will do, as for sdk.threading. One scheduler thread; each tick is
 one more call into the box, started by nobody (Chain("plugin", (name,))), so
 what it does is judged call by call. A tick still running when the next is due
-is skipped; one that fails is noted in last_error and the timer keeps going.
+is skipped, and so is one due before the plugin's on_load has finished; one
+that fails is noted in last_error and the timer keeps going.
 A plugin's timers are cancelled when it unloads, dies or reloads.
 """
 from __future__ import annotations
@@ -125,6 +126,9 @@ class Timers:
                 logger.debug("timer %s (%s): the last tick is still running; this one is skipped",
                              entry["id"], entry["method"])
                 return
+            box = entry["call"][0]
+            if box not in box.dispatcher.offering and not box.name.startswith("script:"):
+                return                                   # its on_load has not finished: no tick before it has
             entry["running"] = True
             entry["runs"] += 1
             entry["last_started"] = time.time()

@@ -112,9 +112,10 @@ class Stream:
 
     def __init__(self, sdk: "SDK", handle: Handle) -> None:
         self._sdk, self.handle = sdk, handle
-        self._closed = False
+        self._closed = self._began = False
 
     def __iter__(self):
+        self._began = True                          # from here on its finally decides; __del__ leaves it alone
         done = False
         try:
             while not done:
@@ -127,6 +128,13 @@ class Stream:
         finally:
             if not done:
                 self.close()
+
+    def __del__(self) -> None:                      # dropped unread: close it, or its provider runs out of handles
+        if not (self._began or self._closed):       # on a thread of its own: the collector may run on any thread,
+            try:                                    # the box's reader or one holding a kernel lock among them
+                threading.Thread(target=self.close, name="stream-close", daemon=True).start()
+            except Exception:  # noqa: BLE001 — never raise out of garbage collection (or at the interpreter's exit)
+                pass
 
     def _read(self) -> dict:
         feed = getattr(_feeding, "feed", None)

@@ -8,7 +8,10 @@
 The method is any method of the plugin's own class (in a script: any function
 taking sdk first). The thread is the kernel's, and what runs on it is one more
 call into the box, on the chain of the call that started it: same root, callers,
-tags and clocks. It has no time limit of its own and ends when the method
+tags and clocks. (One started from on_load or on_install at startup, the
+kernel's own work, is the plugin's own work, as a timer's tick is: it may ask
+the person. One a judge, a dialog member or on_unload starts stays the kernel's.)
+It has no time limit of its own and ends when the method
 returns or the plugin stops. At most MAX_THREADS run at once per plugin.
 """
 from __future__ import annotations
@@ -59,7 +62,8 @@ class Threading:
                 logger.debug("%s: a finished thread nobody joined is forgotten", caller.name)
                 del self._threads[done[0]["id"]]
             self._threads[entry["id"]] = entry
-        chain = dataclasses.replace(caller.chain, links=caller.chain.links[:-1]).timed(entry["cancel"])   # box.call adds the plugin back
+        root = "plugin" if caller.chain.root == "kernel" and box.loading else caller.chain.root   # on_load's: its own
+        chain = dataclasses.replace(caller.chain, root=root, links=caller.chain.links[:-1]).timed(entry["cancel"])   # box.call adds the plugin back
 
         def run() -> None:
             try:

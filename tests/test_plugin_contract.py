@@ -168,6 +168,8 @@ def test_a_plugin_cannot_reach_files_outside_itself(tmp_path):
     # a declaration that is not a literal cannot be read without running the code
     ("class X(Plugin):\n    name = f'{1}'", 3, "literal"),
     ("class X(Plugin):\n    name = 'x'\n    requires = ['db.insert']", None, "'db'"),   # no line given here
+    # a misspelt key in a setting would be ignored without a word
+    ("class X(Plugin):\n    name = 'x'\n    settings = {'n': {'default': 1, 'descripton': 'typo'}}", 4, "'descripton'"),
     # the file's shape
     ("x = 1", None, "Plugin"),
     ("from kernel import capability as cap\nclass X(Plugin):\n    name = 'x'", 2, "rename"),

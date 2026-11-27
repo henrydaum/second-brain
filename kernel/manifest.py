@@ -109,7 +109,7 @@ class Manifest:
     policies: tuple[Policy, ...] = ()     # its own rules for its methods (@policy)
     autoload: bool = True                 # False: loaded only on request
     subprocess: bool = False              # True: always its own process
-    timeout: float = 300.0                # seconds one call into it may run
+    timeout: float | None = None          # seconds one call into it may run; None: the kernel's CALL_TIMEOUT
     memory_mb: int = 4096                 # its memory ceiling in its own process
     lockdown: bool = False                # True: its work runs in lockdown, whatever the person's approval mode
 
@@ -189,6 +189,8 @@ def read(path: str | Path) -> Manifest:
             raise ManifestError(f"{at('settings')}: setting name {key!r} must match {NAME_RE.pattern!r}")
         if "default" not in spec or not _is_json(spec["default"]):
             raise ManifestError(f"{at('settings')}: setting '{key}' needs a JSON-shaped 'default'")
+        for extra in sorted(set(spec) - {"default", "description"}, key=str):    # a typo would be ignored without a word
+            raise ManifestError(f"{at('settings')}: setting '{key}' has {extra!r}; a setting takes only 'default' and 'description'")
 
     methods, hooks, policies = _methods(where, cls)
     kinds = _kinds(at("kinds"), decl.get("kinds", {}))
@@ -196,7 +198,7 @@ def read(path: str | Path) -> Manifest:
     for key in ("autoload", "subprocess", "lockdown"):
         if not isinstance(decl.get(key, False), bool):
             raise ManifestError(f"{at(key)}: '{key}' must be True or False")
-    timeout, memory_mb = _limits(where, decl, lines, 300.0)
+    timeout, memory_mb = _limits(where, decl, lines, None)     # undeclared: calls get 300 s, on_load 60 s
     provides = list(dict.fromkeys(m.capability for m in methods))
     for cap in provides:
         if cap in RESERVED_CAPABILITIES or cap == "kinds":       # "kinds" is the kernel's built-in about kinds
@@ -213,7 +215,7 @@ def read(path: str | Path) -> Manifest:
         description=description, requires=tuple(requires), provides=tuple(provides),
         methods=tuple(methods), grants=tuple(sorted(grants)), pip=tuple(pip), settings=settings,
         hooks=tuple(hooks), digest=_digest(files), kinds=kinds, policies=tuple(policies),
-        autoload=autoload, subprocess=subprocess, timeout=float(timeout), memory_mb=memory_mb,
+        autoload=autoload, subprocess=subprocess, timeout=timeout and float(timeout), memory_mb=memory_mb,
         lockdown=lockdown,
     )
 
@@ -335,10 +337,10 @@ def _digest(files: dict[str, str]) -> str:
 
 # --- declarations ------------------------------------------------------------
 
-def _limits(where: Path, decl: dict, lines: dict, timeout: float) -> tuple[float, int]:
+def _limits(where: Path, decl: dict, lines: dict, timeout: float | None) -> tuple[float | None, int]:
     """The declared 'timeout' (or the default given) and 'memory_mb', checked."""
     timeout, memory_mb = decl.get("timeout", timeout), decl.get("memory_mb", 4096)
-    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0 < timeout <= MAX_TIMEOUT:
+    if "timeout" in decl and (isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0 < timeout <= MAX_TIMEOUT):
         raise ManifestError(f"{where}:{lines['timeout']}: 'timeout' must be a number of seconds above 0 and at most {MAX_TIMEOUT:g}")
     if isinstance(memory_mb, bool) or not isinstance(memory_mb, int) or not 64 <= memory_mb <= MAX_MEMORY_MB:
         raise ManifestError(f"{where}:{lines['memory_mb']}: 'memory_mb' must be a whole number of megabytes from 64 to {MAX_MEMORY_MB}")

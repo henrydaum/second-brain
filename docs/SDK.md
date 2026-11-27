@@ -66,13 +66,14 @@ class Notes(Plugin):
     description = "Search the user's notes."
     requires = []                        # capabilities this can't run without, e.g. ["db"]
     pip = []                             # pip packages it needs, e.g. ["rapidfuzz>=3"]
-    settings = {
+    settings = {                         # each takes a "default" and, optionally, a "description"; nothing else
         "folder": {"default": "notes", "description": "Where the notes live."},
     }
     # optional, shown with their defaults:
     # autoload = True                    # False: not loaded at startup, only by sdk.plugins.load("notes")
     # subprocess = False                 # True: always its own process, even if it ships with the app
-    # timeout = 300                      # seconds one call into it may run (at most 3600); on_load gets it too (up to 600);
+    # timeout = 300                      # seconds one call into it may run (at most 3600); on_load gets 60, or this
+    #                                      if declared and longer (up to 600);
     #                                      a call over it fails "timeout", and the plugin is stopped only if it runs on 2 s more
     # memory_mb = 4096                   # its memory ceiling in its own process (64 to 16384)
 
@@ -510,11 +511,15 @@ The rules:
   included (in a script: any function that takes `sdk` first). It gets `sdk`
   and `args` as keyword arguments. Arguments and results cross as JSON, as
   for every call: share live objects through `self`, guarded by a lock.
+  Never count on two calls into your plugin running on the same thread: a
+  `threading.local` set in one is not there in the next.
 - A thread is one more call into your plugin, made on the chain of the call
   that started it: `sdk.caller` and `sdk.context` read the same in the
   thread as where `start` was called (an open `sdk.scope` included), the
   person's approvals and a lockdown above apply as they did there — and
-  they still do after the starting call has returned.
+  they still do after the starting call has returned. One started from
+  `on_load` at startup is your plugin's own work, as a timer's tick is: it
+  may ask the person.
 - `join` waits for all the ids and returns their values in order; then
   they are forgotten. If one failed, its `sdk.Failed` is raised there, code
   intact. With a `timeout` it returns `None` when the time runs out, and
@@ -1156,7 +1161,10 @@ provides a stream stops while you read it, the read raises `sdk.Failed`
 (`unknown_handle`): a stream that was cut never looks like one that ended.
 
 A handle works only with the plugin that made it, and dies when that plugin
-stops.
+stops. A plugin may have 1,000 handles and streams out at once; one more
+fails with `too_many_handles`. A stream is given back when it is read to
+the end, left with `break`, or dropped unread. A plain handle is given back
+only when you say so: `sdk.stream.close(doc)` once you are done with it.
 
 ## When your plugin loads
 
