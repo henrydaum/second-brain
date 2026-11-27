@@ -17,7 +17,7 @@ from kernel.lifecycle import Lifecycle
 from kernel.security import Chain
 from kernel import Failed
 
-SOURCE = Path(__file__).resolve().parent.parent / "bundled" / "plugins" / "database"
+SOURCE = Path(__file__).resolve().parents[2] / "bundled" / "plugins" / "database"
 
 # A plugin that hands its caller's SQL to the database; written twice, as 'notes' and 'todo'.
 CLIENT = '''

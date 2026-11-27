@@ -168,7 +168,7 @@ except sdk.Failed:
 ### Error codes
 
 Every code the kernel raises, and nothing else, is in this table; a test
-holds the kernel to it (tests/test_error_codes.py). **As** is the exception
+holds the kernel to it (tests/kernel/test_error_codes.py). **As** is the exception
 it comes as. **Retry** is the `exc.retryable` it carries: yes, no, or
 depending on the case (the row says when).
 

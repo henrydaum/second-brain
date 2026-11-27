@@ -25,7 +25,7 @@ from kernel import Failed
 
 from conftest import log_lines
 
-BUNDLED = Path(__file__).resolve().parent.parent / "bundled" / "plugins"
+BUNDLED = Path(__file__).resolve().parents[2] / "bundled" / "plugins"
 SEEN = []                                      # (path, headers, body) of every request the server got
 
 CLIENT = '''

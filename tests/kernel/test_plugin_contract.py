@@ -190,7 +190,7 @@ def test_a_broken_plugin_is_refused_with_file_line_and_what_to_write(tmp_path, t
 
 def test_template_is_a_valid_plugin():
     from pathlib import Path
-    m = manifest.read(Path(__file__).resolve().parent.parent / "docs" / "templates" / "plugin.py")
+    m = manifest.read(Path(__file__).resolve().parents[2] / "docs" / "templates" / "plugin.py")
     assert m.provides == ("greet",) and m.grants == ("clock.now", "log.info")
 
 

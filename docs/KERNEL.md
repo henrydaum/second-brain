@@ -595,7 +595,7 @@ The kernel's files, by the system each belongs to:
 
 Only `__init__.py`, `plugin.py`, `sdk.py`, `sandbox.py`, `wire.py` and `loader.py`
 run inside a process box; they are stdlib-only and import nothing else from the
-kernel (tests/test_plugin_contract.py pins it). Everything else is the kernel's own.
+kernel (tests/kernel/test_plugin_contract.py pins it). Everything else is the kernel's own.
 
 Plugins are found workspace → installed → bundled; the first plugin with a
 given name wins. Code imports `kernel.paths` and reads `paths.X`; it never

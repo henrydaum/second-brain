@@ -20,7 +20,7 @@ from kernel.lifecycle import Lifecycle
 from kernel.security import Chain
 from kernel import Failed
 
-WHEN = Path(__file__).resolve().parent.parent / "bundled" / "plugins" / "timekeeper" / "when.py"
+WHEN = Path(__file__).resolve().parents[2] / "bundled" / "plugins" / "timekeeper" / "when.py"
 
 # A front end that records the notices it is sent, and drives turns the way the console does.
 DRIVER = '''

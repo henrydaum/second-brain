@@ -6,6 +6,12 @@ bundled plugins are still changing, so their tests are looser and may be rewritt
 
 A test earns its place if breaking it would mean Second Brain broke a promise below.
 
+The two live apart: `tests/kernel/` pins the tenets, `tests/plugins/` holds the bundled plugins'
+tests (one file per plugin, named after it). `tests/conftest.py` serves both: every test gets its own
+data folder. Run one half with `pytest tests/kernel` or `pytest tests/plugins`. A kernel test builds
+the small plugins it needs itself and never depends on a bundled one; a test that loads the bundled
+tree belongs in `plugins/`.
+
 ## The kernel's tenets
 
 1. **The manifest is read, never run.** A plugin's declarations (name, requires, settings, kinds,

@@ -11,7 +11,7 @@ from pathlib import Path
 
 from kernel import Denied, Failed
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 PASSED_ON = {("kernel/wire.py", "error_of"), ("kernel/wire.py", "raise_error")}   # carry a code made elsewhere
 DEFAULTS = {"failed", "denied"}                     # what Failed() and Denied() say when given no code
 

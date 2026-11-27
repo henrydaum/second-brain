@@ -16,7 +16,7 @@ from kernel.lifecycle import Lifecycle
 from kernel.security import Chain
 from kernel import Failed
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 
 # A workspace plugin: a hook that records what it sees, and a door into 'act' from another caller.
 RECORDER = '''
