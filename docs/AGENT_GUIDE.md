@@ -299,7 +299,7 @@ The full reference, with every parameter, is **docs/SDK.md**. In short:
 
 | capability | methods | notes |
 |---|---|---|
-| `sdk.fs` | read, read_bytes, write, write_bytes, list, search, stat, exists, move, delete, mkdir, temp | reading is free anywhere except Second Brain's own records; writing is free in the workspace and the temp folder |
+| `sdk.fs` | read, read_bytes, write, write_bytes, list, search, stat, exists, move, delete, mkdir, temp | reading is free anywhere except Second Brain's own records; writing is free in the workspace, the temp folder and the plugin's own storage folder |
 | `sdk.net` | http, listen, push, close | one call for everything: `sdk.net.http(url, method="GET", headers=, params=, json=, parse="json", to_file=, timeout=)` → `{status, body, headers}`; a 404 is an answer, not an error; `stream=True` gives a stream instead: `{status, headers}`, then each line as it arrives. To serve HTTP on this computer: `sdk.net.listen(port, "_handle")` calls `self._handle(sdk, request)` per request and sends the `{status, headers, body}` it returns (docs/SDK.md, "Listening") |
 | `sdk.proc` | run, start, status, stop | `sdk.proc.run(["git", "status"])` → `{code, stdout, stderr}` |
 | `sdk.scripts` | run, run_code, list | `sdk.scripts.run("summary.py", title="Today")` waits and returns `{"value": the script's value, "printed": what it printed}`; `run_code(source, ...)` does the same for source text; a folder script (`scripts/tidy/main.py` + helpers) runs as `run("tidy")` |
@@ -436,10 +436,17 @@ can read the handle's text, but sending it or revealing it is refused
 - **Time limits:** a call into a plugin may run five minutes (set
   `timeout = 60` on the class to change it, up to an hour), `on_load` the
   same `timeout` or one minute, whichever is longer; a plugin that runs over
-  is stopped. A crash stays in its process.
+  is stopped. A crash stays in its process, and the plugin is started
+  again, up to three times (saving its file, or loading it by hand, starts the count again).
 - **Every fixed limit** (sizes, timeouts) is listed in docs/KERNEL.md, §10 "Limits".
 - **Other class attributes:** `autoload = False` (loaded only when asked),
-  `subprocess = True` (always its own process), `memory_mb = 1024`.
+  `subprocess = True` (always its own process), `memory_mb = 1024`,
+  `storage = True` (a folder of its own, `sdk.paths.get("storage")`,
+  written freely, made at install and deleted at uninstall: for a plugin's
+  own files, such as a cache or an index, rather than the workspace).
+- **Hooks besides `on_load` / `on_unload`:** `on_setting(self, sdk, name,
+  value)` (one of its settings was changed from outside) and
+  `on_plugins(self, sdk, changes)` (plugins loaded, unloaded or failed).
 - **Kinds:** `@capability("weather", kind="tool")` says what a method is
   for. Whoever cares about tools lists them with `sdk.kinds.list("tool")`
   and calls one with `sdk.kinds.call("tool", name, args)`. A member is an

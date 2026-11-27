@@ -26,12 +26,12 @@ from kernel.sdk import SDK
 ENTRY = "plugin.py"                        # the entry file of a folder plugin
 SCRIPT_ENTRY = "main.py"                   # the entry file of a folder script
 DECLARATIONS = ("name", "description", "requires", "pip", "settings", "autoload", "subprocess", "timeout", "memory_mb",
-                "lockdown", "kinds")
+                "lockdown", "kinds", "storage")
 
 BASE_NAMES = ("Plugin", "kernel.Plugin", "kernel.plugin.Plugin")
 CAPABILITY_NAMES = ("capability", "kernel.capability", "kernel.plugin.capability")
 POLICY_NAMES = ("policy", "kernel.policy", "kernel.plugin.policy")
-HOOKS = ("on_load", "on_unload", "on_install", "on_uninstall", "on_setting")
+HOOKS = ("on_load", "on_unload", "on_install", "on_uninstall", "on_setting", "on_plugins")
 CONTRACT_NAMES = ("Plugin", "capability", "policy")
 SDK_NAMES = ("Failed", "Denied", "available", "ask", "never", "caller", "context", "scope")   # sdk attributes that are not capabilities
 KIND_GRANT = "kind:"          # a grant "kind:tool": the code calls members of the kind 'tool' chosen at run time
@@ -112,6 +112,7 @@ class Manifest:
     timeout: float | None = None          # seconds one call into it may run; None: the kernel's CALL_TIMEOUT
     memory_mb: int = 4096                 # its memory ceiling in its own process
     lockdown: bool = False                # True: its work runs in lockdown, whatever the person's approval mode
+    storage: bool = False                 # True: a folder of its own, made at install, deleted at uninstall
 
     def defaults(self) -> dict[str, Any]:
         return {k: spec["default"] for k, spec in self.settings.items()}
@@ -195,7 +196,7 @@ def read(path: str | Path) -> Manifest:
     methods, hooks, policies = _methods(where, cls)
     kinds = _kinds(at("kinds"), decl.get("kinds", {}))
     autoload, subprocess, lockdown = decl.get("autoload", True), decl.get("subprocess", False), decl.get("lockdown", False)
-    for key in ("autoload", "subprocess", "lockdown"):
+    for key in ("autoload", "subprocess", "lockdown", "storage"):
         if not isinstance(decl.get(key, False), bool):
             raise ManifestError(f"{at(key)}: '{key}' must be True or False")
     timeout, memory_mb = _limits(where, decl, lines, None)     # undeclared: calls get 300 s, on_load 60 s
@@ -216,7 +217,7 @@ def read(path: str | Path) -> Manifest:
         methods=tuple(methods), grants=tuple(sorted(grants)), pip=tuple(pip), settings=settings,
         hooks=tuple(hooks), digest=_digest(files), kinds=kinds, policies=tuple(policies),
         autoload=autoload, subprocess=subprocess, timeout=timeout and float(timeout), memory_mb=memory_mb,
-        lockdown=lockdown,
+        lockdown=lockdown, storage=decl.get("storage", False),
     )
 
 
@@ -400,7 +401,7 @@ def _methods(path: Path, cls: ast.ClassDef) -> tuple[list[Method], list[str], li
         if node.name in HOOKS:
             _not_async(at, node, f"def {node.name}(self, sdk):")
             a = node.args
-            shape = ["self", "sdk", "name", "value"] if node.name == "on_setting" else ["self", "sdk"]
+            shape = ["self", "sdk", *{"on_setting": ["name", "value"], "on_plugins": ["changes"]}.get(node.name, [])]
             if [x.arg for x in a.args] != shape or a.vararg or a.kwarg or a.kwonlyargs or a.posonlyargs:
                 raise ManifestError(f"{at}: {node.name} must be written 'def {node.name}({', '.join(shape)}):'")
             hooks.append(node.name)

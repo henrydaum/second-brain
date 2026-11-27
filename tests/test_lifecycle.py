@@ -132,6 +132,10 @@ def test_a_crashed_plugin_fails_and_its_dependents_wait(life):
     assert states(life) == {"db": "active", "notes": "active"}
     with pytest.raises(Failed):
         call(life, "db.crash")
+    for n in range(3):                                                     # started again three times, then left failed
+        wait_for(lambda: life.get("db").crashes == n + 1 and states(life) == {"db": "active", "notes": "active"})
+        with pytest.raises(Failed):
+            call(life, "db.crash")
     wait_for(lambda: states(life) == {"db": "failed", "notes": "pending"})
     assert life.reload("db")["state"] == "active" and states(life)["notes"] == "active"
 

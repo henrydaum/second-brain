@@ -52,6 +52,7 @@ def default_data_dir() -> Path:
 DATA_DIR: Path
 LOGS: Path         # DATA_DIR/logs — log files
 TEMP: Path         # DATA_DIR/temp — scratch files; safe to empty when nothing is running
+STORAGE: Path      # DATA_DIR/storage — one folder per plugin that declares storage = True
 WORKSPACE: Tree
 INSTALLED: Tree
 BUNDLED: Tree
@@ -61,10 +62,11 @@ TREES: tuple[Tree, ...]
 def relocate(data_dir: str | Path | None = None, bundled: str | Path | None = None) -> None:
     """Point every path at a data folder (default: $SECOND_BRAIN_DATA or the platform folder).
     Tests call this with a temporary folder."""
-    global DATA_DIR, LOGS, TEMP, WORKSPACE, INSTALLED, BUNDLED, TREES
+    global DATA_DIR, LOGS, TEMP, STORAGE, WORKSPACE, INSTALLED, BUNDLED, TREES
     DATA_DIR = Path(data_dir or os.environ.get("SECOND_BRAIN_DATA") or default_data_dir()).resolve()
     LOGS = DATA_DIR / "logs"
     TEMP = DATA_DIR / "temp"
+    STORAGE = DATA_DIR / "storage"
     WORKSPACE = Tree("workspace", DATA_DIR / "workspace")
     INSTALLED = Tree("installed", DATA_DIR / "installed")
     BUNDLED = Tree("bundled", Path(bundled).resolve() if bundled else ROOT_DIR / "bundled")

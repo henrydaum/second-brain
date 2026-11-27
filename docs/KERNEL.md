@@ -88,7 +88,7 @@ box. `kernel.manifest.read(path)` gives `requires`; `provides` (from the
 `@capability` marks); `methods` with their parameters, return annotation,
 docstring, `kind` and `meta`; `kinds` (the kinds it defines); `files` (every file reached by relative import, with its sha256);
 `grants`; `policies`; and the other declarations (`pip`, `settings`, `hooks`,
-`autoload`, `subprocess`, `timeout`, `memory_mb`, `lockdown`).
+`autoload`, `subprocess`, `timeout`, `memory_mb`, `lockdown`, `storage`).
 
 Rules, each refused with a message naming the file and line:
 
@@ -115,7 +115,9 @@ Rules, each refused with a message naming the file and line:
    capability name and as a class attribute. The reference: SDK.md, "Kinds".
 5. Hooks are `on_load`, `on_unload`, `on_install` and `on_uninstall`, each
    `(self, sdk)`, and `on_setting(self, sdk, name, value)`, called as the
-   plugin's own work after one of its settings was changed from outside. Provided methods start `(self, sdk, ...)`; no other
+   plugin's own work after one of its settings was changed from outside, and
+   `on_plugins(self, sdk, changes)`, called the same way after each lifecycle
+   order that changed some plugin's state (§6). Provided methods start `(self, sdk, ...)`; no other
    decorators, no `*args`, not async; defaults are JSON literals (arguments
    cross as JSON; `**kwargs` is fine).
 6. The SDK is the name `sdk`: `sdk.<capability>.<method>(...)`, `sdk.Failed` /
@@ -251,7 +253,8 @@ determined to hide things is the process box and the checks made when each
 call is dispatched.
 
 A timeout kills the provider's whole process, so one caller's runaway call
-stops that plugin for every caller; it then steps aside and can be reopened.
+stops that plugin for every caller; it then steps aside and the lifecycle
+starts it again (§6, "The states").
 
 **Inline means trusted.** Inline code shares the kernel's memory; a
 validator-clean inline plugin can reach the kernel's objects (through stack
@@ -302,7 +305,7 @@ CPU-heavy inline plugin slows every call in the app; give such a plugin
   number of boxes. A plugin exception becomes `Failed` (code `error`) and the
   box stays up. A crashed box answers everything in flight with `box_exited`
   — saying its exit code and last output — and steps aside, so callers then
-  get `unavailable` and it can be opened again.
+  get `unavailable` until the lifecycle has started it again.
 - A box may have at most 64 requests waiting on the kernel and 128 calls
   running in it; more are refused (`busy`) rather than queued, because a
   queue can deadlock when A calls B, B calls back into A, and every slot in A
@@ -453,8 +456,23 @@ The states, after Cordis:
 - **UNLOADING** — withdrawn; calls in flight finish; `on_unload` runs; the
   box stops. Then PENDING again.
 - **FAILED** — not a loadable plugin, its load threw, or its box died. Left
-  alone until its file changes or someone asks to load it.
+  alone until its file changes or someone asks to load it. A box that dies
+  while ACTIVE (a crash, or a call killed for running over) is first put back
+  to PENDING and loaded again, `RESTARTS` (3) times; the count lives on the
+  record, so an edit, which makes a new record, starts it afresh, as does
+  loading it by hand. A restart is the kernel's own work: code that needs the
+  person's yes waits, PENDING, instead of asking.
 - **DISPOSED** — the file is gone and the record dropped.
+
+After every order, each ACTIVE plugin with an `on_plugins` hook is told what
+the order changed, `[{"name", "was", "state"}]` (`was` is `"new"` for a
+plugin just found, `state` is `"disposed"` for one dropped); each plugin's
+state and box before and after the order are compared, so LOADING and
+UNLOADING are never reported, and a reload, edit or restart is "active" to
+"active" with a new box. A hook that cannot be told is logged; the worker
+carries on. Each is told on a thread of its own as its own work, as
+`on_setting` is, never from the lifecycle's worker: the hook may give
+lifecycle orders itself.
 
 ### Settling: the one rule
 
@@ -489,8 +507,8 @@ loads, the second is FAILED and says who has it.
 ### Installing and uninstalling
 
 The first time the lifecycle loads a plugin it installs it (`kernel/installs.py`):
-its pip packages, its settings' defaults, its `on_install`, and a record in
-`installed.json`. When a plugin's files are deleted it is uninstalled, and
+its pip packages, its settings' defaults, its storage folder if it declares
+one, its `on_install`, and a record in `installed.json`. When a plugin's files are deleted it is uninstalled, and
 once after startup the lifecycle does the same for plugins deleted while the
 app was closed. The rules are in SDK.md, "Installing and uninstalling".
 
@@ -557,6 +575,7 @@ second-brain/        the checkout — code only, never written at run time
 
 data folder (~/.local/share/second-brain, or $SECOND_BRAIN_DATA) — everything mutable
   settings.json  installed.json  uninstall/  logs/  temp/      (the kernel keeps no database)
+  storage/<name>                          a plugin's own folder, if it declares storage = True (the database's file is here)
   installed/plugins  installed/scripts    the store's
   workspace/plugins  workspace/scripts    the agent's
 ```
@@ -598,7 +617,7 @@ one's design is in the docstring at the top of its `plugin.py`.
 | console | the terminal front end; defines the kind `command` |
 | http | the HTTP front end for a web or desktop client, and a web page at `/` (plain HTML/CSS/JS in `ui/`): under `/api`, conversations, turns and dialogs as JSON, events as server-sent events, and a bridge (`POST /api/<capability>/<method>`) for a listed set of SDK calls; a request counts as the person's own work; off until `http.port` is set; behind a proxy (`http.public_url`) every request needs `http.secret_token` |
 | vcs | a git checkpoint of the workspace after every turn |
-| database | the `db` capability: one SQLite file; any plugin reads any table and writes only its own |
+| database | the `db` capability: one SQLite file, in its storage folder (so uninstalling it deletes every table); any plugin reads any table and writes only its own |
 | mcp | MCP, client side, with no kernel code: it speaks MCP's Streamable HTTP transport through `net.http` (JSON-RPC 2.0; a reply may be JSON or an event stream) to the servers in `mcp.servers`, and offers their tools to the agent as a `toolbox`, named `mcp__<server>__<tool>`. A call asks once per server and tool; a bearer token per server lives in the secret `mcp.secret_tokens`. What a server sends (tool descriptions, results) is outside text that reaches the model. `/mcp` lists the servers and their tools; `/mcp refresh` reconnects. Stdio servers are not reached (that needs a kernel addition: feature gap 1 in docs/KNOWN_ISSUES.md). |
 
 ## 10. Limits
@@ -701,6 +720,7 @@ On Windows, `proc.stop` and shutdown end a command's tree only while the command
 | limit | value | where |
 |---|---|---|
 | the watcher looks at the plugin folders | every 1 s; compares file hashes every 30th look | `INTERVAL`, `RESYNC`, kernel/watcher.py |
+| a plugin whose box died while running is started again | 3 times, then it stays failed; an edit, or loading it by hand, starts the count again | `RESTARTS`, kernel/lifecycle.py |
 | the log file | 5 MB, 3 old copies kept | `MAX_BYTES`, `BACKUPS`, kernel/log.py |
 
 ### What differs on Windows

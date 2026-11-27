@@ -109,7 +109,7 @@ def states(life):
 
 def test_define_write_query_round_trip(life):
     assert states(life)["database"] == "active" and states(life)["notes"] == "active"
-    assert (paths.DATA_DIR / "database.db").is_file()
+    assert (paths.STORAGE / "database" / "database.db").is_file()
     assert call(life, "notes.d", "CREATE TABLE notes_items (id INTEGER PRIMARY KEY, text TEXT, blob BLOB)") == 1
     out = call(life, "notes.w", "INSERT INTO notes_items (text, blob) VALUES (?, ?)", ["hello", b"\x00\xff"])
     assert out == {"rows": 1, "last_id": 1}

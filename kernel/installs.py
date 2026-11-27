@@ -89,6 +89,8 @@ def prepare(m: Manifest, dispatcher, chain: Chain | None) -> dict[str, bool] | N
     pip map for record(), or, if it is installed already, reconcile it and answer None.
     Raises Denied if pip needs a yes nobody gave, Failed if pip fails."""
     old = entry(m.name) or _renamed_from(m)
+    if m.storage:                                    # made at install, or when an edit first declares it
+        (paths.STORAGE / m.name).mkdir(parents=True, exist_ok=True)
     if old is not None:
         reconcile(m, old, dispatcher, chain)
         return None
@@ -125,8 +127,9 @@ def rename(old: str, new: str) -> None:
             if f"{old}.{k}" in s and f"{new}.{k}" not in s:
                 s[f"{new}.{k}"] = s.pop(f"{old}.{k}")
     store.update("settings", move)
-    if _copy(old).is_dir() and not _copy(new).exists():
-        _copy(old).rename(_copy(new))
+    for a, b in ((_copy(old), _copy(new)), (paths.STORAGE / old, paths.STORAGE / new)):
+        if a.is_dir() and not b.exists():
+            a.rename(b)
     store.update(RECORD, lambda d: d.__setitem__(new, d.pop(old)) if old in d else None)
     logger.info("%s: renamed to %s; kept installed", old, new)
 
@@ -220,6 +223,8 @@ def uninstall(name: str, dispatcher) -> bool:
     for step in (lambda: remove_settings(name, list(e.get("settings", {})), Path(e.get("path", ""))),
                  lambda: remove_pip(name, [s for s, ours in e.get("pip", {}).items() if ours]),
                  lambda: shutil.rmtree(_copy(name), ignore_errors=True),
+                 lambda: any(o.storage for o in same_named(name, Path(e.get("path", ""))))    # a copy in another tree keeps it
+                 or shutil.rmtree(paths.STORAGE / name, ignore_errors=True),
                  lambda: store.update(RECORD, lambda d: d.pop(name, None))):
         try:
             step()

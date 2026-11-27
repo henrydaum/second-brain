@@ -136,7 +136,7 @@ def test_turn_ended_commits_and_records_the_node(life):
     c = call(life, "conversations.create", "Old times")
     write("a.txt", "a\n")
     ended = call(life, "driver.turn", c)
-    with sqlite3.connect(paths.DATA_DIR / "database.db") as db:     # as an older version wrote it
+    with sqlite3.connect(paths.STORAGE / "database" / "database.db") as db:     # as an older version wrote it
         db.execute("UPDATE vcs_commits SET message = ? WHERE node = ?", [f"turn {ended['id']}", ended["id"]])
     assert [h["message"] for h in call(life, "vcs.history")][0] == "Old times, turn 1"
 

@@ -45,6 +45,7 @@ class Record:
     error: str = ""                         # why it is FAILED, or why it is still PENDING
     held: str = ""                          # why it stays PENDING until asked to load ("unloaded on request", "needs your approval: ...")
     against: dict[str, str] = field(default_factory=dict)   # while ACTIVE: capability -> the provider it loaded against
+    crashes: int = 0                        # times its box died while running, since it was last read
 
     @property
     def requires(self) -> tuple[str, ...]:

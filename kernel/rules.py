@@ -32,20 +32,21 @@ MAX_GLOB = 2000            # files a command's wildcard is followed to, looking 
 def writes(caller, request: dict, link: bool = False) -> Verdict:
     """fs.write, write_bytes, mkdir, delete: the path is written. Free inside the
     workspace, the temp folder and the folders you always allowed; never the
-    kernel's own files or the app's code; otherwise ask."""
+    kernel's own files or the app's code; otherwise ask. A plugin writes its own storage folder freely."""
     path = request["args"].get("path")
-    return write_verdict(path, request["standing"], link) if path is not None else FREE
+    return write_verdict(path, request["standing"], link, caller.name) if path is not None else FREE
 
 
-def write_verdict(path: Any, standing: dict, link: bool = False) -> Verdict:
+def write_verdict(path: Any, standing: dict, link: bool = False, writer: str = "") -> Verdict:
     """The verdict on writing one path, 'standing' being the person's standing
     answers for the method: folders always allowed (and everything under them)
-    and folders always denied (likewise)."""
+    and folders always denied (likewise). 'writer' is the plugin writing: its storage folder is free."""
     from kernel.syscalls import fs, resolve_path
     target = resolve_path(path, link=link)
     if (why := fs._protected(target, follow=not link, writing=True)):
         return Never(f"{target}: {why}")
-    if any(paths.fold(target).is_relative_to(paths.fold(place)) for place in (paths.WORKSPACE.path, paths.TEMP)):
+    own = (paths.STORAGE / writer,) if writer else ()
+    if any(paths.fold(target).is_relative_to(paths.fold(place)) for place in (paths.WORKSPACE.path, paths.TEMP, *own)):
         return FREE                                      # what is free stays free, whatever was denied above it
     for entry in standing.get("deny", []):
         place = _folder(entry)
@@ -70,8 +71,8 @@ def _folder(entry: str) -> Path | None:
 def move(caller, request: dict) -> Verdict:
     """fs.move: the destination is written; the source too, unless copying."""
     args, standing = request["args"], request["standing"]
-    src = FREE if args.get("copy") else write_verdict(args["src"], standing, link=True)
-    return strictest(src, write_verdict(args["dst"], standing))
+    src = FREE if args.get("copy") else write_verdict(args["src"], standing, link=True, writer=caller.name)
+    return strictest(src, write_verdict(args["dst"], standing, writer=caller.name))
 
 
 # --- the network ---------------------------------------------------------------------
@@ -93,7 +94,7 @@ def reaches(caller, request: dict) -> Verdict:
     # A download is a write too: fs.write's rule judges it, with fs.write's standing
     # answers (the request carries net.http's), so a folder always allowed for
     # writing counts here as well.
-    download = write_verdict(to_file, security.standing("fs.write")) if to_file is not None else FREE
+    download = write_verdict(to_file, security.standing("fs.write"), writer=caller.name) if to_file is not None else FREE
     return strictest(_own_secrets(caller, args), reach, download)
 
 

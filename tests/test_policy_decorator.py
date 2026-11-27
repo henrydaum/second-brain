@@ -295,10 +295,10 @@ def test_a_slow_policy_stops_its_plugin_and_nobody_is_asked(life, monkeypatch):
     assert err.value.code == "unavailable" and life.person.asked == []
     for _ in range(100):                                              # the lifecycle hears of the death a moment later
         states = {p["name"]: p["state"] for p in life.list()}
-        if states["tricky"] == "failed":
-            break
+        if life.get("tricky").crashes == 1 and states["tricky"] == "active":
+            break                                                     # and starts it again (lifecycle.RESTARTS)
         time.sleep(0.1)
-    assert states["agent"] == "active" and states["tricky"] == "failed"
+    assert states["agent"] == "active" and states["tricky"] == "active" and life.get("tricky").crashes == 1
 
 
 # --- a policy may only read --------------------------------------------------------------------

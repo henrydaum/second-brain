@@ -219,6 +219,34 @@ def test_a_same_named_copy_in_another_tree_keeps_what_they_share(life, asker):
     assert p["state"] == "pending" and not p["installed"]
 
 
+def test_a_storage_folder_is_made_at_install_written_freely_by_its_owner_and_removed_at_uninstall(life, asker):
+    f = write("keeper", source("keeper", hooks=False, extra='''
+        storage = True
+
+        @capability("keeper")
+        def save(self, sdk, text):
+            folder = sdk.paths.get("storage")
+            sdk.fs.write(folder + "/note.txt", text)
+            return folder
+        '''))
+    write("other", source("other", hooks=False, extra='''
+        @capability("other")
+        def poke(self, sdk, folder):
+            sdk.fs.write(folder + "/x.txt", "x")
+        '''))
+    life.start()
+    assert (paths.STORAGE / "keeper").is_dir()
+    folder = call(life, "keeper.save", "hi")                       # its own: free, nobody asked
+    assert (paths.STORAGE / "keeper" / "note.txt").read_text() == "hi" and asker.asked == []
+    asker.answers = ["no"]
+    with pytest.raises(Denied):
+        call(life, "other.poke", folder)                           # another plugin's: asks, like any folder outside the workspace
+    assert len(asker.asked) == 1
+    f.unlink()
+    life.sync()
+    assert installs.entry("keeper") is None and not (paths.STORAGE / "keeper").exists()
+
+
 def test_install_and_uninstall_on_request(life, asker):
     write("lazy", source("lazy", hooks=False, extra="autoload = False\n"))
     write("keep", source("keep", hooks=False))

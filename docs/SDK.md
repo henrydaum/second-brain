@@ -76,6 +76,8 @@ class Notes(Plugin):
     #                                      if declared and longer (up to 600);
     #                                      a call over it fails "timeout", and the plugin is stopped only if it runs on 2 s more
     # memory_mb = 4096                   # its memory ceiling in its own process (64 to 16384)
+    # storage = False                    # True: a folder of its own, sdk.paths.get("storage"), made at install
+    #                                      and deleted with everything in it at uninstall
 
     def on_load(self, sdk):              # optional: runs when everything in requires is available
         sdk.log.info("notes ready")
@@ -85,6 +87,9 @@ class Notes(Plugin):
 
     def on_setting(self, sdk, name, value):   # optional: a setting was changed from outside (/config, another plugin)
         pass                             # self.settings already holds the new value; runs as the plugin's own work
+
+    def on_plugins(self, sdk, changes):  # optional: plugins changed state, [{"name", "was", "state"}, ...]
+        pass                             # once per change of the lifecycle; may arrive out of order: re-read sdk.plugins.list()
 
     @capability("notes")                 # provides notes.search
     def search(self, sdk, query: str, limit: int = 10) -> list:
@@ -633,7 +638,8 @@ calls.
 ### Everything else
 ```python
 sdk.log.info(message)                        # also debug, warning, error — into the Second Brain log
-sdk.paths.get(name)                          # self (your plugin's own folder), workspace, scripts, plugins,
+sdk.paths.get(name)                          # self (your plugin's own folder), storage (your data folder, with
+                                             # storage = True), workspace, scripts, plugins,
                                              # temp, data, installed, bundled, python (use it for pip), platform
 sdk.plugins.list()                           # every plugin: its state, and why if it isn't running
 sdk.plugins.describe(name)                   # its capabilities, methods and their parameters
@@ -1248,6 +1254,21 @@ Treat memory as a cache; keep what matters in a file, a setting or the
 database. After writing or
 editing a plugin, check `sdk.plugins.list()` before relying on it.
 
+If a plugin's process dies while it is running (a crash, or a call that ran
+over its time limit), it is started again, and the plugins that require it
+with it, up to 3 times; after that it stays `failed`. Saving its file, or loading it by hand, starts
+the count again.
+
+A plugin with `def on_plugins(self, sdk, changes)` hears when plugins change
+state, instead of polling `sdk.plugins.list()`: once for each thing the
+lifecycle does, with a list of `{"name", "was", "state"}` (`was` is `"new"`
+for a plugin just found, `state` is `"disposed"` for one whose file is gone;
+`"active"` to `"active"` means it was reloaded, edited or restarted: a fresh
+instance).
+It runs on a thread of its own as the plugin's own work, like `on_setting`.
+Two quick changes can arrive out of order, so read `sdk.plugins.list()` when
+the order matters.
+
 ## Installing and uninstalling
 
 The first time a plugin loads, the kernel **installs** it, and remembers that
@@ -1260,13 +1281,20 @@ it did (`installed.json` in the data folder):
    yes.
 2. **Settings.** Each declared setting's default is written to the settings,
    unless a value is already stored.
-3. **`on_install(self, sdk)`**, if the plugin has one — once, before its first
+3. **Storage.** A plugin that declares `storage = True` gets a folder of its
+   own, `<data>/storage/<name>`; `sdk.paths.get("storage")` names it. The
+   plugin writes there freely; another plugin writing there is asked about,
+   as for any folder outside the workspace. Keep in it what the plugin needs
+   and nobody else should edit: a database file, a cache, an index.
+4. **`on_install(self, sdk)`**, if the plugin has one — once, before its first
    `on_load`. Use it for what should happen once per install: creating a
    table, a starting file. Use `on_load` for what every start needs.
 
 When its files are deleted, the kernel **uninstalls** it: it runs
 `on_uninstall(self, sdk)` (from a copy of the files the kernel kept for this),
-removes the plugin's settings, uninstalls the Python packages it installed —
+removes the plugin's settings, deletes its storage folder and everything in
+it (unless a plugin of the same name in another tree still declares one),
+uninstalls the Python packages it installed —
 none that were there before, none another installed plugin still declares —
 and forgets it. On startup it does the same for a plugin deleted while the app
 was closed, but only when it is sure: if the folder the plugin lived in has
@@ -1275,8 +1303,11 @@ the log says why.
 
 Editing a plugin keeps it installed. New packages and settings are installed,
 ones no longer declared are removed, and a setting still at its old default
-moves to the new default. `on_install` does not run again. Renaming a plugin
-(its `name`) is an uninstall of the old name and an install of the new.
+moves to the new default. A storage folder is made when an edit first
+declares one, and kept until uninstall when an edit stops declaring it.
+`on_install` does not run again. Renaming a plugin
+(its `name`) keeps it installed: its settings and storage folder move to the
+new name.
 
 `sdk.plugins.install(name)` installs a plugin now, or brings an installed one
 up to date with its file. `sdk.plugins.uninstall(name)` uninstalls one — asking

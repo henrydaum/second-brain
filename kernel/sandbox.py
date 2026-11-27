@@ -202,7 +202,7 @@ def _invoke(box, method: str, args: list, kwargs: dict) -> Any:
         finally:
             sys.stdout = sys.stderr
         return box.owned.export({"value": value, "printed": printed.getvalue()[-PRINTED_CAP:]})
-    if method in ("on_load", "on_unload", "on_install", "on_uninstall", "on_setting"):
+    if method in ("on_load", "on_unload", "on_install", "on_uninstall", "on_setting", "on_plugins"):
         return getattr(box.instance, method)(box.sdk, **kwargs)
     if method.startswith(POLICY):
         fn = box.policies.get(method[len(POLICY):])

@@ -9,9 +9,10 @@ from .engine import Engine, Refused
 class Database(Plugin):
     name = "database"
     description = "A shared SQLite database: read any table, write your own."
+    storage = True                     # the file lives in the plugin's own folder: uninstalling it deletes every table
 
     def on_load(self, sdk):
-        self.engine = Engine(sdk.paths.get("data") + "/database.db")
+        self.engine = Engine(sdk.paths.get("storage") + "/database.db")
 
     def on_unload(self, sdk):
         self.engine.close()

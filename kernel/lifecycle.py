@@ -28,6 +28,7 @@ from kernel.sdk import Denied, Failed
 logger = logging.getLogger("kernel.lifecycle")
 
 ASKABLE = ("unattended", "lockdown", "refused")      # a load refused for want of a yes: it waits, it hasn't failed
+RESTARTS = 3                                         # a plugin whose box dies while running is started again this often
 
 
 class Lifecycle:
@@ -140,6 +141,7 @@ class Lifecycle:
             if order is None:
                 return
             fn, slot = order
+            before = self._states()
             try:
                 slot["value"] = fn()
             except BaseException as e:  # noqa: BLE001 — the worker must outlive any one order
@@ -150,6 +152,23 @@ class Lifecycle:
                 slot["error"] = e
             finally:
                 slot["done"].set()
+            try:
+                self._tell(before)
+            except Exception:  # noqa: BLE001 — the worker must outlive any one order
+                logger.exception("on_plugins could not be told")
+
+    def _states(self) -> dict[str, tuple[str, int]]:
+        """Each plugin's state and box: a reload, an edit or a restart is active -> active with a new box."""
+        return {n: (r.state.value, id(r.box)) for n, r in self.registry.records.items()}
+
+    def _tell(self, before: dict[str, tuple[str, int]]) -> None:
+        """Every ACTIVE plugin with an on_plugins hook hears what one order changed, as its own work."""
+        now = self._states()
+        changes = [{"name": n, "was": before[n][0] if n in before else "new", "state": now[n][0] if n in now else "disposed"}
+                   for n in sorted(before.keys() | now.keys()) if before.get(n) != now.get(n)]
+        for r in self.registry.records.values() if changes and not self._closing else ():
+            if r.state is State.ACTIVE and "on_plugins" in r.manifest.hooks:
+                threading.Thread(target=r.box._hook, args=("on_plugins", {"changes": changes}), daemon=True).start()
 
     # --- what the orders do (worker thread only) ----------------------------------------------
     def _sync(self, hold: tuple[str, ...] = ()) -> Changes:
@@ -201,6 +220,7 @@ class Lifecycle:
         if what == "unload":
             record.held = "unloaded on request"
         elif record.state is not State.ACTIVE:
+            record.crashes = 0                       # loaded by hand: it may be started again after crashes, afresh
             if record.manifest is None:
                 raise Failed(record.error, "invalid")
             record.held, record.error = "", ""
@@ -273,6 +293,9 @@ class Lifecycle:
                 record.state, record.box, record.against = State.FAILED, None, {}
                 record.error = box._stopped() if hasattr(box, "_stopped") else f"'{record.name}' stopped"
                 logger.warning("%s: %s", record.name, record.error)
+                if record.crashes < RESTARTS:            # started again a few times; an edit starts the count afresh
+                    record.crashes, record.state = record.crashes + 1, State.PENDING
+                    logger.warning("%s: starting it again (%d of %d)", record.name, record.crashes, RESTARTS)
                 self._settle()
 
     def _unload_all(self) -> None:

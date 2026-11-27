@@ -24,20 +24,21 @@ A test earns its place if breaking it would mean Second Brain broke a promise be
    nobody there to answer means no.
 5. **Boxes keep plugins apart and alike.** Process and inline boxes behave the same; only JSON crosses
    the wall; generators become streams and objects become handles owned by their maker; a crash or an
-   overrun fails the call, not the kernel; a call's clock stops while the person is being asked.
+   overrun fails the call, not the kernel, and the plugin is started again a few times; a call's clock
+   stops while the person is being asked.
 6. **The lifecycle settles by one rule.** A plugin runs only while everything it requires is provided
    by an active plugin; an edit reloads it and what depends on it; a deletion unloads it after its
    dependents; the workspace shadows installed, which shadows bundled; shutdown unloads dependents first.
-7. **Installing and uninstalling.** The first load installs (pip after a yes, setting defaults,
-   on_install); deleting uninstalls (on_uninstall, settings, the packages it added) — and nothing is
-   uninstalled on a guess.
+7. **Installing and uninstalling.** The first load installs (pip after a yes, setting defaults, a
+   storage folder, on_install); deleting uninstalls (on_uninstall, settings, the storage folder, the
+   packages it added) — and nothing is uninstalled on a guess.
 8. **Kinds.** A kind is a label on capability methods: members are listed and called through it by a
    literal kind name; a closed kind answers to its definer only; the kernel's own kinds (dialog,
    approval_mode, repl) are called by the kernel alone.
 9. **Context.** sdk.caller is the kernel's word and cannot be forged; tags set with sdk.scope ride every
    call beneath and end with the block.
-10. **The built-in calls keep their rules.** Files: the workspace is free, elsewhere asks, Second
-    Brain's own files never. Network: a new site asks; secrets travel as handles only the declaring
+10. **The built-in calls keep their rules.** Files: the workspace and a plugin's own storage folder
+    are free, elsewhere asks, Second Brain's own files never. Network: a new site asks; secrets travel as handles only the declaring
     plugin can reveal. Commands: what is safe runs, the rest asks. Settings: your own are free, another's
     ask, the kernel's protected ones never. Scripts: judged call by call. Timers and threads: your own
     methods only; a thread keeps the chain of the call that started it (one started in on_load or

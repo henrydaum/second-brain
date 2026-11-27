@@ -46,7 +46,7 @@ rather than in a box with the 10-second limit — the only differences.
 | syscall | free | ask | never |
 |---|---|---|---|
 | fs.read / read_bytes / stat / exists / list / search / temp, log.\*, paths.get, plugins.\* (list, describe, validate, load, unload, reload, install — its pip packages ask, §3), info.\*, kinds.\* (list, call, defined — the call itself is then judged as the member's own), config.read, proc.status / stop, scripts.run / run_code / list, timers.\* (every, cancel, list — each tick is then judged as a call of the plugin's own), threading.\* (start, join — what a thread does is judged call by call, on its starter's chain) | always | | |
-| fs.write / write_bytes / mkdir / delete / move | in the workspace, the temp folder, or a writable folder | elsewhere (offer: always allow this folder) | the app's code, and the kernel's own part of the data folder: the folder itself, the record files directly in it (settings.json, installed.json — any `*.json` or `*.tmp`), `logs/`, `installed/`, `uninstall/`. The rest of the data folder (a plugin's database, a repository) is a folder like any other: it asks, and may be always allowed |
+| fs.write / write_bytes / mkdir / delete / move | in the workspace, the temp folder, the writing plugin's own storage folder (`storage/<name>`), or a writable folder | elsewhere (offer: always allow this folder) | the app's code, and the kernel's own part of the data folder: the folder itself, the record files directly in it (settings.json, installed.json — any `*.json` or `*.tmp`), `logs/`, `installed/`, `uninstall/`. The rest of the data folder (another plugin's storage, a repository) is a folder like any other: it asks, and may be always allowed |
 | net.http | host on the allowed list (covers subdomains) | any other host (offer: always allow it); to_file judged as a write | |
 | net.listen | | always (offer: always allow this plugin on this port, stored as "name:port"); bundled plugins are asked too | |
 | net.push / close | always (they reach only a reply the caller itself left open) | | |
@@ -280,5 +280,5 @@ folder containing them: the workspace is written freely.
 ## 7. Not done yet
 
 - A way to list and revoke standing answers.
-- Merging list entries (the old app's polish); a plugin monitor before
-  crashed plugins are restarted automatically.
+- Merging list entries (the old app's polish); a plugin monitor. (Crashed
+  plugins are now started again, a few times: KERNEL.md §6.)

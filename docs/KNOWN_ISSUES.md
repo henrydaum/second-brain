@@ -78,6 +78,7 @@ Every open entry was reproduced by running it: in the two bug hunts of 2026-11-2
 | KI-42 | Low | discovery | **A broken workspace file named like a bundled plugin unloads the running bundled one.** By design, and a test pins it; listed because it is sharp. | leave, or ~6 lines |
 | KI-57 | Low | rules, fs | **A folder above the app's own code is an ordinary question**, so one yes, or yolo, lets `fs.delete` remove the checkout. The data folder's parents are refused outright; the checkout's are not. It bites only when the checkout is not under a parent of the data folder (with the default layout, both are under the home folder, which is refused). | 2 lines |
 | KI-60 | Low | registry, lifecycle | **For at least 50 ms after a box dies, the registry still names it as the provider.** A dependent added or reloaded in that window calls the dead provider in its `on_load`, is marked failed, and stays failed after the provider is back; it would normally wait as pending and load by itself. Rare: a crash and an edit of a dependent at the same moment. | 0 net lines: the provider lookup skips a record whose box is dead |
+| KI-79 | Low | lifecycle | **`on_plugins` can hear two quick changes out of order.** Each lifecycle order tells each listening plugin on a thread of its own (`Lifecycle._tell`), so a plugin unloaded and loaded again in two orders close together may hear "pending → active" before "active → pending", and keep a stale picture if it trusts the order. Calls of one plugin's hook can also run at once. Documented in SDK.md: read `sdk.plugins.list()` when the order matters. Left as it is by the owner's choice (2026-11-27). | ~5 lines: one queue and thread per listening plugin, told in order |
 | KI-63 | Low | syscalls | **A path through a symlink is read two ways.** `resolve_path` normalises `link/../x` textually before resolving, while the shell follows the link first. With a workspace symlink that points into the data folder, `cat link/../settings.json` is free under "always allow cat" and prints the file, and `tee` the same way overwrites the records. It needs the symlink to exist already; `fs.*` is not affected. | 0 net lines: normalise only where the last name is kept as typed |
 | KI-64 | Low | rules, docs | **An "always allow" for a command covers every flag of it, output flags included.** `git log -p` offers the answer "git log", which then frees `git log --output=FILE`, a write outside the workspace; `sort -o` likewise under "always allow sort". This is how a standing allow is defined (the name, with any flags); the documents do not say that a flag can write. | a sentence in POLICY.md; a real fix needs per-flag knowledge |
 | KI-66 | Low | docs | **POLICY.md overstates the `*` deny.** It says a standing deny of a whole method refuses every call to it. A question only the person may answer skips the standing answers by design, and a free call never reaches them. Reachable only by editing settings.json by hand. | one sentence |
@@ -125,7 +126,7 @@ Small things, not worth an ID each. Give one an ID when it starts to matter.
 - Ctrl-C or /quit in mid-turn gives about 10 seconds of silence.
 - Time spent inside `sdk.proc.run` or `net.http` counts against the calling plugin's own time limit.
 - A fact about the design: a plugin's pip packages go into whatever Python runs the app.
-- `on_setting` runs on a raw `threading.Thread` (kernel/boxes.py): the one path that dispatches plugin code off an unmanaged thread. Chained correctly today (the plugin's own work, waited), but a future edit could break the one-call-path, managed-threads discipline.
+- `on_setting` (kernel/boxes.py) and `on_plugins` (kernel/lifecycle.py) run on a raw `threading.Thread`: the two paths that dispatch plugin code off an unmanaged thread. Chained correctly today (the plugin's own work, waited), but a future edit could break the one-call-path, managed-threads discipline.
 - settings.json is re-parsed from disk on the security hot path (`security.standing`, `Policy.mode` and `Policy.chosen`, and `security.code` for untrusted plugins). "Read live" is the reason, but it is an O(1 file) on the hottest path if call volume grows.
 - `Dispatcher.provide` finds a kind definer by iterating `self.offering` (a set), while `kinds.definitions` sorts by name; the lifecycle's name-ordered loading makes it converge, so this is latent only.
 - One unanswered dialog blocks every later dialog and approval (`Dialogs.ask` holds one lock across an unbounded wait). By design ("one person"), but it stalls the whole surface while one question is open.
@@ -144,14 +145,14 @@ Small things, not worth an ID each. Give one an ID when it starts to matter.
 3. *(Closed 2026-11-24: `sdk.net.listen`, and the bundled `http` front end.)*
 4. *(Closed 2026-11-25: `/config` shows and changes any plugin's settings and secrets, running or not; `/permissions` lists and removes standing answers; a plugin's `on_setting` hook hears a change.)*
 5. *(Closed 2026-11-25: `/permissions` lists the standing answers and `/permissions remove <number>` takes one back, through `approvals.forget`.)*
-6. **Lifecycle events.** Plugins must poll `plugins.list()` and miss quick reloads; there is no hook when a setting changes.
+6. *(Closed 2026-11-27: `on_plugins(self, sdk, changes)` hears when plugins change state (out of order at times: KI-79). A plugin's own settings were already heard through `on_setting`, since 2026-11-25.)*
 7. **An observer or middleware** over another plugin's capability. About 45 lines.
 8. Smaller:
    - run-time tool registration (better in the agent plugin);
-   - a private folder for a plugin's own state;
+   - *(closed 2026-11-27: a private folder for a plugin's own state, `storage = True`)*;
    - scripts sharing a helper kit across folders, or declaring pip;
    - mail through `imaplib` or `smtplib`, which are refused while a pip library doing its own networking passes;
-   - restarting a crashed plugin;
+   - *(closed 2026-11-27: restarting a crashed plugin, up to 3 times)*;
    - faster streams for bulk data (1.6 ms an item between processes).
 
 Proved buildable on the SDK as it is: tool hooks, slash commands from plugins, sub-agents, background jobs, an event bus, optional dependencies, long-lived subscriptions, approval-mode plugins, a second front end, and a plugin that generates another plugin at run time.

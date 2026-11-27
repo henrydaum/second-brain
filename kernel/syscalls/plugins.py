@@ -101,8 +101,8 @@ class Plugins:
 
     @capability("plugins", label="uninstall a plugin")
     def uninstall(self, caller: Caller, name: str) -> dict:
-        """Uninstall a plugin: unload it, run its on_uninstall, remove its settings
-        and the Python packages its install put in (unless something else needs
+        """Uninstall a plugin: unload it, run its on_uninstall, remove its settings,
+        delete its storage folder, and the Python packages its install put in (unless something else needs
         them), and forget it. Works whether or not its files are still here: if
         they are, it stays unloaded, and the next time it loads it is installed
         again (settings back to their defaults, on_install runs). Use it to clean
@@ -115,9 +115,10 @@ class Plugins:
 
     @policy("plugins.uninstall")
     def uninstall_policy(self, caller: Caller, request: dict) -> Verdict:
-        """Always asks: it removes the plugin's settings and the Python packages it installed."""
+        """Always asks: it removes the plugin's settings, its stored data and the Python packages it installed."""
         name = request["args"].get("name")
-        return Ask(f"Uninstall '{name}'", "remove its settings and the Python packages it installed", always=False)
+        return Ask(f"Uninstall '{name}'", "remove its settings, delete its stored data (its storage folder) "
+                   "and remove the Python packages it installed", always=False)
 
     @staticmethod
     def _order(caller: Caller, what: str, name: str) -> dict:
