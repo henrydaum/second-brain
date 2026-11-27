@@ -197,7 +197,10 @@ def keep_copy(m: Manifest) -> bool:
         (tmp / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(m.root / rel, tmp / rel)
     shutil.rmtree(dest, ignore_errors=True)
-    store.replace(tmp, dest)
+    if dest.exists():                            # not cleared: retrying cannot help; fail at once, saying so
+        tmp.rename(dest)
+    else:
+        store.replace(tmp, dest)
     return True
 
 
