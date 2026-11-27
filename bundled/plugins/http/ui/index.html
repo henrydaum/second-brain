@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Second Brain</title>
+  <link rel="stylesheet" href="/ui/app.css">
+  <script>document.documentElement.dataset.scheme = localStorage.getItem("sb-scheme") ||
+    (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");</script>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">Second Brain</div>
+      <button id="new" class="sb-secondary wide">New conversation</button>
+      <nav id="conversations" aria-label="Conversations"></nav>
+      <div class="sidebar-foot">
+        <button id="scheme" class="sb-ghost" title="Light or dark">Theme</button>
+        <span id="link" class="sb-muted">connecting...</span>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="bar">
+        <button id="title" class="title sb-ghost" title="Rename">New conversation</button>
+        <span id="status" class="sb-pill" hidden>working</span>
+        <span class="spacer"></span>
+        <label class="pick">Model <select id="model"></select></label>
+        <label class="pick">Approvals <select id="mode"></select></label>
+        <label class="pick"><input type="checkbox" id="context"> Context notes</label>
+      </header>
+
+      <section id="transcript" class="transcript" aria-live="polite">
+        <div class="empty sb-muted">Say something to start. <code>/help</code> lists the commands.</div>
+      </section>
+
+      <form id="composer" class="composer">
+        <textarea id="input" rows="1" placeholder="Message Second Brain (Enter sends, Shift+Enter for a new line)"></textarea>
+        <button id="stop" type="button" class="sb-secondary" hidden>Stop</button>
+        <button id="send" type="submit">Send</button>
+      </form>
+    </main>
+  </div>
+
+  <dialog id="dialog">
+    <form method="dialog" id="dialog-form">
+      <h3 id="dialog-title"></h3>
+      <div id="dialog-body" class="dialog-body"></div>
+      <div id="dialog-input"></div>
+      <div id="dialog-actions" class="actions"></div>
+    </form>
+  </dialog>
+
+  <div id="toasts" class="toasts"></div>
+  <script src="/ui/app.js"></script>
+</body>
+</html>

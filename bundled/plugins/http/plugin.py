@@ -2,8 +2,9 @@
 
 The kernel listens on 127.0.0.1 (sdk.net.listen) and calls _request for each request; everything
 here is routing. JSON in, JSON out; what happens in a conversation arrives as server-sent events.
-Every route is under /api, so a web app may own "/" one day. The curated routes do more than one
-call each:
+Every route is under /api; "/" is the web page in ui/ (index.html, and its files as /ui/<name>),
+read afresh on each request, so an edit shows at the next reload. The curated routes do more than
+one call each:
 
     GET  /api/health                                {ok, name}; HEAD too
     GET  /api/conversations                         [{id, title, created, parent, running}], oldest first
@@ -62,8 +63,10 @@ EventSource cannot send headers); with no token set, proxied requests are refuse
 plugin cannot tell a device on the tailnet from the person. A local request needs the token only
 if one is set. Never publish the port to the open internet (tailscale funnel).
 
-It is off until the setting http.port names a port (8765, say). The first time it listens there the
-kernel asks the person ("listen for connections on this computer"); "always" settles it.
+It is off until the setting http.port names a port (8765, say). It listens as soon as the setting
+names one (no reload needed); the first time it listens there the kernel asks the person ("listen
+for connections on this computer"), and "always" settles it. A port it no longer uses (the setting
+moved, or went back to 0) refuses every request until a reload or restart frees it.
 """
 
 import json
@@ -76,8 +79,15 @@ from kernel import Plugin, capability
 LOCAL = re.compile(r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$")
 STATUS = {"not_found": 404, "invalid_argument": 400, "illegal": 409, "busy": 409, "unavailable": 503, "too_many": 503}
 HERE = ("127.0.0.1", "localhost", "[::1]")       # the Host names that mean this computer
+PAGES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
+         ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml"}   # what ui/ may serve
 BEAT = 15                        # seconds between keep-alives, which is also how soon a closed tab is noticed
 EVERYTHING = ""                  # the key of the streams that follow no conversation (GET /events)
+
+
+class Page(str):
+    """A file of the web page, with its content type: sent as it is, not as JSON."""
+    kind = "text/html; charset=utf-8"
 
 
 class Refused(Exception):
@@ -90,7 +100,7 @@ class Http(Plugin):
     description = "The HTTP front end: conversations, turns and dialogs as JSON on 127.0.0.1, events as SSE."
     requires = ["conversations", "agent"]
     settings = {
-        "port": {"default": 0, "description": "The port on 127.0.0.1 to listen on, such as 8765; 0 is off. Reload the plugin (or restart) after a change."},
+        "port": {"default": 0, "description": "The port on 127.0.0.1 to listen on, such as 8765; 0 is off. A new port is listened on at once; the old one is freed at the next reload or restart."},
         "allowed_origins": {"default": "", "description": "Web origins besides localhost whose pages may call it, comma-separated (https://app.example.com)."},
         "public_url": {"default": "", "description": "The address a proxy in front answers at (https://mini.tailnet.ts.net): its host and origin are let in, with the token."},
         "secret_token": {"default": "", "description": "Required on every request that came through a proxy; if set, on local ones too: 'Authorization: Bearer <token>' or ?token=<token>."},
@@ -102,11 +112,25 @@ class Http(Plugin):
         self._follows = {}                   # conversation -> its follow stream (None while the relay thread starts)
         self._turning = {}                   # conversation -> the gate of our turn thread for it (set once its words are in)
         self._dialogs = {}                   # dialog id -> {"dialog", "done", "answer"}: asked here, not yet answered
-        port = self.settings.get("port")
-        if not port:                         # off until the person names a port
-            return
+        self._ports = set()                  # the ports listened on since loading (a listener stays until the plugin unloads)
+        if self.settings.get("port"):        # off until the person names a port
+            self._listen(sdk, self.settings["port"])
+
+    def on_setting(self, sdk, name, value):
+        """A new port is listened on now, which is when the kernel asks the person; an old one refuses requests (_check)."""
+        if name == "port" and value and value not in self._ports:
+            try:
+                self._listen(sdk, value)
+            except (sdk.Failed, sdk.Denied) as exc:
+                sdk.log.warning(f"http: could not listen on port {value}: {exc}")
+        elif name == "port":
+            sdk.log.info(f"http: port {'off' if not value else value}; a port no longer used is freed at the next reload or restart")
+
+    def _listen(self, sdk, port):
         sdk.net.listen(port, "_request")
-        sdk.timers.every(BEAT, "_beat")
+        if not self._ports:
+            sdk.timers.every(BEAT, "_beat")
+        self._ports.add(port)
         sdk.log.info(f"the HTTP front end listens on http://127.0.0.1:{port}")
 
     def on_unload(self, sdk):
@@ -142,6 +166,8 @@ class Http(Plugin):
             status, answer = 403, {"error": str(exc), "code": exc.code}
         except sdk.Failed as exc:
             status, answer = STATUS.get(exc.code, 500), {"error": str(exc), "code": exc.code}
+        if isinstance(answer, Page):
+            return {"status": status, "headers": {"Content-Type": answer.kind, "Cache-Control": "no-cache"}, "body": str(answer)}
         if isinstance(answer, bytes):        # a stream's first frames: the reply stays open
             return {"status": 200, "stream": True, "body": answer,
                     "headers": {**cors, "Content-Type": "text/event-stream", "Cache-Control": "no-cache"}}
@@ -150,10 +176,16 @@ class Http(Plugin):
     def _check(self, request, public):
         """Refuse a Host that is neither this computer's nor the proxy's (a site that points its own name here); a request
         through the proxy must carry the token, a local one only if there is one."""
-        host = (request["headers"].get("host", "").rpartition(":")[0] or request["headers"].get("host", "")).lower()
-        local = host in HERE
-        if not local and host != public.lower():
+        host, _, port = request["headers"].get("host", "").rpartition(":")
+        if not host or "]" in port:                       # no port in it ([::1] alone)
+            host, port = request["headers"].get("host", ""), ""
+        local = host.lower() in HERE
+        if not local and host.lower() != public.lower():
             raise Refused(403, "call Second Brain as 127.0.0.1 or localhost, or as the address in the setting http.public_url")
+        now = self.settings.get("port")
+        if local and port.isdigit() and int(port) != now:  # a port it used to listen on, kept until a reload frees it
+            raise Refused(503, f"Second Brain's HTTP front end is on port {now} now" if now else
+                          "Second Brain's HTTP front end is turned off (the setting http.port is 0)", "unavailable")
         token = self.settings.get("secret_token") or ""
         if request["method"] == "OPTIONS" or (local and not token):
             return
@@ -167,7 +199,9 @@ class Http(Plugin):
         if method not in ("GET", "HEAD", "POST"):
             raise Refused(405, f"{method} is not used here; GET reads and POST acts", "invalid_argument")
         get = method != "POST"
-        if parts in ([""], ["api"]) and get:
+        if get and (parts == [""] or parts[0] == "ui" and len(parts) == 2):
+            return 200, self._page(sdk, parts[1] if parts[0] == "ui" else "index.html")
+        if parts == ["api"] and get:
             return 200, {"name": "Second Brain", "see": ["/api/health", "/api/conversations", "/api/dialogs", "/api/events"]}
         if parts[0] != "api" or len(parts) == 1:
             raise Refused(404, f"there is no {method} {request['path']} here; the routes are under /api (sdk.plugins.describe('http'))", "not_found")
@@ -204,6 +238,19 @@ class Http(Plugin):
                                "(sdk.plugins.describe('http'))", "not_found")
         raise Refused(404, f"there is no {method} {request['path']} here; the routes are in the http plugin's description "
                            "(sdk.plugins.describe('http'))", "not_found")
+
+    @staticmethod
+    def _page(sdk, name):
+        """One file of the web page in ui/, by its plain name (no folders)."""
+        suffix = name[name.rfind("."):] if "." in name else ""
+        if not re.fullmatch(r"[A-Za-z0-9_-]+\.[a-z]+", name) or suffix not in PAGES:
+            raise Refused(404, f"there is no page file {name!r}", "not_found")
+        try:
+            page = Page(sdk.fs.read(f"{sdk.paths.get('self')}/ui/{name}"))
+        except sdk.Failed:
+            raise Refused(404, f"there is no page file {name!r}", "not_found") from None
+        page.kind = PAGES[suffix]
+        return page
 
     # --- the bridge: one SDK call per request --------------------------------------------------------
 
