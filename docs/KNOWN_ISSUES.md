@@ -1,6 +1,6 @@
 # Known issues
 
-*The one list of known bugs and feature gaps in Second Brain. Last full hunt: 2026-11-24. Last entry added: 2026-11-26; KI-20, KI-26 and halves of KI-31 and KI-32 fixed the same day.*
+*The one list of known bugs, feature gaps and kernel cuts in Second Brain. Last full hunt: 2026-11-24. Last entry added: 2026-11-27 (KI-80, and the cuts and gaps rounds folded in: "Kernel cuts", "Feature gaps").*
 
 ## How this list works
 
@@ -83,6 +83,7 @@ Every open entry was reproduced by running it: in the two bug hunts of 2026-11-2
 | KI-67 | Low | validator | **Two routes past the validator's reading, neither of which gains anything.** `operator.attrgetter("fs")(sdk)` hides a call from the plugin's declared grants, but then only free calls get through: anything that needs a verdict is refused as undeclared. `type(x).mro()[i].attr = ...` passes the shared-class guard, but a plugin outside the bundled tree runs in its own process and changes only its own copy. Deliberate misuse, recorded for completeness. | 2 lines each, if ever wanted |
 | KI-68 | Low | dispatch | **The "too deep" message lists one name more than the chain may hold.** The limit (16 since 2026-11-25) is enforced as documented; the message prints the refused chain. One real extra link exists: a plugin at the last link that reads a stream it holds runs the generator one deeper, where every SDK call is refused. Harmless. | wording |
 | KI-71 | Low | boxes | **An inline call that overruns its timeout in its own Python leaks a kernel thread for good** (one waiting in an SDK call is cancelled and ends). KERNEL.md says an inline call can only be abandoned, and `_with_grace` leaves the thread running ("left running"); a bundled plugin that loops without touching the SDK then spins for ever, and each retry leaks another thread until the kernel stalls. Only a restart clears them. By design (a thread cannot be killed); listed because it is sharp, since an accidental loop in a bundled plugin is the ordinary way to meet it. | A doc line (prefer `subprocess = True` for bundled plugins that can loop), or a bounded pool for inline timeouts. About 8 lines for the pool. |
+| KI-80 | Low | lifecycle | **Whose work a plugin's `on_load` is depends on who loaded it.** At startup a thread started in `on_load` runs as the plugin's own work (KI-26's fix); after the person's `/plugins reload` the same thread runs as the person's (`sdk.caller` is `user`), with the person's standing answers. So a plugin can behave differently after a reload than after a restart. Seen by the gaps round (2026-11-25, before KI-26's fix), re-read against the code since, not re-run. | a design choice, not lines: root every `on_load` at the plugin |
 
 ## Open: the bundled plugins
 
@@ -144,16 +145,63 @@ Small things, not worth an ID each. Give one an ID when it starts to matter.
 4. *(Closed 2026-11-25: `/config` shows and changes any plugin's settings and secrets, running or not; `/permissions` lists and removes standing answers; a plugin's `on_setting` hook hears a change.)*
 5. *(Closed 2026-11-25: `/permissions` lists the standing answers and `/permissions remove <number>` takes one back, through `approvals.forget`.)*
 6. *(Closed 2026-11-27: `on_plugins(self, sdk, changes)` hears when plugins change state (out of order at times: KI-79). A plugin's own settings were already heard through `on_setting`, since 2026-11-25.)*
-7. **An observer or middleware** over another plugin's capability. About 45 lines.
+7. **An observer or middleware** over another plugin's capability. About 45 lines. Not wanted: one plugin silently seeing and changing every call to `fs.write` makes the chain hard to reason about; where wrapping is wanted, the provider offers a hook kind, as `conversations` does.
 8. Smaller:
    - run-time tool registration (better in the agent plugin);
    - *(closed 2026-11-27: a private folder for a plugin's own state, `storage = True`)*;
-   - scripts sharing a helper kit across folders, or declaring pip;
+   - scripts sharing a helper kit across folders, or declaring pip (KI-40: refusing the declaration with a message is ~2 lines; a real install with a record ~15);
    - mail through `imaplib` or `smtplib`, which are refused while a pip library doing its own networking passes;
    - *(closed 2026-11-27: restarting a crashed plugin, up to 3 times)*;
-   - faster streams for bulk data (1.6 ms an item between processes).
+   - faster streams for bulk data (1.6 ms an item between processes): fine for text, slow for media.
+9. **Connections other than HTTP**: raw TCP and WebSockets, for mail servers, database protocols and chat services. Today only through a helper program over stdio, which the policy can approve only as a whole command. The likeliest next door; it would also settle the `imaplib` inconsistency above. Not sized.
+10. **Desktop integration**: opening a link or file with its default app, notifications, the clipboard. Reachable now through commands (`start`, `open`, `xdg-open`); a gap only if approval finer than "this command" is wanted. Not sized.
+11. **Devices**: microphone, camera, serial ports. Only if Second Brain goes that way.
 
-Proved buildable on the SDK as it is: tool hooks, slash commands from plugins, sub-agents, background jobs, an event bus, optional dependencies, long-lived subscriptions, approval-mode plugins, a second front end, and a plugin that generates another plugin at run time.
+Not kernel gaps (the gaps round, 2026-11-25, built each against the real bundled tree):
+
+- **File watching**: `timers.every(1)` and `fs.list(details=True)`, the kernel's own plugin watcher's method; about 3 s from a file landing to a turn starting.
+- **One-shot timers**: a thread with a sleep (it keeps the starter's chain and tags), or a timer that cancels itself on its first tick. A `once=` on `timers.every` would be ~4 lines and a second spelling of these; a sentence in SDK.md is enough.
+- **Publish and subscribe between plugins**: a kind with listener members, found live through `kinds.list`; a kernel bus would be a second copy of kinds.
+- **Progress a front end shows**: a `progress` or `status` event type in the console and http plugins, about 5 lines each. Today a background job can only send `text`.
+
+Proved buildable on the SDK as it is: tool hooks, slash commands from plugins, sub-agents, background jobs, an event bus, optional dependencies, long-lived subscriptions, approval-mode plugins, a second front end, a plugin that generates another plugin at run time, a folder watcher that starts turns, and a server-sent-events feed pushed into a conversation.
+
+## Kernel cuts
+
+*The cap is 10,000 lines (`wc -l main.py kernel/*.py kernel/syscalls/*.py`, docstrings and comments included). On 2026-11-27 the kernel is 9,729 lines: 271 left. The next door (feature gap 9) would cost roughly 50 to 100, so a cut should come first. The candidates come from the cuts round (CUTS.md, written at f786364 and 9,620 lines; "measured" there means the cut was made in a scratch copy and that area's tests run), brought up to date against the code. Like a bug, a cut is listed here and taken only when the owner picks it.*
+
+**Worth taking**, in order:
+
+| cut | lines | how sized | why it can go |
+|---|---|---|---|
+| The validator's run-time import machinery: `validator.py` from `_impure_objects` to `_object` (it imports every pure standard-library module and follows `module.attr.attr` for real), and the checker parts that exist only to feed it: alias-following, `_star`, the `MUTATORS` check, `visit_Subscript`, string annotations parsed as code, `DANGEROUS_IN_STRINGS`, the "another object's private part" opacity. About 5 validator tests go with it | -130 to -270 | the block counted by hand; the larger figure is the earlier round's estimate including the checker parts | It defends against code nobody writes. The validator is "a linter for honest code written in a hurry", and every plugin outside the bundled tree runs in its own process whatever the validator says. The import classification with its "use sdk.fs instead" messages, the banned builtins and the dunder refusals stay |
+| Prose: eleven module docstrings over 12 lines (as the cuts round counted them: listen 19, threads 17, boxes, security and config 15, seven at 14); the long docstrings in `plugin.py` (`Plugin` 51, `policy` 23, `capability` 20), which SDK.md gives in full; the stdio docstrings added to `proc.py` | about -100 | estimated | Nothing lost that a doc does not hold. Keep `wire.py` (the protocol), `Question.data`'s field list, and the syscall method docstrings (`info.describe` serves them to the agent) |
+| `memory_mb`: the declaration, its checks and the ceiling | about -10 | the earlier round's estimate | It has no effect on Windows or macOS, and no bundled plugin sets it |
+
+The first two together: about -230 to -370 lines, leaving 500 to 640 under the cap.
+
+**Possible, if lines run short.** Each is a feature for plugin authors that no bundled plugin uses today:
+
+| cut | lines | note |
+|---|---|---|
+| `on_plugins` (feature gap 6) | -11 | Nothing uses it yet; the app launcher was going to |
+| plugin-offered approval modes (`JUDGE_TIMEOUT`, plugins as members of the kind `approval_mode`) | about -110 | No bundled plugin offers one; tenet 4 names it, so the tenet would change too |
+| `autoload = False`, `subprocess = True` | about -17 | No bundled plugin sets either |
+| `approvals.in_force` | about -7 | No bundled caller |
+| `net.http` gzip and deflate | about -35 | Servers send plain text when asked for it; a few will not |
+| install rename tracking | about -39 | It moves a renamed plugin's settings and storage folder; without it a rename loses them |
+
+**Ruled out since the cuts round**, and why:
+
+- **Inbound HTTP out of the kernel** (`syscalls/listen.py` and `net.listen`, -258). The web app framework depends on it: the shell's port, and requests rooted at the person (`user → http → app`), which is what gives each app its own approvals. Moving it would also let bundled code use `open()`, `exec` and the like, a trap AGENTS.md records on purpose.
+- **The read-only command table** (`commands.py`, -184). Without it every `git status` asks once, and lockdown work (subagents, the timekeeper) cannot run one until the person says "always". MCP servers and apps bring questions of their own, so approval fatigue argues for keeping it.
+- **`proc.start`, `status`, `stop`** (-125). They now carry stdio programs and MCP servers.
+- **The Windows branches** (-30). Windows is where Second Brain runs day to day.
+- **`timers.list`, `scripts.list`, `app.restart`, `plugins.unload` and `reload`**. The http plugin's bridge and the console use them; cutting each costs a plugin edit as well.
+
+**Already taken** since the cuts round: `by_hand` no longer names the terminal; `plugins.list` has no branch for a missing lifecycle; Second Brain's own files have one definition (`fs._protected`). Before it (research/kernel-plan): the old settings shapes, dead names, the pushed method table, hard-link defences, `sdk.call`, `--check`, and a first prose trim.
+
+**Must not be cut** (the cuts round's list, still true): `dispatch.py`, the verdict order, `Chain` and the standing answers; `threads.py` (the chain on threads) and `handles.py` with the pull streams; the hash check of the bytes the manifest read; the validator's import classification and banned builtins; `commands.segments`, `command_prefix`, `RUNS_ANYTHING` and `_names_own_file`; the watcher's same-twice rule, `installs.unsafe`, lockdown, closed kinds, `@policy`, timers and dialogs.
 
 ## Fixed
 
