@@ -16,7 +16,10 @@ command that names it ran (a server's log) counts as the command's. Not told apa
 file made from one changed, and a folder from a file. Left out on purpose: the agent's
 own bookkeeping, and anything inside .git or .secondbrain.
 
-Command: /files lists the current conversation's files, by the message that changed them.
+Files a tool showed (a ToolAnswered's attachments) are listed too, as "shown", so one list is a
+whole files drawer.
+
+Command: /files lists the current conversation's files, by the message that led to them.
 """
 
 import re
@@ -77,8 +80,8 @@ class Files(Plugin):
     # --- reading ---------------------------------------------------------------------------
 
     @capability("files", label="list the files a conversation changed")
-    def list(self, sdk, conversation: str, turn: str = "") -> list:
-        """The files a conversation's turns changed, one entry per file, in the order first changed.
+    def list(self, sdk, conversation: str, turn: str = "", after: str = "") -> list:
+        """The files a conversation's turns changed or showed, one entry per file, in the order first seen.
 
         Its turns are the ones on its path now: a fork's include its parent's earlier turns, and an
         undone turn's are gone. Its helpers' (subagents') files are included.
@@ -86,30 +89,52 @@ class Files(Plugin):
         Args:
             conversation: The conversation's id.
             turn: Only this turn's files (the id of its TurnBegan node); "" for the whole conversation.
+            after: Only the turns after this node on the path: what going back to it would undo.
 
         Returns:
-            [{path, change, via, turns, calls, at}]: change is the last thing that happened to it,
-            "changed" or "deleted"; via is "command" when only a command line is known to have
-            changed it (a weaker claim than a write), else "fs"; turns and calls are the ids of the
-            turns and tool calls that touched it, oldest first; at is when it last changed.
+            [{path, change, via, shown, turns, calls, at}]: change is the last thing that happened to
+            it, "changed" or "deleted", or "shown" for a file a tool only showed (an attachment);
+            via is "command" when only a command line is known to have changed it (a weaker claim
+            than a write), "fs" for a write, "" for a file only shown; shown says a tool showed it;
+            turns and calls are the TurnBegan and ToolCalled node ids that touched it, oldest
+            first; at is when it last changed (or was shown).
         """
-        turns = [turn] if turn else [t for t, _ in self._turns(sdk, conversation, set())]
-        return _merged(self._rows(sdk, turns))
+        turns = self._turns(sdk, conversation, set(), after)
+        if turn:
+            turns = [t for t in turns if t["turn"] == turn]
+        return _merged(self._rows(sdk, [t["turn"] for t in turns]) + [s for t in turns for s in t["shown"]])
 
-    def _turns(self, sdk, conversation, seen):
-        """[(turn id, the person's words that began it)] on the path, and its helpers' after each turn."""
+    def _turns(self, sdk, conversation, seen, after=""):
+        """[{turn, words, shown}] for the turns on the path (after the node 'after', if given), a helper's
+        after the turn that spawned it: words are the person's that began it, shown the files its tools
+        showed (as rows like the table's)."""
         seen.add(conversation)
-        out, words = [], ""
+        temp = str(sdk.paths.get("temp"))
+        out, words, calls, current, started = [], "", {}, None, not after
         for node in sdk.conversations.read(conversation, folded=False):
-            if node["kind"] == "UserSaid":
-                words = str(node["body"].get("text") or "")
-            elif node["kind"] == "TurnBegan" and node["id"] not in seen:     # a forked helper shares earlier turns
-                seen.add(node["id"])
-                out.append((node["id"], words))
-            elif node["kind"] == "SubagentSpawned" and node["body"].get("child") not in seen:
+            kind, body = node["kind"], node["body"]
+            if not started:
+                started = node["id"] == after
+                continue
+            if kind == "UserSaid":
+                words = str(body.get("text") or "")
+            elif kind == "TurnBegan":
+                current = None
+                if node["id"] not in seen:                      # a forked helper shares its parent's earlier turns
+                    seen.add(node["id"])
+                    current = {"turn": node["id"], "words": words, "shown": []}
+                    out.append(current)
+            elif kind == "ToolCalled":
+                calls[body.get("call_id")] = node["id"]
+            elif kind == "ToolAnswered" and current is not None:
+                for path in body.get("attachments") or []:      # what a tool showed; not the agent's spill files
+                    if isinstance(path, str) and path and not path.startswith(temp):
+                        current["shown"].append({"turn": current["turn"], "call": calls.get(body.get("call_id"), ""),
+                                                 "path": path, "change": "shown", "via": "", "at": node["at"]})
+            elif kind == "SubagentSpawned" and body.get("child") not in seen:
                 try:
-                    out += self._turns(sdk, node["body"]["child"], seen)
-                except sdk.Failed:                       # the helper's conversation is gone
+                    out += self._turns(sdk, body["child"], seen)
+                except sdk.Failed:                              # the helper's conversation is gone
                     pass
         return out
 
@@ -132,42 +157,47 @@ class Files(Plugin):
 
     @capability("files", kind="command", show_to_model=False)
     def files(self, sdk, conversation, args):
-        """The files this conversation changed, under the message that changed them."""
+        """The files this conversation changed or showed you, under the message that led to them."""
         if not conversation:
             return "No conversation is open."
         turns = self._turns(sdk, conversation, set())
-        by_turn = {}
-        for row in self._rows(sdk, [t for t, _ in turns]):
-            by_turn.setdefault(row["turn"], []).append(row)
+        by_turn = {t["turn"]: list(t["shown"]) for t in turns}
+        for row in self._rows(sdk, [t["turn"] for t in turns]):
+            by_turn[row["turn"]].append(row)
         workspace = str(sdk.paths.get("workspace")).rstrip("\\/")
-        lines, total = [], set()
-        for turn, words in turns:
-            if turn not in by_turn:
+        lines, changed, shown = [], set(), set()
+        for t in turns:
+            if not by_turn[t["turn"]]:
                 continue
-            words = " ".join(words.split()) or "(no message)"
+            words = " ".join(t["words"].split()) or "(no message)"
             lines.append(f'"{words[:LABEL - 3] + "..." if len(words) > LABEL else words}"')
-            for entry in _merged(by_turn[turn]):
-                total.add(entry["path"])
+            for entry in _merged(by_turn[t["turn"]]):
+                (shown if entry["change"] == "shown" else changed).add(entry["path"])
                 path = entry["path"]
                 if path.startswith(workspace) and path[len(workspace):len(workspace) + 1] in "\\/":
                     path = path[len(workspace) + 1:]
                 note = "  (by a command)" if entry["via"] == "command" else ""
                 lines.append(f"  {entry['change']:<8} {path}{note}")
         if not lines:
-            return "No files changed in this conversation yet."
-        count = len(total)
-        return f"{count} file{'s' if count != 1 else ''} changed in this conversation:\n" + "\n".join(lines)
+            return "No files changed or shown in this conversation yet."
+        shown -= changed
+        said = [f"{len(changed)} file{'s' if len(changed) != 1 else ''} changed" if changed else "",
+                f"{len(shown)} shown" if shown else ""]
+        return " and ".join(w for w in said if w) + " in this conversation:\n" + "\n".join(lines)
 
 
 def _merged(rows):
-    """One entry per path, in the order first changed; the last change wins."""
+    """One entry per path, in the order first seen; the last change wins, and a file only shown says "shown"."""
     out = {}
-    for r in rows:
-        e = out.setdefault(r["path"], {"path": r["path"], "change": "", "via": "command", "turns": [], "calls": [],
-                                       "at": 0})
-        e["change"], e["at"] = r["change"], r["at"]
-        if r["via"] == "fs":
-            e["via"] = "fs"
+    for r in sorted(rows, key=lambda r: r["at"]):
+        e = out.setdefault(r["path"], {"path": r["path"], "change": "", "via": "", "shown": False, "turns": [],
+                                       "calls": [], "at": 0})
+        if r["change"] == "shown":
+            e["shown"], e["change"] = True, e["change"] or "shown"
+        else:
+            e["change"] = r["change"]
+            e["via"] = "fs" if "fs" in (e["via"], r["via"]) else "command"
+        e["at"] = r["at"]
         if r["turn"] not in e["turns"]:
             e["turns"].append(r["turn"])
         if r["call"] and r["call"] not in e["calls"]:

@@ -76,18 +76,48 @@ def undo(console, sdk, conversation, args):
         raise sdk.Failed("say how many of your messages to go back: /undo or /undo 2", "invalid_argument")
     n = int(args) if args else 1
     to = _before_your_words(sdk, conversation, n)
+    try:                                         # what those turns changed: only that is put back
+        touched = [f["path"] for f in sdk.files.list(conversation, after=to) if f["change"] != "shown"]
+    except sdk.Failed:
+        touched = None                           # no files plugin: the whole workspace, as before it
     sdk.conversations.undo(conversation, to)
     out = "went back to before your last message" if n == 1 else f"went back to before your last {n} messages"
+    return out + _files_back(sdk, conversation, to, touched, " it made") + " (/redo brings it back)"
+
+
+def redo(console, sdk, conversation, args):
+    if args:
+        raise sdk.Failed("/redo takes nothing after it: it redoes the last /undo", "invalid_argument")
+    phase = sdk.conversations.redo(conversation)
+    try:                                         # what the turns that came back changed
+        touched = [f["path"] for f in sdk.files.list(conversation, after=phase["undone_to"]) if f["change"] != "shown"]
+    except sdk.Failed:
+        touched = None
+    return "came back to where you were before /undo" + _files_back(sdk, conversation, phase["head"], touched)
+
+
+def _files_back(sdk, conversation, node, touched, made=""):
+    """Put the workspace's files as they were at 'node' (only 'touched', unless None) and say what happened."""
+    if touched == []:
+        return "; no files had changed"
     try:
-        reverted = sdk.vcs.revert(to, conversation)
-        if isinstance(reverted, dict) and reverted.get("commit"):
-            out += "; files: " + (reverted.get("message") or "put back")
-        else:
-            out += "; files: unchanged"
+        reverted = sdk.vcs.revert(node, conversation, paths=touched)
     except sdk.Failed as exc:
-        if exc.code not in ("not_found", "unavailable"):
-            out += f"; the files were not put back: {exc}"
-    return out
+        return "" if exc.code in ("not_found", "unavailable") else f"; the files were not put back: {exc}"
+    if touched is None:
+        return "; files: " + (reverted.get("message") or "put back") if reverted.get("commit") else "; files: unchanged"
+    said = [_some("put back", reverted.get("restored")), _some("removed", reverted.get("removed"), made),
+            _some("left", reverted.get("left"), " in place (outside the workspace, or never checkpointed)")]
+    return "; " + "; ".join(s for s in said if s) if any(said) else "; files: unchanged"
+
+
+def _some(verb, paths, after=""):
+    """'put back 2 files: a.txt, b.txt' or '' for none; at most 5 names."""
+    if not paths:
+        return ""
+    names = [p.replace("\\", "/").rsplit("/", 1)[-1] for p in paths]
+    more = f" and {len(names) - 5} more" if len(names) > 5 else ""
+    return f"{verb} {len(names)} file{'s' if len(names) != 1 else ''}{after}: {', '.join(names[:5])}{more}"
 
 
 def _before_your_words(sdk, conversation, n):

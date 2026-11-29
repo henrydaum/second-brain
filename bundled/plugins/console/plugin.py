@@ -374,6 +374,11 @@ class Console(Plugin):
         """Go back to before your last message (or your last n); with the vcs plugin, the files too."""
         return commands.undo(self, sdk, conversation, args)
 
+    @capability("console", kind="command")
+    def redo(self, sdk, conversation, args):
+        """Redo the last /undo: the messages come back, and with the vcs plugin the files too."""
+        return commands.redo(self, sdk, conversation, args)
+
     @capability("console", kind="command", usage="<text>", show_to_model=False)
     def title(self, sdk, conversation, args):
         """Name the conversation."""

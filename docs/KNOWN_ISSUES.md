@@ -1,6 +1,6 @@
 # Known issues
 
-*The one list of known bugs, feature gaps and kernel cuts in Second Brain. Last full hunt: 2026-11-24. Last entry added: 2026-11-29 (KI-86, with the files plugin; KI-81 and KI-82, with @observe; before that the cuts and gaps rounds folded in: "Kernel cuts", "Feature gaps").*
+*The one list of known bugs, feature gaps and kernel cuts in Second Brain. Last full hunt: 2026-11-24. Last entry added: 2026-11-29 (KI-86, with the files plugin, which also narrowed KI-44; KI-81 and KI-82, with @observe; before that the cuts and gaps rounds folded in: "Kernel cuts", "Feature gaps").*
 
 ## How this list works
 
@@ -93,7 +93,7 @@ Every open entry was reproduced by running it: in the two bug hunts of 2026-11-2
 | ID | Severity | Component | Issue | Suggested fix |
 |---|---|---|---|---|
 | KI-46 | High | agent, console | **A workspace tool named like a bundled one (`todo`, `info`) renames both**, and the name the model was taught stops working. A workspace command named `quit` or `stop` replaces the console's. | agent ~4, console ~3 |
-| KI-44 | Medium | vcs | **/undo leaves the files the undone turn created** and says "files: unchanged". It restores the whole workspace, so it also reverts another conversation's later edits. Its approval shows a raw commit hash. | vcs ~6 |
+| KI-44 | Low | vcs | **/undo's approval shows a raw commit hash** (`git checkout <sha> -- :/a.txt`). Since 2026-11-29 /undo puts back only the files the undone turns changed (from the files plugin) and removes the ones they made; without the files plugin it still restores the whole workspace, reverting another conversation's later edits too. | describe the checkout in the question (vcs @policy, ~5 lines) |
 | KI-45 | Medium | console | **While a question is showing, everything typed is its answer**: /quit, /stop, even a pasted key ("/quit" was stored as an API key). | console |
 | KI-48 | Medium | tools | **The `info` tool says "no plugin named X" for a plugin the validator refused**, though the prompt sends the agent there to learn why. | ~4 lines |
 | KI-52 | Medium | console, kernel terminal | **Terminal input**: a line over 4,095 characters is cut, arrow keys type `^[[A`, and a multi-line paste becomes several messages, a "/" line among them run as a command. | console |

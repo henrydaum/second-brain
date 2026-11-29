@@ -288,6 +288,27 @@ def test_fork_shares_the_prefix_and_undo_keeps_the_tail(life):
     assert [n["id"] for n in call(life, "conversations.read", back)] == [first]
 
 
+def test_redo_undoes_each_undo_newest_first_until_the_person_speaks(life):
+    c = call(life, "conversations.create")
+    ends = []
+    for text in ("one", "two"):
+        open_turn(life, c, text)
+        ends.append(call(life, "conversations.act", c, "TurnEnded", {"reason": "completed"})["id"])
+    first_said = call(life, "conversations.read", c)[0]["id"]
+    call(life, "conversations.undo", c, ends[0])                       # back past "two"
+    call(life, "conversations.act", c, "CommandRun", {"command": "undo", "args": "", "output": "ok"})
+    call(life, "conversations.undo", c, first_said)                    # and past "one"'s turn
+    assert call(life, "conversations.redo", c)["undone_to"] == first_said   # newest undo first
+    assert kinds(call(life, "conversations.read", c))[-2:] == ["TurnEnded", "CommandRun"]
+    back = call(life, "conversations.redo", c)
+    assert back["head"] == ends[1] and back["undone_to"] == ends[0]    # the /undo record is left off the path
+    assert kinds(call(life, "conversations.read", c))[-1] == "TurnEnded"
+    assert illegal(life, "conversations.redo", c).code == "illegal"     # nothing left to redo
+    call(life, "conversations.undo", c, ends[0])
+    call(life, "conversations.act", c, "UserSaid", {"text": "something else"})   # new words: no redo
+    assert illegal(life, "conversations.redo", c).code == "illegal"
+
+
 def test_compacted_stands_in_for_the_span_it_covers(life):
     c = call(life, "conversations.create")
     open_turn(life, c)

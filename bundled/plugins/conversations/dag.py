@@ -21,10 +21,14 @@ CREATE INDEX IF NOT EXISTS conversations_nodes_by_parent ON conversations_nodes 
 CREATE INDEX IF NOT EXISTS conversations_nodes_by_conversation ON conversations_nodes (conversation);
 CREATE TABLE IF NOT EXISTS conversations_heads (
     conversation TEXT PRIMARY KEY, head TEXT, title TEXT NOT NULL DEFAULT '', created REAL NOT NULL,
-    parent_conversation TEXT, forked_at TEXT)
+    parent_conversation TEXT, forked_at TEXT);
+CREATE TABLE IF NOT EXISTS conversations_redo (conversation TEXT NOT NULL, head TEXT NOT NULL, undone_to TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS conversations_redo_by_conversation ON conversations_redo (conversation)
 """
 
 DROP = """
+DROP INDEX IF EXISTS conversations_redo_by_conversation;
+DROP TABLE IF EXISTS conversations_redo;
 DROP INDEX IF EXISTS conversations_nodes_by_parent;
 DROP INDEX IF EXISTS conversations_nodes_by_conversation;
 DROP TABLE IF EXISTS conversations_nodes;
@@ -80,6 +84,26 @@ def create(sdk, conversation, title, head=None, parent_conversation=None, forked
 
 def set_head(sdk, conversation, head):
     sdk.db.write("UPDATE conversations_heads SET head = ? WHERE conversation = ?", params=[head, conversation])
+
+
+def push_redo(sdk, conversation, head, undone_to):
+    """Remember where an undo came from ('head') and went to, newest last."""
+    sdk.db.write("INSERT INTO conversations_redo (conversation, head, undone_to) VALUES (?, ?, ?)",
+                 params=[conversation, head, undone_to])
+
+
+def pop_redo(sdk, conversation):
+    """The newest undo's {head, undone_to}, forgotten as it is handed back; None when there is none."""
+    rows = sdk.db.query("SELECT rowid, head, undone_to FROM conversations_redo WHERE conversation = ? "
+                        "ORDER BY rowid DESC LIMIT 1", params=[conversation], max_rows=1)
+    if not rows:
+        return None
+    sdk.db.write("DELETE FROM conversations_redo WHERE rowid = ?", params=[rows[0]["rowid"]])
+    return rows[0]
+
+
+def clear_redo(sdk, conversation):
+    sdk.db.write("DELETE FROM conversations_redo WHERE conversation = ?", params=[conversation])
 
 
 def set_title(sdk, conversation, title):

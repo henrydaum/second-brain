@@ -182,6 +182,7 @@ function onEvent(event) {
       closeDialog(event.id);
       return;
     case "undo":
+    case "redo":
       if (state.current) open(state.current);         // the path changed under us: read it again
       return;
   }
@@ -222,7 +223,8 @@ function drawFiles() {
     const parts = f.path.split(/[\\/]/);
     const row = el("button", "file sb-ghost" + (f.change === "deleted" ? " gone" : ""));
     row.type = "button";
-    row.title = `${f.path}\n${f.change}${f.via === "command" ? " (by a command)" : ""}`;
+    const what = f.change === "shown" ? "shown to you" : f.change + (f.via === "command" ? " (by a command)" : "");
+    row.title = `${f.path}\n${what}`;
     row.append(el("span", "file-name", parts.pop()), el("span", "file-dir sb-muted", parts.slice(-2).join("/")));
     row.onclick = () => jumpTo(f.calls);
     const item = el("li");
@@ -351,10 +353,10 @@ function drawNode(n, answers, context) {
         status = a.error ? "failed" : "done";
         inside.append(el("div", "sb-muted", a.error ? "error" : "result"), pre(show(a.error || a.result)));
       }
-      const touched = state.files.filter((f) => f.calls.includes(b.call_id)).length;
+      const touched = state.files.filter((f) => f.calls.includes(n.id)).length;
       if (touched) status += `  - ${touched} file${touched === 1 ? "" : "s"}`;
       const d = fold(b.tool, `${shorten(show(b.args), 70)}  ${status}`, inside, a && a.error ? "failed" : "");
-      d.dataset.call = b.call_id;
+      d.dataset.call = n.id;
       return d;
     }
     case "ToolAnswered":

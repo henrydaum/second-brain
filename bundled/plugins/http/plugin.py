@@ -26,7 +26,7 @@ The bridge is one SDK call per request, for everything else a client needs:
 
 It offers exactly these (the code names each, so the kernel grants them; anything else is 404
 "not offered over HTTP"):
-    conversations   create, act, read, phase, fork, undo, list, title, showing, publish, notify, fire
+    conversations   create, act, read, phase, fork, undo, redo, list, title, showing, publish, notify, fire
                     (follow is a stream: use /api/conversations/<id>/events)
     kinds           list {kind}; call {kind, name, args} for the kinds "tool" and "command" (a
                     /command takes {"conversation", "args"}: kinds.list("command") shows each one)
@@ -46,7 +46,7 @@ asks through the stream, and the answer goes to POST /api/dialogs/<id>.
 
 Every frame of a stream is one "data:" line of JSON with a "type":
     node          {"type": "node", "node": {id, kind, body, ...}}: appended to the conversation
-    text, reasoning, tool_call, tool_result, done, hook_failed, undo: as the agent publishes them
+    text, reasoning, tool_call, tool_result, done, hook_failed, undo, redo: as the agent publishes them
     dialog        {"type": "dialog", "dialog": {id, kind, title, body, type, options, default, detail}}
     dialog_closed {"type": "dialog_closed", "id"}: answered, here or on another front end
     notice        a turn ended in a conversation nobody is showing (on /api/events only)
@@ -268,6 +268,7 @@ class Http(Plugin):
             "conversations.phase": lambda **kw: sdk.conversations.phase(**kw),
             "conversations.fork": lambda **kw: sdk.conversations.fork(**kw),
             "conversations.undo": lambda **kw: sdk.conversations.undo(**kw),
+            "conversations.redo": lambda **kw: sdk.conversations.redo(**kw),
             "conversations.list": lambda **kw: sdk.conversations.list(**kw),
             "conversations.title": lambda **kw: sdk.conversations.title(**kw),
             "conversations.follow": lambda **kw: sdk.conversations.follow(**kw),

@@ -245,9 +245,13 @@ Things to know about this harness:
   `http.secret_token`: a request through the proxy must carry the token.
 - The bundled `files` plugin keeps which files each of your turns changed:
   every `fs` write, move and delete, and the files a command named and
-  changed (`run_command` says them on its `changed:` line). The person sees
-  them with `/files` and in the web page's sidebar; `files.list(conversation)`
-  answers the same. It is a record, not a promise: a command that changes
+  changed (`run_command` says them on its `changed:` line), and the files your
+  tools showed the person. The person sees them with `/files` and in the web
+  page's sidebar; `files.list(conversation)` answers the same. When the
+  person types `/undo`, only the files the undone turns changed are put back
+  (from the `vcs` checkpoints); files made in those turns are removed.
+  `/redo` brings the messages and those files back, newest undo first,
+  until the person says something new. It is a record, not a promise: a command that changes
   files it doesn't name (`npm install`) isn't seen, and a file something
   else changed while a command naming it ran counts as the command's.
 - `python main.py` runs Second Brain with its terminal front end, where

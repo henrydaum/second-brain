@@ -5,7 +5,11 @@ every turn (no change, no commit) and records node -> sha in vcs_commits.
 `revert(node)` checks the files out as they were at (or just before) a node and
 commits that as a new checkpoint, so a revert is itself undoable; hand edits
 found at that moment are committed first as "your edits". Nothing is ever
-reset hard or cleaned; untracked files are left alone.
+reset hard or cleaned; untracked files are left alone. `revert(node, paths=...)`
+puts back only those files (what the undone turns changed, from the files
+plugin): the rest of the workspace, other conversations' work and the
+person's own edits stay as they are. A file those turns made is removed only
+when a checkpoint holds it, so it can always be got back.
 
 Where the repository lives. The design asked for a git dir under the data
 folder; when this was written the kernel asked about every command naming
@@ -107,8 +111,8 @@ class Vcs(Plugin):
     # --- the capability ------------------------------------------------------------------------
 
     @capability("vcs", label="revert the workspace to a node")
-    def revert(self, sdk, node: str, conversation: str | None = None) -> dict:
-        """Put the workspace's files back as they were at a node of a conversation.
+    def revert(self, sdk, node: str, conversation: str | None = None, paths: list | None = None) -> dict:
+        """Put the workspace's files back as they were at a node of a conversation: all of them, or some.
 
         Uses the checkpoint made at that node, or the last one made before it.
         Uncommitted edits are committed first as "your edits"; then the files
@@ -120,19 +124,39 @@ class Vcs(Plugin):
         Args:
             node: The id of the node to go back to.
             conversation: The conversation whose title the message uses; the node's own by default.
+            paths: Only these files (absolute paths, as files.list gives them); None for the whole
+                workspace. A file that did not exist at the checkpoint is removed if a checkpoint
+                holds it now; one outside the workspace, or never checkpointed, is left in place.
 
         Returns:
             {node, sha: the checkpoint restored, saved: the "your edits" commit's sha or None,
             commit: the new commit's sha, or None when the files already matched,
-            message: "back to <title>, turn <n>"}.
+            message: "back to <title>, turn <n>", restored, removed, left: the paths put back,
+            removed and left in place (with paths; empty without)}.
         """
         target = self._checkpoint_for(sdk, node)
         saved = self._commit(sdk, "your edits", None, None)
-        self._git(sdk, "checkout", "-q", target["sha"], "--", ":/")
+        restored, removed, left = [], [], []
+        if paths is None:
+            self._git(sdk, "checkout", "-q", target["sha"], "--", ":/")
+        for path in paths or []:
+            rel = self._inside(sdk, path)
+            if rel and set(rel) & set("*?[\\"):                    # git would match it as a pattern: other files too
+                rel = None
+            then = rel and self._kind(sdk, target["sha"], rel)
+            if then:                                                # ":/": from the top (git runs in its own folder);
+                self._git(sdk, "checkout", "-q", target["sha"], "--", f":/{rel}")   # parentheses would ask every time
+                restored.append(path)
+            elif rel and self._kind(sdk, "HEAD", rel) == "blob":     # made since, and a checkpoint keeps it
+                sdk.fs.delete(path)
+                removed.append(path)
+            elif not rel or sdk.fs.exists(path):                     # outside, a folder, or never checkpointed
+                left.append(path)
         message = "back to " + self._describe(sdk, node, conversation)
         made = self._commit(sdk, message, node, conversation or target.get("conversation"))
         return {"node": node, "sha": target["sha"], "saved": saved and saved["sha"],
-                "commit": made and made["sha"], "message": message}
+                "commit": made and made["sha"], "message": message,
+                "restored": restored, "removed": removed, "left": left}
 
     # --- what the model sees -------------------------------------------------------------------
 
@@ -244,6 +268,20 @@ class Vcs(Plugin):
         repo.make(sdk, gitdir, sdk.paths.get("workspace"), patterns + big)
         sdk.log.info(f"vcs: made the checkpoint repository at {gitdir}")
         return gitdir
+
+    def _inside(self, sdk, path):
+        """A path as the repository names it (relative to the workspace, with /), or None outside it."""
+        workspace = str(sdk.paths.get("workspace")).replace("\\", "/").rstrip("/")
+        path = str(path).replace("\\", "/")
+        fold = sdk.paths.get("platform") in ("win32", "darwin")         # their disks ignore case
+        head, rest = path[:len(workspace)], path[len(workspace):]
+        same = head.lower() == workspace.lower() if fold else head == workspace
+        return rest[1:] if same and rest[:1] == "/" and rest[1:] else None
+
+    def _kind(self, sdk, sha, rel):
+        """"blob" or "tree" for what a commit holds at a path, or None for nothing."""
+        result = self._git(sdk, "cat-file", "-t", f"{sha}:{rel}", ok=(0, 1, 128))
+        return (result["stdout"].strip() or None) if result["code"] == 0 else None
 
     def _git(self, sdk, *args, ok=(0,)):
         result = sdk.proc.run(["git", *args], cwd=self._ensure_repo(sdk))

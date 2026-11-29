@@ -4,6 +4,7 @@ Plugin tests (see tests/README.md): a write, a delete and a command inside a tur
 that turn and summed along the conversation's path, so a fork keeps only the turns it shares and an
 undone turn drops out; what is not the agent's work (no turn, the agent's own bookkeeping, .git) is not.
 """
+import shutil
 import sys
 import time
 
@@ -82,3 +83,21 @@ def test_changes_are_listed_by_turn_and_summed_along_the_path(life):
     assert names(call(life, "files.list", child)) == {"a.txt": ("changed", "fs")}
     call(life, "conversations.undo", c, first[1])                      # the second turn is undone: its files go
     assert names(call(life, "files.list", c)) == {"a.txt": ("changed", "fs")}
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_undo_puts_back_only_what_the_undone_turns_changed(life):
+    ws = paths.WORKSPACE.path
+    c, other = call(life, "conversations.create", "mine"), call(life, "conversations.create", "another")
+    turn(life, c, "write a", ("tools", "fs.write", ["a.txt", "one"]))
+    turn(life, c, "change a, make b", ("tools", "fs.write", ["a.txt", "two"]), ("tools", "fs.write", ["b.txt", "new"]))
+    listed(life, c, 2)
+    turn(life, other, "write elsewhere", ("tools", "fs.write", ["other.txt", "theirs"]))
+    (ws / "mine.txt").write_text("the person's own edit")
+    said = call(life, "console.undo", c, "")
+    assert (ws / "a.txt").read_text() == "one" and not (ws / "b.txt").exists()
+    assert (ws / "other.txt").read_text() == "theirs" and (ws / "mine.txt").read_text() == "the person's own edit"
+    assert "put back 1 file: a.txt" in said and "removed 1 file it made: b.txt" in said
+    said = call(life, "console.redo", c, "")                            # and back again
+    assert (ws / "a.txt").read_text() == "two" and (ws / "b.txt").read_text() == "new"
+    assert (ws / "mine.txt").read_text() == "the person's own edit" and "put back 2 files" in said

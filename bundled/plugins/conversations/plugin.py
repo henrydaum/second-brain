@@ -63,6 +63,7 @@ class Conversations(Plugin):
         dag.uninstall(sdk)
 
     def on_load(self, sdk):
+        dag.install(sdk)                             # an install from before a table was added (redo)
         self._lock = Lock()                          # one appender at a time: legality and head move as one step
         self._channels = {}                          # conversation -> {cond, seq, items, followers}
         self._warned = set()                         # hook members with an unknown point, logged once
@@ -175,8 +176,9 @@ class Conversations(Plugin):
     def undo(self, sdk, conversation: str, to: str) -> dict:
         """Move the head back to an earlier node on its path. Nothing is deleted.
 
-        Illegal while a turn is open. The abandoned tail stays in the log and
-        can be forked back into.
+        Illegal while a turn is open. The abandoned tail stays in the log: redo
+        comes back to it, until the person says something new here, and it can
+        always be forked back into.
 
         Args:
             conversation: The conversation's id.
@@ -194,9 +196,42 @@ class Conversations(Plugin):
             if to not in phase["path"]:
                 raise sdk.Failed(f"node {to!r} is not on the path of {conversation!r}", "not_found")
             dag.set_head(sdk, conversation, to)
+            if to != row["head"]:
+                dag.push_redo(sdk, conversation, row["head"], to)
             phase = derive(path[:phase["path"].index(to) + 1])
         self._deliver(conversation, {"type": "undo", "conversation": conversation, "head": to})
         return phase
+
+    @capability("conversations", label="redo what an undo took back")
+    def redo(self, sdk, conversation: str) -> dict:
+        """Move the head forward again to where the newest undo came from.
+
+        Each undo can be redone once, newest first, until the person says something new in the
+        conversation (a UserSaid forgets them all). What was recorded after the undo, such as the
+        /undo command itself, is left off the path. Illegal while a turn is open.
+
+        Args:
+            conversation: The conversation's id.
+
+        Returns:
+            The phase after the move, with "undone_to": the node the undo had gone back to, so the
+            nodes after it on the path are the ones that came back. Raises Failed "illegal" when
+            there is nothing to redo.
+        """
+        with self._lock:
+            row = self._head_row(sdk, conversation)
+            phase = derive(dag.path(sdk, row["head"]))
+            if phase["turn_open"]:
+                raise sdk.Failed("redo is not legal while a turn is open", "illegal")
+            entry = dag.pop_redo(sdk, conversation)
+            if entry is None or entry["undone_to"] not in phase["path"]:
+                dag.clear_redo(sdk, conversation)        # gone stale: the conversation moved on another way
+                raise sdk.Failed("nothing to redo here", "illegal")
+            path = dag.path(sdk, entry["head"])
+            dag.set_head(sdk, conversation, entry["head"])
+            phase = derive(path)
+        self._deliver(conversation, {"type": "redo", "conversation": conversation, "head": entry["head"]})
+        return {**phase, "undone_to": entry["undone_to"]}
 
     @capability("conversations", label="list the conversations")
     def list(self, sdk) -> list:
@@ -415,6 +450,8 @@ class Conversations(Plugin):
             turn = node_id if kind == "TurnBegan" else phase["turn"]
             node = dag.append(sdk, node_id, conversation, row["head"], kind, action.body, caller, turn)
             dag.set_head(sdk, conversation, node_id)
+            if kind == "UserSaid":                   # new words: what was undone stays undone
+                dag.clear_redo(sdk, conversation)
             if kind == "UserSaid" and not (row.get("title") or "").strip() and not action.body.get("hook"):
                 named = first_words(action.body.get("text"))
                 if named:
