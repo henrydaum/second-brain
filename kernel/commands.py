@@ -6,6 +6,7 @@ everything is asked by default, and this module only finds reasons not to ask:
 segments() splits a line into its commands, command_prefix() names one
 ("git push"), read_only() knows the look-don't-touch ones. The rule for
 sdk.proc (kernel/rules.py, runs) puts them together; docs/POLICY.md §2.
+named() and changed() tell proc.run which named files a line changed (never for a verdict).
 
 Every function can only say "I recognise this" or stay silent. A mistake in
 the silent direction costs the person a question; every doubtful case below
@@ -13,6 +14,8 @@ is pushed that way.
 """
 from __future__ import annotations
 
+import glob
+import itertools
 import os
 import re
 import shlex
@@ -341,6 +344,43 @@ def _cat(words: list[str], cwd: Any) -> bool:
         return total <= fs.MAX_READ
     except Exception:                            # a missing file, a path that is not one: can't tell, so don't vouch
         return False
+
+
+# --- what a command changed: shown to people, never judged ---------------------------
+
+def named(argv: Any, shell: Any, cwd: Any, limit: int = 50) -> dict[Path, tuple | None]:
+    """The paths a line names (every word but the programs and flags; a glob expanded where a
+    shell would), each as it is now: a guess that changed() checks against the disk after.
+    Anything else that changes one of them meanwhile (a server writing the log a line reads) counts too."""
+    from kernel.syscalls import resolve_path
+    base, words, found = folder(cwd), [], {}
+    for part in segments(argv, shell) or []:
+        for word in (w for w in part[1:] if not w.startswith("-")):
+            globbed = shell is not None and set(word) & set("*?[")
+            words += itertools.islice(glob.iglob(os.path.join(base, word)), limit) if globbed else [word]
+    for word in words[:limit]:
+        try:
+            p = resolve_path(word, base=base, link=True)
+        except Exception:                        # not a path at all: nothing to look at
+            continue
+        found[p] = _stamp(p)
+    return found
+
+
+def changed(before: dict[Path, tuple | None]) -> list[dict]:
+    """[{path, change "changed" or "deleted"}] for the paths named() saw that are not as they
+    were; a folder still there is left out (its time moves when anything inside it does)."""
+    now = {p: _stamp(p) for p in before}
+    return [{"path": str(p), "change": "changed" if now[p] else "deleted"} for p, was in before.items()
+            if was != now[p] and not (was and now[p] and was[0] and now[p][0])]
+
+
+def _stamp(p: Path) -> tuple | None:
+    try:
+        s = os.lstat(p)
+        return stat.S_ISDIR(s.st_mode), s.st_mtime_ns, s.st_size
+    except (OSError, ValueError):               # ValueError: a path too long for Windows
+        return None
 
 
 def folder(cwd: Any) -> Path:

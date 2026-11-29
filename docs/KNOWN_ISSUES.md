@@ -1,6 +1,6 @@
 # Known issues
 
-*The one list of known bugs, feature gaps and kernel cuts in Second Brain. Last full hunt: 2026-11-24. Last entry added: 2026-11-29 (KI-81 and KI-82, with @observe; before that the cuts and gaps rounds folded in: "Kernel cuts", "Feature gaps").*
+*The one list of known bugs, feature gaps and kernel cuts in Second Brain. Last full hunt: 2026-11-24. Last entry added: 2026-11-29 (KI-86, with the files plugin; KI-81 and KI-82, with @observe; before that the cuts and gaps rounds folded in: "Kernel cuts", "Feature gaps").*
 
 ## How this list works
 
@@ -105,6 +105,7 @@ Every open entry was reproduced by running it: in the two bug hunts of 2026-11-2
 | KI-51 | Low | agent | **Tool arguments are not checked against their types**; the model gets a Python `AttributeError`. | ~10 lines |
 | KI-54 | Low | agent | **Some nodes reach a follower twice**: the agent publishes them as events as well as appending them. The HTTP front end drops the duplicate. | agent |
 | KI-56 | Low | agent | **A turn that is larger than the model's context by itself still fails**; compaction only folds what came before the turn. | agent |
+| KI-86 | Low | files, commands | **The files list misses what a command changed without naming it.** `proc.run`'s `changed` (kernel/commands.py) compares only the paths a line names, before and after: `npm install`, `make`, `git checkout .`, a script's own output, a line with `>` or `$(...)`, `mv a dir/` (the new `dir/a`), and on Windows any shell line beyond plain words report nothing. What a library in `run_python` writes without `sdk.fs`, a `proc.start` program and the person's own calls outside a turn are never seen. A file that something else changes while a command naming it runs (a server's log under `tail`, a parallel helper's edit) is reported as the command's. A file made, one changed and a folder made all read "changed". By design (2026-11-29): a hint, never a promise. | none planned |
 
 ## Minor notes
 

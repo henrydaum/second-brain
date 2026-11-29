@@ -15,6 +15,7 @@ const state = {
   dialogs: new Map(),     // open questions by id, oldest first
   showing: null,          // the id of the question in the dialog box
   commands: null,         // kinds.list("command"), once asked
+  files: [],              // files.list for the conversation shown: what its turns changed
 };
 
 // --- talking to the http plugin --------------------------------------------------------------
@@ -89,6 +90,8 @@ async function open(id) {
   state.seen = new Set();
   state.live = null;
   state.notes = [];
+  state.files = [];
+  drawFiles();
   if (location.hash !== `#${id}`) history.replaceState(null, "", `#${id}`);
   drawConversations();
   let data;
@@ -104,6 +107,7 @@ async function open(id) {
   for (const node of data.nodes) addNode(node);
   draw(true);
   follow(id);
+  loadFiles();
 }
 
 function follow(id) {
@@ -146,6 +150,7 @@ function onEvent(event) {
       if (kind === "UserSaid" && !event.node.body.hook) state.notes = [];
       if (kind === "TurnBegan" || kind === "TurnEnded") refreshRow();
       draw();
+      if (kind === "ToolAnswered") loadFiles();
       return;
     }
     case "text":
@@ -168,6 +173,7 @@ function onEvent(event) {
       }
       draw();
       refreshRow();
+      loadFiles();
       return;
     case "dialog":
       addDialog(event.dialog);
@@ -186,6 +192,53 @@ async function refreshRow() {
     await loadConversations();
   } catch (error) {
     /* the list catches up at the next event */
+  }
+}
+
+// --- the files a conversation changed (the files plugin's list, when it is loaded) -----------------
+
+let filesAsked = 0;
+async function loadFiles() {
+  const id = state.current;
+  const asked = ++filesAsked;                             // only the newest answer is drawn
+  let files;
+  try {
+    files = id ? await call("files", "list", { conversation: id }) : [];
+  } catch (error) {
+    files = error.code === "unavailable" ? [] : state.files;  // no files plugin: no panel; a hiccup: keep the list
+  }
+  if (asked !== filesAsked || state.current !== id || JSON.stringify(files) === JSON.stringify(state.files)) return;
+  state.files = files;
+  drawFiles();
+  draw();                                                 // the counts on the tool calls
+}
+
+function drawFiles() {
+  const list = $("files-list");
+  list.replaceChildren();
+  $("files").hidden = !state.files.length;
+  $("files-count").textContent = state.files.length || "";
+  for (const f of state.files) {
+    const parts = f.path.split(/[\\/]/);
+    const row = el("button", "file sb-ghost" + (f.change === "deleted" ? " gone" : ""));
+    row.type = "button";
+    row.title = `${f.path}\n${f.change}${f.via === "command" ? " (by a command)" : ""}`;
+    row.append(el("span", "file-name", parts.pop()), el("span", "file-dir sb-muted", parts.slice(-2).join("/")));
+    row.onclick = () => jumpTo(f.calls);
+    const item = el("li");
+    item.append(row);
+    list.append(item);
+  }
+}
+
+function jumpTo(calls) {                                  // to the tool calls that changed a file, ringed
+  const folds = [...document.querySelectorAll("details[data-call]")].filter((d) => calls.includes(d.dataset.call));
+  if (!folds.length) return;
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  folds[folds.length - 1].scrollIntoView({ block: "center", behavior: reduced ? "auto" : "smooth" });
+  for (const d of folds) {
+    d.classList.add("flash");
+    setTimeout(() => d.classList.remove("flash"), 1600);
   }
 }
 
@@ -293,12 +346,16 @@ function drawNode(n, answers, context) {
       const a = answers.get(b.call_id);
       const inside = el("div");
       inside.append(el("div", "sb-muted", "arguments"), pre(show(b.args)));
-      let state = "running...";
+      let status = "running...";
       if (a) {
-        state = a.error ? "failed" : "done";
+        status = a.error ? "failed" : "done";
         inside.append(el("div", "sb-muted", a.error ? "error" : "result"), pre(show(a.error || a.result)));
       }
-      return fold(b.tool, `${shorten(show(b.args), 70)}  ${state}`, inside, a && a.error ? "failed" : "");
+      const touched = state.files.filter((f) => f.calls.includes(b.call_id)).length;
+      if (touched) status += `  - ${touched} file${touched === 1 ? "" : "s"}`;
+      const d = fold(b.tool, `${shorten(show(b.args), 70)}  ${status}`, inside, a && a.error ? "failed" : "");
+      d.dataset.call = b.call_id;
+      return d;
     }
     case "ToolAnswered":
       return null;                                        // shown with its call

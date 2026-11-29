@@ -267,6 +267,8 @@ class Tools(Plugin):
         else:
             result = sdk.proc.run(command, timeout=float(timeout), cwd=cwd)
         parts = [f"$ {result['command']}", f"exit code: {result['code']}"]
+        if result.get("changed"):                       # the files it named that it changed (a guess the disk confirmed)
+            parts.append("changed: " + ", ".join(f"{c['path']} ({c['change']})" for c in result["changed"]))
         if result["stdout"]:
             parts.append("stdout:\n" + result["stdout"].rstrip("\n"))
         if result["stderr"]:

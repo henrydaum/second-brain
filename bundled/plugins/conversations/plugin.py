@@ -111,7 +111,7 @@ class Conversations(Plugin):
         return self._enact(sdk, conversation, kind, body)
 
     @capability("conversations", label="read a conversation")
-    def read(self, sdk, conversation: str, until: str | None = None) -> list:
+    def read(self, sdk, conversation: str, until: str | None = None, folded: bool = True) -> list:
         """The nodes from the root to the head, in order, with compacted spans folded.
 
         A Compacted node stands in the place of the nodes it covers, which are skipped.
@@ -119,6 +119,7 @@ class Conversations(Plugin):
         Args:
             conversation: The conversation's id.
             until: Stop at this node (inclusive) instead of the head.
+            folded: False keeps every node, the ones a Compacted node covers too.
 
         Returns:
             A list of node dicts.
@@ -129,7 +130,7 @@ class Conversations(Plugin):
             if until not in ids:
                 raise sdk.Failed(f"node {until!r} is not on the path of {conversation!r}", "not_found")
             path = path[:ids.index(until) + 1]
-        return _fold(path)
+        return _fold(path) if folded else path
 
     @capability("conversations", label="read a conversation's phase")
     def phase(self, sdk, conversation: str) -> dict:

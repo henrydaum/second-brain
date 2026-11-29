@@ -243,6 +243,13 @@ Things to know about this harness:
   it stops using refuses requests until a reload or restart frees it. To reach it from another device, the person puts a proxy in
   front (`tailscale serve`) and sets `http.public_url` and
   `http.secret_token`: a request through the proxy must carry the token.
+- The bundled `files` plugin keeps which files each of your turns changed:
+  every `fs` write, move and delete, and the files a command named and
+  changed (`run_command` says them on its `changed:` line). The person sees
+  them with `/files` and in the web page's sidebar; `files.list(conversation)`
+  answers the same. It is a record, not a promise: a command that changes
+  files it doesn't name (`npm install`) isn't seen, and a file something
+  else changed while a command naming it ran counts as the command's.
 - `python main.py` runs Second Brain with its terminal front end, where
   questions are answered by typing; `python main.py --no-repl` runs it
   headless, logging to the terminal, with nobody to answer questions, so

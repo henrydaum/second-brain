@@ -149,6 +149,23 @@ select, input[type="text"], input[type="number"], textarea {
 .row.child .name { padding-left: 0.9rem; color: var(--sb-muted); }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--sb-fg); flex: none; animation: pulse 1.2s infinite; }
 @keyframes pulse { 50% { opacity: 0.25; } }
+.files { display: flex; flex-direction: column; min-height: 0; max-height: 45%; border-top: 1px solid var(--sb-line); padding-top: var(--sb-space-sm); }
+.files-head { font-size: 0.75rem; padding: 0 0.6rem 0.25rem; display: flex; gap: 0.4rem; }
+#files-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; }
+button.file {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  text-align: left;
+  border-radius: var(--sb-radius-row);
+  padding: 0.3rem 0.6rem;
+  font-size: 0.85rem;
+}
+.file .file-name, .file .file-dir { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file .file-dir { font-size: 0.72rem; }
+.file.gone .file-name { text-decoration: line-through; color: var(--sb-muted); }
+details.fold.flash { box-shadow: 0 0 0 2px var(--sb-ring); }
 .sidebar-foot { display: flex; align-items: center; justify-content: space-between; font-size: 0.8rem; }
 
 .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }

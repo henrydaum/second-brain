@@ -26,7 +26,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from kernel import paths
+from kernel import commands, paths
 from kernel import rules
 from kernel.security import Verdict
 from kernel.syscalls import Caller, resolve_path
@@ -55,13 +55,16 @@ class Proc:
     @capability("proc", label="run a command")
     def run(self, caller: Caller, argv: list[str] | str, timeout: float = 120.0,
             cwd: str | None = None, shell: str | None = None) -> dict:
-        """Run a command to completion: {code, stdout, stderr, command, truncated}."""
+        """Run a command to completion: {code, stdout, stderr, command, truncated, changed}.
+        changed: the files the line names that it changed, [{path, change}] (kernel/commands.py)."""
         cmd, command = _invocation(argv, shell)
         if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0 < timeout <= MAX_TIMEOUT:
             raise Failed(f"timeout must be a number of seconds, more than 0 and at most {MAX_TIMEOUT:g}; "
                          "for anything longer use proc.start and proc.status", "invalid_argument")
         caller.chain.check()                            # the work was cancelled already: start nothing
-        popen = _popen(cmd, _folder(cwd), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        folder = _folder(cwd)
+        before = commands.named(argv, shell, str(folder))
+        popen = _popen(cmd, folder, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         out, err = _Capped(popen.stdout), _Capped(popen.stderr)
         deadline = time.monotonic() + timeout
         try:
@@ -90,7 +93,7 @@ class Proc:
             raise Failed(f"'{command}' did not finish within {timeout:g}s and was killed; pass a longer "
                          "timeout, or use proc.start for something that keeps running", "timeout")
         return {"code": popen.returncode, "stdout": out.text(), "stderr": err.text(), "command": command,
-                "truncated": out.truncated or err.truncated}
+                "truncated": out.truncated or err.truncated, "changed": commands.changed(before)}
 
     @policy("proc.run")
     def run_policy(self, caller: Caller, request: dict) -> Verdict:

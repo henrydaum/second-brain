@@ -440,7 +440,7 @@ class Status(Plugin):
 
 ### Commands — `sdk.proc`
 ```python
-sdk.proc.run(argv, timeout=120, cwd=None, shell=None) -> {code, stdout, stderr, command, truncated}
+sdk.proc.run(argv, timeout=120, cwd=None, shell=None) -> {code, stdout, stderr, command, truncated, changed}
 sdk.proc.start(argv, cwd=None, shell=None, label="", stdio=False, env=None) -> {id, pid, command, label, log, running, code}
 sdk.proc.status(id=None, tail=4000)          # one process (+ output tail), or a list of yours
 sdk.proc.stop(id) -> {id, code, stopped, log}
@@ -465,7 +465,14 @@ writes (`$ command`, `# cwd: ...`); once stopped with `proc.stop` a process
 is forgotten, so `proc.status(id)` then says `not_found`. A started program ends when the plugin
 that started it stops (a reload, a crash, an uninstall): keep one running by keeping the plugin
 running. One a script starts outlives the script, unless it was started with `stdio=True`.
-Reach for a script before a command:
+`changed` lists the files the command line names that it changed,
+`[{"path", "change"}]` with `change` either `"changed"` or `"deleted"`: the
+kernel looks at each word that could be a path before and after the command
+runs, and keeps the ones that differ. It is a hint for people (the files
+plugin shows it), never complete: a file the line doesn't name (`npm install`),
+a line with `>` or `$(...)`, and on Windows any shell line with more than
+plain words, report nothing; a named file something else changes meanwhile
+(a server's log) is reported too. Reach for a script before a command:
 a command is a program the kernel can't see into.
 
 **Talking to a program over stdio.** `stdio=True` is for a program that holds a
@@ -1167,7 +1174,7 @@ already finished.
 from kernel import Plugin, observe
 
 
-class Drawer(Plugin):
+class Drawer(Plugin):                     # the bundled files plugin is this, grown up
     name = "drawer"
     description = "Remembers which files each conversation touched."
     requires = ["db"]

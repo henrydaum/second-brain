@@ -371,7 +371,7 @@ class Agent(Plugin):
             elif state["stop"]:
                 answers[i] = {"error": "cancelled: the turn was stopped before this tool ran"}
             else:
-                answers[i] = self._call_tool(sdk, conversation, turn, address, args)
+                answers[i] = self._call_tool(sdk, conversation, turn, address, args, call["id"])
 
         def on_threads(indices):                     # each on a thread of its own, so stop() can cancel what it waits in
             ids = {}
@@ -379,7 +379,8 @@ class Agent(Plugin):
                 if planned[i][3] is None and not state["stop"]:
                     try:
                         ids[i] = sdk.threading.start("_call_tool", {"conversation": conversation, "turn": turn,
-                                                                    "address": planned[i][1], "args": planned[i][2]})
+                                                                    "address": planned[i][1], "args": planned[i][2],
+                                                                    "call_id": planned[i][0]["id"]})
                     except sdk.Failed:               # no thread to be had (too many at once): it runs here, below
                         continue
                     with self._lock:
@@ -411,10 +412,10 @@ class Agent(Plugin):
             except sdk.Failed:                           # already joined and forgotten
                 pass
 
-    def _call_tool(self, sdk, conversation, turn, address, args):
-        """One tool call under the turn's scope; a failure becomes an error text."""
+    def _call_tool(self, sdk, conversation, turn, address, args, call_id=""):
+        """One tool call under the turn's scope, tagged with its call too; a failure becomes an error text."""
         try:
-            with sdk.scope(conversation=conversation, turn=turn):
+            with sdk.scope(conversation=conversation, turn=turn, call=call_id):
                 box, sep, name = address.partition("#")   # "mcp.tools#mcp__docs__search": a toolbox's tool
                 result = sdk.kinds.call("toolbox", box, {"name": name, "args": args}) if sep else \
                     sdk.kinds.call("tool", address, args)

@@ -37,6 +37,7 @@ It offers exactly these (the code names each, so the kernel grants them; anythin
     scripts         list
     timers          list
     app             restart
+    files           list {conversation, turn?} (when the files plugin is loaded)
 A call that fails answers {"error": message, "code": code} with a fitting status: 400 for bad
 arguments, 403 when the kernel refused it, 404 for what is not there, 409 busy, 503 unavailable.
 A value that cannot be sent as JSON (a stream, a handle) is a 400 that points at the event stream.
@@ -294,6 +295,7 @@ class Http(Plugin):
             "scripts.list": lambda **kw: sdk.scripts.list(**kw),
             "timers.list": lambda **kw: sdk.timers.list(**kw),
             "app.restart": lambda **kw: sdk.app.restart(**kw),
+            "files.list": lambda **kw: sdk.files.list(**kw),
         }
 
     def _bridge(self, sdk, name, kw):
