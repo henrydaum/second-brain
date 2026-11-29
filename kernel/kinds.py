@@ -18,6 +18,7 @@ import difflib
 import re
 from typing import TYPE_CHECKING, Iterable
 
+from kernel import paths
 from kernel.manifest import Manifest, ManifestError, Method, _dotted
 from kernel.plugin import BUILTIN_MODES
 
@@ -44,11 +45,12 @@ def kernel_kinds() -> dict[str, dict]:
 def definitions(manifests: Iterable[Manifest], running: Iterable[Manifest] = ()) -> dict[str, dict]:
     """Every kind defined: name -> {"definer": plugin name or "kernel", **its definition}.
     The kernel's come first, then the running plugins' ('running': a kind stays with
-    the plugin that holds it, whatever appears on disk later), then the rest by
-    name: the first by name wins a kind two define (the other fails to load:
-    Dispatcher.provide)."""
+    the plugin that holds it, whatever appears on disk later), then the rest, the
+    bundled first, by name: the first wins a kind two define (the other fails to
+    load: Dispatcher.provide)."""
     out = {name: _whole(KERNEL, spec) for name, spec in kernel_kinds().items()}
-    for m in list(running) + sorted(manifests, key=lambda m: m.name):
+    shipped = paths.tree("bundled").path
+    for m in list(running) + sorted(manifests, key=lambda m: (not m.path.is_relative_to(shipped), m.name)):
         for name, spec in m.kinds.items():
             out.setdefault(name, _whole(m.name, spec))
     return out

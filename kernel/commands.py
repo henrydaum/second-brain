@@ -289,8 +289,8 @@ def read_only(argv: list[str], shell: Any = None, cwd: Any = None) -> bool:
     subcommand = ""
     if rest and not rest[0].startswith("-") and program not in NO_SUBCOMMAND:
         subcommand, rest = rest[0].lower(), rest[1:]
-    if (program, subcommand) not in READ_ONLY:
-        return False
+    if (program, subcommand) not in READ_ONLY or (_runs_anything(program) and not rest):
+        return False                             # a bare interpreter runs what is piped into it (KI-58)
     flags, bare_words = READ_ONLY[(program, subcommand)]
     for word in rest:
         if word == "--" and bare_words:

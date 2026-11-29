@@ -227,6 +227,8 @@ class ProcessBox(Box):
         env["MALLOC_ARENA_MAX"] = "2"                    # one malloc arena per thread would eat the memory ceiling
         self.proc = subprocess.Popen([sys.executable, "-I", "-X", "utf8", "-c", boot(), "box"], stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=self.cwd, env=env)
+        if self.why:                                     # aborted before there was a process to kill (KI-78)
+            self.proc.kill()
         for target in (self._read, self._drain_stderr):
             t = threading.Thread(target=target, name=f"{self.package}-{target.__name__}", daemon=True)
             t.start()

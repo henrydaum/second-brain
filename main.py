@@ -64,7 +64,8 @@ def hand_over(kernel: Kernel) -> None:
 
 def run(argv: list[str] = ()) -> int:
     paths.ensure_layout()
-    sys.stdout.reconfigure(errors="replace")           # a character the console cannot show must not stop a print
+    for stream in (sys.stdin, sys.stdout):             # an undecodable byte typed, or one the console cannot show, is replaced
+        stream.reconfigure(errors="replace")
     repl = sys.stdin.isatty() and "--no-repl" not in argv
     log.setup(console=not repl)                        # on a terminal the REPL owns the screen; the log file stays
     logger.info("starting; data folder %s", paths.DATA_DIR)

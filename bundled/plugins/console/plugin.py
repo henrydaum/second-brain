@@ -103,7 +103,8 @@ class Console(Plugin):
     def _command(self, sdk, c, line):
         name, _, args = line[1:].strip().partition(" ")
         args = args.strip()
-        found = [m for m in sdk.kinds.list("command") if m["method"] == name]
+        found = sorted((m for m in sdk.kinds.list("command") if m["method"] == name),
+                       key=lambda m: m.get("tree") != "bundled")      # a workspace /quit never replaces the console's
         if not found:
             self.write(sdk, f"no command /{name}; /help lists them")
             return

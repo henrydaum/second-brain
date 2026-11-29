@@ -290,6 +290,7 @@ class Lifecycle:
                 for dependent in self.registry.dependents(record):
                     self._unload(dependent)
                 record.state, record.box, record.against = State.FAILED, None, {}
+                self._retry_clashed()
                 record.error = box._stopped() if hasattr(box, "_stopped") else f"'{record.name}' stopped"
                 logger.warning("%s: %s", record.name, record.error)
                 if record.crashes < RESTARTS:            # started again a few times; an edit starts the count afresh
@@ -319,7 +320,7 @@ class Lifecycle:
     # --- the two transitions ----------------------------------------------------------------
     def _load(self, record: Record, chain: Chain | None = None) -> None:
         """PENDING -> LOADING -> ACTIVE, or FAILED (or back to PENDING, held, if it needs a yes nobody gave)."""
-        record.state, record.error = State.LOADING, ""
+        record.state, record.error, record.clashed = State.LOADING, "", False
         record.against = {cap: p.name for cap in record.requires if (p := self.registry.provider(cap))}
         self._hook = record.name
         try:
@@ -343,7 +344,7 @@ class Lifecycle:
                 record.state, record.error = State.FAILED, str(e)
                 logger.warning("%s: failed to load: %s", record.name, e)
         except Failed as e:
-            record.state, record.error, record.against = State.FAILED, str(e), {}
+            record.state, record.error, record.against, record.clashed = State.FAILED, str(e), {}, e.code == "conflict"
             logger.warning("%s: failed to load: %s", record.name, e)
         except Exception as e:  # noqa: BLE001
             logger.exception("%s: failed to load", record.name)
@@ -367,6 +368,14 @@ class Lifecycle:
             self._hook = None
         record.box, record.against, record.state = None, {}, State.PENDING
         logger.info("unloaded %s", record.name)
+        self._retry_clashed()
+
+    def _retry_clashed(self) -> None:
+        """A plugin stopped: the ones that failed for clashing with a running plugin may load now,
+        after the others (an edited or restarted plugin keeps what it provided)."""
+        for r in self.registry.records.values():
+            if r.state is State.FAILED and r.clashed:
+                r.state = State.PENDING
 
 
 def _verdict(record: Record) -> str:

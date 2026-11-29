@@ -500,7 +500,8 @@ async function command(line) {
     draw(true);
     return;
   }
-  const member = state.commands.find((m) => m.name.split(".").pop() === name);
+  const named = state.commands.filter((m) => m.name.split(".").pop() === name);
+  const member = named.find((m) => m.tree === "bundled") || named[0];   // a workspace command never replaces a shipped one
   if (!member) throw new Error(`there is no command /${name}; /help lists them`);
   const c = await ensureConversation();
   const answer = await call("kinds", "call", { kind: "command", name: member.name, args: { conversation: c, args } });

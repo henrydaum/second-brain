@@ -162,10 +162,11 @@ def add_settings(name: str, defaults: dict) -> None:
 def reconcile(m: Manifest, old: dict, dispatcher, chain: Chain | None) -> None:
     """Bring an installed plugin's entry in line with its edited manifest. on_install does not run again."""
     old_pip, old_settings = old.get("pip", {}), old.get("settings", {})
-    pip = {s: old_pip[s] for s in m.pip if s in old_pip}
-    new = [s for s in m.pip if s not in old_pip]
+    ours = {dist(s): v for s, v in old_pip.items()}           # 'six>=1.0' edited to 'six>=1.1' is the same package
+    pip = {s: ours[dist(s)] for s in m.pip if dist(s) in ours and present(s)}
+    new = [s for s in m.pip if s not in pip]                  # new, or gone missing since
     if new:
-        pip.update(add_pip(m, new, dispatcher, chain))
+        pip.update({s: v or ours.get(dist(s), False) for s, v in add_pip(m, new, dispatcher, chain).items()})
     defaults = m.defaults()
     add_settings(m.name, {k: d for k, d in defaults.items() if k not in old_settings})
     moved = {k: d for k, d in defaults.items() if k in old_settings and old_settings[k] != d}
@@ -180,7 +181,7 @@ def reconcile(m: Manifest, old: dict, dispatcher, chain: Chain | None) -> None:
         store.update(RECORD, lambda d: d.__setitem__(m.name, e))
         logger.info("%s: install record updated", m.name)
     remove_settings(m.name, [k for k in old_settings if k not in defaults], m.path)
-    remove_pip(m.name, [s for s, ours in old_pip.items() if ours and s not in m.pip])
+    remove_pip(m.name, [s for s, v in old_pip.items() if v and dist(s) not in {dist(t) for t in m.pip}])
 
 
 def keep_copy(m: Manifest) -> bool:

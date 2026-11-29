@@ -32,10 +32,13 @@ def tool_list(members):
     """
     tools, names = [], {}
     methods = [m.get("method") or m["name"].rpartition(".")[2] for m in members]
+    shipped = [mt for x, mt in zip(members, methods) if x.get("tree") == "bundled"]
     for m, method in zip(members, methods):
         meta = m.get("meta") or {}
         schema = meta.get("schema") or m.get("schema") or {"type": "object", "properties": {}}
-        name = method if methods.count(method) == 1 else model_name(m["name"])   # "remember", unless two tools share it
+        # "remember", unless two tools share it; then a tool that ships with the app keeps the name it was taught by
+        plain = methods.count(method) == 1 or (m.get("tree") == "bundled" and shipped.count(method) == 1)
+        name = method if plain else model_name(m["name"])
         names[name] = m["name"]
         tools.append({"name": name, "description": (m.get("doc") or m.get("label") or "").strip(),
                       "parameters": schema})

@@ -46,6 +46,7 @@ class Record:
     held: str = ""                          # why it stays PENDING until asked to load ("unloaded on request", "needs your approval: ...")
     against: dict[str, str] = field(default_factory=dict)   # while ACTIVE: capability -> the provider it loaded against
     crashes: int = 0                        # times its box died while running, since it was last read
+    clashed: bool = False                   # its last load lost a clash over a capability or kind: tried again, last, when a plugin stops
 
     @property
     def requires(self) -> tuple[str, ...]:
@@ -142,8 +143,8 @@ class Registry:
         return out
 
     def ready(self) -> list[Record]:
-        """PENDING plugins that can load now, in name order."""
-        return [r for _, r in sorted(self.records.items())
+        """PENDING plugins that can load now: the bundled first, one that lost a clash last, then by name."""
+        return [r for _, r in sorted(self.records.items(), key=lambda i: (i[1].tree != "bundled", i[1].clashed, i[0]))
                 if r.state is State.PENDING and not r.held and r.manifest and not self.missing(r)]
 
     def waiting(self, record: Record) -> str:

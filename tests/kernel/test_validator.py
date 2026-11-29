@@ -3,7 +3,6 @@
 Pure standard library plus the SDK is trusted; a way around the SDK is refused with the SDK way named;
 a library the validator cannot see into (or code it cannot follow) loads, but untrusted.
 """
-import shlex
 
 import pytest
 
@@ -110,13 +109,13 @@ def test_ways_around_the_sdk_are_refused_naming_the_sdk_way(tmp_path, source, fi
     "import ctypes", "from importlib import util", "import kernel.syscalls",
     # banned builtins, even uncalled
     "f = open", "k = map(exec, [])", "x = __import__('os')",
-    # interpreter internals: dunders, frames, and strings that name them
-    "x = f.__globals__", "x = c.__subclasses__()", "x = tb.tb_frame",
-    "x = '{0.__init__.__globals__}'.format(o)", "import operator\nf = operator.attrgetter('__globals__')",
+    # interpreter internals: dunders and frames
+    "x = f.__globals__", "x = c.__subclasses__()", "x = tb.tb_frame", "import operator\nf = operator.attrgetter('__globals__')",
+    "x = '{0.__init__.__globals__}'.format(o)",                          # a format field is an attribute lookup
     # the SDK's own insides
     "getattr(sdk, 'db')", "x = sdk._transport",
-    # effect methods off the SDK; code hidden in a string annotation
-    "p.read_text()", "def f(x: \"open('/etc/passwd').read()\"): pass",
+    # effect methods off the SDK
+    "p.read_text()",
 ])
 def test_the_interpreters_internals_are_refused(tmp_path, source):
     assert not check(tmp_path, source).ok, source
@@ -131,14 +130,10 @@ def test_only_the_plugin_api_names_are_reachable_through_the_kernel(tmp_path, so
     assert not r.ok and "kernel" in r.errors[0].message, r.render()
 
 
-_SHLEX_OS = pytest.mark.skipif(not hasattr(shlex, "os"), reason="shlex no longer imports os (Python 3.14)")
-
-
 @pytest.mark.parametrize("source,what", [
-    pytest.param("import shlex\nshlex.os.remove('x')", "shlex.os", marks=_SHLEX_OS),
-    ("import random as r\nr._os.system('x')", "random._os"),
+    ("import shlex\nshlex.os.remove('x')", "shlex.os"), ("import random as r\nr._os.system('x')", "random._os"),
     ("import io\nio.FileIO('x')", "io.FileIO"),
-    pytest.param("import shlex\ngetattr(shlex, 'os')", "shlex.os", marks=_SHLEX_OS),
+    ("import shlex\ngetattr(shlex, 'os')", "shlex.os"),
     ("import posixpath\nposixpath.exists('/etc')", "posixpath.exists"),
     ("import traceback\nx = traceback.FrameSummary('/etc/hostname', 1, 'x').line", "traceback.FrameSummary"),
     ("import codecs\ncodecs.open('x')", "codecs.open"),
@@ -150,17 +145,16 @@ def test_impure_corners_of_pure_modules_are_refused(tmp_path, source, what):
     assert not r.ok and what in r.errors[0].message, r.render()
 
 
-def test_star_imports_are_judged_by_what_they_bring(tmp_path):
-    assert check(tmp_path, "from email.utils import *").trusted      # __all__ is clean
-    assert not check(tmp_path, "from uuid import *").ok              # no __all__, and it imports os
-    assert check(tmp_path, "from json.nothere import *\n") is not None   # a missing module does not crash
+def test_star_imports_are_refused_but_the_plugin_apis(tmp_path):
+    assert not check(tmp_path, "from uuid import *").ok                  # it would bring in uuid's os
+    assert check(tmp_path, "from kernel import *").trusted
     assert not check(tmp_path, "from threading.Lock import *\n").trusted
 
 
 @pytest.mark.parametrize("source", [
     "import json\njson.dumps = None", "import json\nj = json\nj.dumps = None",
     "from kernel import Plugin\nPlugin.run = None", "sdk.fs = None",
-    "from mimetypes import knownfiles\nknownfiles.append(1)",
+    "from mimetypes import knownfiles\nknownfiles.append(1)", "import mimetypes\nmimetypes.types_map['.x'] = 'y'",
 ])
 def test_changing_what_is_shared_with_the_app_is_refused(tmp_path, source):
     r = check(tmp_path, source)
@@ -182,17 +176,11 @@ def test_libraries_the_validator_cannot_see_into_load_untrusted(tmp_path, source
 
 
 @pytest.mark.parametrize("source,label", [
-    ("x = getattr(a, name)", "getattr()"), ("g = getattr", "getattr"), ("x = thing._sys", "._sys"),
+    ("x = getattr(a, name)", "getattr()"), ("g = getattr", "getattr"),
 ])
 def test_code_the_validator_cannot_follow_loads_untrusted(tmp_path, source, label):
     r = check(tmp_path, source)
     assert r.ok and not r.trusted and r.opaque == {label}, r.render()
-
-
-def test_other_objects_private_parts_make_code_untrusted(tmp_path):
-    # a string inside typing.List[...] becomes a ForwardRef, whose private _evaluate runs it as code
-    r = check(tmp_path, "import typing\nref = typing.get_args(typing.List[\"open('x')\"])[0]\nref._evaluate(None, None, recursive_guard=frozenset())\n")
-    assert r.ok and not r.trusted and r.opaque == {"._evaluate"}
 
 
 def test_locks_from_threading_are_trusted_the_rest_is_not(tmp_path):

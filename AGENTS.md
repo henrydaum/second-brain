@@ -4,7 +4,7 @@
 
 ## What it is
 
-Second Brain is an operating system that AI agents are installed onto. The **kernel** (`kernel/`, about 9,450 lines of pure Python) loads plugins, runs each in a box, and mediates every single SDK call a plugin makes: who started the work, which plugins it passed through, and whether this call may happen now. Everything else is a plugin in `bundled/plugins/`, including the agent loop, the conversation store, the model backends, the tools, the terminal front end and the HTTP front end. An agent can write a new plugin, and the kernel loads it live and asks the person before it runs code it cannot see inside.
+Second Brain is an operating system that AI agents are installed onto. The **kernel** (`kernel/`, about 9,800 lines of pure Python) loads plugins, runs each in a box, and mediates every single SDK call a plugin makes: who started the work, which plugins it passed through, and whether this call may happen now. Everything else is a plugin in `bundled/plugins/`, including the agent loop, the conversation store, the model backends, the tools, the terminal front end and the HTTP front end. An agent can write a new plugin, and the kernel loads it live and asks the person before it runs code it cannot see inside.
 
 Read these four files, in this order:
 
@@ -64,5 +64,5 @@ On Windows: `py -3 -m venv .venv`, then `.venv\Scripts\python` wherever `.venv/b
 
 - **Plan kernel work with line counts before you write it.** Then build it in parts, reporting after each, rather than in one long sweep.
 - **Have someone else review every kernel change.** Independent reviewers, whether people or sub-agents reading the code cold and running experiments, found real bugs in every round of this project: a silently truncated stream, a thread cap that failed whole turns, a glob that read the secrets, a lockdown that lapsed when its plugin stopped.
-- **Say what you ran and what you inferred, in different words.** Linux is where it was built. Windows 11 (Python 3.14) was run on 2026-11-26: the full suite, and a REPL session under a pseudo-console with the mock backend (chat, the vcs questions, files, a command, `run_python`, `/help`, `/quit`). It works there; `docs/KERNEL.md` §10, "Limits", says what differs, and KI-73 and KI-78 are what is still open. Nothing has run on macOS.
+- **Say what you ran and what you inferred, in different words.** Linux is where it was built. Windows 11 (Python 3.14) was run on 2026-11-26: the full suite, and a REPL session under a pseudo-console with the mock backend (chat, the vcs questions, files, a command, `run_python`, `/help`, `/quit`). It works there; `docs/KERNEL.md` §10, "Limits", says what differs, and KI-73 is what is still open. Nothing has run on macOS.
 - **Keep experiments in a scratch folder.** Leave nothing stray in `bundled/`, `docs/` or the data folder.

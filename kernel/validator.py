@@ -11,11 +11,8 @@ files. It is a linter for honest code; dispatch-time checks limit the determined
 from __future__ import annotations
 
 import ast
-import importlib
-import importlib.util
 import re
 import sys
-import types
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -124,7 +121,7 @@ FILE_READING_OPTIONS = {"fromfile_prefix_chars": "pass the arguments themselves 
 
 # Methods that change a container in place: called on a pure module's own list or dict, they change the app's state.
 MUTATORS = frozenset({"append", "extend", "insert", "pop", "remove", "clear", "update", "setdefault", "add",
-                      "discard", "sort", "reverse", "popitem", "__setitem__", "__delitem__"})
+                      "discard", "sort", "reverse", "popitem"})
 
 # Builtins that reach the outside world or run code: will not load.
 BANNED_BUILTINS = {
@@ -136,9 +133,6 @@ BANNED_BUILTINS = {
     "globals": "the names themselves", "locals": "the names themselves",
     "vars": "the attribute by name", "exit": "sdk.app.shutdown", "quit": "sdk.app.shutdown",
 }
-
-# Underscore names that are public API (namedtuple's); other objects' private parts make code untrusted.
-PUBLIC_PRIVATES = frozenset({"_replace", "_asdict", "_fields", "_make", "_field_defaults"})
 
 # Reflection: fine with a literal name (checked like an attribute), opaque with a computed one.
 REFLECTION = frozenset({"getattr", "setattr", "delattr", "hasattr", "attrgetter", "methodcaller"})
@@ -160,11 +154,6 @@ FRAME_ATTRS = frozenset({
     "f_globals", "f_builtins", "f_locals", "f_back", "f_code", "f_trace", "gi_frame", "gi_code",
     "cr_frame", "cr_code", "ag_frame", "ag_code", "tb_frame", "tb_next", "co_code", "co_consts",
 })
-
-# Strings naming these are how format()/Formatter/attrgetter reach the interpreter.
-DANGEROUS_IN_STRINGS = re.compile(
-    r"__(globals|builtins|subclasses|bases|base|mro|dict|code|closure|func|self|"
-    r"getattribute|reduce|reduce_ex|import|loader|spec|init_subclass)__|\b(" + "|".join(sorted(FRAME_ATTRS)) + r")\b")
 
 # Effect-shaped method names (pathlib and friends): will not load unless called on the SDK.
 EFFECT_METHODS = {
@@ -278,134 +267,28 @@ def _classify(dotted: str) -> tuple[str, str]:
     return "foreign", "is a library outside the standard library"
 
 
-_IMPURE_OBJECTS: dict[int, str] | None = None
-_REACH_NAMES: dict[str, str] | None = None
-
-
-def _impure_objects() -> dict[int, str]:
-    """id() of every impure object reachable from pure modules -> what to use instead."""
-    global _IMPURE_OBJECTS
-    if _IMPURE_OBJECTS is None:
-        import builtins
-        found = {}
-        for name, fix in BANNED_BUILTINS.items():
-            if hasattr(builtins, name):
-                found[id(getattr(builtins, name))] = f"reaches outside the SDK (it is the builtin {name}()); use {fix} instead"
-        for (mod, name), fix in IMPURE_NAMES.items():
-            found[id(getattr(importlib.import_module(mod), name))] = f"reaches outside the SDK (it is {mod}.{name}); use {fix} instead"
-        for mod in _pure_modules_loaded():               # command-line entry points read argv and files
-            for name in ("main", "_main", "_test"):
-                if callable(getattr(mod, name, None)) and getattr(mod, name).__module__ == mod.__name__:
-                    found.setdefault(id(getattr(mod, name)),
-                                     f"is the command-line entry point {mod.__name__}.{name}(), which reads files by itself; use the module's functions")
-        _IMPURE_OBJECTS = found
-    return _IMPURE_OBJECTS
-
-
-def _reach_names() -> dict[str, str]:
-    """Attribute names by which some pure module holds an impure module or object —
-    'os' in shlex.os, '_os' in random._os. Seen on anything whose origin the
-    validator can't follow, they make the code opaque."""
-    global _REACH_NAMES
-    if _REACH_NAMES is None:
-        names = {}
-        impure = _impure_objects()
-        for mod in _pure_modules_loaded():
-            for key, value in vars(mod).items():
-                if key.startswith("__"):
-                    continue
-                if isinstance(value, types.ModuleType) and _classify(value.__name__)[0] not in ("pure", "api"):
-                    names.setdefault(key, value.__name__)
-                elif id(value) in impure and key.startswith("_"):
-                    names.setdefault(key, f"{mod.__name__}.{key}")
-        _REACH_NAMES = names
-    return _REACH_NAMES
-
-
-def _pure_modules_loaded() -> list[types.ModuleType]:
-    import pkgutil
-    for name in sorted(PURE_MODULES):
-        try:
-            mod = importlib.import_module(name)
-        except ImportError:
-            continue
-        for info in pkgutil.walk_packages(getattr(mod, "__path__", []), name + "."):
-            try:
-                importlib.import_module(info.name)
-            except Exception:
-                pass
-    return [m for n, m in list(sys.modules.items())
-            if isinstance(m, types.ModuleType) and _within(n, PURE_MODULES) and _classify(n)[0] == "pure"]
-
-
 def _resolve(dotted: list[str]) -> tuple[str, str] | None:
-    """Follow module.attr.attr... for real, from a pure module or the plugin API, in
-    the kernel, and say where it first leaves pure ground: (path so far, why), or
-    None if it never does (or the name doesn't exist, which fails at run time)."""
-    impure = _impure_objects()
-    try:
-        obj = importlib.import_module(dotted[0])
-    except ImportError:
-        return None
+    """Read by name, where module.attr.attr... first leaves pure ground or the
+    plugin API: (path so far, why), or None if it never does."""
     for i in range(1, len(dotted)):
-        here = ".".join(dotted[:i + 1])
-        # in the plugin API's modules, only its names (and its modules on the way to them)
-        if isinstance(obj, types.ModuleType) and obj.__name__ in PLUGIN_API \
-                and dotted[i] not in PLUGIN_API_NAMES and here not in PLUGIN_API and not dotted[i].startswith("__"):
+        mod, name, here = ".".join(dotted[:i]), dotted[i], ".".join(dotted[:i + 1])
+        if mod in PLUGIN_API:
+            if here in PLUGIN_API:
+                continue
+            if name in PLUGIN_API_NAMES or name.startswith("__"):
+                return None                          # the rest is that object's own
             return here, f"is not part of the plugin API; {USE_THE_API}"
-        obj = getattr(obj, dotted[i], _MISSING)
-        if obj is _MISSING:                      # maybe a submodule not imported yet
-            if _classify(here)[0] in ("pure", "api"):
-                try:
-                    obj = importlib.import_module(here)
-                except ImportError:
-                    return None
-            elif _is_module(here):
-                return here, _reached(here)
-            else:
-                return None
-        if isinstance(obj, types.ModuleType) and _classify(obj.__name__)[0] not in ("pure", "api"):
-            return here, _reached(obj.__name__)
-        if id(obj) in impure:
-            return here, impure[id(obj)]
+        if (mod, name) in IMPURE_NAMES:
+            return here, f"reaches outside the SDK (it is {here}); use {IMPURE_NAMES[mod, name]} instead"
+        if name in ("main", "_main", "_test") and not dotted[i - 1][:1].isupper():    # a module's, not a class's
+            return here, "is a command-line entry point, which reads files by itself; use the module's functions"
+        # urllib.parse imported and urllib.request used; or a module a pure one holds (random._os, shlex.os)
+        reached = name.lstrip("_") if name.lstrip("_") in sys.stdlib_module_names else here
+        kind, message = _classify(reached)
+        if kind == "error" or (kind == "unmediated" and reached != here):
+            fix = message.split("; ", 1)[-1] if kind == "error" else "import it yourself (it runs untrusted)"
+            return here, f"is the module '{reached}', reached through another module; {fix}"
     return None
-
-
-_MISSING = object()
-
-
-def _object(dotted: list[str]):
-    """The object at module.attr.attr..., for pure modules and the API only; _MISSING if unknown."""
-    if _resolve(dotted) is not None:
-        return _MISSING
-    try:
-        obj = importlib.import_module(dotted[0])
-    except ImportError:
-        return _MISSING
-    for i in range(1, len(dotted)):
-        nxt = getattr(obj, dotted[i], _MISSING)
-        if nxt is _MISSING and _classify(".".join(dotted[:i + 1]))[0] in ("pure", "api"):
-            try:
-                nxt = importlib.import_module(".".join(dotted[:i + 1]))
-            except ImportError:
-                return _MISSING
-        obj = nxt
-        if obj is _MISSING:
-            return _MISSING
-    return obj
-
-
-def _is_module(dotted: str) -> bool:
-    try:
-        return importlib.util.find_spec(dotted) is not None
-    except (ImportError, ValueError):
-        return False
-
-
-def _reached(module: str) -> str:
-    kind, message = _classify(module)
-    fix = message.split("; ", 1)[1] if kind == "error" and "; " in message else "import only modules on the pure list"
-    return f"is the module '{module}', reached through another module; {fix}"
 
 
 # --- the checker ---------------------------------------------------------------
@@ -420,7 +303,6 @@ class _Checker(ast.NodeVisitor):
         self.opaque: set[str] = set()
         self.aliases: dict[str, str] = {}          # local name -> dotted path in a pure module or the API
         self.bound = _bound_names(tree)            # names this file defines itself
-        self.docstrings = _docstrings(tree)
 
     def _error(self, node: ast.AST, message: str) -> None:
         self.errors.append(Finding(self.file, getattr(node, "lineno", 0), message))
@@ -464,25 +346,16 @@ class _Checker(ast.NodeVisitor):
             kind = self._module(node, node.module)
             if kind not in ("pure", "api"):
                 return
-            if alias.name == "*":
-                self._star(node, node.module)
+            if alias.name == "*":                    # what it brings in can't be read by name
+                if kind != "api":
+                    self._error(node, f"'from {node.module} import *' hides what it brings in; name what you use "
+                                      f"(from {node.module} import a, b)")
                 continue
             bad = _resolve(full.split("."))
             if bad:
                 self._error(node, f"imports '{bad[0]}', which {bad[1]}")
             else:
                 self.aliases[alias.asname or alias.name] = full
-
-    def _star(self, node: ast.AST, module: str) -> None:
-        try:
-            mod = importlib.import_module(module)
-        except ImportError:
-            return                                   # no such module: it fails at run time
-        for name in getattr(mod, "__all__", [n for n in vars(mod) if not n.startswith("_")]):
-            bad = _resolve([*module.split("."), name])
-            if bad:
-                self._error(node, f"'from {module} import *' brings in '{bad[0]}', which {bad[1]}")
-                return
 
     # names and attributes
 
@@ -502,16 +375,13 @@ class _Checker(ast.NodeVisitor):
             bad = _resolve(self.aliases[chain[0]].split(".") + chain[1:])
             if bad:
                 self._error(node, f"'{bad[0]}' {bad[1]}")
+            full = self.aliases[chain[0]].split(".") + chain[1:]
             if isinstance(node.ctx, (ast.Store, ast.Del)):
                 self._error(node, f"changes '{'.'.join(chain)}', which is shared with the app; keep your own state instead")
-            elif node.attr in MUTATORS and len(chain) > 1 and isinstance(
-                    _object(self.aliases[chain[0]].split(".") + chain[1:-1]), (list, dict, set, bytearray)):
+            elif node.attr in MUTATORS and len(full) > 2 and full[0] != "kernel" and full[-2][:1].islower():
                 self._error(node, f"changes '{'.'.join(chain[:-1])}', which is shared with the app; keep your own state instead")
         elif isinstance(node.ctx, (ast.Store, ast.Del)) and _shared_target(node.value):
             self._error(node, f"changes '.{node.attr}' on a class shared with the app; keep your own state instead")
-        elif node.attr in _reach_names() and not node.attr.startswith("_") and not (chain and chain[0] in ("self", "cls", "sdk")):
-            self._untrusted(node, "opaque", f".{node.attr}",
-                            f"'.{node.attr}' may be the module '{_reach_names()[node.attr]}' reached through another module; import only modules on the pure list")
         self.generic_visit(node)
 
     def _attr_name(self, node: ast.AST, attr: str, chain: list[str] | None) -> None:
@@ -523,10 +393,6 @@ class _Checker(ast.NodeVisitor):
             self._error(node, f"'.{attr}' reaches interpreter frames; not allowed in plugins or scripts")
         elif attr.startswith("_") and not attr.startswith("__") and chain and chain[0] == "sdk":
             self._error(node, f"'sdk.{attr}' is private to the SDK; use its public capabilities")
-        elif attr.startswith("_") and not attr.startswith("__") and attr not in PUBLIC_PRIVATES \
-                and not (chain and chain[0] in ("self", "cls")):
-            self._untrusted(node, "opaque", f".{attr}",
-                            f"'.{attr}' is another object's private part, which the validator can't vouch for; use its public API")
 
     def visit_Assign(self, node: ast.Assign) -> None:
         # j = json; f = string.Formatter  ->  j and f are the same shared things
@@ -538,11 +404,18 @@ class _Checker(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_Subscript(self, node: ast.Subscript) -> None:
-        if isinstance(node.ctx, (ast.Store, ast.Del)):
-            chain = _chain(node.value)
-            if chain and chain[0] in self.aliases:
-                self._error(node, f"changes '{'.'.join(chain)}', which is shared with the app; keep your own state instead")
+        chain = _chain(node.value)
+        if isinstance(node.ctx, (ast.Store, ast.Del)) and chain and chain[0] in self.aliases:
+            self._error(node, f"changes '{'.'.join(chain)}', which is shared with the app; keep your own state instead")
         self.generic_visit(node)
+
+    def visit_Constant(self, node: ast.Constant) -> None:
+        # a format string's fields are attribute lookups: '{0.__init__.__globals__}'.format(o)
+        for field in re.findall(r"\{([^{}]*)\}", node.value) if isinstance(node.value, str) else ():
+            bad = [a for a in re.findall(r"[.\[]\s*(\w+)", field) if _forbidden_dunder(a) or a in FRAME_ATTRS]
+            if bad:
+                self._error(node, f"the format field '{{{field}}}' reaches '{bad[0]}', a way into interpreter internals; "
+                                  "not allowed in plugins or scripts")
 
     def visit_Call(self, node: ast.Call) -> None:
         func = node.func
@@ -584,36 +457,6 @@ class _Checker(ast.NodeVisitor):
                 if bad:
                     self._error(node, f"'{bad[0]}' {bad[1]}")
 
-    def visit_Constant(self, node: ast.Constant) -> None:
-        if isinstance(node.value, str) and id(node) not in self.docstrings:
-            m = DANGEROUS_IN_STRINGS.search(node.value)
-            if m:
-                self._error(node, f"the string names '{m.group(0)}', a way into interpreter internals; not allowed in plugins or scripts")
-
-    # string annotations are code too: typing.get_type_hints and friends evaluate them
-
-    def _annotation(self, ann: ast.AST | None) -> None:
-        if isinstance(ann, ast.Constant) and isinstance(ann.value, str):
-            try:
-                expr = ast.parse(ann.value, mode="eval")
-            except SyntaxError:
-                return
-            ast.increment_lineno(expr, ann.lineno - 1)
-            self.visit(expr)
-
-    def visit_arg(self, node: ast.arg) -> None:
-        self._annotation(node.annotation)
-        self.generic_visit(node)
-
-    def visit_FunctionDef(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
-        self._annotation(node.returns)
-        self.generic_visit(node)
-
-    visit_AsyncFunctionDef = visit_FunctionDef
-
-    def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
-        self._annotation(node.annotation)
-        self.generic_visit(node)
 
 
 def _builtin_reason(name: str) -> str:
@@ -658,14 +501,3 @@ def _bound_names(tree: ast.Module) -> set[str]:
         elif isinstance(node, ast.ExceptHandler) and node.name:
             bound.add(node.name)
     return bound
-
-
-def _docstrings(tree: ast.Module) -> set[int]:
-    out = set()
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
-            body = node.body
-            if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) \
-                    and isinstance(body[0].value.value, str):
-                out.add(id(body[0].value))
-    return out

@@ -22,7 +22,7 @@ from pathlib import Path
 
 from kernel import paths
 from kernel import rules
-from kernel.security import Verdict
+from kernel.security import Ask, Verdict
 from kernel.syscalls import Caller, resolve_path
 from kernel import wire
 from kernel.plugin import capability, policy
@@ -268,7 +268,11 @@ class Fs:
 
     @policy("fs.delete")
     def delete_policy(self, caller: Caller, request: dict) -> Verdict:
-        """As fs.write, judging a link itself rather than what it points at."""
+        """As fs.write, judging a link itself rather than what it points at; the whole workspace, only you decide."""
+        path = request["args"].get("path")
+        if isinstance(path, str) and paths.fold(resolve_path(path, link=True)) == paths.fold(paths.WORKSPACE.path):
+            return Ask("Delete the whole workspace", f"{paths.WORKSPACE.path} and everything in it: your files, the "
+                       "plugins there (they are uninstalled) and the vcs history", person=True)
         return rules.writes(caller, request, link=True)
 
     @capability("fs", label="make a scratch folder")

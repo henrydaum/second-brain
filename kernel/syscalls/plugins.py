@@ -8,7 +8,7 @@ from typing import Any
 
 from kernel import discovery, kinds, paths, validator
 from kernel.security import Ask, Verdict
-from kernel.syscalls import Caller, resolve_path
+from kernel.syscalls import Caller, resolve_path, terminal
 from kernel.syscalls.fs import _protected
 from kernel import manifest
 from kernel.manifest import ManifestError
@@ -127,6 +127,9 @@ class Plugins:
             raise Failed("nothing here is managing plugins", "unavailable")
         if life.get(name) is None:
             raise Failed(f"no plugin named '{name}'", "not_found")
+        holder = terminal.of(caller.dispatcher).holder
+        if what == "unload" and holder and not life.can_wait((holder,), name, stops=True):     # it, or what it needs
+            raise Denied(f"unloading '{name}' would stop '{holder}', which holds the terminal (reload it instead)", "never")
         # A plugin can't wait for its own stop (or for a stop it is in the middle of
         # causing): such an order is taken and carried out once the call returns.
         wait = life.can_wait(caller.chain.links, name, stops=what != "load")

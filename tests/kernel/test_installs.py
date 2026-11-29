@@ -180,6 +180,9 @@ def test_edits_follow_pip_and_settings(life, pip, asker):
     assert s["ed.trace"] == "ill"                                            # not installed again
     e = installs.entry("ed")
     assert e["pip"] == {"two": True, "three": True} and e["settings"] == {"a": 10, "b": 5, "d": 4, "trace": ""}
+    write("ed", source("ed", pip=["two>=2", "three"], settings={"a": {"default": 10}, "b": {"default": 5}, "d": {"default": 4}, "trace": {"default": ""}}))
+    life.sync()                                                              # a new version of the same package
+    assert len(pip.runs) == 3 and installs.entry("ed")["pip"] == {"two>=2": True, "three": True}
 
 
 # --- uninstalling ------------------------------------------------------------------------

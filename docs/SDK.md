@@ -1501,8 +1501,10 @@ every edit:
 | `eval`, `exec`, `compile`, `__import__`, `globals()`, `locals()`, `vars()` | build the value directly (`json.loads`, `ast.literal_eval` for data) |
 | importing `importlib`, `ctypes`, `inspect`, `gc`, `pickle`, `runpy`, `timeit` | — |
 | dunder attributes such as `.__dict__`, `.__globals__`, `.__subclasses__`, and frame attributes (`.gi_frame`, `.f_globals`) | — |
-| reaching a module through another (`shlex.os`, `random._os`), `codecs.open`, `io.open` | import what you need directly, or use the SDK |
-| changing a shared module (`json.dumps = ...`) | keep your own state |
+| reaching a module through another (`shlex.os`, `random._os`, `urllib.request` after `import urllib.parse`), `codecs.open`, `io.open`, `posixpath.exists` | import what you need directly, or use the SDK |
+| `from json import *` (any star import but `from kernel import *`) | name what you use: `from json import loads, dumps` |
+| a format string whose fields reach internals (`'{0.__init__.__globals__}'.format(o)`) | format the values themselves |
+| changing a shared module (`json.dumps = ...`, through another name too, or its own data: `mimetypes.types_map[...] = ...`, `knownfiles.append(...)`) | keep your own state |
 | `path.read_text()`, `.write_text()`, `.mkdir()`, `.unlink()` on anything but the SDK | `sdk.fs.read`, `sdk.fs.write`, `sdk.fs.mkdir`, `sdk.fs.delete` |
 | a single-file plugin or script importing a sibling file | make it a folder: `plugins/<name>/plugin.py` or `scripts/<name>/main.py` + helpers |
 | a symlinked plugin file | a real file |

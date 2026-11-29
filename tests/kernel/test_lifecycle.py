@@ -204,6 +204,20 @@ def test_the_workspace_shadows_bundled_even_when_broken(life):
     assert call(life, "db.get") == "bundled" and life.get("db").tree == "bundled"
 
 
+def test_two_providers_of_one_capability_the_bundled_one_runs_and_the_other_follows_it(life):
+    write("web", source("web", ["web"], body="'bundled'"), tree="bundled")
+    write("aaa", source("aaa", ["web"], body="'copy'"))                    # first by name, yet the bundled one wins
+    life.start()
+    assert states(life) == {"web": "active", "aaa": "failed"} and call(life, "web.get") == "bundled"
+    life.unload("web")                                                      # the winner gone, the other loads by itself
+    assert states(life) == {"web": "pending", "aaa": "active"} and call(life, "web.get") == "copy"
+    write("zed", source("zed", ["web"], body="'late'"))                    # the running one keeps it through an edit
+    life.sync()
+    write("aaa", source("aaa", ["web"], body="'copy, edited'"))
+    life.sync()
+    assert states(life)["zed"] == "failed" and call(life, "web.get") == "copy, edited"
+
+
 # --- on request ----------------------------------------------------------------------------
 
 CONTROL = '''

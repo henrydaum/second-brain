@@ -93,6 +93,14 @@ def test_safe_commands_run_free_without_any_list(run):
     assert security.standing("proc.run") == {"allow": [], "deny": []}
 
 
+@pytest.mark.parametrize("line", ["cat prog.py | python3", "cat prog.py | python", "cat prog.js | node", "python3"])
+def test_code_piped_into_an_interpreter_asks(run, line):
+    (paths.WORKSPACE.path / "prog.py").write_text("print(1)")
+    (paths.WORKSPACE.path / "prog.js").write_text("1")
+    assert run(line, "default", cwd=str(paths.WORKSPACE.path)) is not FREE   # a bare interpreter runs what it is fed
+    assert run("python3 --version", "default") is FREE
+
+
 def test_anything_else_asks_and_offers_its_name(run):
     assert offered(run(["git", "push", "--force"])) == ("git push",)
     assert offered(run("rm -rf build", "default")) == ("rm",)

@@ -170,6 +170,16 @@ def test_writes(caller, tmp_path):
     assert rule({"path": "notes/today.md"}) is FREE                               # leaves the workspace free
 
 
+def test_deleting_the_whole_workspace_is_the_persons_decision(caller):
+    from kernel.syscalls.fs import Fs
+    def rule(path):
+        return Fs().delete_policy(caller, request("fs.delete", {"path": path}))
+    for path in (".", "sub/..", str(paths.WORKSPACE.path)):
+        asked = rule(path)
+        assert isinstance(asked, Ask) and asked.person, path                     # no mode, no "always"
+    assert rule("notes") is FREE
+
+
 def test_reaches(caller, tmp_path):
     def rule(args):
         return rules.reaches(caller, request("net.http", args))
