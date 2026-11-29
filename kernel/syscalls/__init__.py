@@ -64,7 +64,7 @@ def resolve_path(path: Any, base: Path | None = None, link: bool = False) -> Pat
 def standard() -> tuple:
     """A fresh set of syscall objects (they hold state, e.g. running processes)."""
     from kernel.syscalls.app import App
-    from kernel.syscalls.config import Config, Secrets
+    from kernel.syscalls.config import Config
     from kernel.syscalls.fs import Fs
     from kernel.syscalls.log import Log
     from kernel.syscalls.net import Net
@@ -79,7 +79,7 @@ def standard() -> tuple:
     from kernel.syscalls.terminal import Terminal
     from kernel.syscalls.threads import Threading
     from kernel.syscalls.timers import Timers
-    return (Log(), Fs(), Net(), Proc(), Scripts(), Config(), Secrets(), Paths(), Plugins(), App(), Info(), Approvals(),
+    return (Log(), Fs(), Net(), Proc(), Scripts(), Config(), Paths(), Plugins(), App(), Info(), Approvals(),
             DialogSyscall(), Kinds(), Timers(), Threading(), Terminal())
 
 
@@ -112,5 +112,5 @@ def names(objects) -> tuple[str, ...]:
 
 
 # Every name a standard kernel provides — what discovery refuses in plugins.
-NAMES = ("log", "fs", "net", "proc", "scripts", "config", "secrets", "paths", "plugins", "app", "info", "approvals", "dialog",
+NAMES = ("log", "fs", "net", "proc", "scripts", "config", "paths", "plugins", "app", "info", "approvals", "dialog",
          "kinds", "timers", "threading", "terminal") + RESERVED

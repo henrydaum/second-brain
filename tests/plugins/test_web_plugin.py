@@ -3,8 +3,8 @@ tools (sdk.kinds.call("tool", ...)), against a fake server on 127.0.0.1. Nothing
 internet: the search providers' addresses point at the fake server through the plugin's settings.
 
 Plugin tests (see tests/README.md): a page of each kind comes back readable; a long page is cut
-and read on; each provider's reply shape becomes the same numbered list; the Brave key travels
-as a handle the kernel fills in (tenet 10).
+and read on; each provider's reply shape becomes the same numbered list; the Brave key goes in its
+header.
 """
 import json
 import textwrap

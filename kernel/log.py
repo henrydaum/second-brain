@@ -15,6 +15,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from kernel import paths
+from kernel.observers import hide
 
 FILE_NAME = "second-brain.log"
 FORMAT = "%(asctime)s %(levelname)-7s %(name)s: %(message)s"
@@ -38,7 +39,7 @@ def setup(level: int = logging.INFO, console: bool = True) -> Path:
     _handlers.clear()
 
     paths.LOGS.mkdir(parents=True, exist_ok=True)
-    formatter = logging.Formatter(FORMAT)
+    formatter = _Hiding(FORMAT)
     file_handler = RotatingFileHandler(log_file(), maxBytes=MAX_BYTES, backupCount=BACKUPS, encoding="utf-8")
     _handlers.append(file_handler)
     if console:
@@ -48,3 +49,14 @@ def setup(level: int = logging.INFO, console: bool = True) -> Path:
         root.addHandler(h)
     root.setLevel(level)
     return log_file()
+
+
+class _Hiding(logging.Formatter):
+    """Every line, tracebacks too, with the secrets in it hidden (kernel/observers.py)."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        line = super().format(record)
+        try:
+            return hide(line)
+        except Exception:                                # noqa: BLE001 — a damaged settings file: the line as it is
+            return line

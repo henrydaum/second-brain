@@ -2,8 +2,7 @@
 
 An HTTP error status is an answer, not a failure; only a request that got no
 reply raises. Redirects come back as answers, except that a download follows
-hops within the same host. Secret handles are swapped for their values here,
-on the way out, so the plugin never holds them.
+hops within the same host.
 """
 from __future__ import annotations
 
@@ -23,7 +22,7 @@ from kernel import rules
 from kernel.security import Ask, Verdict
 from kernel.syscalls import Caller, resolve_path
 from kernel.syscalls.listen import Listeners
-from kernel.syscalls.config import KERNEL, KERNEL_SETTINGS, HANDLE_RE, reveal_handles, values
+from kernel.syscalls.config import KERNEL, KERNEL_SETTINGS, values
 from kernel.plugin import capability, policy
 from kernel.sdk import Failed, when_closed
 
@@ -90,7 +89,7 @@ class Net:
         wait for the reply and between reads (30 by default, at most 600)."""
         if not isinstance(url, str) or not url:
             raise Failed("url must be a string like 'https://example.com/page'", "invalid_argument")
-        host = host_of(url)         # judged as written: a secret handle never chooses the host
+        host = host_of(url)
         scheme = urllib.parse.urlsplit(url).scheme.lower()
         if scheme not in ("http", "https") or not host:
             raise Failed(f"{url!r} is not an http:// or https:// URL with a plain host name "
@@ -125,35 +124,24 @@ class Net:
         if dest is not None and dest.is_dir():
             raise Failed(f"to_file {str(dest)!r} is a folder; name the file to create", "invalid_argument")
 
-        shown = _with_params(url, params)       # as the plugin wrote it: safe to hand back
-        revealed = _revealed((url, headers, params, body, json), caller.dispatcher)   # value -> handle
-        secret = bool(revealed)
-        target = _with_params(reveal_handles(url, caller.dispatcher), reveal_handles(params, caller.dispatcher))
-        if host_of(target) != host:
-            raise Failed("a secret handle cannot change a URL's host; put secrets in headers, "
-                         "the query or the body", "invalid_argument")
-        headers = {str(k): str(v) for k, v in reveal_handles(headers or {}, caller.dispatcher).items()}
+        shown = _with_params(url, params)
+        headers = {str(k): str(v) for k, v in (headers or {}).items()}
         if json is not None:
             try:
-                body = jsonlib.dumps(reveal_handles(json, caller.dispatcher))
+                body = jsonlib.dumps(json)
             except (TypeError, ValueError) as e:
                 raise Failed(f"json= is not JSON-serializable: {e}", "invalid_argument") from None
             if not any(k.lower() == "content-type" for k in headers):
                 headers["Content-Type"] = "application/json"
-        body = reveal_handles(body, caller.dispatcher)
-        request = urllib.request.Request(target, method=method.upper(), headers=headers,
+        request = urllib.request.Request(shown, method=method.upper(), headers=headers,
                                          data=body.encode("utf-8") if isinstance(body, str) else body)
 
         if stream:
-            return _stream(request, secret, timeout, min(MAX_BODY, max_bytes or MAX_BODY))
+            return _stream(request, timeout, min(MAX_BODY, max_bytes or MAX_BODY))
         if dest is not None:
-            answer = _download(request, host, scheme, shown, dest, _ceiling(max_bytes), secret, timeout)
-            if secret and answer["final_url"] != shown:       # a hop may echo a secret, in any encoding
-                parts = urllib.parse.urlsplit(answer["final_url"])
-                answer["final_url"] = urllib.parse.urlunsplit(parts._replace(query="", fragment=""))
-            return answer
+            return _download(request, host, scheme, shown, dest, _ceiling(max_bytes), timeout)
         try:
-            with _open(request, secret, timeout) as response:
+            with _open(request, timeout) as response:
                 answer = _answer(response, min(MAX_BODY, max_bytes or MAX_BODY), timeout)
         except urllib.error.HTTPError as e:
             with e:
@@ -165,7 +153,7 @@ class Net:
     @policy("net.http")
     def http_policy(self, caller: Caller, request: dict) -> Verdict:
         """Free for a site you always allowed (and its subdomains); otherwise ask. A
-        download must also be a free write; a secret in the request must be the caller's own."""
+        download must also be a free write."""
         return rules.reaches(caller, request)
 
     # --- inbound: kernel/syscalls/listen.py ---------------------------------------------
@@ -235,33 +223,25 @@ def _ceiling(max_bytes: int | None) -> int:
 
 # --- talking to the server -------------------------------------------------------------
 
-def _revealed(values, dispatcher) -> dict[str, str]:
-    """value -> handle for every secret handle used in the request."""
-    found = {m.group(0) for v in values for m in HANDLE_RE.finditer(repr(v))}
-    return {reveal_handles(h, dispatcher): h for h in found}
-
-
-def _no_reply(e: BaseException, secret: bool = False, timeout: float = TIMEOUT) -> Failed:
+def _no_reply(e: BaseException, timeout: float = TIMEOUT) -> Failed:
     """A request that got no answer: worth trying again later."""
     reason = getattr(e, "reason", e)
     if isinstance(reason, (TimeoutError, socket.timeout)):
         return Failed(f"no reply within {timeout:g} seconds", "timeout", retryable=True)
-    why = "details hidden: they could show a secret" if secret else reason
-    return Failed(f"could not reach the server ({why})", "unreachable", retryable=True)
+    return Failed(f"could not reach the server ({reason})", "unreachable", retryable=True)
 
 
-def _open(request: urllib.request.Request, secret: bool, timeout: float = TIMEOUT):
+def _open(request: urllib.request.Request, timeout: float = TIMEOUT):
     """The response (HTTPError for an error status or a redirect), or Failed if none came."""
     try:
         return _OPENER.open(request, timeout=timeout)
     except urllib.error.HTTPError:
         raise
     except (ValueError, http.client.InvalidURL) as e:   # a bad URL or header value, refused as it sends
-        why = "details hidden: they would show a secret" if secret else e
-        raise Failed(f"cannot send this request ({why}); a URL or header may not contain spaces "
+        raise Failed(f"cannot send this request ({e}); a URL or header may not contain spaces "
                      "or control characters — put query values in params=", "invalid_argument") from None
     except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
-        raise _no_reply(e, secret, timeout) from None
+        raise _no_reply(e, timeout) from None
 
 
 def _read(response, n: int, timeout: float = TIMEOUT, some: bool = False) -> bytes:
@@ -347,13 +327,13 @@ def _parsed(answer: dict) -> Any:
 
 # --- streams -------------------------------------------------------------------------------
 
-def _stream(request, secret: bool, timeout: float, cap: int):
+def _stream(request, timeout: float, cap: int):
     """The reply as a stream: {status, headers} first, then the body line by
     line (each with its newline; the last may lack one) as it arrives. The
     request is sent when the first item is asked for; closing the stream
     closes the connection."""
     try:
-        response = _open(request, secret, timeout)
+        response = _open(request, timeout)
     except urllib.error.HTTPError as e:
         response = e                                # an error status is an answer, with a body to stream too
     with response:
@@ -396,14 +376,14 @@ def _hang_up(response) -> None:
 
 # --- downloads ----------------------------------------------------------------------------
 
-def _download(request, host: str, scheme: str, shown: str, dest: Path, cap: int, secret: bool,
+def _download(request, host: str, scheme: str, shown: str, dest: Path, cap: int,
               timeout: float = TIMEOUT) -> dict:
     """Stream the reply into dest, following redirects that stay on the same
     host over http(s) — never from https down to http."""
     final = shown
     for _ in range(MAX_HOPS + 1):
         try:
-            response = _open(request, secret, timeout)
+            response = _open(request, timeout)
         except urllib.error.HTTPError as e:
             with e:
                 location = e.headers.get("location", "")

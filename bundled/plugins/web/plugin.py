@@ -3,8 +3,8 @@
 fetch_url fetches one address through sdk.net.http and hands the model something it can read:
 HTML as readable text (readable.py), JSON pretty-printed, plain text as it is, and for anything
 else (a PDF, an image) what it is and how big. web_search asks the provider the "provider"
-setting names — DuckDuckGo (no key), Brave (the key is the secret setting secret_brave_key, sent
-as a handle the kernel fills in) or a SearXNG server — and answers a numbered list.
+setting names — DuckDuckGo (no key), Brave (the key is the secret setting secret_brave_key)
+or a SearXNG server — and answers a numbered list.
 
 Every request goes through the kernel, so the kernel's rule for sites holds: a site that is not on
 the person's allowed sites is put to the person, once per request, until they answer "always".
@@ -191,16 +191,16 @@ class Web(Plugin):
 
     def _brave(self, sdk, query, count):
         url = self._base(sdk, BRAVE) + "/res/v1/web/search"
-        headers = {"Accept": "application/json", "Accept-Encoding": "gzip",
-                   "X-Subscription-Token": sdk.config.read("secret_brave_key")}
+        key = sdk.config.read("secret_brave_key")
+        if not key:
+            raise sdk.Failed("no Brave Search key is set: the person can put one in the web plugin's "
+                             "setting secret_brave_key, or switch its provider to duckduckgo", "auth")
+        headers = {"Accept": "application/json", "Accept-Encoding": "gzip", "X-Subscription-Token": key}
         try:
             reply = sdk.net.http(url, params={"q": query, "count": count}, headers=headers, timeout=30)
         except sdk.Denied:
             raise
         except sdk.Failed as e:
-            if e.code == "not_found":        # the secret has no value
-                raise sdk.Failed("no Brave Search key is set: the person can put one in the web plugin's "
-                                 "setting secret_brave_key, or switch its provider to duckduckgo", "auth") from None
             raise sdk.Failed(f"Brave Search could not be reached: {e.error}", e.code, e.retryable) from None
         if reply["status"] in (401, 403):
             raise sdk.Failed("Brave Search refused the key in the web plugin's secret_brave_key "

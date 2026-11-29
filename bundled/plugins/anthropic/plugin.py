@@ -1,8 +1,7 @@
 """The bundled anthropic backend: Claude models through the Messages API.
 
 A member of the kind `llm_backend`. The API key is the secret setting
-secret_api_key; the plugin never holds it: the x-api-key header carries the
-secret's handle and the kernel puts the key in on the way out. The system prompt
+secret_api_key, sent in the x-api-key header. The system prompt
 and the end of the conversation are marked for prompt caching, so a
 conversation that grows step by step is mostly read from the cache.
 """
@@ -37,7 +36,7 @@ class Anthropic(Plugin):
         return (override or sdk.config.read("base_url") or "https://api.anthropic.com").rstrip("/")
 
     def _headers(self, sdk):
-        key = sdk.config.read("secret_api_key")             # a handle; empty when no key is set
+        key = sdk.config.read("secret_api_key")             # empty when no key is set
         if not key:
             raise sdk.Failed("no Anthropic API key: set anthropic.secret_api_key", "auth")
         return {"x-api-key": key, "anthropic-version": VERSION,

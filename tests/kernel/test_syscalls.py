@@ -1,8 +1,8 @@
-"""Syscalls: what the kernel itself provides (log, config, secrets, plugins, app, scripts).
+"""Syscalls: what the kernel itself provides (log, config, plugins, app, scripts).
 fs, net and proc have their own test files.
 
 Tenet 10: the kernel's syscalls are its own (a plugin cannot provide one) and every one that acts
-carries a policy; settings: your own are free and a secret is revealed to its owner only.
+carries a policy; settings: your own are free and a secret is read by its owner only.
 Tenet 9: the kernel names the caller; it cannot be passed in.
 """
 
@@ -16,7 +16,7 @@ from kernel.boxes import open_plugin
 from kernel.dispatch import Dispatcher
 from kernel.lifecycle import Lifecycle
 from kernel.security import Chain
-from kernel import Denied, Failed
+from kernel import Failed
 from test_boxes import plugin
 
 
@@ -39,7 +39,7 @@ def test_every_syscall_that_acts_carries_a_policy():
     d = Dispatcher()
     assert set(syscalls.NAMES) == set(syscalls.names(d.syscall_objects))
     judged = {m for m, (_, p) in d.syscalls.items() if p}
-    assert {"fs.write", "fs.delete", "net.http", "proc.run", "proc.start", "config.write", "secrets.reveal",
+    assert {"fs.write", "fs.delete", "net.http", "proc.run", "proc.start", "config.write",
             "app.shutdown", "terminal.write"} <= judged
     assert not [m for m in d.syscalls if m.endswith("_policy") or "._" in m]     # policies and helpers are not SDK methods
 
@@ -99,10 +99,6 @@ class Notes(Plugin):
         sdk.config.write(key, value)
 
     @capability("notes")
-    def reveal(self, sdk, key: str):
-        return sdk.secrets.reveal(key)
-
-    @capability("notes")
     def freeze(self, sdk) -> None:
         self.settings = tuple(self.settings)                 # a plugin that replaced its dict with something else
 
@@ -133,12 +129,8 @@ def test_settings_read_write_and_secrets(d, where, logfile):
     assert err.value.code == "invalid_argument"
     box.call("notes.write", ["secret_api_key", "hunter2"])
     assert box.call("notes.read", ["notes.max_results"]) == 25
-    assert box.call("notes.read", ["secret_api_key"]) == "<secret:notes.secret_api_key>"   # never the value
-    assert box.call("notes.reveal", ["secret_api_key"]) == "hunter2"
+    assert box.call("notes.read", ["secret_api_key"]) == "hunter2"               # its own secret: the value
     assert store.read("settings") == {"notes.max_results": 25, "notes.secret_api_key": "hunter2"}
-    with pytest.raises(Failed) as err:
-        box.call("notes.reveal", ["max_results"])                                # only secrets are revealed
-    assert err.value.code == "invalid_argument"
     assert box.call("notes.home") == str(paths.BUNDLED.path / "plugins")        # its own folder (a single file's: where it is)
     box.call("notes.freeze")
     box.call("notes.write", ["max_results", 7])                                  # the write stands, and the plugin lives,
@@ -165,17 +157,16 @@ class Helper(Plugin):
 
     @capability("helper")
     def peek(self, sdk, key: str):
-        return sdk.secrets.reveal(key)
+        return sdk.config.read(key)
 '''
 
 
-def test_a_secret_is_revealed_to_its_owner_only_not_to_a_plugin_it_calls(d):
+def test_a_secret_is_read_by_its_owner_only_not_by_a_plugin_it_calls(d):
     open_plugin(plugin("vault", VAULT), d, where="process")
     open_plugin(plugin("helper", HELPER), d, where="inline")
+    assert d.dispatch(Chain("user"), "vault.lend", [], {}) == ""      # unset: its empty default
     store.write("settings", {"vault.secret_key": "hunter2"})
-    with pytest.raises(Denied) as err:
-        d.dispatch(Chain("user"), "vault.lend", [], {})               # user -> vault -> helper: helper may not see it
-    assert err.value.code == "never"
+    assert d.dispatch(Chain("user"), "vault.lend", [], {}) == "(set)"  # user -> vault -> helper: helper may not see it
 
 
 # --- plugins and app -----------------------------------------------------------------
@@ -189,7 +180,7 @@ def test_plugins_and_app_syscalls(d):
     assert listed["notes"]["running"] and not listed["idle"]["running"]
     life.stop()
     desc = d.dispatch(Chain("kernel"), "plugins.describe", ["notes"], {})
-    assert desc["grants"] == ["config.read", "config.write", "log.info", "paths.get", "secrets.reveal"]
+    assert desc["grants"] == ["config.read", "config.write", "log.info", "paths.get"]
     bad = paths.WORKSPACE.path / "plugins" / "bad.py"
     bad.write_text("from kernel import Plugin\nclass B(Plugin):\n    name = 'bad'\n    def on_load(self, sdk):\n        eval('1')\n")
     assert d.dispatch(Chain("kernel"), "plugins.validate", ["bad.py"], {})["ok"] is False

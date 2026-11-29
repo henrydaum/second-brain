@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from kernel import observers
 from kernel.dialogs import TYPES, Dialog
 from kernel.security import Ask
 from kernel.syscalls import Caller
@@ -42,7 +43,7 @@ class DialogSyscall:
         dialog = self._dialog(caller, title, body, type, options, default)
         answer = self._ask(caller, dialog)
         if type == "secret" and isinstance(answer, str):     # maybe not stored yet: hidden from observers by value
-            caller.dispatcher.observers.answers.add(answer)
+            observers.ANSWERS.add(answer)
         return answer
 
     @capability("dialog", label="ask for your yes or no")

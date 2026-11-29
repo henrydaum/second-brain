@@ -332,9 +332,8 @@ into `body`. Redirects come back as answers (`headers["location"]`): call
 again to follow one. **Downloads**: `to_file=path` streams the reply to disk
 (any size up to the user's limit) and answers `{status, path, bytes,
 content_type, final_url, ...}`; redirects within the same host are followed.
-Credentials: put the handle from `sdk.config.read("secret_...")` in a header,
-the query or the body; the kernel swaps in the real value on the way out (never
-into the host). `headers` may not set Host, Content-Length or Transfer-Encoding.
+Credentials: put your own `secret_` setting's value in a header, the query or
+the body. `headers` may not set Host, Content-Length or Transfer-Encoding.
 
 **Waiting**: `timeout=` is the seconds to wait for the reply, and between
 reads: 30 unless you say, at most 600. **Streaming**: `stream=True` answers a
@@ -494,8 +493,8 @@ does. Up to 1000 unread lines wait for you; then the program waits too.
 ```
 
 **`env`** adds variables to a started program's environment, such as the API
-key a server reads (`{"GITHUB_TOKEN": token}`; keep the token in a secret and
-reveal it yourself). It may only add: a name Second Brain already passes on
+key a server reads (`{"GITHUB_TOKEN": token}`; keep the token in a secret setting of
+your own). It may only add: a name Second Brain already passes on
 (`PATH`) is refused, since changing it changes what runs. A start that sets
 variables is free only for a command you always allowed, never for one that
 merely reads: a variable can make `git diff` run another program
@@ -646,13 +645,12 @@ The rules:
   and do not count; after 256 of them nobody came for, the oldest is
   forgotten.
 
-### Settings and secrets — `sdk.config`, `sdk.secrets`
+### Settings and secrets — `sdk.config`
 ```python
 sdk.config.read("max_results")               # your own setting
 sdk.config.read("notes.max_results")         # another plugin's; "kernel.max_download_mb" the kernel's
 sdk.config.read()                            # all of yours
 sdk.config.write("max_results", 25)
-sdk.secrets.reveal("secret_api_key")         # plaintext, for libraries that open their own connections
 ```
 `config.write` takes a value of the same type as the setting's declared
 default (a whole number also fits a decimal default; a default of `None`
@@ -660,15 +658,12 @@ takes anything), else `Failed`, code `invalid_argument`. The owner's
 `self.settings` follows the write at once. (A hand edit of settings.json
 while the app runs is seen by `config.read`, not by `self.settings`.)
 
-A setting whose name starts with `secret_` is a credential: `config.read`
-returns a handle (`"<secret:notes.secret_api_key>"`), never the value — or
-the empty value itself while the secret is unset, so
-`if not sdk.config.read("secret_api_key")` asks "is it set?". (The owner's
-own `self.settings` holds the secret itself.) Pass the
-handle to `sdk.net.http` and the kernel substitutes the value. Use
-`secrets.reveal` only when a library does its own networking. Only the plugin
-that declared a secret may send its handle or reveal it — not even a plugin it
-calls.
+A setting whose name starts with `secret_` is a credential. Its owner reads
+it like any other setting (and has it in `self.settings`); any other plugin,
+including one the owner calls, reads only `"(set)"`, or the empty default
+while it is unset, so `if not sdk.config.read("notes.secret_api_key")` still
+asks "is it set?". Wherever the value turns up in the log, in an error's
+message or in what an observer hears, it reads `(secret)` ("Observing").
 
 ### Everything else
 ```python
@@ -1156,7 +1151,7 @@ questions or refusals on top of the kernel's own judgement; it can't loosen
 anything. Calls the user makes directly are not judged by it. One policy per
 method, named by the full method name, written `(self, sdk, request)`, with
 no other decorator; a policy method is not itself callable through the SDK.
-The kernel's own fs, net, proc, config, secrets, app and approvals are
+The kernel's own fs, net, proc, config, app and approvals are
 written with the same decorators and receive the same request, so
 kernel/syscalls/fs.py shows the contract you are writing to.
 
@@ -1220,7 +1215,7 @@ happened:
 Strings longer than 1,000 characters are cut, with the full length given;
 lists and dicts keep their first 100 items; bytes show only their size.
 
-**Secrets never reach an observer.** Wherever a secret appears in an event,
+**Secrets never reach an observer**, nor the log, nor an error's message. Wherever a secret appears in an event,
 in any argument or result, inside a longer string or not, it reads
 `(secret)`: `"Authorization": "Bearer (secret)"`. The kernel knows every
 secret there is, so it hides them by what they are, not by where they travel:
@@ -1544,8 +1539,8 @@ writes the question itself — you can't change what asks:
   user has allowed those libraries). The approval mode in force decides how:
   ask (the default) puts it to the user, lockdown refuses without asking, yolo
   allows without asking, a plugin's mode decides for itself.
-- **never:** Second Brain's own files, the user's lists, another
-  plugin's secrets. (Reading or copying Second Brain's own records —
+- **never:** Second Brain's own files, the user's lists. (Another
+  plugin's secret is not refused: it reads only as `"(set)"`. Reading or copying Second Brain's own records —
   settings.json and the like — is refused with `sdk.Denied`, code `protected`.)
 
 When the answer is no, the call raises `sdk.Denied` with a code: `refused`

@@ -3,8 +3,8 @@ against a fake server on 127.0.0.1 that speaks both wire formats: streamed text,
 tool call, reasoning, usage, errors (401, 429, 400 context) and model listings. Nothing here
 reaches the internet: every profile points its base_url at the fake server.
 
-Plugin tests (see tests/README.md): each backend's main paths end to end. The key travels as a handle
-the kernel swaps in (tenet 10: secrets only the declaring plugin can reveal).
+Plugin tests (see tests/README.md): each backend's main paths end to end, its key
+in the request's headers.
 """
 import importlib.util
 import json

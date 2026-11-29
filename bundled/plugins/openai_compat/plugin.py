@@ -4,8 +4,7 @@ A member of the kind `llm_backend`. Which provider a request goes to is its
 "provider" (a preset name from presets.py: openai, deepseek, groq, openrouter,
 mistral, xai, together, gemini, ollama, lmstudio, custom) and, when given, its
 "base_url". The API key is a secret setting per provider (secret_openai_key,
-...); the plugin never holds it: the Authorization header carries the secret's
-handle and the kernel puts the key in on the way out.
+...), sent in the Authorization header.
 """
 
 import time
@@ -58,7 +57,7 @@ class OpenaiCompat(Plugin):
 
     def _has_key(self, sdk, preset):
         key = preset["key_setting"]
-        return bool(key) and bool(sdk.config.read(key))     # an unset secret reads as empty, a set one as its handle
+        return bool(key) and bool(sdk.config.read(key))     # an unset secret reads as empty
 
     def _headers(self, sdk, preset):
         headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}

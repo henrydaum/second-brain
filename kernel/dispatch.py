@@ -12,6 +12,7 @@ many boxes they pass through.
 """
 from __future__ import annotations
 
+import contextlib
 import difflib
 import inspect
 import logging
@@ -25,7 +26,7 @@ from kernel import security
 from kernel.dialogs import Answerer, Dialog, Dialogs
 from kernel.security import MAX_DEPTH, Chain, Policy, Question, Verdict
 from kernel.manifest import ManifestError, Method
-from kernel.observers import Observers
+from kernel.observers import Observers, hide
 from kernel.plugin import LABEL_MARK
 from kernel.sdk import Denied, Failed
 
@@ -187,7 +188,16 @@ class Dispatcher:
     # --- the path -------------------------------------------------------------
     def dispatch(self, chain: Chain, method: str, args: list, kwargs: dict, via: str = "") -> Any:
         """'via': the kind this call was made through (sdk.kinds.call(via, method, args)), or "".
-        A plugin's call that someone observes is told to them when it ends, refused calls too."""
+        A plugin's call that someone observes is told to them when it ends, refused calls too.
+        An error's message has every secret hidden: it may quote a header or what a server echoed."""
+        try:
+            return self._watched(chain, method, args, kwargs, via)
+        except Failed as e:
+            with contextlib.suppress(Failed):          # a damaged settings file: the message as it was
+                e.args = (hide(str(e)),)
+            raise
+
+    def _watched(self, chain: Chain, method: str, args: list, kwargs: dict, via: str) -> Any:
         if not chain.links or method in Handles.METHODS or not self.observers.wants(method):
             return self._dispatch(chain, method, args, kwargs, via, {})
         seen, started = {}, time.monotonic()

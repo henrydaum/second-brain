@@ -1,12 +1,10 @@
-"""config and secrets — settings, the kernel's and every plugin's.
+"""config — settings, the kernel's and every plugin's.
 
 A setting is declared by its owner (a plugin's 'settings', KERNEL_SETTINGS
 below) and its value lives in settings.json (kernel/store.py), falling back to
 the default: 'max_results' is the caller's own, 'notes.max_results' the plugin
 notes's, 'kernel.max_download_mb' the kernel's. A 'secret_' setting is a
-credential: config.read returns a handle '<secret:owner.secret_key>' that
-net.http swaps for the value on the way out; secrets.reveal hands over the
-plaintext. A plugin gets its own settings, secrets included, as self.settings.
+credential: only its owner reads it. A plugin gets its own settings as self.settings.
 """
 from __future__ import annotations
 
@@ -35,23 +33,21 @@ KERNEL_SETTINGS: dict[str, dict[str, Any]] = {
     "standing": {"default": {}, "description": STANDING_DOC},
 }
 
-HANDLE_RE = re.compile(r"<secret:([a-z][a-z0-9_]*)\.(secret_[a-z0-9_]+)>")
-
-
 class Config:
     name = "config"
 
     @capability("config", label="read a setting")
     def read(self, caller: Caller, key: str | None = None) -> Any:
-        """One setting's value (secrets as handles), or all of the caller's own settings."""
+        """One setting's value, or all of the caller's own settings. Another plugin's
+        secret reads only as "(set)", or its empty default while unset."""
         if key is None:
-            owner = caller.name
-            return {k: self._visible(owner, k, v) for k, v in current(caller.dispatcher, owner).items()}
+            return current(caller.dispatcher, caller.name)
         owner, short = resolve(caller, key)
         values = current(caller.dispatcher, owner)
         if short not in values:
             raise Failed(f"no setting '{owner}.{short}'", "not_found")
-        return self._visible(owner, short, values[short])
+        hidden = short.startswith("secret_") and owner != caller.name and values[short]
+        return "(set)" if hidden else values[short]
 
     @capability("config", label="change a setting")
     def write(self, caller: Caller, key: str, value: Any) -> None:
@@ -80,31 +76,6 @@ class Config:
         """Your own settings are free; another plugin's ask; the kernel's standing
         permissions and approval mode, never (kernel/rules.py)."""
         return rules.writes_setting(caller, request)
-
-    @staticmethod
-    def _visible(owner: str, short: str, value: Any) -> Any:
-        return f"<secret:{owner}.{short}>" if short.startswith("secret_") and value else value   # unset: no handle
-
-
-class Secrets:
-    name = "secrets"
-
-    @capability("secrets", label="read a secret in plain text")
-    def reveal(self, caller: Caller, key: str) -> Any:
-        """The plaintext of a secret_ setting."""
-        owner, short = resolve(caller, key)
-        if not short.startswith("secret_"):
-            raise Failed(f"'{key}' is not a secret setting (secret settings start with 'secret_')", "invalid_argument")
-        values = current(caller.dispatcher, owner)
-        if short not in values:
-            raise Failed(f"no setting '{owner}.{short}'", "not_found")
-        return values[short]
-
-    @policy("secrets.reveal")
-    def reveal_policy(self, caller: Caller, request: dict) -> Verdict:
-        """Only the plugin that declared the secret may read it; any other is refused."""
-        return rules.reveals_secret(caller, request)
-
 
 # --- shared with the rest of the kernel -------------------------------------------
 
@@ -139,23 +110,3 @@ def values(owner: str, declarations: dict[str, dict[str, Any]]) -> dict[str, Any
     stored = store.read("settings")
     return {k: stored.get(f"{owner}.{k}", spec.get("default")) for k, spec in declarations.items()}
 
-
-def reveal_handles(value: Any, dispatcher) -> Any:
-    """Swap every '<secret:owner.key>' inside strings (in lists and dicts too)
-    for the real value. Used where the kernel itself performs the act (net.http)."""
-    if isinstance(value, str):
-        def real(m: re.Match) -> str:
-            owner, short = m.group(1), m.group(2)
-            try:
-                found = current(dispatcher, owner).get(short)
-            except Failed:
-                found = None
-            if found is None:
-                raise Failed(f"the secret '{owner}.{short}' has no value", "not_found")
-            return str(found)
-        return HANDLE_RE.sub(real, value)
-    if isinstance(value, list):
-        return [reveal_handles(v, dispatcher) for v in value]
-    if isinstance(value, dict):
-        return {k: reveal_handles(v, dispatcher) for k, v in value.items()}
-    return value

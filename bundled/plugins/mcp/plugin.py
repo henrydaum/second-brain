@@ -24,7 +24,7 @@ Settings:
                  and may always allow it.
   secret_tokens  name -> bearer token, one per HTTP server that needs one; a secret, so it is set with
                  /config mcp.secret_tokens and never shown. The plugin puts it in the Authorization
-                 header itself (it is its own secret), so the token is plain in that request's data.
+                 header.
   secret_env     name -> {"VARIABLE": "value"}, for a stdio server that reads an API key from its
                  environment (GITHUB_TOKEN, BRAVE_API_KEY). A start that sets variables asks the
                  person unless they always allowed that command; the question names the variables.
@@ -317,7 +317,7 @@ class Mcp(Plugin):
         headers["MCP-Protocol-Version"] = state["version"]
         if state["session"]:
             headers["Mcp-Session-Id"] = state["session"]
-        tokens = sdk.secrets.reveal("secret_tokens")
+        tokens = sdk.config.read("secret_tokens")
         token = tokens.get(state["name"]) if isinstance(tokens, dict) else None
         if token:
             headers["Authorization"] = f"Bearer {token}"
@@ -387,7 +387,7 @@ class Mcp(Plugin):
 
     def _start(self, sdk, state):
         """Start a stdio server (asking the person, as for any command), and a thread to read it."""
-        envs = sdk.secrets.reveal("secret_env")
+        envs = sdk.config.read("secret_env")
         env = envs.get(state["name"]) if isinstance(envs, dict) else None
         spec = state["spec"]
         started = sdk.proc.start(_command(spec), cwd=spec.get("cwd") or None, label=f"MCP server '{state['name']}'",

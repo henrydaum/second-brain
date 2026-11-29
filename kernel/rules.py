@@ -95,18 +95,7 @@ def reaches(caller, request: dict) -> Verdict:
     # answers (the request carries net.http's), so a folder always allowed for
     # writing counts here as well.
     download = write_verdict(to_file, security.standing("fs.write"), writer=caller.name) if to_file is not None else FREE
-    return strictest(_own_secrets(caller, args), reach, download)
-
-
-def _own_secrets(caller, args: dict) -> Verdict:
-    """A secret handle in a request may be used only by the plugin that declared the
-    secret — not by a plugin it called — the same rule as secrets.reveal."""
-    from kernel.syscalls.config import HANDLE_RE
-    for m in HANDLE_RE.finditer(repr(args)):
-        owner = m.group(1)
-        if owner != caller.name:
-            return Never(f"the secret {owner}.{m.group(2)} belongs to '{owner}'; '{caller.name}' may not send it")
-    return FREE
+    return strictest(reach, download)
 
 
 # --- commands ------------------------------------------------------------------------
@@ -209,16 +198,6 @@ def forgets_answer(caller, request: dict) -> Verdict:
     """approvals.forget: only the person may allow it, and never for good."""
     args = request["args"]
     return Ask("Take back a standing answer", f"{args.get('key')}: {args.get('entry')}", person=True)
-
-
-def reveals_secret(caller, request: dict) -> Verdict:
-    """secrets.reveal: a secret's plaintext goes only to the plugin that declared
-    it — not to a plugin it calls, which would then hold the credential itself."""
-    from kernel.syscalls.config import resolve
-    owner, short = resolve(caller, request["args"]["key"])
-    if owner == caller.name:
-        return FREE
-    return Never(f"the secret {owner}.{short} belongs to '{owner}'")
 
 
 # --- approval modes ------------------------------------------------------------------

@@ -152,7 +152,7 @@ ones to plugin code. They are always there and no plugin may provide one of
 the same name. Each receives a **Caller** from the kernel (who is asking, and
 through which chain), so a plugin can't act under another's name. They are
 the only doors to the outside world: `log`, `fs`, `net.http` / `listen`, `proc`,
-`scripts`, `config` / `secrets`, `paths.get`, `plugins`, `app.shutdown` /
+`scripts`, `config`, `paths.get`, `plugins`, `app.shutdown` /
 `restart`, `info`, `approvals`, `dialog`, `kinds`, `timers`, `threading`,
 `terminal` — plus `stream.next` / `close`, which the SDK calls itself. The
 reference: [SDK.md](SDK.md).
@@ -320,7 +320,8 @@ CPU-heavy inline plugin slows every call in the app; give such a plugin
   cannot feed each other. Secrets are hidden by value, wherever they appear:
   every string an event carries has each stored `secret_` setting's value,
   and each answer to a `type="secret"` dialog (kept in memory only), replaced
-  by `(secret)`. Calls with no plugin on the chain (the kernel's own) and
+  by `(secret)` (`observers.hide`). The log file's formatter and
+  `Dispatcher.dispatch`, for an error's message, hide them the same way. Calls with no plugin on the chain (the kernel's own) and
   stream reads are not observed.
 - A box may have at most 64 requests waiting on the kernel and 128 calls
   running in it; more are refused (`busy`) rather than queued, because a

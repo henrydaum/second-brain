@@ -25,14 +25,29 @@ QUEUE = 1000        # events one plugin may fall behind by; more are dropped and
 CUT = 1000          # characters of a string an event carries; the rest is cut, and the length said
 ITEMS = 100         # items of a list or dict an event carries
 SHORTEST = 4        # characters a secret needs to be hidden; a shorter one would blank out ordinary words
+ANSWERS: set[str] = set()   # answers to secret dialogs: kept in memory, never written
+
+
+def known() -> tuple[str, ...]:
+    """Every secret the kernel knows: the stored secret_ settings' values, and the answers to
+    secret dialogs. The longest first, so one that contains another is hidden whole."""
+    stored = [v for k, v in store.read("settings").items() if k.rpartition(".")[2].startswith("secret_")]
+    found = {s for s in strings(stored) + list(ANSWERS) if len(s) >= SHORTEST}
+    return tuple(sorted(found, key=len, reverse=True))
+
+
+def hide(text: str, secrets: tuple[str, ...] | None = None) -> str:
+    """'text' with every secret in it read as "(secret)": for observers, the log and errors."""
+    for secret in known() if secrets is None else secrets:
+        text = text.replace(secret, "(secret)")
+    return text
 
 
 def cut(value: Any, secrets: tuple[str, ...] = ()) -> Any:
     """'value' as an event carries it: plain JSON, every secret replaced, long strings cut,
     bytes as their size."""
     if isinstance(value, str):
-        for secret in secrets:
-            value = value.replace(secret, "(secret)")
+        value = hide(value, secrets)
         return value if len(value) <= CUT else f"{value[:CUT]}...(cut at {CUT:,} characters of {len(value):,})"
     if isinstance(value, (bytes, bytearray)):
         return f"({len(value):,} bytes)"
@@ -105,15 +120,7 @@ class Observers:
 
     def __init__(self) -> None:
         self.feeds: dict["Box", Feed] = {}
-        self.answers: set[str] = set()                 # answers to secret dialogs: kept in memory, never written
         self._lock = threading.Lock()
-
-    def secrets(self) -> tuple[str, ...]:
-        """Every secret the kernel knows: the stored secret_ settings' values, and the answers to
-        secret dialogs. The longest first, so one that contains another is hidden whole."""
-        stored = [v for k, v in store.read("settings").items() if k.rpartition(".")[2].startswith("secret_")]
-        found = {s for s in strings(stored) + list(self.answers) if len(s) >= SHORTEST}
-        return tuple(sorted(found, key=len, reverse=True))
 
     def add(self, box: "Box") -> None:
         with self._lock:
@@ -138,6 +145,6 @@ class Observers:
         hearing = [(feed, method) for box, feed in self.feeds.items()
                    if (only is None or box is only) and box.name not in observing for method in feed.hears(name)]
         if hearing:
-            event = {"observed": name, "time": time.strftime("%Y-%m-%d %H:%M:%S"), **cut(data, self.secrets())}
+            event = {"observed": name, "time": time.strftime("%Y-%m-%d %H:%M:%S"), **cut(data, known())}
             for feed, method in hearing:
                 feed.put(method, event, observing)

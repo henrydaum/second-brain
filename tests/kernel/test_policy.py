@@ -193,10 +193,6 @@ def test_reaches(caller, tmp_path):
     security.remember("net.http", ["example.com"])
     security.remember("fs.write", [str(tmp_path / "dl")], kind="deny")
     assert isinstance(rule(download), Refused)                                    # a download into a denied folder
-    mine = {"url": "https://example.com/", "to_file": None, "headers": {"K": "<secret:notes.secret_key>"}}
-    assert rule(mine) is FREE                                                     # its own secret
-    theirs = {"url": "https://unlisted.org/", "to_file": None, "headers": {"K": "<secret:mail.secret_key>"}}
-    assert isinstance(rule(theirs), Never)                                        # refused before any question is asked
 
 
 def test_settings_and_secrets(caller):
@@ -208,10 +204,6 @@ def test_settings_and_secrets(caller):
     assert isinstance(rule({"key": "kernel.max_download_mb"}), Ask)
     for name in ("standing", "approval_mode"):
         assert isinstance(rule({"key": f"kernel.{name}"}), Never)
-    def reveal(args):
-        return rules.reveals_secret(caller, request("secrets.reveal", args))
-    assert reveal({"key": "secret_token"}) is FREE
-    assert isinstance(reveal({"key": "mail.secret_password"}), Never)
 
 
 # --- running code ------------------------------------------------------------------------

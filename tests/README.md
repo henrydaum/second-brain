@@ -44,10 +44,10 @@ tree belongs in `plugins/`.
 9. **Context.** sdk.caller is the kernel's word and cannot be forged; tags set with sdk.scope ride every
    call beneath and end with the block.
 10. **The built-in calls keep their rules.** Files: the workspace and a plugin's own storage folder
-    are free, elsewhere asks, Second Brain's own files never. Network: a new site asks; secrets travel as handles only the declaring
-    plugin can reveal. Commands: what is safe runs, the rest asks; a start that sets variables only adds them, and is free
-    only when always allowed. Settings: your own are free, another's
-    ask, the kernel's protected ones never. Scripts: judged call by call. Timers and threads: your own
+    are free, elsewhere asks, Second Brain's own files never. Network: a new site asks; an error never shows a secret. Commands: what is safe runs, the rest asks;
+    a start that sets variables only adds them, and is free only when always allowed. Settings: your own
+    are free, another's ask, the kernel's protected ones never; a secret is read only by the plugin that
+    declared it. Scripts: judged call by call. Timers and threads: your own
     methods only; a thread keeps the chain of the call that started it (one started in on_load or
     on_install is the plugin's own work, as a tick is). Terminal: only its holder.
 11. **Dialogs reach every answerer, and the first answer wins**; they wait until answered and are
@@ -57,7 +57,7 @@ tree belongs in `plugins/`.
     `Failed` when it could not be done.
 13. **Observers only watch.** An @observe method hears calls and the kernel's events after the fact:
     what it answers is ignored and its failure never fails the call; it hears in order; nobody hears
-    what their own observing caused; secrets are never observed.
+    what their own observing caused; secrets are never observed, logged, or shown in an error or an approval question.
 
 ## The bundled plugins
 

@@ -1,6 +1,6 @@
 """Observers. Tenet 13: an observer only watches. What it answers is ignored and its failure
 never fails the call; it hears in order; nobody hears what their own observing caused;
-secrets are never observed.
+secrets are never observed (nor logged, nor shown in an error).
 """
 
 import time
@@ -32,7 +32,7 @@ class Watcher(Plugin):
 
     @observe("*")
     def everything(self, sdk, event):
-        if event["observed"].startswith(("config.", "secrets.", "net.", "dialog.")):
+        if event["observed"].startswith(("config.", "net.", "dialog.")):
             self.heard.append([event["observed"], event["args"], event["result"], event["approval"]])
 
     @capability("watcher")
@@ -42,12 +42,17 @@ class Watcher(Plugin):
     @capability("watcher")
     def keep_a_secret(self, sdk) -> str:
         sdk.config.write("secret_key", "sk-123")
-        key = sdk.secrets.reveal("secret_key")
+        key = sdk.config.read("secret_key")
+        sdk.log.info(f"sending {key}")                     # a slip: the log never shows it
         try:                                               # a new site asks, and nobody is there: refused, still heard
             sdk.net.http("https://example.com/", headers={"Authorization": f"Bearer {key}"})
         except sdk.Denied:
             pass
         return key
+
+    @capability("watcher")
+    def blurt(self, sdk) -> None:
+        raise sdk.Failed(f"the server refused {self.settings['secret_key']}")   # a slip: its caller never sees it
 
     @capability("watcher")
     def ask_for_a_key(self, sdk) -> None:
@@ -93,14 +98,31 @@ def test_an_observer_hears_in_order_and_never_touches(d, where, logfile):
 
 
 @pytest.mark.parametrize("where", ("process", "inline"))
-def test_secrets_are_never_observed(d, where):
+def test_secrets_are_never_observed(d, where, logfile):
     box = open_plugin(plugin("watcher", WATCHER), d, where=where)
     assert box.call("watcher.keep_a_secret", chain=Chain("user")) == "sk-123"
     got = heard(box, 3)                                  # wherever a stored secret travels, it is hidden
-    assert [h[0] for h in got] == ["config.write", "secrets.reveal", "net.http"]
+    assert [h[0] for h in got] == ["config.write", "config.read", "net.http"]
     assert got[0][1]["value"] == "(secret)" and got[1][2] == "(secret)"
     assert got[2][1]["headers"] == {"Authorization": "Bearer (secret)"} and got[2][3] is None   # refused: not approved
     assert "sk-123" not in str(got)
+    with pytest.raises(Failed, match=r"refused \(secret\)"):
+        d.dispatch(Chain("user", ("agent",)), "watcher.blurt", [], {})
+    assert "sending (secret)" in logfile.read_text() and "sk-123" not in logfile.read_text()
+
+
+@pytest.mark.parametrize("where", ("process", "inline"))
+def test_an_approval_question_never_shows_a_secret(logfile, where):
+    asked = []
+    d = Dispatcher(answerer=lambda dialog: asked.append(dialog.detail))      # nobody says yes: refused
+    try:
+        box = open_plugin(plugin("watcher", WATCHER), d, where=where)
+        box.call("watcher.keep_a_secret", chain=Chain("user"))
+        assert asked and asked[0]["args"]["headers"] == {"Authorization": "Bearer (secret)"}
+        assert "sk-123" not in str(asked)
+    finally:
+        for box in list(d.boxes.values()):
+            box.stop()
 
 
 @pytest.mark.parametrize("where", ("process", "inline"))

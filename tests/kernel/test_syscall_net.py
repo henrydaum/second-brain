@@ -1,7 +1,7 @@
 """net.http, against a real HTTP server on 127.0.0.1 started by the tests.
 
-Tenet 10 (network): secrets travel as handles that only the declaring plugin can reveal, and the
-host the policy judges is the host connected to. Also the call's own promises: a reply is an answer
+Tenet 10 (network): the host the policy judges is the host connected to, and an error never
+shows a secret. Also the call's own promises: a reply is an answer
 (even an error status), no reply is a retryable failure, bodies and downloads are capped, and a
 download stays in the workspace and on the same host.
 """
@@ -13,7 +13,6 @@ import time
 import urllib.parse
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from types import SimpleNamespace
 
 import pytest
 
@@ -186,22 +185,10 @@ def test_the_host_judged_is_the_host_connected_to(http, server):
 
 # --- secrets ------------------------------------------------------------------------------------
 
-def test_a_secret_handle_is_revealed_on_the_way_out(d, http, server):
-    d.boxes["svc"] = SimpleNamespace(name="svc", key="bundled:svc", tree="bundled", report=None, provides=(),
-                                     declared={"secret_k": {"default": ""}}, stop=lambda: None)   # what net's policy is told of it
+def test_an_error_never_shows_a_secret(http, server):
     store.write("settings", {"svc.secret_k": "hunter2"})
-    auth = {"Authorization": "Bearer <secret:svc.secret_k>"}
-    # (that only its owner may send it is the policy's rule, switched off here: test_policy.py, test_reaches)
-    http = lambda url, **kw: d.dispatch(Chain("kernel", ("svc",)), "net.http", [url], kw)   # svc's own request: fine
-    assert http(f"{server}/headers", headers=auth, parse="json")["body"]["authorization"] == "Bearer hunter2"
-    a = http(f"{server}/query?u=<secret:svc.secret_k>", params={"k": ["<secret:svc.secret_k>"]}, parse="json")
-    assert a["body"] == {"u": ["hunter2"], "k": ["hunter2"]}
-    a = http(f"{server}/big?n=5&k=<secret:svc.secret_k>", to_file="dl/s.bin")
-    assert "hunter2" not in a["final_url"]                       # what it hands back stays a handle
-    assert failure(http, "http://<secret:svc.secret_k>/x").code == "invalid_argument"    # never the host
-    store.write("settings", {"svc.secret_k": "hunter2\r\nX-Injected: 1"})
-    err = failure(http, f"{server}/headers", headers={"A": "<secret:svc.secret_k>"})
-    assert err.code == "invalid_argument" and "hunter2" not in str(err)                # nor echoed in an error
+    err = failure(http, f"{server}/a b?k=hunter2")                 # urllib quotes the bad URL, key and all
+    assert err.code == "invalid_argument" and "k=(secret)" in str(err) and "hunter2" not in str(err)
 
 
 # --- downloads ------------------------------------------------------------------------------------

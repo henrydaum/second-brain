@@ -306,7 +306,7 @@ The full reference, with every parameter, is **docs/SDK.md**. In short:
 | `sdk.caller`, `sdk.context`, `sdk.scope` | (attributes) | `sdk.caller` is the plugin that called you; `with sdk.scope(conversation="c12"):` tags every call made inside the block, and `sdk.context` reads the tags (docs/SDK.md, "Who called, and for what") |
 | `sdk.timers` | every, cancel, list | `every(60, "mail.poll", {"folder": "inbox"})` has the kernel call one of your own methods every 60 s (1 to 86400) — any method of your class by name, `"_poll"` too; cancelled when you unload |
 | `sdk.threading` | start, join, cancel, cancelled | `id = start("_fetch", {"url": u})` runs one of your own methods (private ones too) on a thread, on the chain of the call that started it; `join(ids, timeout=None)` → their results in order, or None if the time ran out; `cancel(id)` ends the command, question or join it waits in (Failed "cancelled"), `cancelled()` tells a loop of your own to stop; at most 32 running at once (docs/SDK.md, "Threads") |
-| `sdk.config`, `sdk.secrets` | read, write; reveal | your settings; names starting `secret_` are credentials (§8) |
+| `sdk.config` | read, write | your settings; names starting `secret_` are credentials (§8) |
 | `sdk.plugins` | list, describe, validate, load, unload, reload, install, uninstall | `describe(name)` lists a plugin's methods and parameters |
 | `sdk.log` | debug, info, warning, error | |
 | `sdk.paths` | get | `workspace`, `plugins`, `scripts`, `temp`, `python`… |
@@ -349,8 +349,8 @@ The kernel judges every call your plugin makes, from its real arguments:
   Always allow and Always deny — the "always" ones about a capability
   method (`calculator.add`) or a grant within it (`proc.run: git push`, a
   folder for `fs.write`, a site for `net.http`), for every plugin from then on.
-- **Never:** Second Brain's own files; the permission lists; another
-  plugin's secrets.
+- **Never:** Second Brain's own files; the permission lists. (Another
+  plugin's secret is not refused: it reads only as `"(set)"`.)
 
 **A yes covers that one call, and nothing is remembered.** A loop over ten
 URLs asks ten times. "Always" adds what the button names to the user's list —
@@ -404,16 +404,15 @@ same from the kernel; `sdk.config.write("city", "Oslo")` changes it. From the
 harness, `call("config.write", "weather.city", "Oslo")` sets another
 plugin's.
 
-A setting named `secret_...` never comes back from `config.read` as text
-(your own `self.settings` does hold the secret itself, so keep it out of
-logs and results): `sdk.config.read("secret_api_key")` gives a handle,
-`"<secret:weather.secret_api_key>"` (or `""` while it is unset, so
-`if not sdk.config.read("secret_api_key")` tells you to ask for it). Put the handle in a header, the query
-or the body of `sdk.net.http` and the kernel swaps in the real value on the
-way out. Only the plugin that declared a secret may use it: another plugin
-can read the handle's text, but sending it or revealing it is refused
-(`sdk.Denied`, code `never`). The value itself sits in plain text in
-`<data>/settings.json`, which plugins cannot read.
+A setting named `secret_...` is a credential. `sdk.config.read("secret_api_key")`
+gives your own plugin the value (`""` while it is unset, so
+`if not sdk.config.read("secret_api_key")` tells you to ask for it); put it in a
+header, the query or the body of `sdk.net.http`. Any other plugin reads only
+`"(set)"`. Keep it out of what you return: the kernel hides it in the log, in
+error messages and from observers, but not in your results. The value sits in
+plain text in `<data>/settings.json`, which plugins cannot read. Always give
+an API key, token or password a `secret_` name: under any other name it is
+still kept in settings.json, but every plugin can read it and nothing hides it.
 
 ## 9. Bigger plugins
 
