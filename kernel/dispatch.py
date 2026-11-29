@@ -201,13 +201,17 @@ class Dispatcher:
 
     def _observed(self, chain: Chain, method: str, kwargs: dict, seen: dict, started: float, value: Any = None,
                   error: Exception | None = None) -> None:
-        """Tell the observers of 'method' how the call went. 'seen': what _dispatch found on the way."""
+        """Tell the observers of 'method' how the call went. 'seen': what _dispatch found on the way.
+        The call has ended: nothing here may change how it went for its caller."""
         args = seen.get("args", kwargs)                # the secrets in it are hidden by Observers.tell
         approval = None if isinstance(error, Denied) else seen.get("approval") or "free"    # refused: not approved
         error = error and {"code": getattr(error, "code", "error"), "message": str(error)}
-        self.observers.tell(method, {"args": args, **self._who(chain), "ok": error is None, "error": error,
-                                     "result": value, "approval": approval,
-                                     "ms": round((time.monotonic() - started) * 1000)}, chain)
+        try:
+            self.observers.tell(method, {"args": args, **self._who(chain), "ok": error is None, "error": error,
+                                         "result": value, "approval": approval,
+                                         "ms": round((time.monotonic() - started) * 1000)}, chain)
+        except Exception as e:  # noqa: BLE001 — a damaged settings file, a result whose str() raises
+            logger.warning("the observers of %s could not be told: %s", method, e)
 
     def _dispatch(self, chain: Chain, method: str, args: list, kwargs: dict, via: str, seen: dict) -> Any:
         if len(chain.links) > MAX_DEPTH:

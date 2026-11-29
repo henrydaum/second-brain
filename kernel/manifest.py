@@ -408,10 +408,7 @@ def _methods(path: Path, cls: ast.ClassDef) -> tuple[list[Method], list[str], li
         if node.name == "__init__":
             raise ManifestError(f"{at}: plugins may not override __init__; do setup in on_load(self, sdk)")
         if node.name in HOOKS:
-            _not_async(at, node, f"def {node.name}(self, sdk):")
-            a = node.args
-            if [x.arg for x in a.args] != ["self", "sdk"] or a.vararg or a.kwarg or a.kwonlyargs or a.posonlyargs:
-                raise ManifestError(f"{at}: {node.name} must be written 'def {node.name}(self, sdk):'")
+            _written(at, node, node.name, [])
             hooks.append(node.name)
         observe_marks = [d for d in node.decorator_list if _dotted(d) in OBSERVE_NAMES]
         if observe_marks:
@@ -457,11 +454,25 @@ def _not_async(at: str, node: ast.FunctionDef | ast.AsyncFunctionDef, shape: str
                             "(the kernel does not await it, so an async one would never run)")
 
 
+def _written(at: str, node: ast.FunctionDef | ast.AsyncFunctionDef, what: str, params: list[str],
+             mark: str = "") -> None:
+    """A method the kernel calls by its shape, def name(self, sdk, *params), as a plain def: a hook, or
+    (with its 'mark') a @policy or @observe method, which carries no other decorator and no reserved name."""
+    shape = f"def {node.name}({', '.join(['self', 'sdk', *params])}):"
+    _not_async(at, node, shape)
+    if mark and len(node.decorator_list) != 1:
+        raise ManifestError(f"{at}: '{node.name}' may carry {mark} and no other decorator")
+    if mark and node.name in RESERVED_METHODS:
+        raise ManifestError(f"{at}: '{node.name}' is reserved on Plugin; rename the method")
+    a = node.args
+    if [x.arg for x in a.args] != ["self", "sdk", *params] or a.vararg or a.kwarg \
+            or a.kwonlyargs or a.posonlyargs or a.defaults:
+        raise ManifestError(f"{at}: {what} must be written '{shape}'")
+
+
 def _policy(at: str, node: ast.FunctionDef | ast.AsyncFunctionDef, marks: list, earlier: list[Policy]) -> Policy:
     """@policy("cap.method") on def method(self, sdk, request)."""
-    _not_async(at, node, f"def {node.name}(self, sdk, request):")
-    if len(node.decorator_list) != 1:
-        raise ManifestError(f"{at}: '{node.name}' may carry @policy and no other decorator")
+    _written(at, node, "a policy", ["request"], "@policy")
     mark = marks[0]
     if not (isinstance(mark, ast.Call) and not mark.keywords and len(mark.args) == 1
             and isinstance(mark.args[0], ast.Constant) and isinstance(mark.args[0].value, str)):
@@ -471,20 +482,12 @@ def _policy(at: str, node: ast.FunctionDef | ast.AsyncFunctionDef, marks: list, 
         raise ManifestError(f"{at}: @policy must name a method by its full name, like \"notes.delete\", not {method!r}")
     if any(p.method == method for p in earlier):
         raise ManifestError(f"{at}: '{method}' already has a policy; a method has one policy")
-    if node.name in RESERVED_METHODS or node.name in HOOKS:
-        raise ManifestError(f"{at}: '{node.name}' is reserved on Plugin; rename the method")
-    a = node.args
-    if [x.arg for x in a.args] != ["self", "sdk", "request"] or a.vararg or a.kwarg \
-            or a.kwonlyargs or a.posonlyargs or a.defaults:
-        raise ManifestError(f"{at}: a policy must be written 'def {node.name}(self, sdk, request):'")
     return Policy(method, node.name, ast.get_docstring(node) or "")
 
 
 def _observer(at: str, node: ast.FunctionDef | ast.AsyncFunctionDef, marks: list) -> Observer:
     """@observe("fs.write", ...) on def method(self, sdk, event)."""
-    _not_async(at, node, f"def {node.name}(self, sdk, event):")
-    if len(node.decorator_list) != 1:
-        raise ManifestError(f"{at}: '{node.name}' may carry @observe and no other decorator")
+    _written(at, node, "an observer", ["event"], "@observe")
     args = marks[0].args if isinstance(marks[0], ast.Call) and not marks[0].keywords else []
     names = [a.value for a in args if isinstance(a, ast.Constant) and isinstance(a.value, str)]
     if not args or len(names) != len(args):
@@ -493,12 +496,6 @@ def _observer(at: str, node: ast.FunctionDef | ast.AsyncFunctionDef, marks: list
         if not OBSERVED_RE.fullmatch(n):
             raise ManifestError(f"{at}: @observe hears a call (\"fs.write\", \"fs.*\", \"*\") or one of "
                                 f"{', '.join(EVENTS)}, not {n!r}")
-    if node.name in RESERVED_METHODS:
-        raise ManifestError(f"{at}: '{node.name}' is reserved on Plugin; rename the method")
-    a = node.args
-    if [x.arg for x in a.args] != ["self", "sdk", "event"] or a.vararg or a.kwarg \
-            or a.kwonlyargs or a.posonlyargs or a.defaults:
-        raise ManifestError(f"{at}: an observer must be written 'def {node.name}(self, sdk, event):'")
     return Observer(tuple(dict.fromkeys(names)), node.name)
 
 

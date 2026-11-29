@@ -165,3 +165,20 @@ def test_plugin_changes_are_heard_in_the_order_they_happened(logfile):
     finally:
         life.stop()
         life.dispatcher.close()
+
+
+def test_an_event_that_cannot_be_built_never_fails_the_call(d, logfile):
+    from kernel import store
+    open_plugin(plugin("listener", '''
+from kernel import Plugin, observe
+
+class Listener(Plugin):
+    name = "listener"
+
+    @observe("log.info")
+    def heard(self, sdk, event):
+        pass
+'''), d)
+    store.path("settings").write_text("{damaged", encoding="utf-8")     # the secrets cannot be read to hide them
+    d.dispatch(Chain("user", ("agent",)), "log.info", ["still logged"], {})
+    assert "the observers of log.info could not be told" in logfile.read_text()
