@@ -15,7 +15,7 @@ tree belongs in `plugins/`.
 ## The kernel's tenets
 
 1. **The manifest is read, never run.** A plugin's declarations (name, requires, settings, kinds,
-   capabilities, policies, the SDK calls it makes) come from its source text; the kernel never imports
+   capabilities, policies, observers, the SDK calls it makes) come from its source text; the kernel never imports
    plugin code to learn about it. A broken plugin is refused with the file and line and what to write.
 2. **The validator decides trust.** Pure standard library plus the SDK is trusted; a way around the
    SDK (files, network, processes, the interpreter's internals) is refused with the SDK way to do it;
@@ -55,6 +55,9 @@ tree belongs in `plugins/`.
 12. **Errors have one list.** Every code the kernel raises is in docs/SDK.md, "Error codes", and comes
     as the class and with the retryable the table gives it: `Denied` when a call may not happen,
     `Failed` when it could not be done.
+13. **Observers only watch.** An @observe method hears calls and the kernel's events after the fact:
+    what it answers is ignored and its failure never fails the call; it hears in order; nobody hears
+    what their own observing caused; secrets are never observed.
 
 ## The bundled plugins
 

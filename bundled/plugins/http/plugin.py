@@ -74,7 +74,7 @@ import re
 from threading import Event, Lock
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from kernel import Plugin, capability
+from kernel import Plugin, capability, observe
 
 LOCAL = re.compile(r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$")
 STATUS = {"not_found": 404, "invalid_argument": 400, "illegal": 409, "busy": 409, "unavailable": 503, "too_many": 503}
@@ -116,8 +116,10 @@ class Http(Plugin):
         if self.settings.get("port"):        # off until the person names a port
             self._listen(sdk, self.settings["port"])
 
-    def on_setting(self, sdk, name, value):
+    @observe("settings")
+    def heard(self, sdk, event):
         """A new port is listened on now, which is when the kernel asks the person; an old one refuses requests (_check)."""
+        name, value = event["setting"], event["value"]
         if name == "port" and value and value not in self._ports:
             try:
                 self._listen(sdk, value)

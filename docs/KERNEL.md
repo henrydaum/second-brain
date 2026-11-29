@@ -114,10 +114,12 @@ Rules, each refused with a message naming the file and line:
    Members are checked against their kind at load. `kinds` is reserved as a
    capability name and as a class attribute. The reference: SDK.md, "Kinds".
 5. Hooks are `on_load`, `on_unload`, `on_install` and `on_uninstall`, each
-   `(self, sdk)`, and `on_setting(self, sdk, name, value)`, called as the
-   plugin's own work after one of its settings was changed from outside, and
-   `on_plugins(self, sdk, changes)`, called the same way after each lifecycle
-   order that changed some plugin's state (§6). Provided methods start `(self, sdk, ...)`; no other
+   `(self, sdk)`: steps the kernel waits on, whose failure matters. What a
+   plugin is only told about is an **observer**, `@observe("fs.write",
+   "plugins", ...)` on `(self, sdk, event)`: it hears calls (`"fs.*"`, `"*"`)
+   and the kernel's events `"plugins"` (§6) and `"settings"` (its own, changed
+   from outside) after the fact, and its answer is ignored (§4, "Calls";
+   SDK.md, "Observing"). Provided methods start `(self, sdk, ...)`; no other
    decorators, no `*args`, not async; defaults are JSON literals (arguments
    cross as JSON; `**kwargs` is fine).
 6. The SDK is the name `sdk`: `sdk.<capability>.<method>(...)`, `sdk.Failed` /
@@ -306,6 +308,19 @@ CPU-heavy inline plugin slows every call in the app; give such a plugin
   box stays up. A crashed box answers everything in flight with `box_exited`
   — saying its exit code and last output — and steps aside, so callers then
   get `unavailable` until the lifecycle has started it again.
+- **Observers** (`kernel/observers.py`). When some plugin observes the
+  method, `dispatch` times the call and, when it ends or is refused, hands
+  an event (the arguments by name, the caller, the tags, the outcome, the
+  result, how it was approved) to each observing plugin's queue: one queue and
+  one kernel thread per plugin, so it hears in order and a slow one delays
+  only itself; past 1,000 waiting, events are dropped and counted. When
+  nobody observes the method, one check and the call goes straight on. The
+  chain's `observing` names the plugins whose observer did the work, and an
+  event is never told to them, so an observer cannot hear itself and two
+  cannot feed each other. `secrets.*` is never observed; a `config.write` to
+  a `secret_` setting is heard with `(secret)` for its value, and the values of
+`headers` and `env` (where a revealed key travels) as `(hidden)`. Calls with no
+  plugin on the chain (the kernel's own) and stream reads are not observed.
 - A box may have at most 64 requests waiting on the kernel and 128 calls
   running in it; more are refused (`busy`) rather than queued, because a
   queue can deadlock when A calls B, B calls back into A, and every slot in A
@@ -464,15 +479,14 @@ The states, after Cordis:
   person's yes waits, PENDING, instead of asking.
 - **DISPOSED** — the file is gone and the record dropped.
 
-After every order, each ACTIVE plugin with an `on_plugins` hook is told what
-the order changed, `[{"name", "was", "state"}]` (`was` is `"new"` for a
-plugin just found, `state` is `"disposed"` for one dropped); each plugin's
-state and box before and after the order are compared, so LOADING and
-UNLOADING are never reported, and a reload, edit or restart is "active" to
-"active" with a new box. A hook that cannot be told is logged; the worker
-carries on. Each is told on a thread of its own as its own work, as
-`on_setting` is, never from the lifecycle's worker: the hook may give
-lifecycle orders itself.
+After every order, each plugin observing `"plugins"` is told what the order
+changed, `[{"name", "was", "state"}]` (`was` is `"new"` for a plugin just
+found, `state` is `"disposed"` for one dropped); each plugin's state and box
+before and after the order are compared, so LOADING and UNLOADING are never
+reported, and a reload, edit or restart is "active" to "active" with a new
+box. The event goes on the observer's queue (§4, "Calls"), never run on the
+lifecycle's worker, so the observer may give lifecycle orders itself, and it
+hears the orders in the order they were carried out.
 
 ### Settling: the one rule
 
@@ -584,14 +598,14 @@ The kernel's files, by the system each belongs to:
 
 | system | files |
 |---|---|
-| plugin contract | `plugin.py` (the base class, `@capability`, `@policy`), `manifest.py` (a plugin's declarations, read without importing it), `kinds.py` (what a method is for: definitions, checks, members) |
+| plugin contract | `plugin.py` (the base class, `@capability`, `@policy`, `@observe`), `manifest.py` (a plugin's declarations, read without importing it), `kinds.py` (what a method is for: definitions, checks, members) |
 | SDK | `sdk.py` (the object a plugin talks through: `sdk.fs.read`, handles, streams), `syscalls/` (the built-ins behind it: log, fs, net, proc, scripts, config, paths, plugins, app, info, approvals, dialog, kinds, timers, threading, terminal), `handles.py` (handles and streams on the kernel's side) |
 | validator | `validator.py` (reads the code with `ast`, never imports it: may it run, can it be trusted) |
 | sandbox | `boxes.py` (process and inline boxes from the kernel's side; `open_plugin`, `run_script`), `sandbox.py` (the inside of a box: loading the code, running its methods), `loader.py` (the files become a package, every byte checked), `wire.py` (one JSON object per line between a box and the kernel) |
 | security policy | `security.py` (verdicts, the chain, the modes, the standing answers), `rules.py` (the built-ins' own rules: folders, sites, commands, settings), `commands.py` (what a command line will run), `dialogs.py` (questions to the person: every answerer at once, first answer wins) |
 | plugin watcher | `watcher.py` (notices that the plugin folders changed), `discovery.py` (finds plugin files and reads their manifests) |
 | registry | `registry.py` (every plugin and its state), `lifecycle.py` (the only thing that loads and unloads), `installs.py` (what installing each plugin did) |
-| shared | `dispatch.py` (the one path every call takes: it joins the sandbox, the policy and the SDK), `paths.py` (every path, in one table), `store.py` (the kernel's JSON files), `log.py` (logging setup), `run.py` (the dispatcher, lifecycle and watcher started together), `__init__.py` (the front door plugins import) |
+| shared | `dispatch.py` (the one path every call takes: it joins the sandbox, the policy and the SDK), `observers.py` (who hears about calls and the kernel's events after the fact: a queue and a thread per observing plugin), `paths.py` (every path, in one table), `store.py` (the kernel's JSON files), `log.py` (logging setup), `run.py` (the dispatcher, lifecycle and watcher started together), `__init__.py` (the front door plugins import) |
 
 Only `__init__.py`, `plugin.py`, `sdk.py`, `sandbox.py`, `wire.py` and `loader.py`
 run inside a process box; they are stdlib-only and import nothing else from the
@@ -633,6 +647,8 @@ what a person is likely to change; the list is at the end.)
 | one call into a plugin | 300 s, unless the plugin sets `timeout` (up to 3600 s) | `CALL_TIMEOUT`, kernel/dispatch.py; `MAX_TIMEOUT`, kernel/plugin.py |
 | a plugin's `on_load` | 60 s, or the plugin's own `timeout` when that is longer, up to 10 minutes | `LOAD_TIMEOUT`, `LOAD_TIMEOUT_MAX`, kernel/boxes.py |
 | a box starting up (import and answer "ready") | 60 s | `START_TIMEOUT`, kernel/boxes.py |
+| events waiting for one observing plugin | 1,000; more are dropped and counted (`missed`) | `QUEUE`, kernel/observers.py |
+| what an event carries of a value | strings: 1,000 characters; lists and dicts: 100 items; bytes: their size | `CUT`, `ITEMS`, kernel/observers.py |
 | stopping: calls in flight, then `on_unload`, then exit | 5 s each | `STOP_GRACE`, kernel/boxes.py |
 | memory for a plugin in its own process | 4096 MB, unless it sets `memory_mb` (64 to 16384); applied on Linux only (macOS and Windows ignore it) | `MEMORY_MB`, kernel/boxes.py; `MAX_MEMORY_MB`, kernel/plugin.py |
 | requests one process may have waiting at once | 64 | `MAX_REQUESTS`, kernel/boxes.py |

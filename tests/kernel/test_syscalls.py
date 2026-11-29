@@ -73,7 +73,7 @@ def test_a_plugin_logs_under_its_own_name_which_the_kernel_supplies(d, logfile):
 # --- config and secrets --------------------------------------------------------------
 
 SETTINGS = '''
-from kernel import Plugin, capability
+from kernel import Plugin, capability, observe
 
 class Notes(Plugin):
     name = "notes"
@@ -82,8 +82,9 @@ class Notes(Plugin):
         "secret_api_key": {"default": "", "description": "the key"},
     }
 
-    def on_setting(self, sdk, name, value):
-        sdk.log.info(f"heard {name}={value} now {self.settings[name]}")
+    @observe("settings")
+    def heard(self, sdk, event):
+        sdk.log.info(f"heard {event['setting']}={event['value']} now {self.settings[event['setting']]}")
 
     @capability("notes")
     def limit(self, sdk) -> int:

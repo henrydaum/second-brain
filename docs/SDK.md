@@ -58,7 +58,7 @@ memory_mb = 512      # its memory ceiling (64 to 16384)
 ### A plugin
 
 ```python
-from kernel import Plugin, capability
+from kernel import Plugin, capability, observe
 
 
 class Notes(Plugin):
@@ -85,11 +85,9 @@ class Notes(Plugin):
     def on_unload(self, sdk):            # optional: release threads or sockets you started
         pass
 
-    def on_setting(self, sdk, name, value):   # optional: a setting was changed from outside (/config, another plugin)
-        pass                             # self.settings already holds the new value; runs as the plugin's own work
-
-    def on_plugins(self, sdk, changes):  # optional: plugins changed state, [{"name", "was", "state"}, ...]
-        pass                             # once per change of the lifecycle; may arrive out of order: re-read sdk.plugins.list()
+    @observe("settings")                 # optional: hear about something after the fact ("Observing")
+    def heard(self, sdk, event):         # here, a setting changed from outside (/config, another plugin)
+        pass                             # self.settings already holds event["value"]
 
     @capability("notes")                 # provides notes.search
     def search(self, sdk, query: str, limit: int = 10) -> list:
@@ -1162,6 +1160,101 @@ The kernel's own fs, net, proc, config, secrets, app and approvals are
 written with the same decorators and receive the same request, so
 kernel/syscalls/fs.py shows the contract you are writing to.
 
+## Observing
+
+A method marked `@observe` hears about things after they happen: calls made
+through the SDK, and two of the kernel's own events. It watches and never
+touches: what it answers is ignored, and if it raises, the warning is logged
+once (until it works again) and nothing else happens. The call it heard has
+already finished.
+
+```python
+from kernel import Plugin, observe
+
+
+class Drawer(Plugin):
+    name = "drawer"
+    description = "Remembers which files each conversation touched."
+    requires = ["db"]
+
+    @observe("fs.write", "fs.delete")
+    def touched(self, sdk, event):
+        """Write down each file a conversation changed."""
+        conversation = event["context"].get("conversation")
+        if conversation and event["ok"]:
+            sdk.db.write("INSERT INTO touched (conversation, call, path) VALUES (?, ?, ?)",
+                         [conversation, event["observed"], event["args"]["path"]])
+```
+
+**What it can name:**
+
+| name | hears |
+|---|---|
+| `"fs.write"` | every call to that method, a built-in or another plugin's (`"notes.delete"`) |
+| `"fs.*"` | every call to one capability |
+| `"*"` | every call |
+| `"plugins"` | plugins changing state |
+| `"settings"` | your own settings changed from outside (`/config`, another plugin); not your own writes |
+
+`secrets.*` is never observed: naming it fails at load, and `"*"` skips it. A
+built-in call that does not exist fails at load too: `@observe("fs.wirte")`
+gives "there is no built-in call fs.wirte; did you mean fs.write?". A plugin's
+method is not checked, since its plugin may load later. Write the method
+`(self, sdk, event)`, with `@observe` as its only decorator; one plugin may
+have several.
+
+**The event of a call** is the request a `@policy` receives, plus what
+happened:
+
+| key | meaning |
+|---|---|
+| `observed` | the call, `"fs.write"` |
+| `args` | its arguments by name. A `config.write` to a `secret_` setting shows `"(secret)"`, and the values of `headers` and `env` (`net.http`, `proc.start`) show `"(hidden)"` |
+| `caller` | `name`, `tree`, `trusted`, `description`, and `chain` such as `"user → agent → tools"` |
+| `context` | the tags on the call (`sdk.scope`), such as `{"conversation": "c12", "turn": 40}` |
+| `ok`, `error` | whether it worked; if not, `{"code", "message"}`: a refused call is heard too |
+| `result` | what it returned; a stream is heard when it is opened, and shows as `"(a stream)"` |
+| `approval` | how it was allowed: `"free"`, `"standing"` (an "always" answer), `"mode"` (the approval mode) or `"person"` (asked just now); `None` when it was refused |
+| `time`, `ms` | when it ended (`"2026-11-29 14:03:12"`) and how long it took |
+| `missed` | how many events you missed just before this one because you fell behind (0 nearly always) |
+
+Strings longer than 1,000 characters are cut, with the full length given;
+lists and dicts keep their first 100 items; bytes show only their size.
+
+**The event of `"plugins"`** is `{"observed", "time", "missed", "changes"}`,
+once for each thing the lifecycle does. `changes` is a list of `{"name",
+"was", "state"}`: `was` is `"new"` for a plugin just found, `state` is
+`"disposed"` for one whose file is gone, and `"active"` to `"active"` means it
+was reloaded, edited or restarted (a fresh instance). **The event of
+`"settings"`** is `{"observed", "time", "missed", "setting", "value"}`;
+`self.settings` already holds the new value.
+
+**When it runs.** Each observing plugin has one queue and is told in the
+order things happened, one event at a time, on a thread of the kernel's. A
+slow observer delays only itself. If it falls 1,000 events behind, new ones
+are dropped and counted in the next event's `missed`. It runs as the plugin's
+own work, with no tags: `sdk.caller` is `"plugin"` and `sdk.context` is empty.
+Who made the call it heard, and for what, are in `event["caller"]` and
+`event["context"]`.
+
+**You never hear what your own observing caused.** The work an observer does,
+and everything that work leads to (a thread it starts, a turn it begins), is
+not told back to it: an observer of `"fs.write"` that writes a file does not
+hear its own write. Other observers still hear it, and what *they* do about it
+is told back to neither of them, so two observers cannot keep each other going.
+A timer an observer sets is not: its ticks are the plugin's own work, as any
+tick is, and what they do is heard, by the observer too.
+
+Only calls made by plugins are heard: not the kernel's own, and not each
+item read from a stream.
+
+**What an observer can see.** It sees the arguments plugins pass each other.
+API keys are hidden where the kernel knows they are or carry secrets
+(`secrets.*`, a `config.write` to a `secret_` setting, request headers and a
+command's environment), but a key the person types into a
+dialog is a plain answer to `dialog.ask` and a plain argument to the method it
+is given to (KNOWN_ISSUES.md, KI-81). Keep what you need, not whole events.
+
 ## Asking the person
 
 ```python
@@ -1296,15 +1389,8 @@ over its time limit), it is started again, and the plugins that require it
 with it, up to 3 times; after that it stays `failed`. Saving its file, or loading it by hand, starts
 the count again.
 
-A plugin with `def on_plugins(self, sdk, changes)` hears when plugins change
-state, instead of polling `sdk.plugins.list()`: once for each thing the
-lifecycle does, with a list of `{"name", "was", "state"}` (`was` is `"new"`
-for a plugin just found, `state` is `"disposed"` for one whose file is gone;
-`"active"` to `"active"` means it was reloaded, edited or restarted: a fresh
-instance).
-It runs on a thread of its own as the plugin's own work, like `on_setting`.
-Two quick changes can arrive out of order, so read `sdk.plugins.list()` when
-the order matters.
+To hear when plugins change state instead of polling `sdk.plugins.list()`,
+observe `"plugins"` (see "Observing").
 
 ## Installing and uninstalling
 

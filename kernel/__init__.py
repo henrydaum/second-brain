@@ -5,7 +5,7 @@ capability'. It and the five files it reaches (plugin, sdk, and, for a box, sand
 wire, loader) are stdlib-only and the only kernel code that runs inside a box. The
 validator refuses every other kernel module in a plugin's or script's imports.
 """
-from kernel.plugin import Plugin, capability, policy
+from kernel.plugin import Plugin, capability, observe, policy
 from kernel.sdk import SDK, Denied, Failed, Handle, handle, when_closed
 
-__all__ = ["Plugin", "capability", "policy", "SDK", "Denied", "Failed", "Handle", "handle", "when_closed"]
+__all__ = ["Plugin", "capability", "observe", "policy", "SDK", "Denied", "Failed", "Handle", "handle", "when_closed"]

@@ -444,9 +444,13 @@ can read the handle's text, but sending it or revealing it is refused
   `storage = True` (a folder of its own, `sdk.paths.get("storage")`,
   written freely, made at install and deleted at uninstall: for a plugin's
   own files, such as a cache or an index, rather than the workspace).
-- **Hooks besides `on_load` / `on_unload`:** `on_setting(self, sdk, name,
-  value)` (one of its settings was changed from outside) and
-  `on_plugins(self, sdk, changes)` (plugins loaded, unloaded or failed).
+- **Hearing about things after they happen:** `@observe("fs.write")` on
+  `def heard(self, sdk, event)` hears every call to a method (`"fs.*"` or
+  `"*"` for more), with its arguments, result, caller and the conversation it
+  belongs to (`event["context"]`); `@observe("settings")` hears one of its own
+  settings changed from outside, and `@observe("plugins")` plugins loading,
+  unloading or failing. It can't change anything, and it never hears what its
+  own observing caused. docs/SDK.md, "Observing".
 - **Kinds:** `@capability("weather", kind="tool")` says what a method is
   for. Whoever cares about tools lists them with `sdk.kinds.list("tool")`
   and calls one with `sdk.kinds.call("tool", name, args)`. A member is an

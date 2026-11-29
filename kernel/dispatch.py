@@ -12,9 +12,11 @@ many boxes they pass through.
 """
 from __future__ import annotations
 
+import difflib
 import inspect
 import logging
 import threading
+import time
 from typing import Any, TYPE_CHECKING
 
 from kernel import kinds, syscalls
@@ -23,6 +25,7 @@ from kernel import security
 from kernel.dialogs import Answerer, Dialog, Dialogs
 from kernel.security import MAX_DEPTH, Chain, Policy, Question, Verdict
 from kernel.manifest import ManifestError, Method
+from kernel.observers import Observers
 from kernel.plugin import LABEL_MARK
 from kernel.sdk import Denied, Failed
 
@@ -60,6 +63,7 @@ class Dispatcher:
         self.boxes: dict[str, "Box"] = {}          # every running box, by name
         self.providers: dict[str, "Box"] = {}      # capability -> the box providing it
         self.offering: set["Box"] = set()          # boxes whose capabilities and approval modes are on offer
+        self.observers = Observers()               # who hears about calls after the fact (@observe)
         self._lock = threading.Lock()
 
     # --- who is here ----------------------------------------------------------
@@ -96,6 +100,11 @@ class Dispatcher:
                     kinds.check(manifest, known)
                 except ManifestError as e:
                     raise Failed(str(e), "invalid") from None
+                for n in (n for o in manifest.observers for n in o.names if "." in n and "*" not in n):
+                    if n.partition(".")[0] in self.reserved and n not in self.syscalls:   # a misspelt built-in call
+                        close = difflib.get_close_matches(n, self.syscalls, 1)
+                        raise Failed(f"@observe(\"{n}\"): there is no built-in call {n}"
+                                     + (f"; did you mean {close[0]}?" if close else ""), "invalid")
             for cap in box.provides:
                 if cap in self.reserved:
                     raise Failed(f"'{cap}' is provided by the kernel", "conflict")
@@ -106,6 +115,7 @@ class Dispatcher:
                 self.providers[cap] = box
             self.boxes[box.name] = box
             self.offering.add(box)
+        self.observers.add(box)
 
     def withdraw(self, box: "Box") -> None:
         """Hide a box's capabilities (first step of stopping it, or it died); what
@@ -114,6 +124,7 @@ class Dispatcher:
             for cap in [c for c, b in self.providers.items() if b is box]:
                 del self.providers[cap]
             self.offering.discard(box)
+        self.observers.remove(box)
         for obj in self.syscall_objects:
             dropper = getattr(obj, "_drop", None)
             if dropper:
@@ -175,7 +186,35 @@ class Dispatcher:
 
     # --- the path -------------------------------------------------------------
     def dispatch(self, chain: Chain, method: str, args: list, kwargs: dict, via: str = "") -> Any:
-        """'via': the kind this call was made through (sdk.kinds.call(via, method, args)), or ""."""
+        """'via': the kind this call was made through (sdk.kinds.call(via, method, args)), or "".
+        A plugin's call that someone observes is told to them when it ends, refused calls too."""
+        if not chain.links or method in Handles.METHODS or not self.observers.wants(method):
+            return self._dispatch(chain, method, args, kwargs, via, {})
+        seen, started = {}, time.monotonic()
+        try:
+            value = self._dispatch(chain, method, args, kwargs, via, seen)
+        except Exception as e:
+            self._observed(chain, method, kwargs, seen, started, error=e)
+            raise
+        self._observed(chain, method, kwargs, seen, started, value=value)
+        return value
+
+    def _observed(self, chain: Chain, method: str, kwargs: dict, seen: dict, started: float, value: Any = None,
+                  error: Exception | None = None) -> None:
+        """Tell the observers of 'method' how the call went. 'seen': what _dispatch found on the way."""
+        args = seen.get("args", kwargs)
+        if method == "config.write" and str(args.get("key", "")).rpartition(".")[2].startswith("secret_"):
+            args = {**args, "value": "(secret)"}
+        for hidden in ("headers", "env"):              # where a revealed key travels (net.http, proc.start)
+            if isinstance(args.get(hidden), dict):
+                args = {**args, hidden: {k: "(hidden)" for k in args[hidden]}}
+        approval = None if isinstance(error, Denied) else seen.get("approval") or "free"    # refused: not approved
+        error = error and {"code": getattr(error, "code", "error"), "message": str(error)}
+        self.observers.tell(method, {"args": args, **self._who(chain), "ok": error is None, "error": error,
+                                     "result": value, "approval": approval,
+                                     "ms": round((time.monotonic() - started) * 1000)}, chain)
+
+    def _dispatch(self, chain: Chain, method: str, args: list, kwargs: dict, via: str, seen: dict) -> Any:
         if len(chain.links) > MAX_DEPTH:
             raise Failed(f"calls nested more than {MAX_DEPTH} plugins deep: {chain}", "too_deep")
         if chain.read_only and method not in READ_ONLY:   # a plugin's policy may only read
@@ -186,10 +225,10 @@ class Dispatcher:
         if method in self.syscalls:
             fn, policy_fn = self.syscalls[method]
             caller = self.caller(chain)
-            named = _named(fn, caller, args, kwargs, method)
+            named = seen["args"] = _named(fn, caller, args, kwargs, method)
             if chain.links:                            # the kernel itself is not judged
                 verdict = policy_fn(caller, self._request(chain, method, named)) if policy_fn else security.FREE
-                self._check(chain, method, verdict, named, label=getattr(fn, LABEL_MARK, ""))
+                seen["approval"] = self._check(chain, method, verdict, named, label=getattr(fn, LABEL_MARK, ""))
             try:
                 value = fn(caller, *args, **kwargs)
                 return self.handles.keep(value, chain.caller) if inspect.isgenerator(value) else value
@@ -210,21 +249,23 @@ class Dispatcher:
         if len(chain.links) >= MAX_DEPTH:              # this call would make the chain one plugin longer
             raise Failed(f"calls nested more than {MAX_DEPTH} plugins deep: {chain} → {box.name}", "too_deep")
         if chain.links:
-            named = _by_name(box, method, args, kwargs)
-            self._check(chain, method, security.code(box.name, box.tree, box.report), named, call=f"run {method}",
-                        label=f"use the plugin '{box.name}'", via=via)
+            named = seen["args"] = _by_name(box, method, args, kwargs)
+            seen["approval"] = self._check(chain, method, security.code(box.name, box.tree, box.report), named,
+                                           call=f"run {method}", label=f"use the plugin '{box.name}'", via=via)
             if _policy_of(box, method):               # the plugin's own rule for this method
-                self._check(chain, method, self._judge_policy(box, method, named, chain), named,
-                            label=_label_of(box, method), via=via)
+                seen["approval"] = self._check(chain, method, self._judge_policy(box, method, named, chain), named,
+                                               label=_label_of(box, method), via=via) or seen["approval"]
         return box.call(method, args, kwargs, chain, timeout=box.timeout or CALL_TIMEOUT)
 
     def _request(self, chain: Chain, method: str, named: dict) -> dict:
         """What a built-in's policy is asked about — the same shape a plugin's
         policy receives: the arguments by name, who asks, and the person's
         standing answers for the method ({"allow": [...], "deny": [...]})."""
+        return {"args": named, "standing": security.standing(method), **self._who(chain)}
+
+    def _who(self, chain: Chain) -> dict:
         asker = self.boxes.get(chain.caller)
-        return {"args": named, "standing": security.standing(method),
-                "caller": {**(facts(asker) if asker else {"name": chain.caller}), "chain": str(chain)},
+        return {"caller": {**(facts(asker) if asker else {"name": chain.caller}), "chain": str(chain)},
                 "context": dict(chain.tags)}
 
     def _judge_policy(self, box: "Box", method: str, named: dict, chain: Chain) -> Verdict:
@@ -281,7 +322,7 @@ class Dispatcher:
         return syscalls.Caller(box.name, box.key, box.tree, chain, self)
 
     def _check(self, chain: Chain, method: str, verdict: Verdict, named: dict, call: str | None = None,
-               key: str | None = None, label: str = "", via: str = "") -> None:
+               key: str | None = None, label: str = "", via: str = "") -> str | None:
         """A call that isn't free must be written out in the caller's code (its
         grants: what the user is shown of it) — by name, or as the kind it was
         made through ("kind:tool"); then the policy decides."""
@@ -291,7 +332,7 @@ class Dispatcher:
         if caller is None or not (method in caller.grants or (via and f"kind:{via}" in caller.grants)):
             raise Denied(f"'{chain.caller}' calls {method}, which its code does not show; calls must be written "
                          f"out as sdk.<capability>.<method>(...)", "undeclared")
-        self.policy.check(chain, caller.key, call or method, verdict, named, facts(caller), key, label)
+        return self.policy.check(chain, caller.key, call or method, verdict, named, facts(caller), key, label)
 
 
 def _who_started(chain: Chain) -> str:

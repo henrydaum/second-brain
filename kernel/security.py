@@ -127,6 +127,7 @@ class Chain:
     read_only: bool = False                # a policy's chain: only the reading built-ins answer on it
     tags: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}), hash=False)   # read-only
     locked: str = ""                       # the first plugin along it that declares lockdown = True
+    observing: tuple[str, ...] = ()        # the plugins whose @observe caused this work: they don't hear of it
 
     @property
     def caller(self) -> str:
@@ -359,8 +360,9 @@ class Policy:
         return YOURS if self.chosen() == "lockdown" else ""
 
     def check(self, chain: Chain, who: str, call: str, verdict: Verdict, args: dict | None = None,
-              caller: dict | None = None, key: str | None = None, label: str = "") -> None:
-        """Return if the call may go ahead; raise Denied if not. 'label' is what
+              caller: dict | None = None, key: str | None = None, label: str = "") -> str | None:
+        """Return if the call may go ahead, saying how ("standing", "mode", "person"; None: it was
+        free); raise Denied if not. 'label' is what
         the call does in plain words, shown to the person instead of its name. 'caller' is what
         the kernel knows about the plugin asking (Question.data); 'key' is where
         this call's standing answers live (default: the method itself,
@@ -389,7 +391,7 @@ class Policy:
                 raise Denied(f"'{who}' may not {call}: you chose to always deny {_named_grant(key, denied)}", "refused")
             allowed = bool(covers) and (WHOLE in held["allow"] or all(c in held["allow"] for c in covers))
         if allowed:
-            return                                   # the person's own "always" outranks every mode, and any plugin
+            return "standing"                        # the person's own "always" outranks every mode, and any plugin
         why = self.locked(chain)
         # The person's own lockdown still lets through a question only they may
         # answer, so they can always switch it off; a plugin's lets nothing through.
@@ -398,9 +400,10 @@ class Policy:
                          f"lockdown ({why}): refused without asking", "lockdown")
         question = self._question(who, call, verdict, args, caller, chain, self.chosen(), key, covers, label)
         if not verdict.person and self._mode_allows(question, who, call):
-            return
+            return "mode"
         answer = self._ask_person(chain, question, who, call, verdict)
         self._record(answer, question, who, call)
+        return "person"
 
     @staticmethod
     def _question(who, call, verdict: Ask, args, caller, chain, mode, key, covers, label="") -> "Question":

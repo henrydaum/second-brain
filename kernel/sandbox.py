@@ -30,6 +30,7 @@ STREAM_NEXT = "__stream_next__"
 RELEASE = "__release__"
 OWN = "own:"                   # "own:_poll" runs the plugin's own method _poll: a thread it started, or a timer's tick
 POLICY = "policy:"             # "policy:notes.delete" runs the plugin's @policy for notes.delete with one request
+OBSERVE = "observe:"           # "observe:heard" runs the plugin's @observe method 'heard' with one event
 THREAD_STACK = 2 * 1024 * 1024    # bytes of stack reserved for each call's thread
 PRINTED_CAP = 1024 * 1024         # characters kept of what a script prints: the last ones
 PRINTED_TAIL = 2000               # ... and of what it had printed when it failed, added to the error
@@ -145,7 +146,7 @@ def prepare(box, module, msg: dict) -> None:
     """After loading: find the plugin class, check it provides exactly what its
     manifest says, and create it. Sets box.functions and box.instance."""
     if msg.get("mode", "plugin") == "script":
-        box.functions, box.instance, box.policies = {}, None, {}
+        box.functions, box.instance, box.policies, box.observers = {}, None, {}, {}
         return
     cls = getattr(module, msg["class_name"], None)
     if not (isinstance(cls, type) and issubclass(cls, Plugin)):
@@ -158,6 +159,7 @@ def prepare(box, module, msg: dict) -> None:
     if sorted(box.policies) != sorted(msg.get("policies", [])):
         raise Failed(f"the code has policies for {sorted(box.policies)} but its manifest says "
                      f"{sorted(msg.get('policies', []))}; it was not loaded", "mismatch")
+    box.observers = cls.observers()
     box.instance = cls(msg.get("settings") or {})
 
 
@@ -202,8 +204,11 @@ def _invoke(box, method: str, args: list, kwargs: dict) -> Any:
         finally:
             sys.stdout = sys.stderr
         return box.owned.export({"value": value, "printed": printed.getvalue()[-PRINTED_CAP:]})
-    if method in ("on_load", "on_unload", "on_install", "on_uninstall", "on_setting", "on_plugins"):
+    if method in ("on_load", "on_unload", "on_install", "on_uninstall"):
         return getattr(box.instance, method)(box.sdk, **kwargs)
+    if method.startswith(OBSERVE) and method[len(OBSERVE):] in box.observers:
+        box.observers[method[len(OBSERVE):]](box.instance, box.sdk, *args)
+        return None                                  # what an observer answers is ignored
     if method.startswith(POLICY):
         fn = box.policies.get(method[len(POLICY):])
         if fn is None:
@@ -263,6 +268,7 @@ class Child:
         self.instance: Plugin | None = None
         self.functions: dict[str, Any] = {}
         self.policies: dict[str, Any] = {}
+        self.observers: dict[str, Any] = {}
         self.sdk: SDK | None = None
         self.owned = Owned()
 

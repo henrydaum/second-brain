@@ -1,6 +1,6 @@
 # Known issues
 
-*The one list of known bugs, feature gaps and kernel cuts in Second Brain. Last full hunt: 2026-11-24. Last entry added: 2026-11-27 (KI-80, and the cuts and gaps rounds folded in: "Kernel cuts", "Feature gaps").*
+*The one list of known bugs, feature gaps and kernel cuts in Second Brain. Last full hunt: 2026-11-24. Last entry added: 2026-11-29 (KI-81 and KI-82, with @observe; before that the cuts and gaps rounds folded in: "Kernel cuts", "Feature gaps").*
 
 ## How this list works
 
@@ -76,7 +76,6 @@ Every open entry was reproduced by running it: in the two bug hunts of 2026-11-2
 | KI-42 | Low | discovery | **A broken workspace file named like a bundled plugin unloads the running bundled one.** By design, and a test pins it; listed because it is sharp. | leave, or ~6 lines |
 | KI-57 | Low | rules, fs | **A folder above the app's own code is an ordinary question**, so one yes, or yolo, lets `fs.delete` remove the checkout. The data folder's parents are refused outright; the checkout's are not. It bites only when the checkout is not under a parent of the data folder (with the default layout, both are under the home folder, which is refused). | 2 lines |
 | KI-60 | Low | registry, lifecycle | **For at least 50 ms after a box dies, the registry still names it as the provider.** A dependent added or reloaded in that window calls the dead provider in its `on_load`, is marked failed, and stays failed after the provider is back; it would normally wait as pending and load by itself. Rare: a crash and an edit of a dependent at the same moment. | 0 net lines: the provider lookup skips a record whose box is dead |
-| KI-79 | Low | lifecycle | **`on_plugins` can hear two quick changes out of order.** Each lifecycle order tells each listening plugin on a thread of its own (`Lifecycle._tell`), so a plugin unloaded and loaded again in two orders close together may hear "pending → active" before "active → pending", and keep a stale picture if it trusts the order. Calls of one plugin's hook can also run at once. Documented in SDK.md: read `sdk.plugins.list()` when the order matters. Left as it is by the owner's choice (2026-11-27). | ~5 lines: one queue and thread per listening plugin, told in order |
 | KI-63 | Low | syscalls | **A path through a symlink is read two ways.** `resolve_path` normalises `link/../x` textually before resolving, while the shell follows the link first. With a workspace symlink that points into the data folder, `cat link/../settings.json` is free under "always allow cat" and prints the file, and `tee` the same way overwrites the records. It needs the symlink to exist already; `fs.*` is not affected. | 0 net lines: normalise only where the last name is kept as typed |
 | KI-64 | Low | rules, docs | **An "always allow" for a command covers every flag of it, output flags included.** `git log -p` offers the answer "git log", which then frees `git log --output=FILE`, a write outside the workspace; `sort -o` likewise under "always allow sort". This is how a standing allow is defined (the name, with any flags); the documents do not say that a flag can write. | a sentence in POLICY.md; a real fix needs per-flag knowledge |
 | KI-66 | Low | docs | **POLICY.md overstates the `*` deny.** It says a standing deny of a whole method refuses every call to it. A question only the person may answer skips the standing answers by design, and a free call never reaches them. Reachable only by editing settings.json by hand. | one sentence |
@@ -84,6 +83,8 @@ Every open entry was reproduced by running it: in the two bug hunts of 2026-11-2
 | KI-68 | Low | dispatch | **The "too deep" message lists one name more than the chain may hold.** The limit (16 since 2026-11-25) is enforced as documented; the message prints the refused chain. One real extra link exists: a plugin at the last link that reads a stream it holds runs the generator one deeper, where every SDK call is refused. Harmless. | wording |
 | KI-71 | Low | boxes | **An inline call that overruns its timeout in its own Python leaks a kernel thread for good** (one waiting in an SDK call is cancelled and ends). KERNEL.md says an inline call can only be abandoned, and `_with_grace` leaves the thread running ("left running"); a bundled plugin that loops without touching the SDK then spins for ever, and each retry leaks another thread until the kernel stalls. Only a restart clears them. By design (a thread cannot be killed); listed because it is sharp, since an accidental loop in a bundled plugin is the ordinary way to meet it. | A doc line (prefer `subprocess = True` for bundled plugins that can loop), or a bounded pool for inline timeouts. About 8 lines for the pool. |
 | KI-80 | Low | lifecycle | **Whose work a plugin's `on_load` is depends on who loaded it.** At startup a thread started in `on_load` runs as the plugin's own work (KI-26's fix); after the person's `/plugins reload` the same thread runs as the person's (`sdk.caller` is `user`), with the person's standing answers. So a plugin can behave differently after a reload than after a restart. Seen by the gaps round (2026-11-25, before KI-26's fix), re-read against the code since, not re-run. | a design choice, not lines: root every `on_load` at the plugin |
+| KI-81 | Medium | dispatch, console | **An API key the person types can be seen by an observer.** `/model add` asks for the key with `dialog.ask`, and passes the answer to `anthropic.set_key` or `openai_compat.set_key`; both calls are heard in plain text by a plugin observing `"*"`, `"dialog.ask"` or the `set_key` method. A ledger that keeps whole events would then hold the key in a file or table the agent can read, and from there it could reach a model's context. The kernel hides only what it knows is secret: `secrets.*`, and a `config.write` to a `secret_` setting. Left as it is by the owner's choice (2026-11-29). | ~10 lines: a `secret` dialog type whose answer events and logs leave out, and arguments named `key` or `secret_*` hidden in events |
+| KI-82 | Low | boxes, observers | **A failing observer logs a full traceback on every event.** `kernel/observers.py` says "its observer ... failed" once until it works again, but the box logs every method that raises with its traceback (`Box._call`), so an observer of `"*"` that raises fills the log with one traceback per call. The same as a failing timer (Minor notes). Left as it is by the owner's choice (2026-11-29). | ~2 lines: no traceback for `observe:` calls |
 
 ## Open: the bundled plugins
 
@@ -125,7 +126,6 @@ Small things, not worth an ID each. Give one an ID when it starts to matter.
 - Ctrl-C or /quit in mid-turn gives about 10 seconds of silence.
 - Time spent inside `sdk.proc.run` or `net.http` counts against the calling plugin's own time limit.
 - A fact about the design: a plugin's pip packages go into whatever Python runs the app.
-- `on_setting` (kernel/boxes.py) and `on_plugins` (kernel/lifecycle.py) run on a raw `threading.Thread`: the two paths that dispatch plugin code off an unmanaged thread. Chained correctly today (the plugin's own work, waited), but a future edit could break the one-call-path, managed-threads discipline.
 - settings.json is re-parsed from disk on the security hot path (`security.standing`, `Policy.mode` and `Policy.chosen`, and `security.code` for untrusted plugins). "Read live" is the reason, but it is an O(1 file) on the hottest path if call volume grows.
 - `Dispatcher.provide` finds a kind definer by iterating `self.offering` (a set), while `kinds.definitions` sorts by name; the lifecycle's name-ordered loading makes it converge, so this is latent only.
 - One unanswered dialog blocks every later dialog and approval (`Dialogs.ask` holds one lock across an unbounded wait). By design ("one person"), but it stalls the whole surface while one question is open.
@@ -144,8 +144,8 @@ Small things, not worth an ID each. Give one an ID when it starts to matter.
 3. *(Closed 2026-11-24: `sdk.net.listen`, and the bundled `http` front end.)*
 4. *(Closed 2026-11-25: `/config` shows and changes any plugin's settings and secrets, running or not; `/permissions` lists and removes standing answers; a plugin's `on_setting` hook hears a change.)*
 5. *(Closed 2026-11-25: `/permissions` lists the standing answers and `/permissions remove <number>` takes one back, through `approvals.forget`.)*
-6. *(Closed 2026-11-27: `on_plugins(self, sdk, changes)` hears when plugins change state (out of order at times: KI-79). A plugin's own settings were already heard through `on_setting`, since 2026-11-25.)*
-7. **An observer or middleware** over another plugin's capability. About 45 lines. Not wanted: one plugin silently seeing and changing every call to `fs.write` makes the chain hard to reason about; where wrapping is wanted, the provider offers a hook kind, as `conversations` does.
+6. *(Closed 2026-11-27, redone 2026-11-29: `@observe("plugins")` hears when plugins change state, in order; `@observe("settings")` hears a plugin's own settings changed from outside. They replaced `on_plugins` and `on_setting`.)*
+7. *(Observers closed 2026-11-29: `@observe("fs.write")`, `"fs.*"` or `"*"` hears calls after the fact, and cannot change them; +223 kernel lines, kernel/observers.py.)* Middleware stays out: one plugin silently changing every call to `fs.write` makes the chain hard to reason about; where wrapping is wanted, the provider offers a hook kind, as `conversations` does.
 8. Smaller:
    - run-time tool registration (better in the agent plugin);
    - *(closed 2026-11-27: a private folder for a plugin's own state, `storage = True`)*;
@@ -168,7 +168,7 @@ Proved buildable on the SDK as it is: tool hooks, slash commands from plugins, s
 
 ## Kernel cuts
 
-*The cap is 10,000 lines (`wc -l main.py kernel/*.py kernel/syscalls/*.py`, docstrings and comments included). On 2026-11-27 the kernel is 9,729 lines: 271 left. The next door (feature gap 9) would cost roughly 50 to 100, so a cut should come first. The candidates come from the cuts round (CUTS.md, written at f786364 and 9,620 lines; "measured" there means the cut was made in a scratch copy and that area's tests run), brought up to date against the code. Like a bug, a cut is listed here and taken only when the owner picks it.*
+*The cap is 10,000 lines (`wc -l main.py kernel/*.py kernel/syscalls/*.py`, docstrings and comments included). On 2026-11-29, with `@observe`, the kernel is 9,952 lines: 48 left. The next door (feature gap 9) would cost roughly 50 to 100, so a cut should come first. The candidates come from the cuts round (CUTS.md, written at f786364 and 9,620 lines; "measured" there means the cut was made in a scratch copy and that area's tests run), brought up to date against the code. Like a bug, a cut is listed here and taken only when the owner picks it.*
 
 **Worth taking**, in order:
 
@@ -184,7 +184,6 @@ The first two together: about -230 to -370 lines, leaving 500 to 640 under the c
 
 | cut | lines | note |
 |---|---|---|
-| `on_plugins` (feature gap 6) | -11 | Nothing uses it yet; the app launcher was going to |
 | plugin-offered approval modes (`JUDGE_TIMEOUT`, plugins as members of the kind `approval_mode`) | about -110 | No bundled plugin offers one; tenet 4 names it, so the tenet would change too |
 | `autoload = False`, `subprocess = True` | about -17 | No bundled plugin sets either |
 | `approvals.in_force` | about -7 | No bundled caller |
@@ -207,6 +206,7 @@ The first two together: about -230 to -370 lines, leaving 500 to 640 under the c
 
 | ID | what it was | fixed |
 |---|---|---|
+| KI-79 | `on_plugins` could hear two quick changes out of order: each lifecycle order told each listening plugin on a thread of its own. `@observe("plugins")`, which replaced it, tells each observing plugin on one queue and one thread, in order (tests/kernel/test_observers.py). | 2026-11-29 |
 | KI-13 | A `proc.start` program outlived what started it: it survived its plugin's reload, deletion and uninstall. Now every program a plugin starts ends when the plugin stops (`Proc._drop`, at withdraw); one a script starts in the background still outlives the script, since a script ending is not its work going away. Kernel +3 lines. | 2026-11-27 |
 | KI-77 | On Windows, swapping a file or folder into place (`store.write`'s JSON records, the uninstall copy in `installs.keep_copy`, a renamed plugin's copy and storage) failed "Access denied" when a virus scanner or indexer had just opened what was written; a plugin then "failed to load". `store.replace` now retries for up to a second (`RETRY`). `tests/plugins` alone on 8 workers: 0 failed runs in 25, was 2 in about 25; the full suite on 20 workers: none in 3 runs, was a test or two most runs. Kernel +15 lines. | 2026-11-27 |
 | KI-20 | `on_load`, `on_install` and `on_uninstall` got 300 s, not the documented 60: a plugin that declares no `timeout` was given 300 by its manifest. Undeclared now means none: calls still get the kernel's 300 s, the hooks 60 s. | 2026-11-26 |

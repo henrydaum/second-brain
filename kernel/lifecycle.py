@@ -155,20 +155,19 @@ class Lifecycle:
             try:
                 self._tell(before)
             except Exception:  # noqa: BLE001 — the worker must outlive any one order
-                logger.exception("on_plugins could not be told")
+                logger.exception("the observers of plugins could not be told")
 
     def _states(self) -> dict[str, tuple[str, int]]:
         """Each plugin's state and box: a reload, an edit or a restart is active -> active with a new box."""
         return {n: (r.state.value, id(r.box)) for n, r in self.registry.records.items()}
 
     def _tell(self, before: dict[str, tuple[str, int]]) -> None:
-        """Every ACTIVE plugin with an on_plugins hook hears what one order changed, as its own work."""
+        """Every plugin observing "plugins" hears what one order changed."""
         now = self._states()
         changes = [{"name": n, "was": before[n][0] if n in before else "new", "state": now[n][0] if n in now else "disposed"}
                    for n in sorted(before.keys() | now.keys()) if before.get(n) != now.get(n)]
-        for r in self.registry.records.values() if changes and not self._closing else ():
-            if r.state is State.ACTIVE and "on_plugins" in r.manifest.hooks:
-                threading.Thread(target=r.box._hook, args=("on_plugins", {"changes": changes}), daemon=True).start()
+        if changes and not self._closing:
+            self.dispatcher.observers.tell("plugins", {"changes": changes})
 
     # --- what the orders do (worker thread only) ----------------------------------------------
     def _sync(self, hold: tuple[str, ...] = ()) -> Changes:

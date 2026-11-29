@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from kernel.plugin import MAX_LABEL, MAX_MEMORY_MB, MAX_TIMEOUT, NAME_RE, Plugin
+from kernel.plugin import EVENTS, MAX_LABEL, MAX_MEMORY_MB, MAX_TIMEOUT, NAME_RE, OBSERVED_RE, Plugin
 from kernel.sdk import SDK
 
 ENTRY = "plugin.py"                        # the entry file of a folder plugin
@@ -31,8 +31,9 @@ DECLARATIONS = ("name", "description", "requires", "pip", "settings", "autoload"
 BASE_NAMES = ("Plugin", "kernel.Plugin", "kernel.plugin.Plugin")
 CAPABILITY_NAMES = ("capability", "kernel.capability", "kernel.plugin.capability")
 POLICY_NAMES = ("policy", "kernel.policy", "kernel.plugin.policy")
-HOOKS = ("on_load", "on_unload", "on_install", "on_uninstall", "on_setting", "on_plugins")
-CONTRACT_NAMES = ("Plugin", "capability", "policy")
+OBSERVE_NAMES = ("observe", "kernel.observe", "kernel.plugin.observe")
+HOOKS = ("on_load", "on_unload", "on_install", "on_uninstall")
+CONTRACT_NAMES = ("Plugin", "capability", "observe", "policy")
 SDK_NAMES = ("Failed", "Denied", "available", "ask", "never", "caller", "context", "scope")   # sdk attributes that are not capabilities
 KIND_GRANT = "kind:"          # a grant "kind:tool": the code calls members of the kind 'tool' chosen at run time
 KIND_CALLS = ("kinds.call",)  # calling through a kind takes a literal kind name (kinds.list takes any: listing reaches nothing)
@@ -88,6 +89,13 @@ class Policy:
 
 
 @dataclass(frozen=True)
+class Observer:
+    """@observe("fs.write", "plugins") on def method(self, sdk, event)."""
+    names: tuple[str, ...]          # the calls ("fs.write", "fs.*", "*") and events ("plugins") it hears
+    name: str                       # the Python method that hears them
+
+
+@dataclass(frozen=True)
 class Manifest:
     path: Path                            # the file, or the folder
     name: str
@@ -107,6 +115,7 @@ class Manifest:
     digest: str = ""                      # one sha256 over all files: changes if any file changes
     kinds: dict[str, dict[str, Any]] = field(default_factory=dict)   # the kinds of method it defines (Plugin.kinds)
     policies: tuple[Policy, ...] = ()     # its own rules for its methods (@policy)
+    observers: tuple[Observer, ...] = ()  # what it hears about after the fact (@observe)
     autoload: bool = True                 # False: loaded only on request
     subprocess: bool = False              # True: always its own process
     timeout: float | None = None          # seconds one call into it may run; None: the kernel's CALL_TIMEOUT
@@ -193,7 +202,7 @@ def read(path: str | Path) -> Manifest:
         for extra in sorted(set(spec) - {"default", "description"}, key=str):    # a typo would be ignored without a word
             raise ManifestError(f"{at('settings')}: setting '{key}' has {extra!r}; a setting takes only 'default' and 'description'")
 
-    methods, hooks, policies = _methods(where, cls)
+    methods, hooks, policies, observers = _methods(where, cls)
     kinds = _kinds(at("kinds"), decl.get("kinds", {}))
     autoload, subprocess, lockdown = decl.get("autoload", True), decl.get("subprocess", False), decl.get("lockdown", False)
     for key in ("autoload", "subprocess", "lockdown", "storage"):
@@ -215,7 +224,7 @@ def read(path: str | Path) -> Manifest:
         path=path, name=name, class_name=cls.name, root=root, entry=entry, files=files,
         description=description, requires=tuple(requires), provides=tuple(provides),
         methods=tuple(methods), grants=tuple(sorted(grants)), pip=tuple(pip), settings=settings,
-        hooks=tuple(hooks), digest=_digest(files), kinds=kinds, policies=tuple(policies),
+        hooks=tuple(hooks), digest=_digest(files), kinds=kinds, policies=tuple(policies), observers=tuple(observers),
         autoload=autoload, subprocess=subprocess, timeout=timeout and float(timeout), memory_mb=memory_mb,
         lockdown=lockdown, storage=decl.get("storage", False),
     )
@@ -390,8 +399,8 @@ def _names(path: Path | str, key: str, value: Any) -> list[str]:
 
 # --- provided methods and hooks ---------------------------------------------
 
-def _methods(path: Path, cls: ast.ClassDef) -> tuple[list[Method], list[str], list[Policy]]:
-    methods, hooks, policies, seen = [], [], [], set()
+def _methods(path: Path, cls: ast.ClassDef) -> tuple[list[Method], list[str], list[Policy], list[Observer]]:
+    methods, hooks, policies, observers, seen = [], [], [], [], set()
     for node in cls.body:
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
@@ -401,10 +410,16 @@ def _methods(path: Path, cls: ast.ClassDef) -> tuple[list[Method], list[str], li
         if node.name in HOOKS:
             _not_async(at, node, f"def {node.name}(self, sdk):")
             a = node.args
-            shape = ["self", "sdk", *{"on_setting": ["name", "value"], "on_plugins": ["changes"]}.get(node.name, [])]
-            if [x.arg for x in a.args] != shape or a.vararg or a.kwarg or a.kwonlyargs or a.posonlyargs:
-                raise ManifestError(f"{at}: {node.name} must be written 'def {node.name}({', '.join(shape)}):'")
+            if [x.arg for x in a.args] != ["self", "sdk"] or a.vararg or a.kwarg or a.kwonlyargs or a.posonlyargs:
+                raise ManifestError(f"{at}: {node.name} must be written 'def {node.name}(self, sdk):'")
             hooks.append(node.name)
+        observe_marks = [d for d in node.decorator_list if _dotted(d) in OBSERVE_NAMES]
+        if observe_marks:
+            observers.append(_observer(at, node, observe_marks))
+            if node.name in seen:
+                raise ManifestError(f"{at}: method '{node.name}' is defined twice")
+            seen.add(node.name)
+            continue
         policy_marks = [d for d in node.decorator_list if _dotted(d) in POLICY_NAMES]
         if policy_marks:
             policies.append(_policy(at, node, policy_marks, policies))
@@ -431,7 +446,7 @@ def _methods(path: Path, cls: ast.ClassDef) -> tuple[list[Method], list[str], li
         if p.method not in provided:       # a policy judges one of its own plugin's methods, not another's
             raise ManifestError(f"{path}: @policy(\"{p.method}\") on '{p.name}' names no @capability method of this class; "
                                 f"a policy judges a method of its own plugin, e.g. @policy(\"{next(iter(provided), 'notes.delete')}\")")
-    return methods, hooks, policies
+    return methods, hooks, policies, observers
 
 
 def _not_async(at: str, node: ast.FunctionDef | ast.AsyncFunctionDef, shape: str) -> None:
@@ -463,6 +478,30 @@ def _policy(at: str, node: ast.FunctionDef | ast.AsyncFunctionDef, marks: list, 
             or a.kwonlyargs or a.posonlyargs or a.defaults:
         raise ManifestError(f"{at}: a policy must be written 'def {node.name}(self, sdk, request):'")
     return Policy(method, node.name, ast.get_docstring(node) or "")
+
+
+def _observer(at: str, node: ast.FunctionDef | ast.AsyncFunctionDef, marks: list) -> Observer:
+    """@observe("fs.write", ...) on def method(self, sdk, event)."""
+    _not_async(at, node, f"def {node.name}(self, sdk, event):")
+    if len(node.decorator_list) != 1:
+        raise ManifestError(f"{at}: '{node.name}' may carry @observe and no other decorator")
+    args = marks[0].args if isinstance(marks[0], ast.Call) and not marks[0].keywords else []
+    names = [a.value for a in args if isinstance(a, ast.Constant) and isinstance(a.value, str)]
+    if not args or len(names) != len(args):
+        raise ManifestError(f"{at}: @observe takes the calls or events it hears, e.g. @observe(\"fs.write\", \"plugins\")")
+    for n in names:
+        if n.startswith("secrets."):
+            raise ManifestError(f"{at}: secrets calls are never observed")
+        if not OBSERVED_RE.fullmatch(n):
+            raise ManifestError(f"{at}: @observe hears a call (\"fs.write\", \"fs.*\", \"*\") or one of "
+                                f"{', '.join(EVENTS)}, not {n!r}")
+    if node.name in RESERVED_METHODS:
+        raise ManifestError(f"{at}: '{node.name}' is reserved on Plugin; rename the method")
+    a = node.args
+    if [x.arg for x in a.args] != ["self", "sdk", "event"] or a.vararg or a.kwarg \
+            or a.kwonlyargs or a.posonlyargs or a.defaults:
+        raise ManifestError(f"{at}: an observer must be written 'def {node.name}(self, sdk, event):'")
+    return Observer(tuple(dict.fromkeys(names)), node.name)
 
 
 def _capability_of(at: str, mark: ast.AST, method: str) -> tuple[str, str, str, dict]:

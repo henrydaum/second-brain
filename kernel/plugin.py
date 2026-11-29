@@ -34,6 +34,9 @@ NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 
 CAPABILITY_MARK = "__capability__"
 POLICY_MARK = "__policy__"
+OBSERVE_MARK = "__observe__"
+EVENTS = ("plugins", "settings")    # what an observer may hear about besides calls
+OBSERVED_RE = re.compile(r"\*|[a-z][a-z0-9_]*\.(\*|[a-z][a-z0-9_]*)|" + "|".join(EVENTS))
 LABEL_MARK = "__label__"
 MAX_LABEL = 80                 # characters in a capability method's human-readable label
 MAX_TIMEOUT = 3600.0           # the longest 'timeout' a plugin may declare, in seconds
@@ -79,11 +82,24 @@ def policy(method_name: str) -> Callable[[Callable], Callable]:
     return mark
 
 
+def observe(*names: str) -> Callable[[Callable], Callable]:
+    """Mark a method that hears, after the fact, about the calls or events it names:
+    @observe("fs.write", "fs.*", "*", "plugins", "settings"), written (self, sdk, event).
+    Its answer is ignored and its failure only logged. docs/SDK.md, "Observing"."""
+    if not names or not all(isinstance(n, str) and OBSERVED_RE.fullmatch(n) for n in names):
+        raise TypeError(f'@observe names calls or events, e.g. @observe("fs.write") or @observe("plugins"), got {names!r}')
+
+    def mark(method: Callable) -> Callable:
+        setattr(method, OBSERVE_MARK, names)
+        return method
+    return mark
+
+
 class Plugin:
     """Base class for every plugin. The declarations below are plain literals the
     kernel reads without importing the code; 'provides' and 'grants' it works
     out itself. The hooks it calls (on_load, on_unload, on_install,
-    on_uninstall, on_setting), @capability and @policy methods and the kinds a
+    on_uninstall), @capability, @policy and @observe methods and the kinds a
     plugin may define are all in docs/SDK.md, "A plugin".
     """
 
@@ -124,3 +140,8 @@ class Plugin:
         """method name ("notes.delete") -> function, for every @policy on this class."""
         return {getattr(fn, POLICY_MARK): fn for fn in vars(cls).values()
                 if callable(fn) and getattr(fn, POLICY_MARK, None)}
+
+    @classmethod
+    def observers(cls) -> dict[str, Callable]:
+        """method's own name -> function, for every @observe on this class."""
+        return {a: fn for a, fn in vars(cls).items() if callable(fn) and getattr(fn, OBSERVE_MARK, None)}

@@ -1,0 +1,146 @@
+"""Observers. Tenet 13: an observer only watches. What it answers is ignored and its failure
+never fails the call; it hears in order; nobody hears what their own observing caused;
+secrets are never observed.
+"""
+
+import time
+
+import pytest
+
+from kernel import Failed, manifest
+from kernel.boxes import open_plugin
+from kernel.dispatch import Dispatcher
+from kernel.security import Chain
+from test_boxes import plugin
+
+WATCHER = '''
+from kernel import Plugin, capability, observe
+
+class Watcher(Plugin):
+    name = "watcher"
+    settings = {"secret_key": {"default": ""}}
+
+    def on_load(self, sdk):
+        self.heard = []
+
+    @observe("fs.write", "fs.delete")
+    def touched(self, sdk, event):
+        self.heard.append([event["observed"], event["args"]["path"], event["ok"], event["context"].get("conversation"),
+                           event["caller"]["chain"], event["approval"]])
+        sdk.fs.write("echo.txt", "its own work")          # never heard: its observing caused it
+        raise ValueError("an observer that fails")         # the call it heard is unaffected
+
+    @observe("*")
+    def everything(self, sdk, event):
+        if event["observed"].startswith(("config.", "secrets.", "net.")):
+            self.heard.append([event["observed"], event["args"], event["result"], event["approval"]])
+
+    @capability("watcher")
+    def heard_so_far(self, sdk) -> list:
+        return self.heard
+
+    @capability("watcher")
+    def keep_a_secret(self, sdk) -> str:
+        sdk.config.write("secret_key", "sk-123")
+        key = sdk.secrets.reveal("secret_key")
+        try:                                               # a new site asks, and nobody is there: refused, still heard
+            sdk.net.http("https://example.com/", headers={"Authorization": f"Bearer {key}"})
+        except sdk.Denied:
+            pass
+        return key
+'''
+
+
+@pytest.fixture
+def d(logfile):
+    d = Dispatcher()
+    yield d
+    for box in list(d.boxes.values()):
+        box.stop()
+
+
+def heard(box, count):
+    for _ in range(200):
+        got = box.call("watcher.heard_so_far")
+        if len(got) >= count:
+            return got
+        time.sleep(0.02)
+    return got
+
+
+@pytest.mark.parametrize("where", ("process", "inline"))
+def test_an_observer_hears_in_order_and_never_touches(d, where, logfile):
+    box = open_plugin(plugin("watcher", WATCHER), d, where=where)
+    turn = Chain("user", ("agent",)).tagged({"conversation": "c1"})
+    d.dispatch(turn, "fs.write", ["a.txt", "one"], {})
+    d.dispatch(turn, "fs.read", ["a.txt"], {})                       # not observed
+    with pytest.raises(Failed):
+        d.dispatch(turn, "fs.delete", ["missing.txt"], {})           # a call that fails is heard too
+    d.dispatch(turn, "fs.write", ["b.txt", "two"], {})
+    time.sleep(0.3)                                                  # time for anything it should not hear to arrive
+    assert heard(box, 3) == [["fs.write", "a.txt", True, "c1", "user → agent", "free"],
+                             ["fs.delete", "missing.txt", False, "c1", "user → agent", "free"],
+                             ["fs.write", "b.txt", True, "c1", "user → agent", "free"]]
+    assert logfile.read_text().count("its observer touched failed") == 1    # said once while it keeps failing
+
+
+@pytest.mark.parametrize("where", ("process", "inline"))
+def test_secrets_are_never_observed(d, where):
+    box = open_plugin(plugin("watcher", WATCHER), d, where=where)
+    assert box.call("watcher.keep_a_secret", chain=Chain("user")) == "sk-123"
+    got = heard(box, 2)
+    assert [h[0] for h in got] == ["config.write", "net.http"] and got[0][1]["value"] == "(secret)"
+    assert got[1][1]["headers"] == {"Authorization": "(hidden)"} and got[1][3] is None     # refused: not approved
+    assert "sk-123" not in str(got)
+    with pytest.raises(manifest.ManifestError, match="secrets calls are never observed"):
+        plugin("spy", WATCHER.replace('@observe("*")', '@observe("secrets.reveal")'))
+
+
+def test_a_misspelt_observer_is_refused_with_what_to_write(d):
+    with pytest.raises(Failed, match="did you mean fs.write"):
+        open_plugin(plugin("watcher", WATCHER.replace('"fs.delete"', '"fs.wirte"')), d)
+
+
+SEER = '''
+from kernel import Plugin, capability, observe
+
+class Seer(Plugin):
+    name = "seer"
+
+    def on_load(self, sdk):
+        self.heard = []
+
+    @observe("plugins")
+    def changed(self, sdk, event):
+        self.heard += [[c["was"], c["state"]] for c in event["changes"] if c["name"] == "z_db"]
+
+    @capability("seer")
+    def heard_so_far(self, sdk) -> list:
+        return self.heard
+'''
+
+
+def test_plugin_changes_are_heard_in_the_order_they_happened(logfile):
+    from kernel import paths
+    from kernel.lifecycle import Lifecycle
+    from test_lifecycle import source, write
+    paths.ensure_layout()
+    life = Lifecycle(Dispatcher())
+    write("seer", SEER)
+    write("z_db", source("z_db", ["db"]))
+    try:
+        life.start()
+        for _ in range(5):
+            life.unload("z_db", wait=False)
+            life.load("z_db", wait=False)
+        life.sync()                                          # waits behind the orders above
+        seen = []
+        for _ in range(200):
+            seen = life.dispatcher.dispatch(Chain("kernel"), "seer.heard_so_far", [], {})
+            if seen and seen[-1][1] == "active" and len(seen) >= 10:
+                break
+            time.sleep(0.02)
+        assert seen[-1][1] == "active" and all(a[1] == b[0] for a, b in zip(seen, seen[1:]))   # each from where the last left it
+    finally:
+        life.stop()
+        life.dispatcher.close()
