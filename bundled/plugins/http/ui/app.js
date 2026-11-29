@@ -534,7 +534,7 @@ function nextDialog() {
     }
   } else {
     const field = el("input");
-    field.type = dialog.type === "text" ? "text" : "number";
+    field.type = dialog.type === "text" ? "text" : dialog.type === "secret" ? "password" : "number";
     if (dialog.type === "integer") field.step = "1";
     if (dialog.default !== null && dialog.default !== undefined) field.value = dialog.default;
     input.append(field);
@@ -543,7 +543,7 @@ function nextDialog() {
     $("dialog-form").onsubmit = (e) => {
       e.preventDefault();
       const raw = field.value;
-      answer(dialog.type === "text" ? raw : dialog.type === "integer" ? parseInt(raw, 10) : Number(raw));
+      answer(dialog.type === "text" || dialog.type === "secret" ? raw : dialog.type === "integer" ? parseInt(raw, 10) : Number(raw));
     };
     actions.append(ok);
     setTimeout(() => field.focus(), 0);

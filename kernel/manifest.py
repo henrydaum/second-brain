@@ -490,8 +490,6 @@ def _observer(at: str, node: ast.FunctionDef | ast.AsyncFunctionDef, marks: list
     if not args or len(names) != len(args):
         raise ManifestError(f"{at}: @observe takes the calls or events it hears, e.g. @observe(\"fs.write\", \"plugins\")")
     for n in names:
-        if n.startswith("secrets."):
-            raise ManifestError(f"{at}: secrets calls are never observed")
         if not OBSERVED_RE.fullmatch(n):
             raise ManifestError(f"{at}: @observe hears a call (\"fs.write\", \"fs.*\", \"*\") or one of "
                                 f"{', '.join(EVENTS)}, not {n!r}")

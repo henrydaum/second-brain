@@ -503,7 +503,7 @@ class Http(Plugin):
             kind = dialog.get("type")
             fits = (any(answer == o["answer"] and type(answer) is type(o["answer"]) for o in dialog.get("options") or [])
                     if kind == "choice" else isinstance(answer, bool) if kind == "boolean" else isinstance(answer, str)
-                    if kind == "text" else isinstance(answer, (int, float) if kind == "number" else int) and not isinstance(answer, bool))
+                    if kind in ("text", "secret") else isinstance(answer, (int, float) if kind == "number" else int) and not isinstance(answer, bool))
             if not fits:
                 raise Refused(400, f"{{\"answer\": ...}} must be a {kind} answer to this question"
                               + (": one of " + ", ".join(json.dumps(o["answer"]) for o in dialog["options"]) if kind == "choice" else ""),

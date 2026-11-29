@@ -1064,7 +1064,7 @@ class Window(Plugin):
         if dialog["kind"] == "cancel":    # someone else answered dialog["id"]: take it down
             return None
         ...                               # show dialog["title"], dialog["body"]; dialog["type"] is
-        return answer                     # choice, boolean, text, number or integer; a choice's
+        return answer                     # choice, boolean, text, secret (text: hide it), number or integer; a choice's
                                           # answer is one of dialog["options"][i]["answer"]
 ```
 
@@ -1196,8 +1196,7 @@ class Drawer(Plugin):
 | `"plugins"` | plugins changing state |
 | `"settings"` | your own settings changed from outside (`/config`, another plugin); not your own writes |
 
-`secrets.*` is never observed: naming it fails at load, and `"*"` skips it. A
-built-in call that does not exist fails at load too: `@observe("fs.wirte")`
+A built-in call that does not exist fails at load: `@observe("fs.wirte")`
 gives "there is no built-in call fs.wirte; did you mean fs.write?". A plugin's
 method is not checked, since its plugin may load later. Write the method
 `(self, sdk, event)`, with `@observe` as its only decorator; one plugin may
@@ -1209,7 +1208,7 @@ happened:
 | key | meaning |
 |---|---|
 | `observed` | the call, `"fs.write"` |
-| `args` | its arguments by name. A `config.write` to a `secret_` setting shows `"(secret)"`, and the values of `headers` and `env` (`net.http`, `proc.start`) show `"(hidden)"` |
+| `args` | its arguments by name |
 | `caller` | `name`, `tree`, `trusted`, `description`, and `chain` such as `"user → agent → tools"` |
 | `context` | the tags on the call (`sdk.scope`), such as `{"conversation": "c12", "turn": 40}` |
 | `ok`, `error` | whether it worked; if not, `{"code", "message"}`: a refused call is heard too |
@@ -1220,6 +1219,14 @@ happened:
 
 Strings longer than 1,000 characters are cut, with the full length given;
 lists and dicts keep their first 100 items; bytes show only their size.
+
+**Secrets never reach an observer.** Wherever a secret appears in an event,
+in any argument or result, inside a longer string or not, it reads
+`(secret)`: `"Authorization": "Bearer (secret)"`. The kernel knows every
+secret there is, so it hides them by what they are, not by where they travel:
+the value of every `secret_` setting, and every answer to a dialog asked with
+`type="secret"` (below), stored or not. A secret shorter than 4 characters
+is not hidden; one that short would blank out ordinary words.
 
 **The event of `"plugins"`** is `{"observed", "time", "missed", "changes"}`,
 once for each thing the lifecycle does. `changes` is a list of `{"name",
@@ -1248,12 +1255,8 @@ tick is, and what they do is heard, by the observer too.
 Only calls made by plugins are heard: not the kernel's own, and not each
 item read from a stream.
 
-**What an observer can see.** It sees the arguments plugins pass each other.
-API keys are hidden where the kernel knows they are or carry secrets
-(`secrets.*`, a `config.write` to a `secret_` setting, request headers and a
-command's environment), but a key the person types into a
-dialog is a plain answer to `dialog.ask` and a plain argument to the method it
-is given to (KNOWN_ISSUES.md, KI-81). Keep what you need, not whole events.
+An observer still sees everything else plugins pass each other: keep what you
+need, not whole events.
 
 ## Asking the person
 
@@ -1261,9 +1264,15 @@ is given to (KNOWN_ISSUES.md, KI-81). Keep what you need, not whole events.
 folder = sdk.dialog.ask("Which folder?", "Where the export should go.", default="exports")
 fmt = sdk.dialog.ask("Format", type="choice", options=["md", "txt"])    # or [{"answer": "md", "label": "Markdown"}]
 n = sdk.dialog.ask("How many?", type="integer", default=10)            # also "boolean", "number"
+key = sdk.dialog.ask("Your API key", type="secret")                      # text, hidden as it is typed
 if sdk.dialog.approve("Email the summary to Ann?"):
     ...
 ```
+
+Ask for an API key, a token or a password with `type="secret"`: the answer is
+text, a front end that can hides it while it is typed, and no observer ever
+sees it ("Observing"). Store it in a `secret_` setting; don't log it or
+return it.
 
 `dialog.ask` returns the person's answer, or None if every answerer passed
 it over. There is no time limit: a question waits until it is answered. (A

@@ -12,6 +12,7 @@ import threading
 import time
 from typing import TYPE_CHECKING, Any
 
+from kernel import store
 from kernel.sdk import Handle
 from kernel.security import Chain
 
@@ -23,21 +24,34 @@ logger = logging.getLogger("kernel.observers")
 QUEUE = 1000        # events one plugin may fall behind by; more are dropped and counted
 CUT = 1000          # characters of a string an event carries; the rest is cut, and the length said
 ITEMS = 100         # items of a list or dict an event carries
+SHORTEST = 4        # characters a secret needs to be hidden; a shorter one would blank out ordinary words
 
 
-def cut(value: Any) -> Any:
-    """'value' as an event carries it: plain JSON, long strings cut, bytes as their size."""
+def cut(value: Any, secrets: tuple[str, ...] = ()) -> Any:
+    """'value' as an event carries it: plain JSON, every secret replaced, long strings cut,
+    bytes as their size."""
     if isinstance(value, str):
+        for secret in secrets:
+            value = value.replace(secret, "(secret)")
         return value if len(value) <= CUT else f"{value[:CUT]}...(cut at {CUT:,} characters of {len(value):,})"
     if isinstance(value, (bytes, bytearray)):
         return f"({len(value):,} bytes)"
     if isinstance(value, Handle):                      # its token is a generated id, never shown
         return "(a stream)" if value.stream else "(an object)"
     if isinstance(value, dict):
-        return {str(k): cut(v) for k, v in list(value.items())[:ITEMS]}
+        return {str(k): cut(v, secrets) for k, v in list(value.items())[:ITEMS]}
     if isinstance(value, (list, tuple)):
-        return [cut(v) for v in value[:ITEMS]]
-    return value if value is None or isinstance(value, (bool, int, float)) else cut(str(value))
+        return [cut(v, secrets) for v in value[:ITEMS]]
+    return value if value is None or isinstance(value, (bool, int, float)) else cut(str(value), secrets)
+
+
+def strings(value: Any) -> list[str]:
+    """Every string inside a setting's value: a secret may be a dict of tokens."""
+    if isinstance(value, dict):
+        return [s for v in value.values() for s in strings(v)]
+    if isinstance(value, list):
+        return [s for v in value for s in strings(v)]
+    return [value] if isinstance(value, str) else []
 
 
 def matches(pattern: str, name: str) -> bool:
@@ -91,7 +105,15 @@ class Observers:
 
     def __init__(self) -> None:
         self.feeds: dict["Box", Feed] = {}
+        self.answers: set[str] = set()                 # answers to secret dialogs: kept in memory, never written
         self._lock = threading.Lock()
+
+    def secrets(self) -> tuple[str, ...]:
+        """Every secret the kernel knows: the stored secret_ settings' values, and the answers to
+        secret dialogs. The longest first, so one that contains another is hidden whole."""
+        stored = [v for k, v in store.read("settings").items() if k.rpartition(".")[2].startswith("secret_")]
+        found = {s for s in strings(stored) + list(self.answers) if len(s) >= SHORTEST}
+        return tuple(sorted(found, key=len, reverse=True))
 
     def add(self, box: "Box") -> None:
         with self._lock:
@@ -107,14 +129,15 @@ class Observers:
 
     def wants(self, name: str) -> bool:
         """Does anyone hear about this call? Asked on every call, so cheap when nobody observes."""
-        return bool(self.feeds) and not name.startswith("secrets.") and any(f.hears(name) for f in self.feeds.values())
+        return bool(self.feeds) and any(f.hears(name) for f in self.feeds.values())
 
     def tell(self, name: str, data: dict, chain: Chain | None = None, only: "Box | None" = None) -> None:
-        """Put one event before every plugin that hears about 'name' ('only' alone, if given),
-        except those whose own observing caused it."""
+        """Put one event, every secret in it hidden, before every plugin that hears about 'name'
+        ('only' alone, if given), except those whose own observing caused it."""
         observing = chain.observing if chain else ()
-        event = {"observed": name, "time": time.strftime("%Y-%m-%d %H:%M:%S"), **cut(data)}
-        for box, feed in self.feeds.items():
-            if (only is None or box is only) and box.name not in observing:
-                for method in feed.hears(name):
-                    feed.put(method, event, observing)
+        hearing = [(feed, method) for box, feed in self.feeds.items()
+                   if (only is None or box is only) and box.name not in observing for method in feed.hears(name)]
+        if hearing:
+            event = {"observed": name, "time": time.strftime("%Y-%m-%d %H:%M:%S"), **cut(data, self.secrets())}
+            for feed, method in hearing:
+                feed.put(method, event, observing)

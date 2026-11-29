@@ -33,7 +33,7 @@ logger = logging.getLogger("kernel.dialogs")
 CANCEL_TIMEOUT = 10.0      # seconds a dialog plugin may take to hear a dialog was cancelled
 POLL = 0.5                 # seconds between looks at whether the kernel is stopping or a dialog plugin went away
 MAX_TEXT = 100_000         # longest text answer
-TYPES = ("choice", "boolean", "text", "number", "integer")
+TYPES = ("choice", "boolean", "text", "secret", "number", "integer")    # secret: text never shown or observed
 
 _ids = itertools.count(1)
 
@@ -44,7 +44,7 @@ Answerer = Callable[["Dialog"], Any]
 class Dialog:
     """One question for the person. 'kind' is "approval" (the kernel asks leave
     for a call) or "input" (a plugin asks); 'type' is the answer's: "choice" (one
-    of 'options': [{"answer", "label"}]), "boolean", "text", "number", "integer".
+    of 'options': [{"answer", "label"}]), "boolean", "text", "secret", "number", "integer".
     'detail' is the whole request as plain data for an approval (Question.data),
     and who asks for input ({"who", "chain"}); 'question' is the Question itself
     (native answerers only)."""
@@ -69,7 +69,7 @@ class Dialog:
             return any(answer == o["answer"] and type(answer) is type(o["answer"]) for o in self.options)
         if self.type == "boolean":
             return isinstance(answer, bool)
-        if self.type == "text":
+        if self.type in ("text", "secret"):
             return isinstance(answer, str) and len(answer) <= MAX_TEXT
         if self.type == "integer":
             return isinstance(answer, int) and not isinstance(answer, bool)

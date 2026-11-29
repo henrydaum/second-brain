@@ -317,10 +317,11 @@ CPU-heavy inline plugin slows every call in the app; give such a plugin
   nobody observes the method, one check and the call goes straight on. The
   chain's `observing` names the plugins whose observer did the work, and an
   event is never told to them, so an observer cannot hear itself and two
-  cannot feed each other. `secrets.*` is never observed; a `config.write` to
-  a `secret_` setting is heard with `(secret)` for its value, and the values of
-`headers` and `env` (where a revealed key travels) as `(hidden)`. Calls with no
-  plugin on the chain (the kernel's own) and stream reads are not observed.
+  cannot feed each other. Secrets are hidden by value, wherever they appear:
+  every string an event carries has each stored `secret_` setting's value,
+  and each answer to a `type="secret"` dialog (kept in memory only), replaced
+  by `(secret)`. Calls with no plugin on the chain (the kernel's own) and
+  stream reads are not observed.
 - A box may have at most 64 requests waiting on the kernel and 128 calls
   running in it; more are refused (`busy`) rather than queued, because a
   queue can deadlock when A calls B, B calls back into A, and every slot in A

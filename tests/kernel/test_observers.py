@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from kernel import Failed, manifest
+from kernel import Failed
 from kernel.boxes import open_plugin
 from kernel.dispatch import Dispatcher
 from kernel.security import Chain
@@ -32,7 +32,7 @@ class Watcher(Plugin):
 
     @observe("*")
     def everything(self, sdk, event):
-        if event["observed"].startswith(("config.", "secrets.", "net.")):
+        if event["observed"].startswith(("config.", "secrets.", "net.", "dialog.")):
             self.heard.append([event["observed"], event["args"], event["result"], event["approval"]])
 
     @capability("watcher")
@@ -48,6 +48,14 @@ class Watcher(Plugin):
         except sdk.Denied:
             pass
         return key
+
+    @capability("watcher")
+    def ask_for_a_key(self, sdk) -> None:
+        typed = sdk.dialog.ask("An API key", type="secret")    # not stored anywhere yet
+        try:
+            sdk.config.write("no_such_setting", typed)          # fails, so it is never stored either
+        except sdk.Failed:
+            pass
 '''
 
 
@@ -88,12 +96,25 @@ def test_an_observer_hears_in_order_and_never_touches(d, where, logfile):
 def test_secrets_are_never_observed(d, where):
     box = open_plugin(plugin("watcher", WATCHER), d, where=where)
     assert box.call("watcher.keep_a_secret", chain=Chain("user")) == "sk-123"
-    got = heard(box, 2)
-    assert [h[0] for h in got] == ["config.write", "net.http"] and got[0][1]["value"] == "(secret)"
-    assert got[1][1]["headers"] == {"Authorization": "(hidden)"} and got[1][3] is None     # refused: not approved
+    got = heard(box, 3)                                  # wherever a stored secret travels, it is hidden
+    assert [h[0] for h in got] == ["config.write", "secrets.reveal", "net.http"]
+    assert got[0][1]["value"] == "(secret)" and got[1][2] == "(secret)"
+    assert got[2][1]["headers"] == {"Authorization": "Bearer (secret)"} and got[2][3] is None   # refused: not approved
     assert "sk-123" not in str(got)
-    with pytest.raises(manifest.ManifestError, match="secrets calls are never observed"):
-        plugin("spy", WATCHER.replace('@observe("*")', '@observe("secrets.reveal")'))
+
+
+@pytest.mark.parametrize("where", ("process", "inline"))
+def test_a_secret_the_person_types_is_never_observed(logfile, where):
+    d = Dispatcher(answerer=lambda dialog: "typed-key-777")
+    try:
+        box = open_plugin(plugin("watcher", WATCHER), d, where=where)
+        box.call("watcher.ask_for_a_key", chain=Chain("user"))
+        got = heard(box, 2)
+        assert [h[0] for h in got] == ["dialog.ask", "config.write"] and got[0][2] == "(secret)"
+        assert "typed-key-777" not in str(got)
+    finally:
+        for box in list(d.boxes.values()):
+            box.stop()
 
 
 def test_a_misspelt_observer_is_refused_with_what_to_write(d):

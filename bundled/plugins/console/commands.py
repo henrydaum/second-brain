@@ -179,7 +179,7 @@ def settings(console, sdk, conversation, args):
     if name.startswith("secret_"):                       # never typed on the command line: it would be recorded
         if value:
             return "a secret is not typed after the command (it would be kept in the conversation); run it without a value"
-        answer = sdk.dialog.ask(f"{plugin}: {spec.get('description') or name}", SECRET_NOTE)
+        answer = sdk.dialog.ask(f"{plugin}: {spec.get('description') or name}", SECRET_NOTE, type="secret")
         if answer is None or not str(answer).strip():
             return f"{plugin}.{name} is unchanged"
         sdk.config.write(f"{plugin}.{name}", str(answer).strip())

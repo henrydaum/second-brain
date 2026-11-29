@@ -35,11 +35,15 @@ class DialogSyscall:
     def ask(self, caller: Caller, title: str, body: str = "", type: str = "text",
             options: list | None = None, default: Any = None) -> Any:
         """Ask the person a question and return the answer, or None if nobody
-        answered. type: "text" (default), "choice" (one of 'options': strings,
-        or {"answer", "label"}), "boolean", "number" or "integer". 'default' is
-        the answer to suggest."""
+        answered. type: "text" (default), "secret" (text such as an API key: front
+        ends hide it, and no observer ever sees it), "choice" (one of 'options':
+        strings, or {"answer", "label"}), "boolean", "number" or "integer".
+        'default' is the answer to suggest."""
         dialog = self._dialog(caller, title, body, type, options, default)
-        return self._ask(caller, dialog)
+        answer = self._ask(caller, dialog)
+        if type == "secret" and isinstance(answer, str):     # maybe not stored yet: hidden from observers by value
+            caller.dispatcher.observers.answers.add(answer)
+        return answer
 
     @capability("dialog", label="ask for your yes or no")
     def approve(self, caller: Caller, reason: str) -> bool:
