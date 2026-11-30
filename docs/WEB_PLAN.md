@@ -347,7 +347,11 @@ Every page runs in an iframe, bundled or not. Uniform boxing keeps a page's CSS 
    - **Reads.** Every `sb.call` read is cached by its arguments. The cached answer shows at once and refreshes in the background. The cache refreshes:
      - when the page comes back into view;
      - when an event the page subscribes to arrives;
-     - whenever a call to the same plugin returns after a write.
+     - whenever a call to the same plugin returns after a write;
+     - **whenever anyone else uses the page's plugin.** The http plugin observes calls (`@observe("*")`), and when one reaches a plugin that has an open page, it tells that page to refetch. So a History page refreshes when the agent restores a checkpoint.
+       - The filter must be cheap: calls to plugins with no open page are dropped at once.
+       - An observer can't tell a read from a write, so a page may refetch a little more often than needed, which is harmless.
+       - Calls that came from the page itself are skipped, since the page already knows.
    - **Writes.** Every call carries an ID made on the device. The http plugin remembers recent IDs and answers a repeat with the first answer, so a retry never runs a method twice. Writes made offline wait in a queue and show as "sending".
    - The remembered IDs live in the http plugin's memory and are lost when it reloads, so a retry that arrives just after a reload could run twice. That's rare and accepted for now. It goes in `docs/KNOWN_ISSUES.md` when this is built.
 3. **Instant writes, for chat only.** Your message appears immediately with its ID made on the device, survives going offline, and is confirmed by the server's event.
@@ -394,6 +398,8 @@ Every page runs in an iframe, bundled or not. Uniform boxing keeps a page's CSS 
 - The push plugin observes what's already there:
   - a dialog waiting for the person;
   - a turn ending in a conversation no device is showing (the existing `notice`).
+
+  *To check before building:* which calls these are, and whether an observer hears them. A dialog is raised by the kernel, and it isn't yet confirmed that an observer hears it. If not, the http plugin, which already receives every dialog, tells the push plugin.
 - Other plugins may call `push.send(title, body, url)`.
 - Nothing is sent while a device has the app open and visible.
 - `tag` collapses repeats.
@@ -450,7 +456,7 @@ Because a page is plain files in a fixed shape, a weak model can write one. Beca
   - compaction markers;
   - the activity line while a reply runs;
   - the copy/time/file-count footer;
-  - files each reply touched, and the files drawer;
+  - files each reply touched, and the files drawer. These come from the bundled `files` plugin, which already records them by observing file changes with each call's conversation and turn. The chat page reads from it rather than tracking files itself;
   - attachments and uploads with thumbnails, and voice notes;
   - the model picker and the approval-mode picker;
   - the slash-command panel with its forms.
@@ -458,13 +464,18 @@ Because a page is plain files in a fixed shape, a weak model can write one. Beca
   Sync is tier 3. Files open in the file viewer panel.
 - **Settings:** grouped rows, with sub-pages for complex settings such as models and providers. The old settings dialog becomes a page.
 - **File viewer:** any modality: text, code, markdown with preview, image, audio, video, PDF. Also works as a panel. The old `file-view.tsx` is the reference for each type.
+  - **Later: watching the agent work.** An open file viewer updates live while the agent edits that file. The http plugin already observes `fs.*` and `proc.run` for hot reload, and passes along changes to any file an open viewer is showing.
 - **Workspace:** browse the agent's workspace with an address bar, open files, and "mention in chat" (`sb.say`). Also works as a panel inside chat.
 - **History** (the `vcs` plugin): checkpoints matched to agent messages, diffs over time, restore.
 - **Store:** discover and install plugins.
 - **Usage:** tokens in and out, cached in and out, cache %. Needs token tracking in the bundled plugins.
 - **The live tree graphic on home:** a view of the index.
 
-Bundled-plugin work these depend on: token tracking, `vcs` checkpoints linked to conversation nodes, and the conversation store as a DAG that accepts node IDs made on the device.
+Bundled-plugin work these depend on:
+
+- **Token tracking, in the model backends.** An observer can't do this: a model reply comes back as a stream, and an observer sees a stream only when it opens, not what's in it.
+- **`vcs` checkpoints linked to conversation nodes.** The `vcs` plugin observes file-changing calls (`fs.*`, `proc.run`). Each carries the call's `conversation` and `turn` tags, so every checkpoint can record the turn that caused it. That's the same pattern the `files` plugin uses.
+- **The conversation store as a DAG** that accepts node IDs made on the device.
 
 ## Steps
 
@@ -497,6 +508,7 @@ Each step ends with something to try on a phone and on a desktop.
 6. **The rest.**
    - Workspace, History, Store, Usage, panels inside chat, the command bar, the tree graphic, the convergence test across all of it.
 7. **Push notifications**, last and on their own.
+   - First, settle which observed calls mean "a dialog is waiting" and "a turn ended unseen" (see "Push notifications").
    - The `push` plugin, `push.js` and `push-sw.js`, and the push page.
    - **Done when:**
      - an approval asked while the phone is locked arrives as a notification, and tapping it opens the dialog;
