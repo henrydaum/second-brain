@@ -131,6 +131,34 @@ class Registry:
         return [r for r in self.records.values()
                 if r.state in (State.ACTIVE, State.LOADING) and record.name in r.against.values()]
 
+    def stops(self, name: str) -> list[str]:
+        """The running plugins that stop when this one does: its dependents, theirs, and so on."""
+        out: list[str] = []
+        todo = [name]
+        while todo:
+            record = self.records.get(todo.pop())
+            for d in self.dependents(record) if record else []:
+                if d.name != name and d.name not in out:
+                    out.append(d.name)
+                    todo.append(d.name)
+        return out
+
+    def needs(self, name: str) -> list[str]:
+        """The plugins the person turned off that must come on for this one to load, each after those it needs.
+        A capability that a plugin still on could provide is left to it; of several off, the one ready() takes."""
+        off, out, seen = installs.disabled(), [], {name}
+        def walk(record: Record) -> None:
+            for cap in self.missing(record):
+                found = sorted((r for r in self.records.values() if cap in r.provides and r.manifest),
+                               key=lambda r: (r.tree != "bundled", r.clashed, r.name))
+                if found and not any((r.name not in off and r.state is not State.FAILED) or r.name in seen for r in found):
+                    seen.add(found[0].name)
+                    walk(found[0])
+                    out.append(found[0].name)
+        if name in self.records:
+            walk(self.records[name])
+        return out
+
     def stale(self) -> list[Record]:
         """ACTIVE plugins whose requirements are no longer met by the providers they loaded against."""
         out = []

@@ -313,6 +313,31 @@ def test_turned_off_stays_off_through_restarts_and_edits_and_leaves_no_trace(lif
     life.dispatcher.close()
 
 
+def test_on_and_off_carry_what_depends_and_say_so(life, asker):
+    write("base", source("base", hooks=False))
+    write("mid", source("mid", hooks=False, extra="requires = ['base']\n"))
+    write("top", source("top", hooks=False, extra="requires = ['mid']\n"))
+    write("admin", ADMIN)
+    life.start()
+    asker.answers = ["once"]
+    assert sorted(call(life, "admin.disable", "base")["also"]) == ["mid", "top"]
+    assert "'mid' and 'top'" in asker.asked[-1].detail          # the person is told what stops with it
+    assert state(life, "top")["state"] == "pending" and state(life, "top")["enabled"]   # stopped, not turned off
+    asker.answers = ["once"]
+    call(life, "admin.disable", "mid")
+    asker.answers = ["no"]
+    with pytest.raises(Denied):
+        call(life, "admin.enable", "top")
+    assert installs.disabled() == ["base", "mid"]               # a no turns nothing on
+    asker.answers = ["once"]
+    assert call(life, "admin.enable", "top")["also"] == ["base", "mid"]    # what it needs, needed first
+    assert "'base' and 'mid'" in asker.asked[-1].detail
+    assert all(state(life, n)["state"] == "active" for n in ("base", "mid", "top")) and installs.disabled() == []
+    asked = len(asker.asked)
+    call(life, "admin.enable", "top")                           # nothing to bring: no question
+    assert len(asker.asked) == asked
+
+
 # --- the startup sweep ------------------------------------------------------------------------
 
 def test_startup_sweep_uninstalls_a_plugin_removed_while_away(life):

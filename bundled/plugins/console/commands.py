@@ -162,10 +162,12 @@ def plugins(console, sdk, conversation, args):
     name = name.strip()
     if what == "disable" and name:
         p = sdk.plugins.disable(name)
-        return f"{p['name']}: turned off; /plugins enable {p['name']} turns it back on"
+        stopped = f"; {', '.join(p['also'])} stopped with it" if p.get("also") else ""
+        return f"{p['name']}: turned off{stopped}; /plugins enable {p['name']} turns it back on"
     if what == "enable" and name:
         p = sdk.plugins.enable(name)
-        return f"{p['name']}: {p['state']}" + (f"  {p['error']}" if p.get("error") else "")
+        also = f"  (also turned on: {', '.join(p['also'])})" if p.get("also") else ""
+        return f"{p['name']}: {p['state']}{also}" + (f"  {p['error']}" if p.get("error") else "")
     lines = []
     for p in sdk.plugins.list():
         off = not p.get("enabled", True)

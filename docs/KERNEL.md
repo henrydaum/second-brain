@@ -552,8 +552,8 @@ As SDK methods:
 | `plugins.load(name)` | free | load a pending or failed plugin (not one turned off: `enable` does that) |
 | `plugins.unload(name)` | free | unload it, dependents first; it stays unloaded until `load` or an edit |
 | `plugins.reload(name)` | free | unload then load |
-| `plugins.disable(name)` | asks, unless it is the caller's own | turn it off: unload it, and keep it unloaded through restarts and edits |
-| `plugins.enable(name)` | free | turn it back on and load it |
+| `plugins.disable(name)` | asks, unless it is the caller's own | turn it off: unload it, and keep it unloaded through restarts and edits; what needs it stops until it is back |
+| `plugins.enable(name)` | free, unless it needs plugins that are off | turn it back on and load it, with the plugins it needs that were off |
 | `plugins.install(name)` | free; pip packages ask | install a plugin now, or bring its install up to date |
 | `plugins.uninstall(name)` | always | unload it, run `on_uninstall`, remove its settings and the packages it installed |
 | `app.shutdown()`, `app.restart()` | always | unload everything and stop, or start again |

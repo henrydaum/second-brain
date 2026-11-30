@@ -81,21 +81,40 @@ class Plugins:
 
     @capability("plugins", label="turn a plugin on")
     def enable(self, caller: Caller, name: str) -> dict:
-        """Turn a plugin back on: take it off the disabled list and load it. Answers its entry from list()."""
+        """Turn a plugin back on: take it off the disabled list and load it, with the plugins it needs
+        that were turned off too. Answers its entry from list(), with 'also': the others turned on."""
         return self._order(caller, "enable", name)
 
     @capability("plugins", label="turn a plugin off")
     def disable(self, caller: Caller, name: str) -> dict:
         """Turn a plugin off: unload it (what needs it unloads first) and keep it unloaded
-        through restarts and edits, until enable(). Uninstalling it, or deleting its files, forgets this."""
+        through restarts and edits, until enable(). Uninstalling it, or deleting its files, forgets this.
+        'also' in the answer names what stopped with it; those come back when it does."""
         return self._order(caller, "disable", name)
+
+    @policy("plugins.enable")
+    def enable_policy(self, caller: Caller, request: dict) -> Verdict:
+        """Free, unless it needs plugins that were turned off: then it asks, naming them."""
+        life, name = caller.dispatcher.lifecycle, request["args"].get("name")
+        if life is None:
+            return FREE                              # the call itself then fails: nothing manages plugins
+        with life._lock:                             # records are not added or removed while we read
+            also = life.registry.needs(name)
+        one = len(also) == 1
+        return Ask(f"Turn on '{name}'", f"it needs {_names(also)}, which {'is' if one else 'are'} "
+                   f"turned off: {'it comes' if one else 'they come'} on too") if also else FREE
 
     @policy("plugins.disable")
     def disable_policy(self, caller: Caller, request: dict) -> Verdict:
-        """Turning off another plugin asks: it stays off at every start. Your own is free."""
-        name = request["args"].get("name")
-        return FREE if name == caller.name else \
-            Ask(f"Turn off '{name}'", "unload it now and keep it unloaded at every start, until it is turned on again")
+        """Turning off another plugin asks, naming what stops with it: it stays off at every start. Your own is free."""
+        life, name = caller.dispatcher.lifecycle, request["args"].get("name")
+        if name == caller.name or life is None:
+            return FREE
+        with life._lock:
+            stops = life.registry.stops(name)
+        s = "s" if len(stops) == 1 else ""
+        return Ask(f"Turn off '{name}'", "unload it now and keep it unloaded at every start, until it is turned on again"
+                   + (f"; {_names(stops)} need{s} it and stop{s} with it" if stops else ""))
 
     @capability("plugins", label="reload a plugin")
     def reload(self, caller: Caller, name: str) -> dict:
@@ -156,6 +175,12 @@ class Plugins:
         kwargs = {"wait": wait} if what in ("unload", "disable") else {"wait": wait, "chain": caller.chain}
         done = getattr(life, what)(name, **kwargs)
         return done or {**life.registry.describe(life.get(name)), "scheduled": what}
+
+
+def _names(names: list[str]) -> str:
+    """'a', 'a' and 'b', 'a', 'b' and 'c'."""
+    quoted = [f"'{n}'" for n in names]
+    return " and ".join([", ".join(quoted[:-1]), quoted[-1]] if len(quoted) > 1 else quoted)
 
 
 def _policy_doc(m: manifest.Manifest, method: str) -> Any:

@@ -45,7 +45,7 @@ rather than in a box with the 10-second limit — the only differences.
 
 | syscall | free | ask | never |
 |---|---|---|---|
-| fs.read / read_bytes / stat / exists / list / search / temp, log.\*, paths.get, plugins.\* (list, describe, validate, load, unload, reload, enable, install — its pip packages ask, §3; disable of the caller itself), info.\*, kinds.\* (list, call, defined — the call itself is then judged as the member's own), config.read, proc.status / stop / write / read (your own processes only), scripts.run / run_code / list, timers.\* (every, cancel, list — each tick is then judged as a call of the plugin's own), threading.\* (start, join — what a thread does is judged call by call, on its starter's chain) | always | | |
+| fs.read / read_bytes / stat / exists / list / search / temp, log.\*, paths.get, plugins.\* (list, describe, validate, load, unload, reload, install — its pip packages ask, §3; disable of the caller itself), info.\*, kinds.\* (list, call, defined — the call itself is then judged as the member's own), config.read, proc.status / stop / write / read (your own processes only), scripts.run / run_code / list, timers.\* (every, cancel, list — each tick is then judged as a call of the plugin's own), threading.\* (start, join — what a thread does is judged call by call, on its starter's chain) | always | | |
 | fs.write / write_bytes / mkdir / delete / move | in the workspace, the temp folder, the writing plugin's own storage folder (`storage/<name>`), or a writable folder | elsewhere (offer: always allow this folder) | the app's code, and the kernel's own part of the data folder: the folder itself, the record files directly in it (settings.json, installed.json — any `*.json` or `*.tmp`), `logs/`, `installed/`, `uninstall/`. The rest of the data folder (another plugin's storage, a repository) is a folder like any other: it asks, and may be always allowed |
 | net.http | host on the allowed list (covers subdomains) | any other host (offer: always allow it); to_file judged as a write | |
 | net.listen | | always (offer: always allow this plugin on this port, stored as "name:port"); bundled plugins are asked too | |
@@ -55,7 +55,8 @@ rather than in a box with the 10-second limit — the only differences.
 | approvals.forget | | always; only the person may allow it | |
 | app.shutdown, app.restart | | always, only the person | |
 | plugins.uninstall | | always | |
-| plugins.disable | the caller turning itself off | turning off any other plugin, since it stays off at every start (an "always" covers every plugin) | turning off the plugin that holds the terminal, or one it needs (it would lock the person out) |
+| plugins.enable | a plugin whose requirements are on, or met | one that needs plugins the person turned off: they come on with it, and the question names them | |
+| plugins.disable | the caller turning itself off | turning off any other plugin, since it stays off at every start (an "always" covers every plugin); the question names what stops with it | turning off the plugin that holds the terminal, or one it needs (it would lock the person out) |
 
 A command line is split into its commands (kernel/commands.py, ported from
 the old Second Brain's parser): `a && b | c` is three, and each must be

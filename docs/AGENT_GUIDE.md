@@ -318,7 +318,7 @@ The full reference, with every parameter, is **docs/SDK.md**. In short:
 | `sdk.timers` | every, cancel, list | `every(60, "mail.poll", {"folder": "inbox"})` has the kernel call one of your own methods every 60 s (1 to 86400) — any method of your class by name, `"_poll"` too; cancelled when you unload |
 | `sdk.threading` | start, join, cancel, cancelled | `id = start("_fetch", {"url": u})` runs one of your own methods (private ones too) on a thread, on the chain of the call that started it; `join(ids, timeout=None)` → their results in order, or None if the time ran out; `cancel(id)` ends the command, question or join it waits in (Failed "cancelled"), `cancelled()` tells a loop of your own to stop; at most 32 running at once (docs/SDK.md, "Threads") |
 | `sdk.config` | read, write | your settings; names starting `secret_` are credentials (§8) |
-| `sdk.plugins` | list, describe, validate, load, unload, reload, enable, disable, install, uninstall | `describe(name)` lists a plugin's methods and parameters; `disable(name)` turns one off at every start (it asks the person), `enable(name)` back on |
+| `sdk.plugins` | list, describe, validate, load, unload, reload, enable, disable, install, uninstall | `describe(name)` lists a plugin's methods and parameters; `disable(name)` turns one off at every start (it asks the person), `enable(name)` back on, with what it needs that was off |
 | `sdk.log` | debug, info, warning, error | |
 | `sdk.paths` | get | `workspace`, `plugins`, `scripts`, `temp`, `python`… |
 | `sdk.info` | list, describe | every method you can call now, built in or from a plugin; `describe("fs.read")` gives its parameters and docs |

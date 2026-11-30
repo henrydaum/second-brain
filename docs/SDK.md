@@ -684,9 +684,10 @@ sdk.plugins.load(name)                       # load a pending or failed plugin
 sdk.plugins.unload(name)                     # unload it (what needs it unloads first); stays unloaded
 sdk.plugins.reload(name)                     # unload, then load
 sdk.plugins.disable(name)                    # turn it off: unload it and keep it unloaded at every start and
-                                             # through edits; asks, unless it is your own
-sdk.plugins.enable(name)                     # turn it back on and load it; what a person's UI offers,
-                                             # with disable, instead of load and unload ("Installing and uninstalling")
+                                             # through edits; asks, unless it is your own, naming what stops with it
+sdk.plugins.enable(name)                     # turn it back on and load it, with what it needs that was off (asking
+                                             # first); what a person's UI offers, with disable, instead of load and
+                                             # unload ("Installing and uninstalling")
 sdk.app.shutdown()                           # unload everything and stop Second Brain; always asks
 sdk.app.restart()                            # ...and start it again; always asks
 sdk.approvals.modes()                        # the approval modes: lockdown, ask, yolo, and any a plugin offers (see "Kinds")
@@ -1457,7 +1458,12 @@ Every plugin found loads at startup unless the person turned it off.
 `sdk.plugins.disable(name)` turns one off, bundled ones included: it is
 unloaded and stays unloaded through restarts and edits, and `plugins.list()`
 says `enabled: false`; `load`, `reload` and `install` refuse it (`unavailable`).
-`sdk.plugins.enable(name)` turns it back on. The list
+`sdk.plugins.enable(name)` turns it back on. Neither leaves the person to
+hunt for dependencies. Disabling a plugin stops what needs it too (those are
+not turned off: they come back when it does), and the question names them.
+Enabling one also turns on the plugins it needs that were turned off, those
+they need first; it asks then, naming them, and is free otherwise. Both
+answers carry `also`: the names that stopped, or that were turned on. The list
 is the kernel's own, in settings.json; a plugin's file is never edited.
 Uninstalling a plugin, or deleting its files, takes it off the list, so a
 plugin installed again starts on. There is no `autoload` declaration: a

@@ -119,13 +119,7 @@ class Lifecycle:
         if one of them is inside the on_load / on_unload the worker is running."""
         if self._hook in callers:
             return False
-        stopping: set[str] = set()
-        todo = [name] if stops else []
-        while todo:
-            record = self.registry.records.get(todo.pop())
-            if record is not None and record.name not in stopping:
-                stopping.add(record.name)
-                todo += [d.name for d in self.registry.dependents(record)]
+        stopping = {name, *self.registry.stops(name)} if stops else set()
         return not (stopping & set(callers))
 
     # --- the worker ---------------------------------------------------------------------
@@ -225,23 +219,29 @@ class Lifecycle:
             raise Failed(f"no plugin named '{name}'", "not_found")
         if what in ("load", "reload") and name in installs.disabled():
             raise Failed(f"'{name}' was turned off by the person; plugins.enable turns it back on", "unavailable")
+        # what else this turns on (the plugins it needs that were off) or stops (what needs it)
+        also = self.registry.needs(name) if what == "enable" else self.registry.stops(name) if what == "disable" else []
         if what in ("enable", "disable"):
-            installs.turn_off(name, what == "disable")
+            for n in [name, *also] if what == "enable" else [name]:
+                installs.turn_off(n, what == "disable")
         if what in ("unload", "reload", "disable"):
             self._unload(record)
         if what in ("unload", "disable"):
             record.held = "unloaded on request" if what == "unload" else DISABLED
-        elif record.state is not State.ACTIVE:
-            record.crashes = 0                       # loaded by hand: it may be started again after crashes, afresh
-            if record.manifest is None:
-                raise Failed(record.error, "invalid")
-            record.held, record.error = "", ""
-            record.state = State.PENDING
-            missing = self.registry.missing(record)
-            if not missing:
-                self._load(record, chain)
+        else:
+            for r in [self.registry.records[n] for n in also] + [record]:    # what it needs first
+                if r.state is State.ACTIVE:
+                    continue
+                r.crashes = 0                        # loaded by hand: it may be started again after crashes, afresh
+                if r.manifest is None:
+                    raise Failed(r.error, "invalid")
+                r.held, r.error, r.state = "", "", State.PENDING
+                if not self.registry.missing(r):
+                    self._load(r, chain)
         self._settle()
-        return self.registry.describe(record)
+        if what == "disable":                        # another provider may have taken over: name only what stopped
+            also = [n for n in also if (r := self.registry.records.get(n)) and r.state is not State.ACTIVE]
+        return {**self.registry.describe(record), "also": also}
 
     def _install(self, name: str, chain: Chain | None) -> dict:
         record = self.registry.records.get(name)
