@@ -117,6 +117,7 @@ The old Second Brain web UI (`frame_ui` in the old repository) took a long time 
 **The base sheet: element selectors, not classes.** The realistic failure of a quickly written page is not using the wrong class; it's using no class at all. So the kit styles the elements themselves: `body`, headings, `p`, `a`, `hr`, `button` (with `.sb-secondary` and `.sb-ghost`), the form fields, `label`, `table`, `code` and `pre`, `blockquote`, scrollbars, and one `:focus-visible` ring everywhere. On top of that come a few classes: `.sb-card`, `.sb-row`, `.sb-pill` and `.sb-muted`. None is `!important`, so a page can override any of it deliberately.
 
 **Chrome and content get different sheets.**
+
 - The shell gets the tokens only, because it's chrome: its panels meet with no gap, and the base sheet's padding and filled buttons would be wrong there.
 - Pages get the tokens plus the base sheet, injected *before* the page's own styles, so a page overrides a token on purpose and never by accident.
 
@@ -125,6 +126,7 @@ The old Second Brain web UI (`frame_ui` in the old repository) took a long time 
 **MCP Apps names, as aliases.** The kit also defines the standard's variable names (`--color-background-primary` and the rest) in terms of `--sb-*`. A page written for MCP Apps looks native, but `--sb-*` remains the vocabulary.
 
 **The old UI's details to carry over:**
+
 - the session bar: blurred and overlaid, with an opaque version on the iOS home screen that respects the safe area;
 - the composer, with its tinted focus halo and its drag-over state;
 - the ambient gradient behind an empty conversation;
@@ -147,6 +149,7 @@ Served from `/kit/`, versioned, and cached forever by the browser. It's public, 
 - **`sb.js`:** the bridge (below).
 - **Preact + HTM, vendored** (about 5 KB, with no build step and no CDN). The default way to build a page, not a requirement.
 - **`ui.js`: components** in Preact and the tokens, matching the old UI's set:
+
   - page frame: `Page`, `Header`, `Section`;
   - containers: `Card`, `List`/`Row`, `Table`, `Tabs`, `Collapsible`;
   - controls: `Button` (primary, secondary, ghost, icon), `Field`, `Toggle`, `Select`, `Menu`, `Popover`, `Tooltip`;
@@ -155,6 +158,7 @@ Served from `/kit/`, versioned, and cached forever by the browser. It's public, 
 
   Responsive by default, with 44px touch targets on phones. In-page popovers and menus are fine; dialogs that cover the app belong to the shell.
 - **Markdown and code highlighting,** vendored: a small markdown renderer with GitHub-style tables and task lists, and a syntax highlighter.
+
   - The markdown renderer **never passes raw HTML through**. Model output is untrusted text even inside a trusted page.
 - **Icons:** the Lucide set the old UI used, as an SVG subset.
 - **`diagnostic/`:** a page that shows, step by step, whether scripts ran, whether a tap arrived, and whether a bridge call completed. It's for checking a deploy on the phone. The old UI's `docs/examples/html-app-diagnostic.html` is the model.
@@ -162,24 +166,26 @@ Served from `/kit/`, versioned, and cached forever by the browser. It's public, 
 ## The bridge, which speaks MCP Apps
 
 **MCP Apps** (extension `io.modelcontextprotocol/ui`, stable since 2026-01-26) is the open standard for this situation. A server provides HTML, the host shows it in a sandboxed iframe, and the two talk JSON-RPC 2.0 over `postMessage`. Claude, ChatGPT, VS Code Copilot and others host it. Speaking it means:
+
 - models already know the shape;
 - we don't invent a protocol;
 - the `mcp` plugin could one day show outside MCP servers' UIs as pages.
 
-| Page calls | MCP Apps method | What Second Brain does |
-| --- | --- | --- |
-| `sb.ready()` | `ui/initialize` | Answers with the host context: `theme`, `styles.variables`, `displayMode`, `platform` ("web"/"mobile"), `locale`, `timeZone`, `safeAreaInsets` |
-| `sb.call(method, args)` | `tools/call` | Calls `<plugin>.<method>`, **on the page's own plugin only**. Bundled pages may also call the http plugin's `/api` routes. |
-| `sb.open(url)` | `ui/open-link` | A page path navigates in the shell. An outside URL opens a new tab after the shell confirms it. |
-| `sb.panel(path)` / `sb.fullscreen()` | `ui/request-display-mode` | `inline` = a panel, `fullscreen` = the whole view |
-| `sb.say(text)` | `ui/message` | Puts the text **into the chat composer** for the person to send. It is never sent on its own. |
-| `sb.on(event, fn)` | `ui/notifications/*` | `host-context-changed` (theme, size) is standard. `sb/event` is our extension for Second Brain events the page asked for. |
-| `sb.keep(key, value)` | (ours, `sb/keep`) | The page's saved state: drafts, scroll position, choices. MCP Apps has none yet. |
-| `sb.url(file)` | (ours, `sb/url`) | A short-lived URL for one file's bytes, for `<video>`, `<audio>`, a big image or a PDF: anything that needs byte-range requests |
-| `sb.download(blob, name)` | (ours, `sb/download`) | The shell saves it; a sandboxed frame can't |
-| — | `ui/notifications/size-changed` | Panels size themselves to their content |
+| Page calls                               | MCP Apps method                   | What Second Brain does                                                                                                                                       |
+| ---------------------------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `sb.ready()`                           | `ui/initialize`                 | Answers with the host context: `theme`, `styles.variables`, `displayMode`, `platform` ("web"/"mobile"), `locale`, `timeZone`, `safeAreaInsets` |
+| `sb.call(method, args)`                | `tools/call`                    | Calls `<plugin>.<method>`, **on the page's own plugin only**. Bundled pages may also call the http plugin's `/api` routes.                         |
+| `sb.open(url)`                         | `ui/open-link`                  | A page path navigates in the shell. An outside URL opens a new tab after the shell confirms it.                                                              |
+| `sb.panel(path)` / `sb.fullscreen()` | `ui/request-display-mode`       | `inline` = a panel, `fullscreen` = the whole view                                                                                                        |
+| `sb.say(text)`                         | `ui/message`                    | Puts the text **into the chat composer** for the person to send. It is never sent on its own.                                                          |
+| `sb.on(event, fn)`                     | `ui/notifications/*`            | `host-context-changed` (theme, size) is standard. `sb/event` is our extension for Second Brain events the page asked for.                                |
+| `sb.keep(key, value)`                  | (ours, `sb/keep`)               | The page's saved state: drafts, scroll position, choices. MCP Apps has none yet.                                                                             |
+| `sb.url(file)`                         | (ours, `sb/url`)                | A short-lived URL for one file's bytes, for `<video>`, `<audio>`, a big image or a PDF: anything that needs byte-range requests                          |
+| `sb.download(blob, name)`              | (ours, `sb/download`)           | The shell saves it; a sandboxed frame can't                                                                                                                  |
+| —                                       | `ui/notifications/size-changed` | Panels size themselves to their content                                                                                                                      |
 
 How calls behave:
+
 - **Arguments and results are JSON, plus `Blob`/`ArrayBuffer`.** `postMessage` carries binary data, so uploads and small files cross without base64. The result is the value itself, not an HTTP envelope.
 - **A failed call rejects with `{message, code, status}`**, using the kernel's codes, so a page can show something understandable.
 - **No time limit while a call waits for an approval.** The person may take a minute. Keep the page responsive meanwhile, and disable the button that started the call.
@@ -202,14 +208,17 @@ Second Brain's own methods use the `sb/` prefix so they never collide with the s
 Every page runs in an iframe, bundled or not. Uniform boxing keeps a page's CSS and crashes away from the shell. It also makes hot reload a reload of one frame, and the shell's chrome is always on top.
 
 - **The frame loads `/kit/frame.html`, not `srcdoc`.**
+
   - A `srcdoc` frame inherits the shell's content-security policy, and a `<meta>` policy inside it can only tighten that, never loosen it. So inline scripts that work in development are blocked once a strict policy is deployed. (The old UI hit exactly this, and fixed it this way.)
   - `frame.html` is a real document with **its own CSP header**. It waits for one message from the shell holding the prepared page, then writes it in with `document.write`.
   - It accepts that message once, only from its parent, and never a replacement. This is the "sandbox proxy" pattern of MCP Apps.
 - **What the shell does before handing the page over:**
+
   - prepends the `sb-theme` sheet;
   - adds a `<base href>` at the page's folder;
   - adds the `sb.js` bridge before the author's own scripts.
 - **The CSP on `frame.html`:**
+
   - `sandbox allow-scripts allow-forms`;
   - `script-src` and `style-src` allow inline code, `/kit/` and `/pages/`;
   - `img-src` and `media-src` allow those paths, `data:`, `blob:` and short-lived `sb.url` URLs;
@@ -217,20 +226,25 @@ Every page runs in an iframe, bundled or not. Uniform boxing keeps a page's CSS 
 
   A page can't reach the network on its own. Everything goes through the bridge, where the kernel sees it. *The exact policy is confirmed on iOS Safari in step 2.*
 - **The frame has an opaque origin: `sandbox` without `allow-same-origin`.** Its origin is shared with nothing:
+
   - it can't read the shell's storage or cookies;
   - every request it makes carries `Origin: null`, which the http plugin already refuses on `/api`.
 - **Frame keys instead of the token.**
+
   - Through the Tailscale proxy, every request needs the token, which a frame must never hold. The shell mints a **key** for each open frame: random, short-lived, and good only for reading that one page's files (`/pages/<key>/...`) and the files `sb.url` named.
   - Closing the frame or reloading the shell drops its keys.
   - The kit itself is public.
 - **Browser permissions are declared.**
+
   - A page lists what it needs on its decorator: `permissions=["microphone", "clipboard-write"]`, the MCP Apps `permissions` field.
   - The shell grants them through the iframe's `allow` attribute.
   - A bundled page gets what it declares. For any other page, the declaration is the plugin asking, so the person is asked once, and a standing answer settles it.
 - **What trust changes.**
+
   - Bundled pages may use the http plugin's `/api` routes through the bridge, because they run as the person's front end.
   - Every other page may call only its own plugin's methods. Those calls form the chain *person → http → plugin*, so anything the plugin then does is judged as that plugin, lockdown included.
 - **What no page can do:**
+
   - draw an approval;
   - answer a dialog;
   - send a message as the person;
@@ -246,6 +260,7 @@ Every page runs in an iframe, bundled or not. Uniform boxing keeps a page's CSS 
 ## Speed, sync and reliability
 
 **Loading.**
+
 - The shell and kit are cached by a service worker, so a cold start on the phone draws instantly from the device.
 - Page files are fetched with an `ETag`.
 - The shell **keeps the last few pages' frames alive**, hidden, so going back to a page is instant and keeps its state.
@@ -272,13 +287,13 @@ Every page runs in an iframe, bundled or not. Uniform boxing keeps a page's CSS 
 
 **Conflict rules** (one person, several devices):
 
-| Data | Rule |
-| --- | --- |
-| Nodes, events | Only ever added; server order |
-| Single values (titles, settings) | Last write the server received wins |
-| Forms | The write says "based on version N"; a stale one gets 409 and the form reloads |
-| Sets (tags, enabled plugins) | "Add" and "remove", never "it is now" |
-| Text edited on two devices at once | Not supported. Drafts are per conversation, and the last write wins. |
+| Data                               | Rule                                                                           |
+| ---------------------------------- | ------------------------------------------------------------------------------ |
+| Nodes, events                      | Only ever added; server order                                                  |
+| Single values (titles, settings)   | Last write the server received wins                                            |
+| Forms                              | The write says "based on version N"; a stale one gets 409 and the form reloads |
+| Sets (tags, enabled plugins)       | "Add" and "remove", never "it is now"                                          |
+| Text edited on two devices at once | Not supported. Drafts are per conversation, and the last write wins.           |
 
 **Push notifications.** "The agent finished" and "approval needed" reach the phone while the app is closed. This uses web push through the service worker, which home-screen apps on iOS support. A tap opens the right page, or the dialog.
 
@@ -287,11 +302,13 @@ Every page runs in an iframe, bundled or not. Uniform boxing keeps a page's CSS 
 ## What the agent gets
 
 A **skill for making pages** teaches the agent to add a page:
+
 1. Make `pages/<name>/index.html`, which loads the kit.
 2. Add a `kind="page"` method that returns the page's files.
 3. Expose plain methods for the page to call.
 
 The skill includes one complete example built from kit components. It also covers what the old UI learned the hard way:
+
 - **Text from calls goes in as text.** Render results with text nodes or kit components, never `innerHTML`.
 - **Calls fail and wait.** Catch errors and show them. Expect a call to wait on an approval, and disable the button meanwhile.
 - **Scrolling and touch.** Let the page scroll normally, and never put `overflow: hidden` or gesture limits on `html`, `body` or a page-sized wrapper. Scope `touch-action` to the control that needs it.
@@ -304,6 +321,7 @@ Because a page is plain files in a fixed shape, a weak model can write one. Beca
 
 - **Home/Plugins:** the index, toggles, "show in workspace", "Get more plugins".
 - **Chat:** a rewrite of the old chat in Preact + HTM. It keeps:
+
   - the look (see "The look");
   - the reply rendering rules in the old UI's `docs/CHAT_RENDERING.md`;
   - the conversation sidebar with categories and the conversation menu;
@@ -369,13 +387,13 @@ Each step ends with something to try on a phone and on a desktop.
 
 ## References in the old repository (`frame_ui/`)
 
-| What | Where |
-| --- | --- |
-| The tokens and base sheet, ready to port | `src/theme.js` |
-| Material, motion, glass | `src/styles/design-system.css` |
-| Chat layout: session bar, composer, sidebar, messages | `src/index.css` |
-| Reply rendering rules | `docs/CHAT_RENDERING.md` |
-| The page bridge it had, its limits and author rules | `src/lib/html-app.ts`, `docs/HTML_APPS.md` |
-| Why not `srcdoc`, and the host document | `docs/HTML_APP_TROUBLESHOOTING.md`, `public/html-app-host.html`, `src/components/widget-frame.tsx` |
-| The diagnostic page | `docs/examples/html-app-diagnostic.html` |
-| Each file type's viewer | `src/components/file-view.tsx` |
+| What                                                  | Where                                                                                                    |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| The tokens and base sheet, ready to port              | `src/theme.js`                                                                                         |
+| Material, motion, glass                               | `src/styles/design-system.css`                                                                         |
+| Chat layout: session bar, composer, sidebar, messages | `src/index.css`                                                                                        |
+| Reply rendering rules                                 | `docs/CHAT_RENDERING.md`                                                                               |
+| The page bridge it had, its limits and author rules   | `src/lib/html-app.ts`, `docs/HTML_APPS.md`                                                           |
+| Why not `srcdoc`, and the host document             | `docs/HTML_APP_TROUBLESHOOTING.md`, `public/html-app-host.html`, `src/components/widget-frame.tsx` |
+| The diagnostic page                                   | `docs/examples/html-app-diagnostic.html`                                                               |
+| Each file type's viewer                               | `src/components/file-view.tsx`                                                                         |
