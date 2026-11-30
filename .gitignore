@@ -7,3 +7,4 @@ __pycache__/
 .DS_Store
 desktop.ini
 *.egg-info/
+.claude/
