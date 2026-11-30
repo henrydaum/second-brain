@@ -4,6 +4,8 @@
 
 Second Brain gets a website: a shell that hosts pages, where each page comes from a plugin. It works on desktop and phone, in light and dark, and on several devices at once (over Tailscale). The agent can write new pages, and they appear live, like any other plugin.
 
+The website is not built around one agent. Several agent loops can be installed side by side, each its own plugin with its own chat page: one modeled on Pi, one on DeepSeek's style, one on OpenAI's. So the `http` plugin that hosts the site depends on none of them.
+
 In one sentence: **a page is a folder of web files a plugin hands to the shell; the shell gives it a look, a bridge, and a safe box; and the page talks only to its own plugin.**
 
 ## Principles, in priority order
@@ -27,6 +29,48 @@ In one sentence: **a page is a folder of web files a plugin hands to the shell; 
 5. **Simple and composable.** A few parts that fit together: kit components inside a page, pages opened full-size or as panels, links between pages.
 
 The kernel does not change for any of this: it costs zero kernel lines. Everything lives in the `http` plugin, the kit it serves, and the plugins that offer pages.
+
+## The http plugin: the root of the front end, depending on nothing
+
+**It has `requires = []`.** It uses only the kernel's own calls: `net`, `fs`, `plugins`, `kinds`, `config`, `approvals`, `info`, `timers`, `threading`, `log` and `@observe`. It knows nothing about conversations, agents or any other plugin. Other plugins' pages come to it as folders, and their calls go through `kinds.call`.
+
+**What it owns:**
+- the listener and its checks: host, origin, token;
+- the shell, the kit, the page index, frames and frame keys;
+- the bridge: page calls, streams, `sb.keep`, `sb.url`;
+- the one event stream with its sequence numbers, the dialogs (`dialog` is a kernel kind), and remembered write IDs;
+- its own pages, which need only kernel calls:
+  - **Home/Plugins:** the index, with enable and disable;
+  - **Settings;**
+  - **the diagnostic page;**
+  - **Not found.**
+
+**What it doesn't own.** Chat belongs to each agent loop: the bundled `agent` plugin ships `agent/pages/chat/`, and another loop ships its own. File viewer and Workspace belong to `files`, History to `vcs`, and push to `push`. The http plugin's old chat routes (`/api/conversations/...`) are removed. Each chat page's backend is its own plugin's `kind="page"` methods, such as send, stop, fork and undo.
+
+**Page plugins don't require http either.** A `pages/` folder is just files, and `kind="page"` is a label. Without the http plugin, the kernel notes "nobody defines the kind 'page'" and those methods load as ordinary methods. Nothing hard-depends on http, and http depends on nothing.
+
+**Several agent loops at once.** Each loop is a plugin with its own chat page, listed on Home like any other page. A loop may share the bundled pieces, such as the `conversations` store, `files` and `vcs`, or bring its own. Nothing in the shell assumes a single agent:
+- **Mentions go to the right chat.** `sb.say` (mention a file in chat) goes to the chat page that opened the panel, or else the chat page used most recently. A page that accepts mentions says so in its `<head>`: `<meta name="sb:accepts" content="mention">`.
+- **"Turn finished" notices name their source.** Each agent loop decides when a turn ended unseen: its chat page tells it which conversation is on screen. It raises the notice with its plugin and conversation, so a tap opens that loop's chat. Dialogs need no source: the kernel's dialog carries none, and the shell draws dialogs on top of every page anyway.
+- **The http plugin keeps its `kind="frontend"` member** for showing notices. That kind is defined on the agent side, and only its definer calls it, so with no agent loop installed the member simply goes unused. It doesn't need a `requires`.
+
+**Composing plugins: a frame boundary goes only where the eye already sees one.**
+- **Continuous surfaces are components.** Sidebars, docked drawers, lists and toolbars are part of the page's own layout, so they are components in that page, even when they show another plugin's data.
+  - A frame there would show seams: scrolling, focus, text selection, blur and shadows don't cross a frame edge.
+  - So the page's own plugin fetches the data and the page draws it. For example, the chat page's files drawer is drawn by the chat page from the `agent` plugin's `page` methods, which call `files`.
+  - An optional dependency is just a `try`/`except` around the call: with `files` absent, the drawer stays empty. A hard one goes in `requires`.
+- **Separate surfaces may be frames.** Popups, sheets, floating viewers and full pages already look like their own place. Opening another plugin's page there (`sb.panel`) is the natural way to compose. It suits content that's heavy or quirky, which is better kept in its own box:
+  - Settings as a popup;
+  - the file viewer as a popup (PDF, video, large code);
+  - the Workspace browser as a sheet.
+- **A typical screen** is one page frame, plus now and then one popup frame from another plugin.
+- Complex settings live with their owner. The http plugin's Settings page edits any setting through the kernel's calls, and links to an owner's own page for anything richer, such as the `llm` plugin's model configuration page.
+
+**The kit stays generic.** It ships no chat components or anything else agent-shaped. Each agent loop builds its own UI; a loop that wants the bundled chat's code copies it.
+
+**Outside programs** (a desktop client, a script) use the same routes a page does, with the token:
+- `POST /api/call` for any plugin's `page` and `tool` members, by plugin and method name;
+- the kernel's own calls the http plugin offers: settings, approval modes, plugins, kinds and info.
 
 ## The parts
 
@@ -180,7 +224,7 @@ Served from `/kit/`, versioned, and cached forever by the browser. It's public, 
 
   - The markdown renderer **never passes raw HTML through**. Model output is untrusted text even inside a trusted page.
 - **Icons:** the Lucide set the old UI used, as an SVG subset.
-- **`diagnostic/`:** a page that shows, step by step, whether scripts ran, whether a tap arrived, and whether a bridge call completed. It's for checking a deploy on the phone. The old UI's `docs/examples/html-app-diagnostic.html` is the model.
+- **The diagnostic page** (the http plugin's own, `http/pages/diagnostic/`) shows, step by step, whether scripts ran, whether a tap arrived, and whether a bridge call completed. It's for checking a deploy on the phone. The old UI's `docs/examples/html-app-diagnostic.html` is the model.
 
 ## The bridge: compatible with MCP Apps, not dependent on it
 
@@ -198,10 +242,11 @@ sb.call("restore")   JSON-RPC 2.0 over postMessage         ordinary HTTP routes
    - the page files;
    - the page index;
    - **one** call route for pages, which only allows calls to the page's own plugin;
+   - streams from those calls, sent down the shell's event stream;
    - saving `sb.keep` state;
    - issuing `sb.url` links.
 
-   Bundled pages also reach the existing `/api` routes through the shell.
+   Bundled pages also reach the kernel's own calls on `/api` (settings, approval modes, plugins) through the shell.
 
 **MCP Apps** (extension `io.modelcontextprotocol/ui`, stable since 2026-01-26) is the open standard for showing HTML from an MCP server in a sandboxed iframe. Claude, ChatGPT, VS Code Copilot and others host it. Layer 2 follows its shape:
 
@@ -223,7 +268,8 @@ That makes the shell nearly an MCP Apps host already. If the `mcp` plugin ever s
 | `sb.call(method, args)`                | `tools/call`                    | Calls a `page` or `tool` member **of the page's own plugin only**, through `sdk.kinds.call`. Bundled pages may also call the http plugin's `/api` routes.                         |
 | `sb.open(url)`                         | `ui/open-link`                  | A page path navigates in the shell. An outside URL opens a new tab after the shell confirms it.                                                              |
 | `sb.panel(path)` / `sb.fullscreen()` | `ui/request-display-mode`       | `inline` = a panel, `fullscreen` = the whole view                                                                                                        |
-| `sb.say(text)`                         | `ui/message`                    | Puts the text **into the chat composer** for the person to send. It is never sent on its own.                                                          |
+| `sb.stream(method, args)`              | (ours, `sb/stream`)             | The same as `sb.call`, for a method that returns a stream. The page gets an async iterator. Chat lives on this: `for await (const part of sb.stream("follow", {conversation}))`. |
+| `sb.say(text)`                         | `ui/message`                    | Puts the text **into a chat composer** for the person to send: the chat page that opened the panel, or else the one used most recently. It is never sent on its own. |
 | `sb.on(event, fn)`                     | `ui/notifications/*`            | `host-context-changed` (theme, size) is standard. `sb/event` is our extension for Second Brain events the page asked for.                                |
 | `sb.keep(key, value)`                  | (ours, `sb/keep`)               | The page's saved state: drafts, scroll position, choices. MCP Apps has none yet.                                                                             |
 | `sb.url(file)`                         | (ours, `sb/url`)                | A short-lived URL for one file's bytes, for `<video>`, `<audio>`, a big image or a PDF: anything that needs byte-range requests                          |
@@ -236,6 +282,9 @@ How calls behave:
 - **A failed call rejects with `{message, code, status}`**, using the kernel's codes, so a page can show something understandable.
 - **No time limit while a call waits for an approval.** The person may take a minute. Keep the page responsive meanwhile, and disable the button that started the call.
 - **At most 64 calls pending per page,** so a runaway loop stops quickly.
+- **Streams.**
+  - The http plugin reads a page's stream on its own thread (`sdk.threading.start`, so the chain is kept) and sends each part down the shell's one event stream, tagged for that page. The shell hands the parts to the page's iterator.
+  - Closing the iterator, or the page, stops the read. A stream the provider cuts ends the iterator with an error, never quietly: a quiet end once recorded a truncated model reply as complete.
 - **Repeating a call is safe.** Every call carries an ID made on the device, so a retry after a lost answer never runs a method twice (see "Speed, sync and reliability").
 
 We write `sb.js` and the shell's side ourselves rather than ship the official npm SDK (`@modelcontextprotocol/ext-apps`). That SDK pulls in more than a page needs, and would tie us to its release schedule.
@@ -310,7 +359,7 @@ Every page runs in an iframe, bundled or not. Uniform boxing keeps a page's CSS 
   - A bundled page gets what it declares. For any other page, the declaration is the plugin asking, so the person is asked once, and a standing answer settles it.
 - **What trust changes.**
 
-  - Bundled pages may use the http plugin's `/api` routes through the bridge, because they run as the person's front end.
+  - Bundled pages may also use the kernel's own calls the http plugin offers on `/api` (settings, approval modes, plugins), because they run as the person's front end.
   - Every other page may call only its own plugin's methods. Those calls form the chain *person → http → plugin*, so anything the plugin then does is judged as that plugin, lockdown included.
 - **What no page can do:**
 
@@ -333,6 +382,12 @@ Every page runs in an iframe, bundled or not. Uniform boxing keeps a page's CSS 
 - The shell and kit are cached by a service worker, so a cold start on the phone draws instantly from the device.
 - Page files are fetched with an `ETag`.
 - The shell **keeps the last few pages' frames alive**, hidden, so going back to a page is instant and keeps its state.
+- **Panels follow the same rules, because creating a frame costs something and showing one costs almost nothing:**
+  - **Create once.** A panel's frame is made the first time it opens, or ahead of time while idle, and then kept.
+  - **Show and hide by moving, not removing.** The shell slides or fades the container with a CSS transform or opacity, which the browser's compositor handles without laying out the frame's contents again. Not `display: none`, which forces layout on every show.
+  - **Size from the shell.** A drawer has a fixed width set by the shell and the page fills it. Only small inline embeds size themselves (`size-changed`), since that costs a message round-trip and can flicker for a frame.
+  - **Known limits:** dragging something from one frame into another goes through the shell and is clumsier than inside one page; `sb.js` forwards app shortcuts such as Ctrl-K to the shell; a theme change updates each live frame's stylesheet.
+- **Long streams share their reader.** A plugin may run at most 32 threads at once, and each stream is read on one. So the http plugin reads each stream once and fans it out: two devices following the same conversation share one thread.
 - A web-app manifest makes the site installable on a phone's home screen.
 - **The phone needs HTTPS.** Service workers, installing to the home screen and push all require a secure connection. `localhost` on the desktop counts as secure; a phone must come through `tailscale serve` (HTTPS), never a plain `http://` address.
 - Big views load lazily: the file viewer's heavy parts, such as the PDF and code renderers, load the first time they're needed.
@@ -354,7 +409,7 @@ Every page runs in an iframe, bundled or not. Uniform boxing keeps a page's CSS 
        - Calls that came from the page itself are skipped, since the page already knows.
    - **Writes.** Every call carries an ID made on the device. The http plugin remembers recent IDs and answers a repeat with the first answer, so a retry never runs a method twice. Writes made offline wait in a queue and show as "sending".
    - The remembered IDs live in the http plugin's memory and are lost when it reloads, so a retry that arrives just after a reload could run twice. That's rare and accepted for now. It goes in `docs/KNOWN_ISSUES.md` when this is built.
-3. **Instant writes, for chat only.** Your message appears immediately with its ID made on the device, survives going offline, and is confirmed by the server's event.
+3. **Instant writes, for chat pages only.** Your message appears immediately with its ID made on the device, survives going offline, and is confirmed by the server's event. This lives in the shared `conversations` store, so every agent loop that uses it gets it.
    - The conversation store accepts a node ID made on the device, a UUID.
    - A repeat with the same content answers "already have it".
    - A repeat with different content is refused.
@@ -445,8 +500,8 @@ Because a page is plain files in a fixed shape, a weak model can write one. Beca
 
 ## Pages we want
 
-- **Home/Plugins:** the index, toggles, "show in workspace", "Get more plugins".
-- **Chat:** a rewrite of the old chat in Preact + HTM. It keeps:
+- **Home/Plugins** (the http plugin's): the index, toggles, "show in workspace", "Get more plugins". Every agent loop's chat page shows up here like any other page.
+- **Chat** (the `agent` plugin's, `agent/pages/chat/`): a rewrite of the old chat in Preact + HTM, and the model for other agent loops' chat pages. It keeps:
 
   - the look (see "The look");
   - the reply rendering rules in the old UI's `docs/CHAT_RENDERING.md`;
@@ -456,16 +511,16 @@ Because a page is plain files in a fixed shape, a weak model can write one. Beca
   - compaction markers;
   - the activity line while a reply runs;
   - the copy/time/file-count footer;
-  - files each reply touched, and the files drawer. These come from the bundled `files` plugin, which already records them by observing file changes with each call's conversation and turn. The chat page reads from it rather than tracking files itself;
+  - files each reply touched, and the files drawer. These come from the bundled `files` plugin, which already records them by observing file changes with each call's conversation and turn. The chat page draws the drawer itself, with data from the `agent` plugin's `page` methods, which call `files` (optionally). Opening a file pops up the `files` plugin's viewer in a frame;
   - attachments and uploads with thumbnails, and voice notes;
   - the model picker and the approval-mode picker;
   - the slash-command panel with its forms.
 
-  Sync is tier 3. Files open in the file viewer panel.
-- **Settings:** grouped rows, with sub-pages for complex settings such as models and providers. The old settings dialog becomes a page.
-- **File viewer:** any modality: text, code, markdown with preview, image, audio, video, PDF. Also works as a panel. The old `file-view.tsx` is the reference for each type.
+  Sync is tier 3. Its backend is the `agent` plugin's `kind="page"` methods, and its live replies come through `sb.stream`. Files open in the file viewer panel.
+- **Settings** (the http plugin's): grouped rows, with sub-pages for complex settings such as models and providers. The old settings dialog becomes a page.
+- **File viewer** (the `files` plugin's): any modality: text, code, markdown with preview, image, audio, video, PDF. Also works as a panel. The old `file-view.tsx` is the reference for each type.
   - **Later: watching the agent work.** An open file viewer updates live while the agent edits that file. The http plugin already observes `fs.*` and `proc.run` for hot reload, and passes along changes to any file an open viewer is showing.
-- **Workspace:** browse the agent's workspace with an address bar, open files, and "mention in chat" (`sb.say`). Also works as a panel inside chat.
+- **Workspace** (the `files` plugin's): browse the agent's workspace with an address bar, open files, and "mention in chat" (`sb.say`, which goes to the right chat page). Also works as a panel inside any chat page.
 - **History** (the `vcs` plugin): checkpoints matched to agent messages, diffs over time, restore.
 - **Store:** discover and install plugins.
 - **Usage:** tokens in and out, cached in and out, cache %. Needs token tracking in the bundled plugins.
@@ -481,30 +536,37 @@ Bundled-plugin work these depend on:
 
 Each step ends with something to try on a phone and on a desktop.
 
-1. **The shell and kit.**
+1. **The shell and kit, in an independent http plugin.**
+   - `requires = []`. The chat routes and every call to `conversations.*`, `agent.*` and `files.*` are removed; `/api` keeps only the kernel's own calls.
    - `theme.css` ported from the old `theme.js`, `frame.html`, the router, the home button, and the theme choice.
    - Dialogs from `/api/events`, including forms. The notifications panel.
    - Sequence numbers on events, the service worker, the manifest, and draft saving in the shell.
    - **Done when:**
+     - the http plugin loads with no agent or conversations plugin installed;
      - an approval shows on phone and desktop at once, and answering on one closes it on the other;
      - a half-typed text survives iOS reloading the app;
      - the shell's chrome matches the old UI in a side-by-side screenshot.
 2. **Pages and the bridge.**
    - Page folders, the `page` kind for calls, frame keys, the frame's CSP, and `sb.js` with `ready`/`call`/`open`/`keep`.
-   - The diagnostic page and one trivial page from a bundled plugin.
+   - The diagnostic page (the http plugin's own) and one trivial page from another bundled plugin.
    - **Done when:**
      - the diagnostic page passes on iOS Safari and on desktop;
+     - on the iPhone, a kept-alive panel frame opens and closes with no visible delay, and a panel's first open takes under about 150 ms (measure both; a scratch test page can settle this before step 1);
      - two pages link to each other, and back/forward works;
      - a page cannot `fetch('/api/...')`.
-3. **Index, hot reload, not-found.**
+3. **Index, hot reload, not-found, and the http plugin's own pages.**
+   - `ui.js`, then Home/Plugins and Settings, checked against the old UI by screenshots.
    - **Done when** the agent writes a new page plugin and it appears on home without a reload, and a link to a disabled plugin's page offers to enable it.
-4. **Untrusted pages, reviewed.**
-   - Calls limited to the page's own plugin, declared permissions, binary data and `sb.url`, the ID-based write safety, and the read cache.
+4. **Untrusted pages and streams, reviewed.**
+   - Calls limited to the page's own plugin, declared permissions, binary data and `sb.url`, `sb.stream`, the ID-based write safety, and the read cache.
    - An independent review of the whole box before anything builds on it.
-5. **Core pages.**
-   - `ui.js` and the vendored markdown and highlighter.
-   - Home/Plugins, Chat (with tier 3, which needs device-made IDs in the conversation store), Settings, File viewer, each checked against the old UI by screenshots.
+5. **Chat, the first big page from another plugin.**
+   - The vendored markdown and highlighter.
+   - `agent/pages/chat/` with its `kind="page"` methods and `sb.stream`, plus tier 3, which needs device-made IDs in the conversation store.
+   - The File viewer in `files`.
+   - Each is checked against the old UI by screenshots.
    - Then the page-making skill.
+   - **Done when** a second, minimal agent loop plugin with its own chat page runs beside the first, and mentions and notices reach the right one.
 6. **The rest.**
    - Workspace, History, Store, Usage, panels inside chat, the command bar, the tree graphic, the convergence test across all of it.
 7. **Push notifications**, last and on their own.
@@ -518,7 +580,10 @@ Each step ends with something to try on a phone and on a desktop.
 
 These are settled for now. Revisit any of them if building shows otherwise.
 
-- **The chat page belongs to the `agent` plugin.** Disabling the agent hides chat. Bundled pages use `/api` anyway, so this is mostly about where the files live.
+- **The http plugin depends on nothing** (`requires = []`). It's the root of the front end, and knows no agent, conversation or other plugin by name.
+- **Each agent loop owns its chat page.** The bundled one is `agent/pages/chat/`. Several loops can run side by side, each with its own page and largely its own architecture. Running several is a design requirement, not a plan.
+- **No chat components in the kit.** The kit and the http plugin stay free of anything agent-shaped.
+- **Frames only where the eye already sees a boundary.** Continuous surfaces such as sidebars and docked drawers are components, with data fetched through the page's own plugin. Popups, sheets and floating viewers may be another plugin's page in a frame. Frames are created once, kept alive, and shown by moving them, not rebuilding them.
 - **The shell and kit live in `http`.** A separate plugin would buy nothing yet, and is easy to split out later. (The name `web` is taken by the URL-fetching plugin.)
 - **`sb.keep` state lives in the http plugin's own file in the data folder.** Not in the database plugin, so the website doesn't stop working when the database is off.
 - **The event log is in memory.** Reloading the http plugin starts a new series, and devices take a snapshot.
