@@ -10,7 +10,7 @@ In one sentence: **a page is a folder of web files a plugin hands to the shell; 
 
 1. **Easy to build and reason about.**
    - A page is plain HTML, JavaScript and CSS in the plugin's `pages/` folder, plus a few plugin methods.
-   - It uses a fixed kit and a small bridge that models already know.
+   - It uses a fixed kit and a small bridge shaped like MCP Apps, which models have seen before.
    - It never needs a build step.
 2. **Professional and consistent.**
    - The kit *is* the old Second Brain's design system: its tokens, base sheet and components.
@@ -61,29 +61,48 @@ The http plugin serves one app at `/`. It owns everything that has to be the sam
 
 ### Pages
 
-A page is a member of the kind `page`, which the http plugin defines. The decorator's keywords are literals the kernel reads from disk, so the shell can know a page exists even while its plugin is unloaded.
+**A page is a folder in its plugin's `pages/` folder.** No Python is needed to serve it.
 
-```python
-@capability("vcs", kind="page", path="history", title="History", icon="clock")
-def history_page(self, sdk, file: str = "index.html") -> bytes:
-    """The workspace's checkpoints, one per agent turn, with restore."""
-    return sdk.fs.read_bytes(f"{sdk.paths.get('self')}/pages/history/{file}")
+```
+vcs/
+  plugin.py
+  pages/
+    history/              ->  /vcs/history
+      index.html
+      app.js
+      style.css
 ```
 
-- **A page is a folder.** For example `pages/history/` holding `index.html`, `app.js`, `style.css` and images, in any layout. A page small enough for one file is a folder with only `index.html`.
-- **The method returns one file of the page.** The http plugin calls it with each file the page asks for.
-  - The http plugin checks `file` first: a plain relative path, no `..`, no absolute paths, and a known file type.
-  - Bytes cross a box's wall like any other value, so boxed plugins need nothing special.
-- **Two kinds of URL.**
-  - `/<plugin>/<path>` (here `/vcs/history`) is where a person navigates. Query strings pass through to the page.
-  - `/pages/<key>/<plugin>/<path>/<file>` is where the frame fetches the page's files. The key is explained under "How a page is boxed".
+- **One folder, any layout.** `index.html` is the entry point, and the folder may hold any scripts, styles and images. A page small enough for one file is a folder with only `index.html`.
+- **The page describes itself in its `<head>`,** the way the web already does:
+
+  ```html
+  <title>History</title>
+  <meta name="sb:icon" content="clock">
+  <meta name="sb:panel" content="yes">               <!-- also works as a small panel -->
+  <meta name="sb:permissions" content="microphone">  <!-- browser permissions it needs -->
+  ```
+
+- **The http plugin reads page files itself.** `fs.read` is free everywhere except the kernel's own record files, so boxed and installed plugins need nothing special. It accepts only a plain relative path inside the page's folder: no `..`, no absolute paths, and a known file type.
+- **Only folder plugins can have pages.** A single-file plugin that wants one becomes a folder.
+- **Two URLs per page.**
+  - `/<plugin>/<page>` (here `/vcs/history`) is where a person navigates. Query strings pass through to the page.
+  - `/pages/<key>/<plugin>/<page>/<file>` is where the frame fetches the page's files. The key is explained under "How a page is boxed".
 - **Relative URLs inside the page work.** The shell gives the page a `<base href>` pointing at its folder, so `<script src="app.js">` and `<img src="icon.svg">` resolve there.
-- **The page's backend is its plugin's ordinary capability methods.** There's no separate API to design.
-- **Other keywords on the decorator:**
-  - `icon` and `title`: shown in the index;
-  - `panel=True`: marks a page that also works as a small panel;
-  - `permissions`: browser permissions the page needs (see below).
 - **Limits:** a page file is at most 2 MiB, which is plenty for a no-build page.
+
+**What a page may call: its plugin's methods marked `kind="page"`, and its plugin's tools.**
+
+```python
+@capability("vcs", kind="page")
+def restore(self, sdk, checkpoint: str) -> dict:
+    """Put the workspace back as it was at a checkpoint."""
+    ...
+```
+
+- **The marking is the list of what a page can reach.** Nothing else on the plugin is reachable from its pages, the same idea as MCP Apps' tools marked callable by the app.
+- **A page may also call its plugin's model tools** (`kind="tool"`), so a method that's already a tool needs no wrapper. Tool calls go through the same approvals as when the model makes them.
+- **Why a kind is needed.** The kernel only allows calls a plugin's code visibly names. A page's `sb.call("restore")` reaches the http plugin as a name learned at run time. The kernel's way to call a member by a computed name is `sdk.kinds.call("page", name, args)`, with the kind written literally, the same mechanism the agent loop uses for tools. So the http plugin calls `kinds.call("page", ...)` or `kinds.call("tool", ...)`, depending on the member's kind, and the kernel needs no change.
 
 ## The look
 
@@ -163,18 +182,45 @@ Served from `/kit/`, versioned, and cached forever by the browser. It's public, 
 - **Icons:** the Lucide set the old UI used, as an SVG subset.
 - **`diagnostic/`:** a page that shows, step by step, whether scripts ran, whether a tap arrived, and whether a bridge call completed. It's for checking a deploy on the phone. The old UI's `docs/examples/html-app-diagnostic.html` is the model.
 
-## The bridge, which speaks MCP Apps
+## The bridge: compatible with MCP Apps, not dependent on it
 
-**MCP Apps** (extension `io.modelcontextprotocol/ui`, stable since 2026-01-26) is the open standard for this situation. A server provides HTML, the host shows it in a sandboxed iframe, and the two talk JSON-RPC 2.0 over `postMessage`. Claude, ChatGPT, VS Code Copilot and others host it. Speaking it means:
+A call from a page passes through three layers. Only the middle one has anything to do with MCP Apps:
 
-- models already know the shape;
-- we don't invent a protocol;
-- the `mcp` plugin could one day show outside MCP servers' UIs as pages.
+```
+page                 sb.js <-> shell                       shell <-> http plugin
+sb.call("restore")   JSON-RPC 2.0 over postMessage         ordinary HTTP routes
+(our API)            (MCP Apps' shape)                     (ours)
+```
 
-| Page calls                               | MCP Apps method                   | What Second Brain does                                                                                                                                       |
+1. **The page's API is ours:** `sb.call`, `sb.keep` and the rest. It's what page authors and the skill use, and it stays stable whatever happens to any standard.
+2. **The messages between `sb.js` and the shell** are JSON-RPC 2.0 over `postMessage`. Both ends are JavaScript we write, so this is a private agreement.
+3. **The http plugin's routes are ours.** They are:
+   - the page files;
+   - the page index;
+   - **one** call route for pages, which only allows calls to the page's own plugin;
+   - saving `sb.keep` state;
+   - issuing `sb.url` links.
+
+   Bundled pages also reach the existing `/api` routes through the shell.
+
+**MCP Apps** (extension `io.modelcontextprotocol/ui`, stable since 2026-01-26) is the open standard for showing HTML from an MCP server in a sandboxed iframe. Claude, ChatGPT, VS Code Copilot and others host it. Layer 2 follows its shape:
+
+- **Where a message means the same thing in both systems, it uses the MCP Apps method name.** For example `ui/initialize`, `tools/call`, `ui/open-link` and `ui/notifications/size-changed`.
+- **Where it doesn't, it uses our own `sb/` name.** For example `sb/keep` and `sb/url`.
+- **The kit defines the standard's theme variable names** as aliases.
+
+That makes the shell nearly an MCP Apps host already. If the `mcp` plugin ever shows an outside MCP server's UI, the work is a small adapter in the shell, not a redesign.
+
+**The rule: compatible where it costs nothing, never dependent.**
+- We decide what our messages mean.
+- A change to the standard is adopted only when a page needs it.
+- Nothing in Second Brain requires MCP to be installed.
+- Running our pages in other MCP hosts is not a goal. They use `sb/` extensions those hosts don't have.
+
+| Page calls                               | Message (MCP Apps name, or ours)  | What Second Brain does                                                                                                                                       |
 | ---------------------------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `sb.ready()`                           | `ui/initialize`                 | Answers with the host context: `theme`, `styles.variables`, `displayMode`, `platform` ("web"/"mobile"), `locale`, `timeZone`, `safeAreaInsets` |
-| `sb.call(method, args)`                | `tools/call`                    | Calls `<plugin>.<method>`, **on the page's own plugin only**. Bundled pages may also call the http plugin's `/api` routes.                         |
+| `sb.call(method, args)`                | `tools/call`                    | Calls a `page` or `tool` member **of the page's own plugin only**, through `sdk.kinds.call`. Bundled pages may also call the http plugin's `/api` routes.                         |
 | `sb.open(url)`                         | `ui/open-link`                  | A page path navigates in the shell. An outside URL opens a new tab after the shell confirms it.                                                              |
 | `sb.panel(path)` / `sb.fullscreen()` | `ui/request-display-mode`       | `inline` = a panel, `fullscreen` = the whole view                                                                                                        |
 | `sb.say(text)`                         | `ui/message`                    | Puts the text **into the chat composer** for the person to send. It is never sent on its own.                                                          |
@@ -192,15 +238,38 @@ How calls behave:
 - **At most 64 calls pending per page,** so a runaway loop stops quickly.
 - **Repeating a call is safe.** Every call carries an ID made on the device, so a retry after a lost answer never runs a method twice (see "Speed, sync and reliability").
 
-Second Brain's own methods use the `sb/` prefix so they never collide with the standard. We write `sb.js` ourselves against the spec rather than ship the official npm SDK (`@modelcontextprotocol/ext-apps`), which pulls in more than a page needs.
+We write `sb.js` and the shell's side ourselves rather than ship the official npm SDK (`@modelcontextprotocol/ext-apps`). That SDK pulls in more than a page needs, and would tie us to its release schedule.
 
 ## The index, links and not-found
 
 - **Home** (`/`) is the index: every page grouped by plugin, with each plugin's state and an enable/disable toggle. The live tree graphic comes later, as a view of the same data.
+- **How the index is built.**
+  - `sdk.plugins.list()` returns every plugin on disk, running or not, with its folder and its state.
+  - The http plugin looks for `pages/*/index.html` in each folder and reads the `<head>` for the title, icon and permissions.
+  - This works for plugins that are unloaded or that the validator refused, so the index can show their pages, marked as not running.
+  - The http plugin keeps the result. It rebuilds the index when it observes `"plugins"` (a plugin was added, removed or changed state) and when it hears a page's files change (below).
 - **Links** between pages are plain `<a href="/vcs/history">`. `sb.js` catches the click and asks the shell to navigate.
-- **Hot reload.** The http plugin observes `"plugins"`. When a plugin loads, unloads or is edited, the shell gets an event. It refreshes the index and reloads any open frame of that plugin, keeping the page's `sb.keep` state.
+- **Hot reload, through observers.** The http plugin hears both kinds of change and sends the shell an event. The shell refreshes the index and reloads only the affected frames, keeping each page's `sb.keep` state.
+  - **A page's files changed.** The http plugin observes the calls that change files and takes the paths each one reports. When a path falls under some plugin's `pages/<page>/`, exactly that page reloads.
+    - `fs.write`, `fs.write_bytes`, `fs.delete` and `fs.move`: the path is in the call's arguments.
+    - `proc.run`: the result's `changed` lists the files the command line named that it changed or deleted, so `cp`, `mv` or a `git restore` of named files is heard too.
+    - **Scripts are covered already.** A script the agent runs (`scripts.run`, `run_python`) writes through its `sdk`, so its writes arrive as `fs.*` calls.
+
+    ```python
+    @observe("fs.write", "fs.write_bytes", "fs.delete", "fs.move", "proc.run")
+    def files_changed(self, sdk, event):
+        """Files under some plugin's pages/ changed: reload the frames showing those pages."""
+    ```
+
+  - **A plugin changed state.** The http plugin observes `"plugins"`: the frames of that plugin reload, and the index updates.
+  - **What isn't heard:**
+    - `proc.run`'s `changed` is a hint and never complete. It misses files the command line doesn't name (a `git checkout` of a branch, `npm install`) and lines with `>` or `$(...)`.
+    - It also misses commands started with `proc.start`, and anything edited outside Second Brain, such as in an outside editor.
+
+    For those, the shell rechecks a page's `ETag` when its frame comes back into view, and any new visit gets the fresh file. There's no timer and no polling.
+  - The kernel does not reload a plugin when only its page files change, because its fingerprint covers its Python files only. So editing a page never restarts the plugin's backend.
 - **Not found.**
-  - A URL whose plugin exists but isn't running shows which plugin provides it, why it isn't running (from `sdk.plugins.list()`), and an **Enable** button. That action goes through the kernel like any other, so it may ask.
+  - A URL whose plugin exists but isn't running (disabled, waiting on a requirement, or refused by the validator) shows which plugin provides it and why it isn't running, from `sdk.plugins.list()`. If enabling would help, it offers an **Enable** button. That action goes through the kernel like any other, so it may ask.
   - A URL nobody provides shows "no page here", plus a button that asks the agent to build one.
 
 ## How a page is boxed
@@ -236,7 +305,7 @@ Every page runs in an iframe, bundled or not. Uniform boxing keeps a page's CSS 
   - The kit itself is public.
 - **Browser permissions are declared.**
 
-  - A page lists what it needs on its decorator: `permissions=["microphone", "clipboard-write"]`, the MCP Apps `permissions` field.
+  - A page lists what it needs in its `<head>`: `<meta name="sb:permissions" content="microphone clipboard-write">`, the MCP Apps `permissions` field.
   - The shell grants them through the iframe's `allow` attribute.
   - A bundled page gets what it declares. For any other page, the declaration is the plugin asking, so the person is asked once, and a standing answer settles it.
 - **What trust changes.**
@@ -265,6 +334,7 @@ Every page runs in an iframe, bundled or not. Uniform boxing keeps a page's CSS 
 - Page files are fetched with an `ETag`.
 - The shell **keeps the last few pages' frames alive**, hidden, so going back to a page is instant and keeps its state.
 - A web-app manifest makes the site installable on a phone's home screen.
+- **The phone needs HTTPS.** Service workers, installing to the home screen and push all require a secure connection. `localhost` on the desktop counts as secure; a phone must come through `tailscale serve` (HTTPS), never a plain `http://` address.
 - Big views load lazily: the file viewer's heavy parts, such as the PDF and code renderers, load the first time they're needed.
 
 **One source of truth.** The server owns all state. Devices never treat their own copy as the truth. Keeping devices in step takes three tiers, and plugin authors write code only for the third:
@@ -279,11 +349,14 @@ Every page runs in an iframe, bundled or not. Uniform boxing keeps a page's CSS 
      - when an event the page subscribes to arrives;
      - whenever a call to the same plugin returns after a write.
    - **Writes.** Every call carries an ID made on the device. The http plugin remembers recent IDs and answers a repeat with the first answer, so a retry never runs a method twice. Writes made offline wait in a queue and show as "sending".
+   - The remembered IDs live in the http plugin's memory and are lost when it reloads, so a retry that arrives just after a reload could run twice. That's rare and accepted for now. It goes in `docs/KNOWN_ISSUES.md` when this is built.
 3. **Instant writes, for chat only.** Your message appears immediately with its ID made on the device, survives going offline, and is confirmed by the server's event.
-   - The conversation store accepts the device's node ID and treats a repeat as already done.
+   - The conversation store accepts a node ID made on the device, a UUID.
+   - A repeat with the same content answers "already have it".
+   - A repeat with different content is refused.
    - Nodes are only ever added, so two devices can't conflict, and the server's order wins.
 
-**Catching up.** Every event on the stream carries a sequence number. A device that reconnects sends the last number it saw and receives what it missed. If the gap is too old, it fetches a fresh snapshot. A turn runs on the server whether or not a tab is watching, so a reply that finished while the phone slept is simply there.
+**Catching up.** Every event on the stream carries a sequence number. A device that reconnects sends the last number it saw and receives what it missed. If the gap is too old, it fetches a fresh snapshot. The log is the last few thousand events, kept in the http plugin's memory. When the plugin reloads, the numbering starts a new series and every device takes a snapshot. Persisting the log would buy little. A turn runs on the server whether or not a tab is watching, so a reply that finished while the phone slept is simply there.
 
 **Conflict rules** (one person, several devices):
 
@@ -295,17 +368,64 @@ Every page runs in an iframe, bundled or not. Uniform boxing keeps a page's CSS 
 | Sets (tags, enabled plugins)       | "Add" and "remove", never "it is now"                                          |
 | Text edited on two devices at once | Not supported. Drafts are per conversation, and the last write wins.           |
 
-**Push notifications.** "The agent finished" and "approval needed" reach the phone while the app is closed. This uses web push through the service worker, which home-screen apps on iOS support. A tap opens the right page, or the dialog.
+**Push notifications** are their own subsystem; see the next section.
 
 **One test of convergence.** Simulated devices make random changes with random delays, disconnects and repeated sends, and must all end in the same state. It's the one test the sync work must keep passing.
+
+## Push notifications
+
+"Approval needed" and "the agent finished" reach the phone while the app is closed. Web push on iOS works only for home-screen apps and is fussy: it has broken in subtle ways between iOS releases and will need attention after updates. So it is **a separate, optional subsystem behind a small fixed contract**. The rest of the site never depends on it: in-app toasts and the notifications panel keep working without it.
+
+**Two halves, one contract.**
+- **The browser half** lives in two kit files, and only these touch the browser's Push and Notification APIs:
+  - `/kit/push.js` asks for permission and subscribes;
+  - `/kit/push-sw.js` is the service worker's push and notification-click handler.
+- **The server half** is a bundled plugin, `push`. It's optional, and the only part of the web work with a pip dependency. Web push needs elliptic-curve signing and AES-GCM encryption, which Python's standard library doesn't have, so it declares `pip = ["pywebpush"]`. It holds:
+  - the signing keys (VAPID), in the data folder;
+  - the devices' subscriptions;
+  - the sending.
+- **The contract between the halves**, versioned:
+  - the browser's standard `PushSubscription` JSON, going up;
+  - `{v, title, body, url, tag}`, coming down.
+
+  Neither half knows anything else about the other.
+
+**What sends a notification.**
+- The push plugin observes what's already there:
+  - a dialog waiting for the person;
+  - a turn ending in a conversation no device is showing (the existing `notice`).
+- Other plugins may call `push.send(title, body, url)`.
+- Nothing is sent while a device has the app open and visible.
+- `tag` collapses repeats.
+- A tap opens `url` in the app, or focuses it if it's already open.
+
+**iOS rules, as known today.** Re-check these after every iOS release:
+- Only apps added to the home screen get push (iOS 16.4 and later), never a Safari tab.
+- The site needs HTTPS and a manifest with `display: standalone`.
+- Permission can only be asked for from a tap.
+- Every push must show a visible notification. Silent pushes get the subscription revoked, so a push can't be used to quietly close another one.
+- Subscriptions can vanish without notice: after a reinstall, an iOS update, or long disuse. The app checks its subscription every time it opens and subscribes again if needed. The server drops any subscription Apple answers with 404 or 410.
+- The VAPID "subject" must be a valid `mailto:` or `https:` URL; Apple checks it. Use a generic address, never the person's own.
+
+**A push page for checking and repairs** (`/push`) shows:
+- the permission state;
+- whether this device is subscribed, and to which push service;
+- the service worker's version;
+- the last send's result, with its HTTP status;
+- a **Send test** button;
+- a **Resubscribe** button.
+
+After each iOS update, open it on the phone and send a test. Breakages go in `docs/KNOWN_ISSUES.md`, with the iOS version.
+
+**Privacy.** Payloads are encrypted end to end, but Apple's or Google's push service sees when notifications happen, and Second Brain needs outbound internet to send them. This is the one part of the website that involves an outside service, which is one more reason it's optional and separate.
 
 ## What the agent gets
 
 A **skill for making pages** teaches the agent to add a page:
 
 1. Make `pages/<name>/index.html`, which loads the kit.
-2. Add a `kind="page"` method that returns the page's files.
-3. Expose plain methods for the page to call.
+2. Give it a `<title>`, and an `sb:icon` if wanted.
+3. Mark the methods the page may call with `kind="page"`. Its plugin's tools are callable already.
 
 The skill includes one complete example built from kit components. It also covers what the old UI learned the hard way:
 
@@ -359,7 +479,7 @@ Each step ends with something to try on a phone and on a desktop.
      - a half-typed text survives iOS reloading the app;
      - the shell's chrome matches the old UI in a side-by-side screenshot.
 2. **Pages and the bridge.**
-   - The `page` kind, page folders, frame keys, the frame's CSP, and `sb.js` with `ready`/`call`/`open`/`keep`.
+   - Page folders, the `page` kind for calls, frame keys, the frame's CSP, and `sb.js` with `ready`/`call`/`open`/`keep`.
    - The diagnostic page and one trivial page from a bundled plugin.
    - **Done when:**
      - the diagnostic page passes on iOS Safari and on desktop;
@@ -375,15 +495,27 @@ Each step ends with something to try on a phone and on a desktop.
    - Home/Plugins, Chat (with tier 3, which needs device-made IDs in the conversation store), Settings, File viewer, each checked against the old UI by screenshots.
    - Then the page-making skill.
 6. **The rest.**
-   - Push notifications, Workspace, History, Store, Usage, panels inside chat, the command bar, the tree graphic, the convergence test across all of it.
+   - Workspace, History, Store, Usage, panels inside chat, the command bar, the tree graphic, the convergence test across all of it.
+7. **Push notifications**, last and on their own.
+   - The `push` plugin, `push.js` and `push-sw.js`, and the push page.
+   - **Done when:**
+     - an approval asked while the phone is locked arrives as a notification, and tapping it opens the dialog;
+     - **Send test** works after the app is removed from the home screen and added again.
 
-## Questions still open
+## Decisions taken
 
-- **Can the index list pages of unloaded plugins?** `sdk.kinds.list` shows running members only. Check whether `sdk.plugins.describe` shows kind members and their keywords for a plugin that isn't running. The not-found page depends on it.
-- **Who owns the chat page:** `agent`, `conversations`, or `http`?
-- **Should the shell and kit live in `http`, or in their own plugin that requires it?** (The name `web` is taken by the URL-fetching plugin.)
-- **Should `sb.keep` state live on the server in the database plugin, or in a small store of the http plugin's own?**
-- **How closely to follow MCP Apps' draft revision.** It adds `tools/call` in both directions, file downloads and sampling, and relaxes the double-iframe rule. Adopt pieces as pages need them.
+These are settled for now. Revisit any of them if building shows otherwise.
+
+- **The chat page belongs to the `agent` plugin.** Disabling the agent hides chat. Bundled pages use `/api` anyway, so this is mostly about where the files live.
+- **The shell and kit live in `http`.** A separate plugin would buy nothing yet, and is easy to split out later. (The name `web` is taken by the URL-fetching plugin.)
+- **`sb.keep` state lives in the http plugin's own file in the data folder.** Not in the database plugin, so the website doesn't stop working when the database is off.
+- **The event log is in memory.** Reloading the http plugin starts a new series, and devices take a snapshot.
+- **Message IDs made on the device are UUIDs.** A same-content repeat is accepted as already done; a different-content repeat is refused.
+- **Page permissions are asked through the http plugin.** It's trusted, so it asks the person with `sdk.dialog` the first time a non-bundled page declares a permission, and keeps the standing answer in its own settings.
+- **Remembered write IDs are in memory.** The rare double run after a reload is accepted and recorded as a known issue.
+- **Push is a separate, optional plugin** with a fixed contract (see "Push notifications").
+
+Nothing is open beyond the checks in the steps: the frame's CSP on iOS Safari (step 2), the look (steps 1 and 5), and push on a real iPhone (step 7).
 
 ## References in the old repository (`frame_ui/`)
 

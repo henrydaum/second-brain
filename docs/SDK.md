@@ -1172,7 +1172,8 @@ A method marked `@observe` hears about things after they happen: calls made
 through the SDK, and two of the kernel's own events. It watches and never
 touches: what it answers is ignored, and if it raises, the warning is logged
 once (until it works again) and nothing else happens. The call it heard has
-already finished.
+already finished. Reach for it before polling or watching files: if the thing
+you care about happened through the SDK, an observer hears it.
 
 ```python
 from kernel import Plugin, observe

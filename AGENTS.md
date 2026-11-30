@@ -48,6 +48,7 @@ On Windows: `py -3 -m venv .venv`, then `.venv\Scripts\python` wherever `.venv/b
 - **Boxes.** Bundled code runs inline. Everything else runs in its own process, and only JSON crosses the wall. Generators become **pull streams**: a read runs the generator to its next `yield` on the reader's thread, with no feeder thread and no read time limit. Objects become **handles** owned by the plugin that made them.
 - **The box side of the kernel** is `__init__.py` (the one door plugins import: `from kernel import Plugin, capability, policy`), `plugin.py`, `sdk.py`, `sandbox.py`, `wire.py` and `loader.py`. These files are stdlib-only and import nothing else from the kernel; a test pins that. A process box empties the kernel package's import path after boot, and the validator refuses every other kernel module in plugin code.
 - **The lifecycle** (`lifecycle.py`, one worker thread) is the only thing that changes a plugin's state. A plugin runs only while everything it requires is provided. An edit reloads it and its dependents.
+- **Every call can be observed.** A method marked `@observe` hears each SDK call after it happens, with its arguments, caller and result (`proc.run`'s result even lists the files it changed). To react to what a plugin or the agent did, observe the call; don't poll and don't watch files. Before designing a new mechanism, check whether observers, kinds or an existing call's result already give you what you need.
 
 ## Traps we fell into
 
