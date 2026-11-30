@@ -235,9 +235,8 @@ Things to know about this harness:
   for a listed set of SDK calls (tools and /commands through `kinds.call`,
   settings, approval modes, plugins) — its routes are in
   `sdk.plugins.describe("http")`, or the docstring of
-  `bundled/plugins/http/plugin.py`. Its own web page (`/`, the files in
-  `bundled/plugins/http/ui/`) is a chat client built on those routes. A request over it counts as the
-  person's own work. It is off until the setting `http.port` names a port
+  `bundled/plugins/http/plugin.py`. It has no web page of its own for now. A request over it counts as
+  the person's own work. It is off until the setting `http.port` names a port
   (`sdk.config.write("http.port", 8765)`), and listens as soon as one is
   set; the first time it listens there, the kernel asks the person. A port
   it stops using refuses requests until a reload or restart frees it. To reach it from another device, the person puts a proxy in

@@ -2,9 +2,8 @@
 
 The kernel listens on 127.0.0.1 (sdk.net.listen) and calls _request for each request; everything
 here is routing. JSON in, JSON out; what happens in a conversation arrives as server-sent events.
-Every route is under /api; "/" is the web page in ui/ (index.html, and its files as /ui/<name>),
-read afresh on each request, so an edit shows at the next reload. The curated routes do more than
-one call each:
+Every route is under /api (there is no web page for now: one is being planned). The curated routes
+do more than one call each:
 
     GET  /api/health                                {ok, name}; HEAD too
     GET  /api/conversations                         [{id, title, created, parent, running}], oldest first
@@ -80,15 +79,8 @@ from kernel import Plugin, capability, observe
 LOCAL = re.compile(r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$")
 STATUS = {"not_found": 404, "invalid_argument": 400, "illegal": 409, "busy": 409, "unavailable": 503, "too_many": 503}
 HERE = ("127.0.0.1", "localhost", "[::1]")       # the Host names that mean this computer
-PAGES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
-         ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml"}   # what ui/ may serve
 BEAT = 15                        # seconds between keep-alives, which is also how soon a closed tab is noticed
 EVERYTHING = ""                  # the key of the streams that follow no conversation (GET /events)
-
-
-class Page(str):
-    """A file of the web page, with its content type: sent as it is, not as JSON."""
-    kind = "text/html; charset=utf-8"
 
 
 class Refused(Exception):
@@ -169,8 +161,6 @@ class Http(Plugin):
             status, answer = 403, {"error": str(exc), "code": exc.code}
         except sdk.Failed as exc:
             status, answer = STATUS.get(exc.code, 500), {"error": str(exc), "code": exc.code}
-        if isinstance(answer, Page):
-            return {"status": status, "headers": {"Content-Type": answer.kind, "Cache-Control": "no-cache"}, "body": str(answer)}
         if isinstance(answer, bytes):        # a stream's first frames: the reply stays open
             return {"status": 200, "stream": True, "body": answer,
                     "headers": {**cors, "Content-Type": "text/event-stream", "Cache-Control": "no-cache"}}
@@ -202,8 +192,6 @@ class Http(Plugin):
         if method not in ("GET", "HEAD", "POST"):
             raise Refused(405, f"{method} is not used here; GET reads and POST acts", "invalid_argument")
         get = method != "POST"
-        if get and (parts == [""] or parts[0] == "ui" and len(parts) == 2):
-            return 200, self._page(sdk, parts[1] if parts[0] == "ui" else "index.html")
         if parts == ["api"] and get:
             return 200, {"name": "Second Brain", "see": ["/api/health", "/api/conversations", "/api/dialogs", "/api/events"]}
         if parts[0] != "api" or len(parts) == 1:
@@ -241,19 +229,6 @@ class Http(Plugin):
                                "(sdk.plugins.describe('http'))", "not_found")
         raise Refused(404, f"there is no {method} {request['path']} here; the routes are in the http plugin's description "
                            "(sdk.plugins.describe('http'))", "not_found")
-
-    @staticmethod
-    def _page(sdk, name):
-        """One file of the web page in ui/, by its plain name (no folders)."""
-        suffix = name[name.rfind("."):] if "." in name else ""
-        if not re.fullmatch(r"[A-Za-z0-9_-]+\.[a-z]+", name) or suffix not in PAGES:
-            raise Refused(404, f"there is no page file {name!r}", "not_found")
-        try:
-            page = Page(sdk.fs.read(f"{sdk.paths.get('self')}/ui/{name}"))
-        except sdk.Failed:
-            raise Refused(404, f"there is no page file {name!r}", "not_found") from None
-        page.kind = PAGES[suffix]
-        return page
 
     # --- the bridge: one SDK call per request --------------------------------------------------------
 
