@@ -1,6 +1,6 @@
 # Known issues
 
-*The one list of known bugs, feature gaps and kernel cuts in Second Brain. Last full hunt: 2026-11-24. Last entry added: 2026-11-30 (KI-92, a dict-valued secret the terminal could not set; fixed the same day). Before that 2026-11-29 (KI-90 and KI-91, with plugins.enable and disable; KI-86, with the files plugin, which also narrowed KI-44; KI-81 and KI-82, with @observe; before that the cuts and gaps rounds folded in: "Kernel cuts", "Feature gaps"). Last fixes: 2026-11-29, KI-7, 8, 11, 15, 23, 36, 46, 58 and 78, with the validator cut.*
+*The one list of known bugs, feature gaps and kernel cuts in Second Brain. Last full hunt: 2026-11-24. Last entry added: 2026-11-30 (feature gaps 12 and 13, MCP beyond tools and A2A; before it KI-92, a dict-valued secret the terminal could not set, fixed the same day). Before that 2026-11-29 (KI-90 and KI-91, with plugins.enable and disable; KI-86, with the files plugin, which also narrowed KI-44; KI-81 and KI-82, with @observe; before that the cuts and gaps rounds folded in: "Kernel cuts", "Feature gaps"). Last fixes: 2026-11-29, KI-7, 8, 11, 15, 23, 36, 46, 58 and 78, with the validator cut.*
 
 ## How this list works
 
@@ -156,6 +156,30 @@ Small things, not worth an ID each. Give one an ID when it starts to matter.
 9. **Connections other than HTTP**: raw TCP and WebSockets, for mail servers, database protocols and chat services. Today only through a helper program over stdio, which the policy can approve only as a whole command. The likeliest next door; it would also settle the `imaplib` inconsistency above. Not sized.
 10. **Desktop integration**: opening a link or file with its default app, notifications, the clipboard. Reachable now through commands (`start`, `open`, `xdg-open`); a gap only if approval finer than "this command" is wanted. Not sized.
 11. **Devices**: microphone, camera, serial ports. Only if Second Brain goes that way.
+12. **MCP beyond tools** (the `mcp` plugin; noted 2026-11-30). The plugin is a client for tools only: the startup handshake, listing and calling tools, cancelling, over HTTP or a program it starts, with a fixed bearer token. Every row below is plugin work, not kernel; the order is by usefulness.
+
+    | Missing | What it is | Fit and rough size |
+    |---|---|---|
+    | Elicitation | A server asks the person a question in the middle of a call | Maps directly onto the kernel's dialogs. Small. |
+    | OAuth | The sign-in flow MCP specifies for remote servers | Many hosted servers require it, so bearer-only shuts them out. Medium, plus a browser step during setup. |
+    | MCP Apps | A tool result points to an HTML page (`_meta.ui.resourceUri`) | The adapter in `docs/WEB_PLAN.md`: fetch it with `resources/read` and the shell shows it as a popup frame. Medium, after web step 4. |
+    | Second Brain as a server | Other hosts (Claude Desktop, Claude Code, Cursor) use Second Brain's tools and memory | A separate plugin offering the `tool` kind's members over MCP; calls from outside count as the person's own, as over HTTP. Medium. |
+    | Tool-list changes, rich results | `notifications/tools/list_changed`; images and `structuredContent` in results | Results are flattened to text today. Small each. |
+    | Resources, prompts, sampling | Files and data, prompt templates, a server asking the person's model to think | Secondary. Sampling raises cost and approval questions. |
+
+    *(See also gap 13, A2A, for agents rather than tools.)* Some of the standards around MCP are still settling, among them MCP Apps, Google's A2UI, AG-UI and WebMCP. The rule for all of them, from `docs/WEB_PLAN.md`: compatible where it costs nothing, never dependent.
+13. **A2A, Agent2Agent** (noted 2026-11-30). This is the open protocol, under the Linux Foundation, for handing a job to an agent someone else runs.
+    - **How it works.** An Agent Card at `/.well-known/agent-card.json` says what the agent does and where it is. You send it a message, which opens a task with states (submitted, working, input-required, completed, failed, canceled). Results come back as artifacts. JSON-RPC 2.0 over HTTP.
+    - **Updates come three ways:** streamed (`message/stream`, server-sent events, picked up again with `tasks/resubscribe`), polled (`tasks/get`), or pushed to a webhook you register.
+    - **Using other agents** (an `a2a` plugin, beside `subagents`; about the size of the `mcp` plugin, ~450 lines; all plugin work):
+      - each configured agent is offered as a tool or a subagent;
+      - progress becomes a stream through `net.http`;
+      - input-required becomes a dialog, or a question back to the calling agent;
+      - artifacts become workspace files, and `/stop` cancels the task;
+      - the first call to each agent asks the person, since it sends data out, and "always" settles it.
+    - **No webhooks needed for this.** Streaming covers a task while it runs, and polling `tasks/get` on a timer (`sdk.timers.every`) covers one that outlives the stream. A webhook would need an address the remote agent can reach. `sdk.net.listen` serves on 127.0.0.1 only, and the http plugin's rule is never to expose the port to the open internet (no `tailscale funnel`). So webhooks work only for an agent on the same computer or tailnet, and the plugin shouldn't ask for them otherwise.
+    - **Being used by other agents** (an `a2a_server` plugin) is valuable but waits on a trust design. Over HTTP, a request counts as the person's own; a remote agent is not the person. So its tasks must run on a chain that doesn't start with the person: in lockdown, or asking for everything that isn't free. That runs straight into approval fatigue, so the design comes before any code. It should listen on its own port with `sdk.net.listen`, keeping the http plugin independent, and it has the same reachability limit: an agent on the internet can't reach it without a relay.
+    - **Priority:** behind gap 12. MCP has far more real use. Using other agents is cheap and safe whenever it's wanted; serving them waits on the trust design.
 
 Not kernel gaps (the gaps round, 2026-11-25, built each against the real bundled tree):
 
