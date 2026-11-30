@@ -749,6 +749,15 @@ On Windows, `proc.stop` and shutdown end a command's tree only while the command
 | the log file | 5 MB, 3 old copies kept | `MAX_BYTES`, `BACKUPS`, kernel/log.py |
 | swapping a record, or an install's folder, into place while another program holds it ("Access denied") | retried for 1 s, on Windows only | `RETRY`, kernel/store.py |
 
+### One person per instance
+
+An instance serves one person: one data folder, one set of settings,
+plugins and standing answers. To serve several people (a website, say), run
+one instance per person, each with its own `SECOND_BRAIN_DATA`, rather than
+several people inside one instance. An idle instance takes about 40 MB
+(measured on Windows, 2026-11-29: the bundled plugins only, with or without
+the HTTP front end). Docker or a lightweight VM are options, and each will add a few MB.
+
 ### What differs on Windows
 
 Run on Windows 11 with Python 3.14 (2026-11-26): the test suite, and a REPL
