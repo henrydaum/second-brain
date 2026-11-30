@@ -159,14 +159,19 @@ def mode(console, sdk, conversation, args):
 
 def plugins(console, sdk, conversation, args):
     what, _, name = args.partition(" ")
-    if what == "load" and name.strip():
-        p = sdk.plugins.load(name.strip())
+    name = name.strip()
+    if what == "disable" and name:
+        p = sdk.plugins.disable(name)
+        return f"{p['name']}: turned off; /plugins enable {p['name']} turns it back on"
+    if what == "enable" and name:
+        p = sdk.plugins.enable(name)
         return f"{p['name']}: {p['state']}" + (f"  {p['error']}" if p.get("error") else "")
     lines = []
     for p in sdk.plugins.list():
-        why = f"  {p['error']}" if p.get("error") else ""
+        off = not p.get("enabled", True)
+        why = f"  /plugins enable {p['name']} turns it on" if off else f"  {p['error']}" if p.get("error") else ""
         notes = f"  [{'; '.join(p['notes'])}]" if p.get("notes") else ""
-        lines.append(f"{p['name']:<16} {p['state']:<9}{why}{notes}")
+        lines.append(f"{p['name']:<16} {'off' if off else p['state']:<9}{why}{notes}")
     return "\n".join(lines)
 
 

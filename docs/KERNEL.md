@@ -88,7 +88,9 @@ box. `kernel.manifest.read(path)` gives `requires`; `provides` (from the
 `@capability` marks); `methods` with their parameters, return annotation,
 docstring, `kind` and `meta`; `kinds` (the kinds it defines); `files` (every file reached by relative import, with its sha256);
 `grants`; `policies`; and the other declarations (`pip`, `settings`, `hooks`,
-`autoload`, `subprocess`, `timeout`, `memory_mb`, `lockdown`, `storage`).
+`subprocess`, `timeout`, `memory_mb`, `lockdown`, `storage`). A declaration
+that no longer exists (`autoload`, `min_approval_mode`) is refused, saying
+what to do instead.
 
 Rules, each refused with a message naming the file and line:
 
@@ -466,8 +468,9 @@ The states, after Cordis:
 ```
 
 - **PENDING** — known, not running. `plugins.list()` says why: waiting for a
-  capability, needing the user's approval to run its code (POLICY.md §3), or
-  unloaded on request.
+  capability, needing the user's approval to run its code (POLICY.md §3),
+  unloaded on request (until an edit or a restart), or turned off by the
+  person (`plugins.disable`: through edits and restarts, until `plugins.enable`).
 - **LOADING** — its box is starting and `on_load` is running.
 - **ACTIVE** — callable; its capabilities answer in every plugin's SDK.
 - **UNLOADING** — withdrawn; calls in flight finish; `on_unload` runs; the
@@ -546,9 +549,11 @@ As SDK methods:
 | `plugins.list()` | free | the list above |
 | `plugins.describe(name)` | free | one plugin's declarations and the methods it provides |
 | `plugins.validate(path)` | free | check a plugin file or folder the way the kernel will before loading it |
-| `plugins.load(name)` | free | load a pending or failed plugin |
+| `plugins.load(name)` | free | load a pending or failed plugin (not one turned off: `enable` does that) |
 | `plugins.unload(name)` | free | unload it, dependents first; it stays unloaded until `load` or an edit |
 | `plugins.reload(name)` | free | unload then load |
+| `plugins.disable(name)` | asks, unless it is the caller's own | turn it off: unload it, and keep it unloaded through restarts and edits |
+| `plugins.enable(name)` | free | turn it back on and load it |
 | `plugins.install(name)` | free; pip packages ask | install a plugin now, or bring its install up to date |
 | `plugins.uninstall(name)` | always | unload it, run `on_uninstall`, remove its settings and the packages it installed |
 | `app.shutdown()`, `app.restart()` | always | unload everything and stop, or start again |
@@ -772,9 +777,13 @@ allow and a deny list of grants or `"*"` for the whole method. The standing
 answers are written only by the person's "always" answers; the approval
 mode changes only through `approvals.set_mode`.
 
+Beside them, not a setting: `kernel.disabled`, the plugins the person turned
+off, by name. Only `plugins.disable` and `plugins.enable` change it
+(`config.write` finds no such setting), and uninstalling a plugin, or deleting
+a never-installed one's files, takes it off; the key goes with the last name.
+
 ## 11. Not done yet
 
 - The store (a plugin): fetching plugins from a source.
-- Remembering across restarts that a plugin was unloaded on request.
 - Choosing between two plugins that provide the same capability.
 - A user's "isolate this plugin" switch.

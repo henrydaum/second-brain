@@ -173,7 +173,8 @@ def test_a_secret_is_read_by_its_owner_only_not_by_a_plugin_it_calls(d):
 
 def test_plugins_and_app_syscalls(d):
     plugin("notes", SETTINGS)
-    plugin("idle", "from kernel import Plugin\nclass I(Plugin):\n    name = 'idle'\n    autoload = False\n", tree="workspace")
+    plugin("idle", "from kernel import Plugin\nclass I(Plugin):\n    name = 'idle'\n", tree="workspace")
+    store.update("settings", lambda s: s.__setitem__("kernel.disabled", ["idle"]))
     life = Lifecycle(d)                                                  # plugins.list is the lifecycle's answer
     life.start()
     listed = {p["name"]: p for p in d.dispatch(Chain("kernel"), "plugins.list", [], {})}

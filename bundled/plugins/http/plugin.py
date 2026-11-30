@@ -291,6 +291,8 @@ class Http(Plugin):
             "plugins.load": lambda **kw: sdk.plugins.load(**kw),
             "plugins.unload": lambda **kw: sdk.plugins.unload(**kw),
             "plugins.reload": lambda **kw: sdk.plugins.reload(**kw),
+            "plugins.enable": lambda **kw: sdk.plugins.enable(**kw),
+            "plugins.disable": lambda **kw: sdk.plugins.disable(**kw),
             "info.list": lambda **kw: sdk.info.list(**kw),
             "info.describe": lambda **kw: sdk.info.describe(**kw),
             "scripts.list": lambda **kw: sdk.scripts.list(**kw),

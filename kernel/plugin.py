@@ -108,7 +108,6 @@ class Plugin:
     requires: list[str] = []
     pip: list[str] = []
     settings: dict[str, dict[str, Any]] = {}
-    autoload: bool = True
     subprocess: bool = False
     timeout: float = 300.0
     memory_mb: int = 4096

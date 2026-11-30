@@ -7,7 +7,7 @@ from __future__ import annotations
 from typing import Any
 
 from kernel import discovery, kinds, paths, validator
-from kernel.security import Ask, Verdict
+from kernel.security import FREE, Ask, Verdict
 from kernel.syscalls import Caller, resolve_path, terminal
 from kernel.syscalls.fs import _protected
 from kernel import manifest
@@ -79,6 +79,24 @@ class Plugins:
         unloaded until load() or until its file changes."""
         return self._order(caller, "unload", name)
 
+    @capability("plugins", label="turn a plugin on")
+    def enable(self, caller: Caller, name: str) -> dict:
+        """Turn a plugin back on: take it off the disabled list and load it. Answers its entry from list()."""
+        return self._order(caller, "enable", name)
+
+    @capability("plugins", label="turn a plugin off")
+    def disable(self, caller: Caller, name: str) -> dict:
+        """Turn a plugin off: unload it (what needs it unloads first) and keep it unloaded
+        through restarts and edits, until enable(). Uninstalling it, or deleting its files, forgets this."""
+        return self._order(caller, "disable", name)
+
+    @policy("plugins.disable")
+    def disable_policy(self, caller: Caller, request: dict) -> Verdict:
+        """Turning off another plugin asks: it stays off at every start. Your own is free."""
+        name = request["args"].get("name")
+        return FREE if name == caller.name else \
+            Ask(f"Turn off '{name}'", "unload it now and keep it unloaded at every start, until it is turned on again")
+
     @capability("plugins", label="reload a plugin")
     def reload(self, caller: Caller, name: str) -> dict:
         """Unload and load a plugin again, with whatever depends on it."""
@@ -128,12 +146,14 @@ class Plugins:
         if life.get(name) is None:
             raise Failed(f"no plugin named '{name}'", "not_found")
         holder = terminal.of(caller.dispatcher).holder
-        if what == "unload" and holder and not life.can_wait((holder,), name, stops=True):     # it, or what it needs
-            raise Denied(f"unloading '{name}' would stop '{holder}', which holds the terminal (reload it instead)", "never")
+        doing = {"unload": "unloading", "disable": "turning off"}.get(what)
+        if doing and holder and not life.can_wait((holder,), name, stops=True):     # it, or what it needs
+            raise Denied(f"{doing} '{name}' would stop '{holder}', which holds the terminal"
+                         + (" (reload it instead)" if what == "unload" else ""), "never")
         # A plugin can't wait for its own stop (or for a stop it is in the middle of
         # causing): such an order is taken and carried out once the call returns.
-        wait = life.can_wait(caller.chain.links, name, stops=what != "load")
-        kwargs = {"wait": wait} if what == "unload" else {"wait": wait, "chain": caller.chain}
+        wait = life.can_wait(caller.chain.links, name, stops=what not in ("load", "enable"))
+        kwargs = {"wait": wait} if what in ("unload", "disable") else {"wait": wait, "chain": caller.chain}
         done = getattr(life, what)(name, **kwargs)
         return done or {**life.registry.describe(life.get(name)), "scheduled": what}
 

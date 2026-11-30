@@ -22,7 +22,7 @@ from kernel import installs, paths, store
 from kernel.boxes import open_plugin
 from kernel.dispatch import Dispatcher
 from kernel.security import Chain
-from kernel.registry import NOT_AUTOLOADED, Changes, Record, Registry, State
+from kernel.registry import DISABLED, Changes, Record, Registry, State
 from kernel.sdk import Denied, Failed
 
 logger = logging.getLogger("kernel.lifecycle")
@@ -80,6 +80,14 @@ class Lifecycle:
         """Unload a plugin and keep it unloaded until load() or its file changes."""
         return self._order(lambda: self._on_request(name, "unload", None), wait=wait)
 
+    def enable(self, name: str, chain: Chain | None = None, wait: bool = True) -> dict | None:
+        """Take a plugin off the disabled list and load it."""
+        return self._order(lambda: self._on_request(name, "enable", chain), wait=wait)
+
+    def disable(self, name: str, wait: bool = True) -> dict | None:
+        """Put a plugin on the disabled list and unload it: it stays unloaded through restarts and edits."""
+        return self._order(lambda: self._on_request(name, "disable", None), wait=wait)
+
     def reload(self, name: str, chain: Chain | None = None, wait: bool = True) -> dict | None:
         return self._order(lambda: self._on_request(name, "reload", chain), wait=wait)
 
@@ -99,8 +107,8 @@ class Lifecycle:
     # --- reading ------------------------------------------------------------------------
     def list(self) -> list[dict]:
         with self._lock:                           # records are not added or removed while we read
-            installed = store.read(installs.RECORD)
-            return [self.registry.describe(r, installed) for _, r in sorted(self.registry.records.items())]
+            installed, off = store.read(installs.RECORD), installs.disabled()
+            return [self.registry.describe(r, installed, off) for _, r in sorted(self.registry.records.items())]
 
     def get(self, name: str) -> Record | None:
         return self.registry.records.get(name)
@@ -189,18 +197,19 @@ class Lifecycle:
             with self._lock:
                 del self.registry.records[name]
             logger.info("%s: removed", name)
-            self._gone(name)
+            self._gone(name, record)
         for name in changes.changed:
             old = self.registry.records[name]
-            if old.state is State.ACTIVE and fresh[name].held == NOT_AUTOLOADED:
-                fresh[name].held = ""                # loaded on request and edited since: reload it
             self._unload(old)
             with self._lock:
                 self.registry.records[name] = fresh[name]
             logger.info("%s: changed; %s", name, _verdict(fresh[name]))
             if fresh[name].manifest is not None:
                 installs.moved(fresh[name].manifest)     # a same-named copy in another tree may have taken over
+        off = installs.disabled()                    # again: a rename above may have carried a name onto the list
         for name in changes.added:
+            if name in off:
+                fresh[name].held = DISABLED
             with self._lock:
                 self.registry.records[name] = fresh[name]
             logger.info("%s: found in %s; %s", name, fresh[name].tree, _verdict(fresh[name]))
@@ -214,10 +223,14 @@ class Lifecycle:
         record = self.registry.records.get(name)
         if record is None:
             raise Failed(f"no plugin named '{name}'", "not_found")
-        if what in ("unload", "reload"):
+        if what in ("load", "reload") and name in installs.disabled():
+            raise Failed(f"'{name}' was turned off by the person; plugins.enable turns it back on", "unavailable")
+        if what in ("enable", "disable"):
+            installs.turn_off(name, what == "disable")
+        if what in ("unload", "reload", "disable"):
             self._unload(record)
-        if what == "unload":
-            record.held = "unloaded on request"
+        if what in ("unload", "disable"):
+            record.held = "unloaded on request" if what == "unload" else DISABLED
         elif record.state is not State.ACTIVE:
             record.crashes = 0                       # loaded by hand: it may be started again after crashes, afresh
             if record.manifest is None:
@@ -257,10 +270,12 @@ class Lifecycle:
         self._settle()
         return {"name": name, "uninstalled": done}
 
-    def _gone(self, name: str) -> None:
+    def _gone(self, name: str, record: Record | None = None) -> None:
         """A plugin's files are gone: uninstall it, if that is certain."""
         entry = installs.entry(name)
-        if entry is None:
+        if entry is None:            # never installed: only its place on the disabled list is left to forget
+            if record is not None and not installs.unsafe(name, {"tree": record.tree, "path": str(record.path)}, self.registry.found):
+                installs.turn_off(name, False)
             return
         found = self.registry.found
         now = next((m for m in found.plugins.values() if str(m.path) == entry.get("path")), None) if found else None

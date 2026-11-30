@@ -292,7 +292,7 @@ class Console(Plugin):
                         sdk.plugins.load(p["name"])
                         self._say(sdk, f"(loaded the plugin '{p['name']}')")
                     except sdk.Failed as exc:
-                        self._say(sdk, f"(the plugin '{p['name']}' is not loaded: {exc}; /plugins load {p['name']} asks again)")
+                        self._say(sdk, f"(the plugin '{p['name']}' is not loaded: {exc}; /plugins enable {p['name']} asks again)")
 
     def _say(self, sdk, text):
         """A line of the console's own between prompts."""
@@ -395,9 +395,10 @@ class Console(Plugin):
         """Show the approval mode, or change it."""
         return commands.mode(self, sdk, conversation, args)
 
-    @capability("console", kind="command", usage="[load <name>]", show_to_model=False)
+    @capability("console", kind="command", usage="[enable|disable <name>]", show_to_model=False)
     def plugins(self, sdk, conversation, args):
-        """What is loaded, and why anything isn't; 'load <name>' tries one again (and asks you if it needs to)."""
+        """What is running, and why anything isn't; 'disable <name>' turns one off, at every start too, and
+        'enable <name>' turns it on (or tries one that isn't running again, asking you if it needs to)."""
         return commands.plugins(self, sdk, conversation, args)
 
     @capability("console", kind="command", usage="[plugin[.name [value]]]", show_to_model=False)

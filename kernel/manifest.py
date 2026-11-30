@@ -25,8 +25,10 @@ from kernel.sdk import SDK
 
 ENTRY = "plugin.py"                        # the entry file of a folder plugin
 SCRIPT_ENTRY = "main.py"                   # the entry file of a folder script
-DECLARATIONS = ("name", "description", "requires", "pip", "settings", "autoload", "subprocess", "timeout", "memory_mb",
+DECLARATIONS = ("name", "description", "requires", "pip", "settings", "subprocess", "timeout", "memory_mb",
                 "lockdown", "kinds", "storage")
+GONE = {"min_approval_mode": "write 'lockdown = True' instead",      # or the plugin would quietly run unlocked
+        "autoload": "every plugin loads at startup unless the person turns it off (plugins.disable)"}
 
 BASE_NAMES = ("Plugin", "kernel.Plugin", "kernel.plugin.Plugin")
 CAPABILITY_NAMES = ("capability", "kernel.capability", "kernel.plugin.capability")
@@ -116,7 +118,6 @@ class Manifest:
     kinds: dict[str, dict[str, Any]] = field(default_factory=dict)   # the kinds of method it defines (Plugin.kinds)
     policies: tuple[Policy, ...] = ()     # its own rules for its methods (@policy)
     observers: tuple[Observer, ...] = ()  # what it hears about after the fact (@observe)
-    autoload: bool = True                 # False: loaded only on request
     subprocess: bool = False              # True: always its own process
     timeout: float | None = None          # seconds one call into it may run; None: the kernel's CALL_TIMEOUT
     memory_mb: int = 4096                 # its memory ceiling in its own process
@@ -204,8 +205,8 @@ def read(path: str | Path) -> Manifest:
 
     methods, hooks, policies, observers = _methods(where, cls)
     kinds = _kinds(at("kinds"), decl.get("kinds", {}))
-    autoload, subprocess, lockdown = decl.get("autoload", True), decl.get("subprocess", False), decl.get("lockdown", False)
-    for key in ("autoload", "subprocess", "lockdown", "storage"):
+    subprocess, lockdown = decl.get("subprocess", False), decl.get("lockdown", False)
+    for key in ("subprocess", "lockdown", "storage"):
         if not isinstance(decl.get(key, False), bool):
             raise ManifestError(f"{at(key)}: '{key}' must be True or False")
     timeout, memory_mb = _limits(where, decl, lines, None)     # undeclared: calls get 300 s, on_load 60 s
@@ -225,7 +226,7 @@ def read(path: str | Path) -> Manifest:
         description=description, requires=tuple(requires), provides=tuple(provides),
         methods=tuple(methods), grants=tuple(sorted(grants)), pip=tuple(pip), settings=settings,
         hooks=tuple(hooks), digest=_digest(files), kinds=kinds, policies=tuple(policies), observers=tuple(observers),
-        autoload=autoload, subprocess=subprocess, timeout=timeout and float(timeout), memory_mb=memory_mb,
+        subprocess=subprocess, timeout=timeout and float(timeout), memory_mb=memory_mb,
         lockdown=lockdown, storage=decl.get("storage", False),
     )
 
@@ -368,8 +369,8 @@ def _declarations(path: Path, cls: ast.ClassDef | ast.Module, names: tuple = DEC
             key, value = node.target.id, node.value
         else:
             continue
-        if key == "min_approval_mode" and names is DECLARATIONS:      # the old spelling: say so, or the plugin would quietly run unlocked
-            raise ManifestError(f"{path}:{node.lineno}: 'min_approval_mode' is gone: write 'lockdown = True' instead")
+        if key in GONE and names is DECLARATIONS:          # a declaration that no longer exists: say so, not ignore it
+            raise ManifestError(f"{path}:{node.lineno}: '{key}' is gone: {GONE[key]}")
         if key not in names:
             near = next((d for d in names if d.replace("_", "") == key.replace("_", "").lower()), None)
             if near and names is DECLARATIONS:            # lock_down = True would be ignored, and the plugin run unlocked

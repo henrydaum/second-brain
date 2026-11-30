@@ -35,6 +35,7 @@ from kernel.sdk import Failed
 logger = logging.getLogger("kernel.installs")
 
 RECORD = "installed"
+DISABLED = "kernel.disabled"    # in settings.json: the plugins the person turned off (plugins.disable), by name
 PIP_TIMEOUT = 900.0
 
 
@@ -57,6 +58,26 @@ def entries() -> dict[str, dict]:
 
 def entry(name: str) -> dict | None:
     return entries().get(name)
+
+
+def _off(s: dict) -> list[str]:
+    value = s.get(DISABLED)                     # a hand-edited value may be anything: only names count
+    return [n for n in value if isinstance(n, str)] if isinstance(value, list) else []
+
+
+def disabled() -> list[str]:
+    """The plugins the person turned off: they stay unloaded at every start and through edits."""
+    return _off(store.read("settings"))
+
+
+def turn_off(name: str, off: bool) -> None:
+    """Add a plugin to the list turned off, or take it out (the key goes with the last name)."""
+    if (name in disabled()) is off:
+        return
+    def put(s: dict) -> None:
+        left = sorted({*_off(s), name} if off else set(_off(s)) - {name})
+        s.update({DISABLED: left}) if left else s.pop(DISABLED, None)
+    store.update("settings", put)
 
 
 def dist(spec: str) -> str:
@@ -127,6 +148,8 @@ def rename(old: str, new: str) -> None:
             if f"{old}.{k}" in s and f"{new}.{k}" not in s:
                 s[f"{new}.{k}"] = s.pop(f"{old}.{k}")
     store.update("settings", move)
+    if old in disabled():
+        turn_off(new, True), turn_off(old, False)
     for a, b in ((_copy(old), _copy(new)), (paths.STORAGE / old, paths.STORAGE / new)):
         if a.is_dir() and not b.exists():
             store.replace(a, b)
@@ -215,7 +238,7 @@ def moved(m: Manifest) -> None:
 # --- uninstalling ---------------------------------------------------------------------------
 def uninstall(name: str, dispatcher) -> bool:
     """Undo an install (the caller has unloaded the plugin): on_uninstall, settings,
-    pip, the copy and the entry. Each step is best-effort. False if not installed."""
+    pip, the copy, the entry and its place on the disabled list. Each step is best-effort. False if not installed."""
     e = entry(name)
     if e is None:
         return False
@@ -229,6 +252,7 @@ def uninstall(name: str, dispatcher) -> bool:
                  lambda: shutil.rmtree(_copy(name), ignore_errors=True),
                  lambda: any(o.storage for o in same_named(name, Path(e.get("path", ""))))    # a copy in another tree keeps it
                  or shutil.rmtree(paths.STORAGE / name, ignore_errors=True),
+                 lambda: turn_off(name, False),
                  lambda: store.update(RECORD, lambda d: d.pop(name, None))):
         try:
             step()

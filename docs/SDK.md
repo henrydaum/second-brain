@@ -70,7 +70,6 @@ class Notes(Plugin):
         "folder": {"default": "notes", "description": "Where the notes live."},
     }
     # optional, shown with their defaults:
-    # autoload = True                    # False: not loaded at startup, only by sdk.plugins.load("notes")
     # subprocess = False                 # True: always its own process, even if it ships with the app
     # timeout = 300                      # seconds one call into it may run (at most 3600); on_load gets 60, or this
     #                                      if declared and longer (up to 600);
@@ -684,6 +683,10 @@ sdk.plugins.validate(path)                   # check a plugin before it is loade
 sdk.plugins.load(name)                       # load a pending or failed plugin
 sdk.plugins.unload(name)                     # unload it (what needs it unloads first); stays unloaded
 sdk.plugins.reload(name)                     # unload, then load
+sdk.plugins.disable(name)                    # turn it off: unload it and keep it unloaded at every start and
+                                             # through edits; asks, unless it is your own
+sdk.plugins.enable(name)                     # turn it back on and load it; what a person's UI offers,
+                                             # with disable, instead of load and unload ("Installing and uninstalling")
 sdk.app.shutdown()                           # unload everything and stop Second Brain; always asks
 sdk.app.restart()                            # ...and start it again; always asks
 sdk.approvals.modes()                        # the approval modes: lockdown, ask, yolo, and any a plugin offers (see "Kinds")
@@ -1449,6 +1452,25 @@ the person first — whether or not its files are still there; one that is still
 there is unloaded and installed again the next time it loads. Its use is
 cleanup the kernel was not sure enough to do itself. `sdk.plugins.list()` says
 `installed` for each plugin.
+
+Every plugin found loads at startup unless the person turned it off.
+`sdk.plugins.disable(name)` turns one off, bundled ones included: it is
+unloaded and stays unloaded through restarts and edits, and `plugins.list()`
+says `enabled: false`; `load`, `reload` and `install` refuse it (`unavailable`).
+`sdk.plugins.enable(name)` turns it back on. The list
+is the kernel's own, in settings.json; a plugin's file is never edited.
+Uninstalling a plugin, or deleting its files, takes it off the list, so a
+plugin installed again starts on. There is no `autoload` declaration: a
+plugin that wants to start off asks the person to turn it off.
+
+**A front end or command shows the person enable and disable, never load
+and unload.** Enable and disable are the one on/off switch that lasts; load
+and unload last only until the next restart or edit, so offering both leaves
+the person with two switches that disagree. `enable` covers what a "load"
+button would do: on a plugin that is not turned off it just loads it, asking
+the person if its code needs a yes. Keep `load`, `unload` and `reload` for
+plugin code, such as a front end retrying a plugin by itself. The console's
+`/plugins enable|disable <name>` is the example.
 
 ## Where your code runs
 

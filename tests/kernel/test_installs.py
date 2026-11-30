@@ -14,7 +14,7 @@ from kernel import installs, paths, store
 from kernel.dispatch import Dispatcher
 from kernel.lifecycle import Lifecycle
 from kernel.security import Chain
-from kernel import Denied
+from kernel import Denied, Failed
 
 
 class Asker:
@@ -123,6 +123,14 @@ ADMIN = textwrap.dedent('''
         @capability("admin")
         def uninstall(self, sdk, name):
             return sdk.plugins.uninstall(name)
+
+        @capability("admin")
+        def enable(self, sdk, name):
+            return sdk.plugins.enable(name)
+
+        @capability("admin")
+        def disable(self, sdk, name):
+            return sdk.plugins.disable(name)
 ''')
 
 
@@ -251,7 +259,8 @@ def test_a_storage_folder_is_made_at_install_written_freely_by_its_owner_and_rem
 
 
 def test_install_and_uninstall_on_request(life, asker):
-    write("lazy", source("lazy", hooks=False, extra="autoload = False\n"))
+    write("lazy", source("lazy", hooks=False))
+    store.update("settings", lambda s: s.__setitem__("kernel.disabled", ["lazy"]))      # turned off: not loaded at startup
     write("keep", source("keep", hooks=False))
     store.write("installed", {"ghost": {"tree": "workspace", "path": "/nowhere/ghost.py", "pip": {}, "settings": {"x": 1},
                                         "uninstall_hook": False, "installed": ""}})
@@ -259,7 +268,11 @@ def test_install_and_uninstall_on_request(life, asker):
     write("admin", ADMIN)
     life.start()
     assert state(life, "lazy")["installed"] is False
-    e = call(life, "admin.install", "lazy")
+    with pytest.raises(Failed) as err:
+        call(life, "admin.install", "lazy")                  # turned off: installing would run it
+    assert err.value.code == "unavailable" and "turned off" in str(err.value)
+    call(life, "admin.enable", "lazy")                         # turned on: its first load installs it
+    e = installs.entry("lazy")
     assert e["path"].endswith("lazy.py") and state(life, "lazy")["installed"] is True
     assert call(life, "admin.install", "lazy") == e          # installed: reconciled, nothing changes
     asker.answers = ["no"]                                     # uninstalling needs a yes
@@ -270,6 +283,34 @@ def test_install_and_uninstall_on_request(life, asker):
     asker.answers = ["once"]                                   # ...but the person can uninstall it, files gone or not
     call(life, "admin.uninstall", "ghost")
     assert installs.entry("ghost") is None and "ghost.x" not in settings()
+
+
+def test_turned_off_stays_off_through_restarts_and_edits_and_leaves_no_trace(life, asker):
+    quiet = write("quiet", source("quiet", hooks=False))
+    draft = write("draft", source("draft", hooks=False))
+    write("admin", ADMIN)
+    store.update("settings", lambda s: s.__setitem__("kernel.disabled", ["draft"]))     # off before it ever ran
+    life.start()
+    assert state(life, "draft")["state"] == "pending" and installs.entry("draft") is None
+    asker.answers = ["once"]                                   # turning off another plugin asks
+    call(life, "admin.disable", "quiet")
+    life.stop()                                                # (the fixture closes this one's dispatcher)
+    life = Lifecycle(Dispatcher(answerer=asker))               # a restart is a new process: the list is read afresh
+    life.start()
+    write("quiet", source("quiet", hooks=False, extra="# edited\n"))
+    life.sync()
+    assert state(life, "quiet")["state"] == "pending" and state(life, "quiet")["enabled"] is False
+    with pytest.raises(Failed):
+        life.load("quiet")                                     # off means off: only enable turns it on
+    assert call(life, "admin.enable", "quiet")["state"] == "active" and settings()["kernel.disabled"] == ["draft"]
+    asker.answers = ["once"]
+    call(life, "admin.disable", "quiet")
+    quiet.unlink()                                             # installed: uninstalled, and forgotten with it
+    draft.unlink()                                             # never installed: only its place on the list was left
+    life.sync()
+    assert "kernel.disabled" not in settings()
+    life.stop()
+    life.dispatcher.close()
 
 
 # --- the startup sweep ------------------------------------------------------------------------

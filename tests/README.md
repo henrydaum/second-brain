@@ -34,10 +34,11 @@ tree belongs in `plugins/`.
    stops while the person is being asked.
 6. **The lifecycle settles by one rule.** A plugin runs only while everything it requires is provided
    by an active plugin; an edit reloads it and what depends on it; a deletion unloads it after its
-   dependents; the workspace shadows installed, which shadows bundled; shutdown unloads dependents first.
+   dependents; the workspace shadows installed, which shadows bundled; shutdown unloads dependents first;
+   a plugin the person turned off stays unloaded through restarts and edits until turned back on.
 7. **Installing and uninstalling.** The first load installs (pip after a yes, setting defaults, a
    storage folder, on_install); deleting uninstalls (on_uninstall, settings, the storage folder, the
-   packages it added) — and nothing is uninstalled on a guess.
+   packages it added, its place on the disabled list) — and nothing is uninstalled on a guess.
 8. **Kinds.** A kind is a label on capability methods: members are listed and called through it by a
    literal kind name; a closed kind answers to its definer only; the kernel's own kinds (dialog,
    approval_mode, repl) are called by the kernel alone.

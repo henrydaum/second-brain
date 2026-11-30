@@ -1,5 +1,5 @@
 """Dialogs: the kind "dialog" a plugin marks its dialog method with, the plugin
-attributes (autoload, subprocess, timeout, memory_mb), the kernel's broadcast of
+attributes (subprocess, timeout, memory_mb), the kernel's broadcast of
 each dialog to every answerer, sdk.dialog, and approvals answered through a dialog.
 
 Tenets pinned: 11 (a dialog reaches every answerer, the first answer wins and the rest are
@@ -16,7 +16,6 @@ from kernel.dialogs import Dialog, Dialogs
 from kernel.dispatch import Dispatcher
 from kernel.lifecycle import Lifecycle
 from kernel.security import Chain
-from kernel.registry import NOT_AUTOLOADED
 from kernel import Denied, Failed, manifest
 from kernel.manifest import ManifestError
 
@@ -165,19 +164,6 @@ class Slow(Plugin):
         return seconds
 '''
 
-LATER = '''
-from kernel import Plugin, capability
-
-class Later(Plugin):
-    name = "later"
-    autoload = False
-
-    @capability("later")
-    def hello(self, sdk) -> str:
-        return "hello"
-'''
-
-
 def test_subprocess_timeout_and_memory(stop):
     life = kernel(plugins=[("bundled", "slow", SLOW)])
     stop(life)
@@ -187,15 +173,6 @@ def test_subprocess_timeout_and_memory(stop):
     with pytest.raises(Failed) as err:
         call(life, "slow.wait", 3)
     assert err.value.code == "timeout"
-
-
-def test_autoload_false_waits_to_be_asked(stop):
-    life = kernel(plugins=[("workspace", "later", LATER)])
-    stop(life)
-    (entry,) = life.list()
-    assert entry["state"] == "pending" and entry["error"] == NOT_AUTOLOADED and entry["autoload"] is False
-    assert life.load("later")["state"] == "active"
-    assert call(life, "later.hello") == "hello"
 
 
 # --- the broadcast ------------------------------------------------------------------------------

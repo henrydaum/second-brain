@@ -5,7 +5,7 @@ remember lives in small files, each read whole and rewritten whole — written
 to a temporary file, flushed to disk, then swapped into place — so a crash
 leaves either the old file or the new one, never half of each.
 
-  settings.json   setting values: "kernel.<key>" and "<plugin>.<key>" -> value
+  settings.json   setting values: "kernel.<key>" and "<plugin>.<key>" -> value; "kernel.disabled" (installs.turn_off)
   installed.json  the installed plugins and what installing each did (kernel/installs.py)
 """
 from __future__ import annotations
