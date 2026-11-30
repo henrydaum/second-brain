@@ -217,7 +217,7 @@ def settings(console, sdk, conversation, args):
         answer = sdk.dialog.ask(f"{plugin}: {spec.get('description') or name}", SECRET_NOTE, type="secret")
         if answer is None or not str(answer).strip():
             return f"{plugin}.{name} is unchanged"
-        sdk.config.write(f"{plugin}.{name}", str(answer).strip())
+        sdk.config.write(f"{plugin}.{name}", _parse_value(sdk, str(answer).strip(), spec.get("default")))
         return f"{plugin}.{name} is stored"
     if not value:
         return _setting_line(sdk, plugin, name, spec).strip()

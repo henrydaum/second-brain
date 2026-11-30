@@ -1,6 +1,6 @@
 # Known issues
 
-*The one list of known bugs, feature gaps and kernel cuts in Second Brain. Last full hunt: 2026-11-24. Last entry added: 2026-11-29 (KI-90 and KI-91, with plugins.enable and disable; KI-86, with the files plugin, which also narrowed KI-44; KI-81 and KI-82, with @observe; before that the cuts and gaps rounds folded in: "Kernel cuts", "Feature gaps"). Last fixes: 2026-11-29, KI-7, 8, 11, 15, 23, 36, 46, 58 and 78, with the validator cut.*
+*The one list of known bugs, feature gaps and kernel cuts in Second Brain. Last full hunt: 2026-11-24. Last entry added: 2026-11-30 (KI-92, a dict-valued secret the terminal could not set; fixed the same day). Before that 2026-11-29 (KI-90 and KI-91, with plugins.enable and disable; KI-86, with the files plugin, which also narrowed KI-44; KI-81 and KI-82, with @observe; before that the cuts and gaps rounds folded in: "Kernel cuts", "Feature gaps"). Last fixes: 2026-11-29, KI-7, 8, 11, 15, 23, 36, 46, 58 and 78, with the validator cut.*
 
 ## How this list works
 
@@ -203,6 +203,7 @@ The first, prose, would leave about 330 under the cap.
 
 | ID | what it was | fixed |
 |---|---|---|
+| KI-92 | A secret setting that holds a dict could not be set from the terminal: `/config <plugin>.secret_<name>` wrote the hidden answer as plain text, which `config.write` refuses for a dict default, so `mcp.secret_tokens` and `mcp.secret_env` could only be set by editing settings.json. The hidden answer is now read the way a typed value is, as JSON for a dict. | 2026-11-30 |
 | KI-58 | Code piped into a bare interpreter ran without a question: `cat prog.py \| python3` (also `python` and `node`) was free, because a bare interpreter matched the read-only row kept for `python3 --version`. A program that runs anything is read-only now only with one of its listed flags; `python3 --version` stays free. Kernel 0 net lines. | 2026-11-29 |
 | KI-87 | After the validator cut, a star import from a pure module was not checked (`from posixpath import *` then `exists('x')` passed as trusted). Star imports are refused now, but from the plugin API: what one brings in cannot be read by name. | 2026-11-29 |
 | KI-88 | After the validator cut, any attribute named `main`, `_main` or `_test` after a pure module was refused as a command-line entry point (`argparse.Namespace.main`). Now only one after a lower-case name, a module's. | 2026-11-29 |
