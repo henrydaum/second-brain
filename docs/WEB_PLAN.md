@@ -384,6 +384,8 @@ Every page runs in an iframe, bundled or not. Uniform boxing keeps a page's CSS 
 - The shell **keeps the last few pages' frames alive**, hidden, so going back to a page is instant and keeps its state.
 - **Panels follow the same rules, because creating a frame costs something and showing one costs almost nothing:**
   - **Create once.** A panel's frame is made the first time it opens, or ahead of time while idle, and then kept.
+    - A frame made ahead of time must be made **on screen**, for example underneath the page or transparent. Chromium-based browsers throttle a cross-origin frame that is off screen, so a frame created off screen doesn't finish drawing until it's first shown. That showed in the panel test on 2026-11-30.
+    - Not yet checked on iOS Safari.
   - **Show and hide by moving, not removing.** The shell slides or fades the container with a CSS transform or opacity, which the browser's compositor handles without laying out the frame's contents again. Not `display: none`, which forces layout on every show.
   - **Size from the shell.** A drawer has a fixed width set by the shell and the page fills it. Only small inline embeds size themselves (`size-changed`), since that costs a message round-trip and can flicker for a frame.
   - **Known limits:** dragging something from one frame into another goes through the shell and is clumsier than inside one page; `sb.js` forwards app shortcuts such as Ctrl-K to the shell; a theme change updates each live frame's stylesheet.
@@ -607,3 +609,52 @@ Nothing is open beyond the checks in the steps: the frame's CSP on iOS Safari (s
 | Why not `srcdoc`, and the host document             | `docs/HTML_APP_TROUBLESHOOTING.md`, `public/html-app-host.html`, `src/components/widget-frame.tsx` |
 | The diagnostic page                                   | `docs/examples/html-app-diagnostic.html`                                                               |
 | Each file type's viewer                               | `src/components/file-view.tsx`                                                                         |
+
+## Plugin gaps found in review (2026-11-30)
+
+None of these needs the kernel. Each is a decision the http plugin, or a plugin that offers pages, has to make before the step named.
+
+- **Connections and threads, one budget (step 1).**
+  - On `localhost` the browser speaks HTTP/1.1 and allows about six connections per host, and the kernel's listener closes every connection after one request.
+  - A call held open while it waits for an approval keeps one of those six. A few of them, plus the event stream, and the whole site stalls, kit files included.
+  - So a page call answers at once with `202` and its call ID, and the result comes down the event stream.
+  - That moves the waiting onto the http plugin's own threads, and a plugin may run 32 at once. So one budget covers every device: pending calls plus open stream reads stay under about 24, and the rest wait in a queue in the shell.
+  - The listener also holds at most 64 open requests in all (`MAX_OPEN`), so "at most 64 calls pending per page" can't stand. Make it a small number per page inside that budget.
+  - Through `tailscale serve` the browser side is HTTP/2, so the phone is less affected. The desktop on `localhost` is where this shows first.
+- **Uploads over 4 MiB (step 4).** The listener refuses a body over 4 MiB, and one sent without a `Content-Length`. `sb.call` with a big `Blob`, and voice notes, send in pieces of under 4 MiB, joined by the page's plugin.
+- **What counts as "showing" (step 5, and push in step 7).**
+  - Today `conversations` treats a follow from a `frontend` member as "this conversation is on screen", and any other follow as a reader.
+  - With pages, both answers come out wrong:
+    - a hidden frame kept alive holds its follow open, so a turn that ends while the phone is locked raises no notice and no push;
+    - a chat page follows through its own plugin (`agent`), which isn't a front end, so notices fire while the person is watching.
+  - The shell tells the http plugin which page is visible on each device (Page Visibility API), and the agent loop asks that, not who follows.
+  - The same report answers "nothing is sent while a device has the app open and visible."
+- **Events from a plugin to its own pages (step 4).**
+  - `sb.on("sb/event")` has nothing that produces it yet.
+  - Observers don't hear what a plugin changes on its own timer or thread, such as a timekeeper job running. They also drop events once 1,000 are queued.
+  - So the http plugin offers a call such as `http.emit(plugin, topic, data)`. A page plugin calls it inside `try`/`except`, so it still doesn't require http.
+  - An observed event with `missed > 0` means "refetch every open page."
+  - A page's own calls are tagged with `sdk.scope({"page": ...})`, so the observer can skip them by their `context`.
+- **Tools without the `agent` plugin.** `tool` is a kind the `agent` plugin defines. With `agent` disabled, `kinds.call("tool", ...)` fails, so pages reach only their `page` members. A page whose buttons call tools says so on not-found.
+- **The frame's CSP (step 2).**
+  - Start from `default-src 'none'` and add the allowed sources back.
+  - Add `form-action 'none'` and `frame-src 'none'`: `allow-forms` alone lets a page post its data to any site, and a nested frame can carry data in its URL.
+  - Accepted, and to be written into `docs/KNOWN_ISSUES.md`: a sandboxed frame can still navigate itself to an outside address with data in the URL, and no CSP directive stops that. So an untrusted page can leak what its own plugin gave it, without the approval a `net` call would need. Keep secrets out of page data.
+  - A page can also draw something that looks like an approval. Secrets are typed only into the shell's own dialogs, and the kit has no secret field for pages.
+- **Devices and the token (step 1).**
+  - The plan says the listener checks a token, but not how a device gets one. Pairing could show a QR code or a one-time code in the terminal or on an already-paired device.
+  - Each device gets its own token, so one lost phone can be revoked from Settings without signing out the others.
+  - The token lives only in the shell's origin, never in a frame.
+- **Sending push (step 7).**
+  - The "to check" is settled: a member of the kernel's `dialog` kind hears every dialog, so `push` can be one that returns `None`, leaving the answer to others.
+  - But a dialog member answers on the kernel's own chain, and anything it does that needs approval is refused. Nobody is there to ask while the phone is locked, either.
+  - So the push services' hosts (`web.push.apple.com`, `fcm.googleapis.com` and the like) need an "Always allow". The person gives it once, by pressing **Send test** on the push page.
+- **Feedback for pages the agent writes (step 5, with the page skill).**
+  - `sb.js` forwards `window.onerror` and unhandled rejections to the page's plugin log, so the agent can see that its page broke and fix it. That's the write, check, fix loop of `docs/AGENT_GUIDE.md`.
+  - The skill tells it to open the diagnostic page, and to read the log after a change.
+- **Versioned kit URLs (step 1).**
+  - "Cached forever" means a page asks for `/kit/v1/ui.js`, not `/kit/ui.js`.
+  - A breaking change to the kit becomes `v2`, and `v1` stays served, so pages the agent wrote months ago keep working.
+- **Offline writes replayed late (step 5).**
+  - A write queued offline can run hours later. Each one carries the time it was made, and one older than a few minutes asks again before it runs.
+  - That matters most for anything that sends, deletes or spends.
