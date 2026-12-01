@@ -11,6 +11,7 @@ Timeouts count everything a call does, except waiting for the person.
 from __future__ import annotations
 
 import collections
+import contextlib
 import contextvars
 import hashlib
 import itertools
@@ -345,10 +346,8 @@ class ProcessBox(Box):
             self.requests.release()
 
     def _answer(self, msg: dict, error: dict | None = None, answer: dict | None = None) -> None:
-        try:
+        with contextlib.suppress(Failed):  # the box is gone; nobody to tell
             self._send(answer or {"k": "result", "id": msg.get("id"), "ok": False, "error": error})
-        except Failed:
-            pass                                          # the box is gone; nobody to tell
 
     def _drain_stderr(self) -> None:
         for raw in iter(self.proc.stderr.readline, b""):
@@ -387,10 +386,8 @@ class ProcessBox(Box):
     def _end(self, quick: bool = False) -> None:
         """Close the wire, give the process a moment to exit, then kill; always reap."""
         if self.proc is not None:
-            try:
+            with contextlib.suppress(OSError):
                 self.proc.stdin.close()
-            except OSError:
-                pass
             try:
                 self.proc.wait(0.5 if quick else STOP_GRACE)
             except subprocess.TimeoutExpired:
@@ -400,10 +397,8 @@ class ProcessBox(Box):
             for t in self.threads:
                 t.join(2)
             for stream in (self.proc.stdout, self.proc.stderr):
-                try:
+                with contextlib.suppress(OSError):
                     stream.close()
-                except OSError:
-                    pass
         self._died()
         shutil.rmtree(self.cwd, ignore_errors=True)
 
@@ -578,13 +573,10 @@ def open_plugin(manifest: Manifest, dispatcher: Dispatcher, where: str | None = 
 def run_script(path: str | Path, dispatcher: Dispatcher, entry: str = "main", chain: Chain | None = None,
                timeout: float | None = None, args: list | None = None, kwargs: dict | None = None,
                shown: str = "") -> Any:
-    """Run a script's entry function — entry(sdk, *args, **kwargs), main by
-    default — in a fresh process box, and return {"value": what it returns,
-    "printed": what it printed}. 'path' is
-    the .py file, or a folder script (its folder or its main.py). The script's
-    own declarations set its time and memory limits ('timeout' here overrides
-    the first). 'shown' is what to call it in a question when the person has
-    no file of that name to look at (scripts.run_code: "Python code")."""
+    """Run a script's entry(sdk, *args, **kwargs), main by default, in a fresh process box; return
+    {"value": what it returns, "printed": what it printed}. 'path': the .py file, or a folder script (the
+    folder or its main.py). Its own declarations set its time and memory limits ('timeout' overrides the
+    time). 'shown': what to call it in a question when there is no file to name (scripts.run_code: "Python code")."""
     args, kwargs = list(args or []), dict(kwargs or {})
     sm = read_script(path)
     if entry not in sm.functions:

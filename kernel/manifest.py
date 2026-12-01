@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import ast
 import hashlib
-import json
 import keyword
 import re
 import dataclasses
@@ -149,13 +148,7 @@ class ScriptManifest:
 def read(path: str | Path) -> Manifest:
     """Read a plugin: a .py file, or a folder holding plugin.py."""
     path = Path(path)
-    if path.is_dir():
-        root, entry, folder = path, ENTRY, True
-        if not (path / ENTRY).is_file():
-            raise ManifestError(f"{path}: a folder plugin needs an entry file named {ENTRY}")
-    else:
-        root, entry, folder = path.parent, path.name, False
-    trees = _collect(root, entry, folder)
+    root, entry, _, trees = _collect(path)
     where = root / entry
     tree = trees[entry]
 
@@ -220,9 +213,7 @@ def read(path: str | Path) -> Manifest:
     for cap in set(requires) & set(provides):
         raise ManifestError(f"{where}: '{name}' requires '{cap}', which it provides itself")
 
-    grants: set[str] = set()
-    for rel, t in trees.items():
-        grants |= _grants(root / rel, t)
+    grants = set().union(*(_grants(root / rel, t) for rel, t in trees.items()))
     files = {rel: _sha(root / rel) for rel in trees}
     return Manifest(
         path=path, name=name, class_name=cls.name, root=root, entry=entry, files=files,
@@ -240,13 +231,7 @@ def read_script(path: str | Path) -> ScriptManifest:
     path = Path(path)
     if path.name == SCRIPT_ENTRY and not path.is_dir():
         path = path.parent
-    if path.is_dir():
-        root, entry, folder = path, SCRIPT_ENTRY, True
-        if not (path / SCRIPT_ENTRY).is_file():
-            raise ManifestError(f"{path}: a folder script needs an entry file named {SCRIPT_ENTRY}")
-    else:
-        root, entry, folder = path.parent, path.name, False
-    trees = _collect(root, entry, folder, kind="script")
+    root, entry, folder, trees = _collect(path, kind="script")
     tree = trees[entry]
     for rel, t in trees.items():
         _refuse_aliases(root / rel, t)
@@ -258,9 +243,7 @@ def read_script(path: str | Path) -> ScriptManifest:
     functions = tuple(n.name for n in entries)
     # Its limits are module-level literals (timeout = 300), read the way a plugin's class attributes are.
     timeout, memory_mb = _limits(path, *_declarations(path, tree, ("timeout", "memory_mb")), 60.0)
-    grants: set[str] = set()
-    for rel, t in trees.items():
-        grants |= _grants(root / rel, t)
+    grants = set().union(*(_grants(root / rel, t) for rel, t in trees.items()))
     files = {rel: _sha(root / rel) for rel in trees}
     return ScriptManifest(path=root if folder else path, name=root.name if folder else path.stem, root=root,
                           entry=entry, files=files, grants=tuple(sorted(grants)), functions=functions,
@@ -270,8 +253,13 @@ def read_script(path: str | Path) -> ScriptManifest:
 
 # --- files -------------------------------------------------------------------
 
-def _collect(root: Path, entry: str, folder: bool, kind: str = "plugin") -> dict[str, ast.Module]:
-    """Parse the entry file and every file it reaches by relative import."""
+def _collect(path: Path, kind: str = "plugin") -> tuple[Path, str, bool, dict[str, ast.Module]]:
+    """A .py file, or a folder holding its entry file: (root, entry, whether it is a folder, every file
+    the entry reaches by relative import, parsed)."""
+    folder, entry = path.is_dir(), ENTRY if kind == "plugin" else SCRIPT_ENTRY
+    root, entry = (path, entry) if folder else (path.parent, path.name)
+    if folder and not (path / entry).is_file():
+        raise ManifestError(f"{path}: a folder {kind} needs an entry file named {entry}")
     layout = (f"make it a folder with {ENTRY} and its helpers" if kind == "plugin"
               else f"make it a folder: scripts/<name>/{SCRIPT_ENTRY} + helpers")
     trees: dict[str, ast.Module] = {}
@@ -290,7 +278,7 @@ def _collect(root: Path, entry: str, folder: bool, kind: str = "plugin") -> dict
                     raise ManifestError(f"{path}:{node.lineno}: a single-file {kind} has no files beside it to import; "
                                         f"{layout}")
                 todo += _resolve(root, rel, node)
-    return trees
+    return root, entry, folder, trees
 
 
 def _resolve(root: Path, rel: str, node: ast.ImportFrom) -> list[str]:
@@ -379,10 +367,7 @@ def _declarations(path: Path, cls: ast.ClassDef | ast.Module, names: tuple = DEC
             continue
         if key in decl:
             raise ManifestError(f"{path}:{node.lineno}: '{key}' is declared twice")
-        try:
-            decl[key] = ast.literal_eval(value)
-        except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
-            raise ManifestError(f"{path}:{node.lineno}: '{key}' must be a literal") from None
+        decl[key] = _literal(value, f"{path}:{node.lineno}: '{key}' must be a literal")
         lines[key] = node.lineno
     return decl, lines
 
@@ -535,11 +520,8 @@ def _capability_of(at: str, mark: ast.AST, method: str) -> tuple[str, str, str, 
             continue
         if k.arg == "sdk" or keyword.iskeyword(k.arg):
             raise ManifestError(f"{at}: '{k.arg}' cannot be a keyword of '{method}'")
-        try:
-            meta[k.arg] = ast.literal_eval(k.value)
-        except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
-            raise ManifestError(f"{at}: '{k.arg}' on '{method}' must be a literal, e.g. {k.arg}=[\".pdf\"]") from None
-        if not _is_json(meta[k.arg]):
+        meta[k.arg] = _literal(k.value, f"{at}: '{k.arg}' on '{method}' must be a literal, e.g. {k.arg}=[\".pdf\"]")
+        if not values.is_json(meta[k.arg]):
             raise ManifestError(f"{at}: '{k.arg}' on '{method}' must be JSON-shaped (strings, numbers, lists, dicts)")
     if meta and not kind:
         raise ManifestError(f"{at}: on '{method}', keywords other than label and kind belong to a kind; "
@@ -581,7 +563,7 @@ def _kinds(path: Path | str, value: Any) -> dict[str, dict[str, Any]]:
                 raise ManifestError(f"{where}: 'required' names {missing[0]!r}, which is not in 'methods'")
         meta = spec.get("meta", {})
         if not isinstance(meta, dict) or not all(isinstance(k, str) and k.isidentifier() and not keyword.iskeyword(k)
-                                                and k != "sdk" and _is_json(v) for k, v in meta.items()):
+                                                and k != "sdk" and values.is_json(v) for k, v in meta.items()):
             raise ManifestError(f"{where}: 'meta' must be a dict of {{keyword: its JSON-shaped default}} "
                                 "(a keyword a member could write: not 'sdk', not a Python keyword)")
         if "label" in meta or "kind" in meta:
@@ -612,11 +594,8 @@ def _method(at: str, cap: str, node: ast.FunctionDef) -> Method:
         has_default = default is not None
         value = None
         if has_default:
-            try:
-                value = ast.literal_eval(default)
-            except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
-                raise ManifestError(f"{at}: default for '{arg.arg}' in '{node.name}' must be a literal") from None
-            if not _is_json(value):
+            value = _literal(default, f"{at}: default for '{arg.arg}' in '{node.name}' must be a literal")
+            if not values.is_json(value):
                 raise ManifestError(f"{at}: default for '{arg.arg}' in '{node.name}' must be JSON-shaped")
         params.append(Parameter(arg.arg, _src(arg.annotation), value, has_default))
     if a.kwarg:
@@ -726,16 +705,15 @@ def _dotted(node: ast.AST) -> str:
     return ""
 
 
+def _literal(node: ast.AST, error: str) -> Any:
+    try:
+        return ast.literal_eval(node)
+    except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
+        raise ManifestError(error) from None
+
+
 def _src(node: ast.AST | None) -> str:
     return ast.unparse(node) if node is not None else ""
-
-
-def _is_json(value: Any) -> bool:
-    try:
-        json.dumps(value)
-    except (TypeError, ValueError):
-        return False
-    return not isinstance(value, (tuple, set, bytes))
 
 
 def _str_list(path: Path | str, key: str, value: Any) -> list[str]:

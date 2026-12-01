@@ -131,10 +131,8 @@ class Stream:
 
     def __del__(self) -> None:                      # dropped unread: close it, or its provider runs out of handles
         if not (self._began or self._closed):       # on a thread of its own: the collector may run on any thread,
-            try:                                    # the box's reader or one holding a kernel lock among them
+            with contextlib.suppress(Exception):    # the box's reader or one holding a kernel lock; never raise out of GC
                 threading.Thread(target=self.close, name="stream-close", daemon=True).start()
-            except Exception:  # noqa: BLE001 — never raise out of garbage collection (or at the interpreter's exit)
-                pass
 
     def _read(self) -> dict:
         feed = getattr(_feeding, "feed", None)
@@ -152,10 +150,8 @@ class Stream:
     def close(self) -> None:
         if not self._closed:
             self._closed = True
-            try:
+            with contextlib.suppress(Failed, Terminated):
                 self._sdk._transport("stream.close", [self.handle], {})
-            except (Failed, Terminated):
-                pass
 
 
 def _streams(sdk: "SDK", value: Any) -> Any:

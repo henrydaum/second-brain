@@ -45,12 +45,11 @@ BUILTIN_MODES = ("lockdown", "ask", "yolo")     # the kernel's own approval mode
 
 
 def capability(name: str, label: str = "", kind: str = "", **meta: Any) -> Callable[[Callable], Callable]:
-    """Mark a method as part of a capability this plugin provides:
-    @capability("db", label="add a row to a table") makes db.insert callable by
-    other plugins. 'label' is a few plain words shown in approval questions;
-    'kind' says what the method is for, and further keywords are its data for
-    that kind. Safety is never decided by the label. docs/SDK.md, "A plugin" and "Kinds".
-    """
+    """Mark a method as part of a capability this plugin provides: @capability("db",
+    label="add a row to a table") makes db.insert callable by other plugins. 'label' is a
+    few plain words shown in approval questions; 'kind' says what the method is for, and
+    further keywords are its data for that kind. Safety is never decided by the label.
+    docs/SDK.md, "A plugin" and "Kinds"."""
     if not isinstance(name, str) or not NAME_RE.match(name):
         raise TypeError(f'@capability needs the capability name, e.g. @capability("db"), got {name!r}')
     if not isinstance(label, str) or "\n" in label or len(label) > MAX_LABEL:
@@ -69,10 +68,9 @@ def capability(name: str, label: str = "", kind: str = "", **meta: Any) -> Calla
 
 def policy(method_name: str) -> Callable[[Callable], Callable]:
     """Mark a method as the plugin's own rule for one of its capability methods
-    (@policy("notes.delete")), run by the kernel before it, read-only, answering
-    None (free), sdk.ask(...) or sdk.never(...) from 'request': args, caller,
-    context and standing. A policy can only tighten. docs/SDK.md, "Judging your own methods".
-    """
+    (@policy("notes.delete")), run by the kernel before it, read-only, answering None (free),
+    sdk.ask(...) or sdk.never(...) from 'request': args, caller, context and standing. A
+    policy can only tighten. docs/SDK.md, "Judging your own methods"."""
     if not isinstance(method_name, str) or not re.fullmatch(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", method_name):
         raise TypeError(f'@policy needs the method it judges, e.g. @policy("notes.delete"), got {method_name!r}')
 
@@ -97,11 +95,10 @@ def observe(*names: str) -> Callable[[Callable], Callable]:
 
 class Plugin:
     """Base class for every plugin. The declarations below are plain literals the
-    kernel reads without importing the code; 'provides' and 'grants' it works
-    out itself. The hooks it calls (on_load, on_unload, on_install,
-    on_uninstall), @capability, @policy and @observe methods and the kinds a
-    plugin may define are all in docs/SDK.md, "A plugin".
-    """
+    kernel reads without importing the code; 'provides' and 'grants' it works out
+    itself. The hooks it calls (on_load, on_unload, on_install, on_uninstall),
+    @capability, @policy and @observe methods and the kinds a plugin may define
+    are all in docs/SDK.md, "A plugin"."""
 
     name: str = ""
     description: str = ""

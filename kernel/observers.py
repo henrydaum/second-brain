@@ -6,6 +6,7 @@ logged. Nobody hears what their own observing caused: that work carries their na
 """
 from __future__ import annotations
 
+import contextlib
 import logging
 import queue
 import threading
@@ -100,10 +101,8 @@ class Feed:
 
     def close(self) -> None:
         self.closed = True
-        try:
+        with contextlib.suppress(queue.Full):  # the thread sees 'closed' at its next event
             self.queue.put_nowait(None)
-        except queue.Full:
-            pass                                       # the thread sees 'closed' at its next event
 
     def _run(self) -> None:
         while (item := self.queue.get()) is not None and not self.closed:

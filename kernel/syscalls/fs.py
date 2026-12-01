@@ -235,7 +235,8 @@ class Fs:
     def move(self, caller: Caller, src: str, dst: str, copy: bool = False) -> dict:
         """Move (or with copy=True, copy) a file or folder to exactly 'dst'. A file
         already at 'dst' is replaced; a folder already at 'dst' is refused."""
-        s, d = (_source(src) if copy else _writable(src, link=True)), _writable(dst, link=True)
+        # a copy's source is only read: the app's own code may be copied, its records never
+        s, d = (_readable(src) if copy else _writable(src, link=True)), _writable(dst, link=True)
         if not s.exists() and not s.is_symlink():
             raise _missing(src, s)
         if d.is_dir() and not d.is_symlink():
@@ -330,14 +331,6 @@ def _regular(path: str) -> Path:
         raise Failed(f"{path}: {e.strerror}", "io_error") from None
     if not stat_module.S_ISREG(mode):
         raise Failed(f"{path} is not a regular file", "invalid_argument")
-    return p
-
-
-def _source(path: str) -> Path:
-    """A copy's source is only read: the app's own code may be copied, its records never."""
-    p = resolve_path(path)
-    if (why := _protected(p)):
-        raise Denied(f"{path} can't be read: {why}", "protected")
     return p
 
 

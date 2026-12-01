@@ -127,8 +127,7 @@ class Dispatcher:
             self.offering.discard(box)
         self.observers.remove(box)
         for obj in self.syscall_objects:
-            dropper = getattr(obj, "_drop", None)
-            if dropper:
+            if dropper := getattr(obj, "_drop", None):
                 dropper(box)
 
     def _approve(self, question: Question) -> "str | None":
@@ -262,7 +261,7 @@ class Dispatcher:
                                            call=f"run {method}", label=f"use the plugin '{box.name}'", via=via)
             if _policy_of(box, method):               # the plugin's own rule for this method
                 seen["approval"] = self._check(chain, method, self._judge_policy(box, method, named, chain), named,
-                                               label=_label_of(box, method), via=via) or seen["approval"]
+                                               label=member.label, via=via) or seen["approval"]
         return box.call(method, args, kwargs, chain, timeout=box.timeout or CALL_TIMEOUT)
 
     def _request(self, chain: Chain, method: str, named: dict) -> dict:
@@ -277,10 +276,8 @@ class Dispatcher:
                 "context": dict(chain.tags)}
 
     def _judge_policy(self, box: "Box", method: str, named: dict, chain: Chain) -> Verdict:
-        """Run the provider's @policy for this method, in its own box, read-only,
-        and turn its answer into a verdict. A policy that fails, takes too long
-        or answers nonsense leaves the question to the person (never a silent
-        allow, never a silent refusal)."""
+        """Run the provider's @policy for this method in its own box, read-only, as a verdict. One that
+        fails, overruns or answers nonsense leaves the question to the person: never a silent yes or no."""
         request = self._request(chain, method, dict(named))     # a copy: a policy can't change the call it judges
         try:
             with chain.paused():                      # the policy's time is not the asker's
@@ -319,8 +316,7 @@ class Dispatcher:
             except Exception:
                 logger.exception("stopping %s", box.name)
         for obj in self.syscall_objects:
-            closer = getattr(obj, "_close", None)
-            if closer:
+            if closer := getattr(obj, "_close", None):
                 closer()
 
     def caller(self, chain: Chain) -> syscalls.Caller:
@@ -360,11 +356,6 @@ def _method_of(box: "Box", method: str) -> Method:
     return next((m for m in getattr(manifest, "methods", ()) if m.full_name == method), Method(cap, name))
 
 
-def _label_of(box: "Box", method: str) -> str:
-    """A plugin method's label from its manifest ("delete a note"), or ""."""
-    return _method_of(box, method).label
-
-
 def _policy_of(box: "Box", method: str):
     """The provider's @policy for a method, from its manifest, or None."""
     manifest = getattr(box, "manifest", None)
@@ -374,9 +365,7 @@ def _policy_of(box: "Box", method: str):
 def _by_name(box: "Box", method: str, args: list, kwargs: dict) -> dict:
     """A plugin method's arguments by parameter name, as a question shows them
     (positional ones the manifest can't name become 'arg1', 'arg2', ...)."""
-    manifest = getattr(box, "manifest", None)
-    known = next((m.parameters for m in manifest.methods if m.full_name == method), ()) if manifest else ()
-    names = [p.name for p in known]
+    names = [p.name for p in _method_of(box, method).parameters]
     named = {(names[i] if i < len(names) else f"arg{i + 1}"): value for i, value in enumerate(args)}
     return named | kwargs
 

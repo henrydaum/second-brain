@@ -13,6 +13,7 @@ errors still go to the log). A plugin's programs end when it stops.
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import queue
 import re
@@ -301,10 +302,8 @@ def _drain(pipe, lines: queue.Queue) -> None:
     try:
         lines.put(None, timeout=GRACE)
     except queue.Full:                                 # full, and nobody reading: make room for the end
-        try:
+        with contextlib.suppress(queue.Empty):  # a reader took one after all
             lines.get_nowait()
-        except queue.Empty:                            # a reader took one after all
-            pass
         lines.put_nowait(None)
 
 
@@ -408,10 +407,8 @@ def _end(popens: list[subprocess.Popen], grace: float = GRACE) -> None:
                 time.sleep(0.05)
         _signal(popens, signal.SIGKILL)
     for p in popens:
-        try:
+        with contextlib.suppress(subprocess.TimeoutExpired):
             p.wait(3.0)
-        except subprocess.TimeoutExpired:
-            pass
 
 
 def _signal(popens: list[subprocess.Popen], sig: int) -> None:

@@ -10,6 +10,7 @@ A token dies when its owner stops; streams it holds or provides are closed
 """
 from __future__ import annotations
 
+import contextlib
 import secrets
 import threading
 from dataclasses import dataclass, field
@@ -146,10 +147,8 @@ class Handles:
                 del self._entries[t]
         for _, e in orphaned:
             if not e.owner.dead:
-                try:
+                with contextlib.suppress(Failed):
                     e.owner.call(RELEASE, [Handle(e.local, e.stream)], timeout=call_limit(e.owner))
-                except Failed:
-                    pass
 
     def end(self, box: "Box", timeout: float) -> None:
         """A box is about to stop: close the streams it provides while it still
@@ -164,10 +163,8 @@ class Handles:
                 del self._entries[t]
                 e.holders.clear()
         for _, e in streams:
-            try:
+            with contextlib.suppress(Failed):
                 e.owner.call(RELEASE, [Handle(e.local, True)], timeout=timeout if e.owner is box else call_limit(e.owner))
-            except Failed:
-                pass
 
     def _use(self, handle: Any, caller: str) -> _Entry:
         token = handle.token if isinstance(handle, Handle) else None

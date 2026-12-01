@@ -10,6 +10,7 @@ directly, so both kinds load and run code the same way.
 """
 from __future__ import annotations
 
+import contextlib
 import inspect
 import io
 import itertools
@@ -136,10 +137,8 @@ class Owned:
             obj.gen.close()                             # its finally runs here, under this call
             return
         for hook in hooks:                              # a read is in the body: it closes the stream when the body yields
-            try:
+            with contextlib.suppress(Exception):            # best effort
                 hook()                                  # make the wait or the read it is in give up
-            except Exception:  # noqa: BLE001 — best effort
-                pass
 
 
 def prepare(box, module, msg: dict) -> None:
@@ -359,10 +358,8 @@ class Child:
             if not isinstance(e, Failed):
                 traceback.print_exc(file=sys.stderr)
             answer = {"k": "return", "id": msg["id"], "ok": False, "error": wire.error_of(e)}
-        try:
+        with contextlib.suppress(Terminated):
             self.send(answer)
-        except Terminated:
-            pass
 
 
 def _apply_limits(memory_mb: int | None) -> None:

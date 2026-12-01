@@ -314,23 +314,17 @@ class Lifecycle:
                 self._settle()
 
     def _unload_all(self) -> None:
-        while True:
-            running = [r for r in self.registry.records.values() if r.state is State.ACTIVE]
-            if not running:
-                return
+        while running := [r for r in self.registry.records.values() if r.state is State.ACTIVE]:
             self._unload(running[0])
 
     def _settle(self) -> None:
         while not self._closing:                    # stop() may arrive while a load is running
-            stale = self.registry.stale()
-            if stale:
+            if stale := self.registry.stale():
                 self._unload(stale[0])
-                continue
-            ready = self.registry.ready()
-            if ready:
+            elif ready := self.registry.ready():
                 self._load(ready[0])
-                continue
-            return
+            else:
+                return
 
     # --- the two transitions ----------------------------------------------------------------
     def _load(self, record: Record, chain: Chain | None = None) -> None:

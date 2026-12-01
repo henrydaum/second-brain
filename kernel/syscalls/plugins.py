@@ -138,12 +138,11 @@ class Plugins:
 
     @capability("plugins", label="uninstall a plugin")
     def uninstall(self, caller: Caller, name: str) -> dict:
-        """Uninstall a plugin: unload it, run its on_uninstall, remove its settings,
-        delete its storage folder, and the Python packages its install put in (unless something else needs
-        them), and forget it. Works whether or not its files are still here: if
-        they are, it stays unloaded, and the next time it loads it is installed
-        again (settings back to their defaults, on_install runs). Use it to clean
-        up a plugin the kernel would not uninstall by itself, or to reset one."""
+        """Uninstall a plugin: unload it, run its on_uninstall, remove its settings, delete its storage
+        folder, and the Python packages its install put in (unless something else needs them), and forget
+        it. Works whether or not its files are still here: if they are, it stays unloaded, and the next
+        time it loads it is installed again (settings back to their defaults, on_install runs). Use it to
+        clean up a plugin the kernel would not uninstall by itself, or to reset one."""
         life = caller.dispatcher.lifecycle
         if life is None:
             raise Failed("nothing here is managing plugins", "unavailable")

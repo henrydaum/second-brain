@@ -45,12 +45,11 @@ Answerer = Callable[["Dialog"], Any]
 
 @dataclass
 class Dialog:
-    """One question for the person. 'kind' is "approval" (the kernel asks leave
-    for a call) or "input" (a plugin asks). 'schema' declares the answer (kernel/values.py);
-    an approval's is a string whose 'oneOf' are its choices.
-    'detail' is the whole request as plain data for an approval (Question.data),
-    and who asks for input ({"who", "chain"}); 'question' is the Question itself
-    (native answerers only)."""
+    """One question for the person. 'kind' is "approval" (the kernel asks leave for a call)
+    or "input" (a plugin asks). 'schema' declares the answer (kernel/values.py); an
+    approval's is a string whose 'oneOf' are its choices. 'detail' is the whole request as
+    plain data for an approval (Question.data), and who asks for input ({"who", "chain"});
+    'question' is the Question itself (native answerers only)."""
     title: str
     body: str = ""
     schema: dict = field(default_factory=lambda: {"type": "string"})
@@ -91,10 +90,9 @@ class Dialogs:
         return bool(self.native or self.plugins())
 
     def ask(self, dialog: Dialog, chain: Chain | None = None) -> Any:
-        """Put the dialog to every answerer; return the first valid answer, or
-        None if nobody gave one (nobody could, every answerer passed, the
-        kernel stopped, or the chain's work was cancelled). Time spent here does not count against the callers'
-        timeouts."""
+        """Put the dialog to every answerer; return the first valid answer, or None if nobody gave one (nobody
+        could, every answerer passed, the kernel stopped, or the chain's work was cancelled). Time spent here
+        does not count against the callers' timeouts."""
         chain = chain or Chain()
         with chain.paused(), self._lock:
             return self._broadcast(dialog, chain)
