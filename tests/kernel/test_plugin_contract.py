@@ -88,7 +88,7 @@ def test_manifest_reads_declarations_without_importing(tmp_path):
     assert m.requires == ("db",) and m.provides == ("health",) and m.pip == ("rapidfuzz",)
     assert [x.full_name for x in m.methods] == ["health.log_steps", "health.summary"]
     assert [p.name for p in m.methods[0].parameters] == ["day", "steps"]        # self and sdk not counted
-    assert m.defaults() == {"units": "metric"} and m.hooks == ("on_load",)
+    assert m.settings["units"]["default"] == "metric" and m.hooks == ("on_load",)
     # the SDK calls it makes are read from the code; one inside try/except is optional
     assert m.grants == ("charts.draw", "db.define", "db.insert", "db.query")
 

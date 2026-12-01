@@ -78,7 +78,7 @@ from kernel import Plugin, capability, observe
 class Notes(Plugin):
     name = "notes"
     settings = {
-        "max_results": {"type": "integer", "default": 10, "description": "how many"},
+        "max_results": {"type": "integer", "minimum": 1, "default": 10, "description": "how many"},
         "secret_api_key": {"type": "string", "writeOnly": True, "default": "", "description": "the key"},
     }
 
@@ -131,6 +131,13 @@ def test_settings_read_write_and_secrets(d, where, logfile):
     assert box.call("notes.read", ["notes.max_results"]) == 25
     assert box.call("notes.read", ["secret_api_key"]) == "hunter2"               # its own secret: the value
     assert store.read("settings") == {"notes.max_results": 25, "notes.secret_api_key": "hunter2"}
+    with pytest.raises(Failed):                                                  # below its minimum
+        box.call("notes.write", ["max_results", 0])
+    box.call("notes.write", ["max_results", 10])                                 # the default is not stored
+    assert "notes.max_results" not in store.read("settings")
+    store.update("settings", lambda s: s.__setitem__("notes.max_results", "many"))   # edited by hand to a misfit:
+    assert box.call("notes.read", ["max_results"]) == 10                         # it reads as the default, and the log says so
+    assert "notes.max_results in settings.json does not fit" in logfile.read_text()
     assert box.call("notes.home") == str(paths.BUNDLED.path / "plugins")        # its own folder (a single file's: where it is)
     box.call("notes.freeze")
     box.call("notes.write", ["max_results", 7])                                  # the write stands, and the plugin lives,

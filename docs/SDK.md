@@ -676,7 +676,8 @@ for a folder, a form for an object) and the kernel checks both alike.
 
 With these: `enum` (the values allowed) or `oneOf: [{"const": value, "title":
 label}]` (the same, with labels) for a choice; `format: "file"` or `"folder"`
-on a string for an absolute path (or `""` for none; a picker); `writeOnly:
+on a string for an absolute path (or `""` for none; a picker); `minimum` and
+`maximum` on an integer or a number (either or both, inclusive); `writeOnly:
 True` for a secret (below); `default`, `description` and `title`. Nothing
 else: a keyword outside this list is refused when the plugin is read, so a
 misspelt or unsupported one (`minLength`) never does nothing without a word.
@@ -684,7 +685,7 @@ misspelt or unsupported one (`minLength`) never does nothing without a word.
 ```python
 settings = {
     "units":     {"type": "string", "enum": ["metric", "imperial"], "default": "metric"},
-    "max_items": {"type": "integer", "default": 25},
+    "max_items": {"type": "integer", "minimum": 1, "default": 25},
     "export_to": {"type": "string", "format": "folder", "default": ""},     # one folder; "" is none
     "watched":   {"type": "array", "items": {"type": "string", "format": "folder"}, "default": []},
     "api_key":   {"type": "string", "writeOnly": True, "default": ""},      # a credential (below)
@@ -708,6 +709,14 @@ is expanded when it is stored or answered.
 where (`servers.docs.url: it must be text`). The owner's `self.settings`
 follows the write at once. (A hand edit of settings.json while the app runs
 is seen by `config.read`, not by `self.settings`.)
+
+**What you read always fits.** A stored value that does not fit its schema
+(settings.json edited by hand, or your declaration changed since it was
+stored) reads as the default, and the log says so once. So `self.settings`
+needs no checking: declare `"minimum": 1` rather than guarding against 0 in
+code. settings.json holds only values other than the default (writing the
+default removes the key), so when you change a default, everyone who left
+the setting alone gets the new one.
 
 A setting declared `"writeOnly": True` is a credential, of any type: text
 usually, or an object of them (tokens by server name). Its owner reads it like
@@ -1494,14 +1503,12 @@ it did (`installed.json` in the data folder):
    packages for 'x'"; "Always allow" covers every install from then on). With
    nobody there to answer, the plugin waits, pending, as for code that needs a
    yes.
-2. **Settings.** Each declared setting's default is written to the settings,
-   unless a value is already stored.
-3. **Storage.** A plugin that declares `storage = True` gets a folder of its
+2. **Storage.** A plugin that declares `storage = True` gets a folder of its
    own, `<data>/storage/<name>`; `sdk.paths.get("storage")` names it. The
    plugin writes there freely; another plugin writing there is asked about,
    as for any folder outside the workspace. Keep in it what the plugin needs
    and nobody else should edit: a database file, a cache, an index.
-4. **`on_install(self, sdk)`**, if the plugin has one — once, before its first
+3. **`on_install(self, sdk)`**, if the plugin has one — once, before its first
    `on_load`. Use it for what should happen once per install: creating a
    table, a starting file. Use `on_load` for what every start needs.
 
@@ -1516,9 +1523,10 @@ was closed, but only when it is sure: if the folder the plugin lived in has
 moved, is missing, or holds a file it cannot read, nothing is uninstalled and
 the log says why.
 
-Editing a plugin keeps it installed. New packages and settings are installed,
-ones no longer declared are removed, and a setting still at its old default
-moves to the new default. A storage folder is made when an edit first
+Editing a plugin keeps it installed. New packages are installed; packages and
+settings no longer declared are removed. A changed default applies at once to
+everyone who left the setting alone (settings.json holds only the values
+someone changed). A storage folder is made when an edit first
 declares one, and kept until uninstall when an edit stops declaring it.
 `on_install` does not run again. Renaming a plugin
 (its `name`) keeps it installed: its settings and storage folder move to the

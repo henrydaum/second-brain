@@ -8,6 +8,7 @@ credential: only its owner reads it. A plugin gets its own settings as self.sett
 """
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any
 
@@ -20,6 +21,8 @@ from kernel.plugin import capability, policy
 from kernel.sdk import Failed
 
 KERNEL = "kernel"
+logger = logging.getLogger("kernel.config")
+_misfits: dict[str, str] = {}      # "owner.key" -> why its stored value was last passed over ("" if it fits)
 
 # The kernel's own settings. The security policy's standing permissions join these.
 KERNEL_SETTINGS: dict[str, dict[str, Any]] = {k: declare(s) for k, s in {
@@ -60,7 +63,9 @@ class Config:
         if problem(spec, value):
             raise Failed(f"{owner}.{short}: {problem(spec, value)}", "invalid_argument")
         value = expand(spec, value)
-        store.update("settings", lambda s: s.__setitem__(f"{owner}.{short}", value))
+        # Only a value other than the default is stored, so a default the plugin changes later is followed.
+        store.update("settings", lambda s: s.pop(f"{owner}.{short}", None) if value == spec.get("default")
+                     else s.__setitem__(f"{owner}.{short}", value))
         if owner in caller.dispatcher.boxes:             # its running plugin: self.settings follows, without a reload
             caller.dispatcher.boxes[owner].setting(short, value, hook=owner != caller.name)
 
@@ -99,7 +104,15 @@ def current(dispatcher, owner: str) -> dict[str, Any]:
 
 
 def values(owner: str, declarations: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    """Stored values over declared defaults, for one owner."""
-    stored = store.read("settings")
-    return {k: stored.get(f"{owner}.{k}", spec.get("default")) for k, spec in declarations.items()}
+    """Stored values over declared defaults, for one owner. A stored value that does not fit its
+    declaration (edited by hand, or the declaration changed) reads as the default, with a warning."""
+    stored, out = store.read("settings"), {}
+    for k, spec in declarations.items():
+        key = f"{owner}.{k}"
+        why = problem(spec, stored[key]) if key in stored else ""
+        if why and _misfits.get(key) != why:            # once, not at every read
+            logger.warning("%s in settings.json does not fit its declaration (%s); its default is used", key, why)
+        _misfits[key] = why
+        out[k] = stored[key] if key in stored and not why else spec.get("default")
+    return out
 

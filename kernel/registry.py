@@ -47,6 +47,7 @@ class Record:
     against: dict[str, str] = field(default_factory=dict)   # while ACTIVE: capability -> the provider it loaded against
     crashes: int = 0                        # times its box died while running, since it was last read
     clashed: bool = False                   # its last load lost a clash over a capability or kind: tried again, last, when a plugin stops
+    broken: str = ""                        # while ACTIVE: why its file, saved since, does not read (the last good copy runs)
 
     @property
     def requires(self) -> tuple[str, ...]:
@@ -209,7 +210,9 @@ class Registry:
                 "lockdown": bool(m and m.lockdown),
                 "where": box.where if box else None,
                 "installed": record.name in (installed if installed is not None else store.read("installed")),
-                "error": self.waiting(record) if record.state is State.PENDING else record.error}
+                "error": self.waiting(record) if record.state is State.PENDING else
+                         f"still running the last good copy; {record.broken}" if record.broken and record.state is State.ACTIVE
+                         else record.error}
 
 
 def _tree(path: Path) -> str:

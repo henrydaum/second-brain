@@ -137,7 +137,13 @@ refusal apart.
 
 Settings: the box gives the plugin `self.settings` — declared defaults, with
 stored values (the kernel's `settings.json`) on top, then any values passed
-when it is opened.
+when it is opened. A stored value that does not fit its declaration (edited by
+hand, or the declaration changed) is passed over for the default, with a
+warning in the log, so a plugin sees only values that fit (after Cordis, which
+checks a config against its schema each time it is resolved). settings.json
+holds only values other than the default: writing the default removes the key,
+and nothing is written at install, so a default a plugin changes is followed by
+everyone who left it alone.
 
 ## 3. The SDK and the syscalls
 
@@ -516,7 +522,11 @@ loads, the second is FAILED and says who has it.
    settle, start the watcher.
 2. **Creation** — the watcher reports; sync registers the new plugin; settle.
 3. **Edit** — sync sees new hashes: unload it (dependents first), take the
-   new manifest, settle.
+   new manifest, settle. An edit that does not read (a syntax error, a
+   validator refusal) of a running plugin's own files changes nothing, after
+   Cordis's hot reload: the last good copy keeps running, and `plugins.list`
+   gives it the error "still running the last good copy; ...". When that copy
+   next stops (a reload, a crash), it fails with the new file's error.
 4. **Deletion** — sync unloads it (dependents first), disposes the record,
    registers the shadowed copy if there is one, settles.
 5. **Shutdown** — `Kernel.stop()`: stop the watcher; unload everything,
@@ -525,7 +535,7 @@ loads, the second is FAILED and says who has it.
 ### Installing and uninstalling
 
 The first time the lifecycle loads a plugin it installs it (`kernel/installs.py`):
-its pip packages, its settings' defaults, its storage folder if it declares
+its pip packages, its storage folder if it declares
 one, its `on_install`, and a record in `installed.json`. When a plugin's files are deleted it is uninstalled, and
 once after startup the lifecycle does the same for plugins deleted while the
 app was closed. The rules are in SDK.md, "Installing and uninstalling".

@@ -122,9 +122,6 @@ class Manifest:
     lockdown: bool = False                # True: its work runs in lockdown, whatever the person's approval mode
     storage: bool = False                 # True: a folder of its own, made at install, deleted at uninstall
 
-    def defaults(self) -> dict[str, Any]:
-        return {k: spec["default"] for k, spec in self.settings.items()}
-
 
 @dataclass(frozen=True)
 class ScriptManifest:

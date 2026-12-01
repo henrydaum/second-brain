@@ -249,6 +249,14 @@ class Pdf(Plugin):
     assert entries["zparsers"]["state"] == "active" and entries["zparsers"]["kinds"] == ["parser"]
     assert entries["apdf"]["state"] == "failed"                      # checked against its definer, though that loads later
     assert "def parse(self, sdk, path)" in entries["apdf"]["error"]
+    pdf = paths.WORKSPACE.path / "plugins" / "apdf.py"
+    pdf.write_text(pdf.read_text().replace("file: str) -> str:\n        return file", "path: str) -> str:\n        return path"))
+    life.sync()
+    assert {p["name"]: p["state"] for p in life.list()}["apdf"] == "active"
+    definer = paths.WORKSPACE.path / "plugins" / "zparsers.py"
+    definer.write_text(definer.read_text().replace('["path"]', '["path", "mode"]'))
+    life.sync()                                                      # its own file did not change: not kept running
+    assert {p["name"]: p["state"] for p in life.list()}["apdf"] == "failed"
 
 
 def test_two_definers_of_one_kind_conflict_and_the_running_one_keeps_it(life):

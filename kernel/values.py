@@ -5,7 +5,7 @@ schema — a small part of JSON Schema (json-schema.org), the format tools, Open
 VS Code's settings and MCP's questions use — so a front end draws them alike and
 the kernel checks them alike:
 
-    {"type": "integer", "default": 25, "description": "How many results."}
+    {"type": "integer", "minimum": 1, "default": 25, "description": "How many results."}
     {"type": "string", "enum": ["metric", "imperial"]}
     {"type": "string", "oneOf": [{"const": "once", "title": "Allow once"}, ...]}   choices with labels
     {"type": "string", "format": "folder"}                  an absolute path (or ""); a picker
@@ -37,7 +37,7 @@ TYPES = {"string": lambda v: isinstance(v, str) and len(v) <= MAX_TEXT,
 NAMES = {"string": "text", "boolean": "true or false", "integer": "a whole number", "number": "a number",
          "array": "a list", "object": "a JSON object (names and values)"}
 KEYWORDS = ("type", "enum", "oneOf", "items", "properties", "required", "additionalProperties", "format",
-            "writeOnly", "default", "description", "title")
+            "minimum", "maximum", "writeOnly", "default", "description", "title")
 FORMATS = ("file", "folder")
 MAX_TEXT = 100_000                  # longest text value
 MAX_OPTIONS = 50
@@ -60,6 +60,9 @@ def declare(schema: Any, where: str = "") -> dict:
     if ("items" in schema and kind != "array") or ({"properties", "required", "additionalProperties"} & set(schema)
                                                     and kind != "object") or ("format" in schema and kind != "string"):
         raise ValueError(f"{at}'items' are for an array, 'properties' and the rest for an object, 'format' for a string")
+    if {"minimum", "maximum"} & set(schema) and (kind not in ("integer", "number") or not all(TYPES["number"](schema.get(
+            k, 0)) for k in ("minimum", "maximum")) or schema.get("minimum", -math.inf) > schema.get("maximum", math.inf)):
+        raise ValueError(f"{at}'minimum' and 'maximum' are numbers, the first not above the second, for an integer or a number")
     if schema.get("format", "file") not in FORMATS:
         raise ValueError(f"{at}'format' is one of {', '.join(FORMATS)}")
     if "writeOnly" in schema and (where or not isinstance(schema["writeOnly"], bool)):   # nested: it would do nothing
@@ -112,6 +115,8 @@ def problem(schema: dict, value: Any, where: str = "") -> str:
     if options and not any(value == o and isinstance(value, bool) == isinstance(o, bool) for o in options):   # 2 is 2.0
         shown = [o.get("title", o["const"]) for o in schema["oneOf"]] if "oneOf" in schema else options
         return f"{at}it must be one of {', '.join(map(str, shown))}"
+    if kind in ("integer", "number") and not schema.get("minimum", value) <= value <= schema.get("maximum", value):
+        return f"{at}it must be " + " and ".join(f"{w} {schema[k]}" for k, w in (("minimum", "at least"), ("maximum", "at most")) if k in schema)
     if schema.get("format") in FORMATS:          # absolute (or empty: none); if something is there, it is that kind
         p = Path(os.path.expanduser(value)) if "\0" not in value else None
         if value and not (p and p.is_absolute() and not (p.exists() and p.is_dir() != (schema["format"] == "folder"))):

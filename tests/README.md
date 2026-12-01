@@ -33,11 +33,12 @@ tree belongs in `plugins/`.
    overrun fails the call, not the kernel, and the plugin is started again a few times; a call's clock
    stops while the person is being asked.
 6. **The lifecycle settles by one rule.** A plugin runs only while everything it requires is provided
-   by an active plugin; an edit reloads it and what depends on it; a deletion unloads it after its
+   by an active plugin; an edit reloads it and what depends on it (an edit that does not read leaves the
+   last good copy running); a deletion unloads it after its
    dependents; the workspace shadows installed, which shadows bundled; shutdown unloads dependents first;
    a plugin the person turned off stays unloaded through restarts and edits until turned back on.
-7. **Installing and uninstalling.** The first load installs (pip after a yes, setting defaults, a
-   storage folder, on_install); deleting uninstalls (on_uninstall, settings, the storage folder, the
+7. **Installing and uninstalling.** The first load installs (pip after a yes, a storage folder,
+   on_install); deleting uninstalls (on_uninstall, settings, the storage folder, the
    packages it added, its place on the disabled list) — and nothing is uninstalled on a guess.
 8. **Kinds.** A kind is a label on capability methods: members are listed and called through it by a
    literal kind name; a closed kind answers to its definer only; the kernel's own kinds (dialog,
@@ -48,7 +49,7 @@ tree belongs in `plugins/`.
     are free, elsewhere asks, Second Brain's own files never. Network: a new site asks; an error never shows a secret. Commands: what is safe runs, the rest asks;
     a start that sets variables only adds them, and is free only when always allowed. Settings: your own
     are free, another's ask, the kernel's protected ones never; a secret is read only by the plugin that
-    declared it. Scripts: judged call by call. Timers and threads: your own
+    declared it; a value read always fits its declaration. Scripts: judged call by call. Timers and threads: your own
     methods only; a thread keeps the chain of the call that started it (one started in on_load or
     on_install is the plugin's own work, as a tick is). Terminal: only its holder.
 11. **Dialogs reach every answerer, and the first answer wins**; they wait until answered and are

@@ -115,8 +115,11 @@ def test_a_broken_plugin_fails_its_dependents_wait_and_fixing_the_file_brings_th
     shaky.write_text(source("shaky", ["shaky"]))
     life.sync()
     assert states(life) == {"broken": "active", "nonsense": "failed", "shaky": "active", "user": "active"}
-    shaky.write_text("import os\n" + source("shaky", ["shaky"]))          # an edit that breaks a running plugin
-    life.sync()
+    shaky.write_text("import os\n" + source("shaky", ["shaky"]))          # an edit that breaks a running plugin:
+    life.sync()                                                            # the last good copy keeps running
+    assert states(life)["shaky"] == "active" and states(life)["user"] == "active"
+    assert "last good copy" in {p["name"]: p for p in life.list()}["shaky"]["error"]
+    life.reload("shaky")                                                   # until it stops: then it fails, and its dependents wait
     assert states(life)["shaky"] == "failed" and states(life)["user"] == "pending"
 
 

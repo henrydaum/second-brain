@@ -264,14 +264,17 @@ Things to know about this harness:
 ## 5. The loop: write, check, fix
 
 1. Save the file. While the kernel is running, it is picked up within a few
-   seconds; an edit reloads the plugin and whatever requires it.
+   seconds; an edit reloads the plugin and whatever requires it. An edit
+   that does not read (a syntax error, a validator refusal) leaves a running
+   plugin as it was: the last good copy keeps running, and its `error` says
+   "still running the last good copy" and why the new file failed.
 2. Look at its **state**: `kernel.lifecycle.list()` from the harness, or
    `sdk.plugins.list()` from a plugin. Each entry has `name`, `state` and
    `error`:
 
    | state | meaning | what to do |
    |---|---|---|
-   | `active` | loaded; its methods can be called | |
+   | `active` | loaded; its methods can be called | if `error` says "still running the last good copy", fix the file |
    | `pending` | waiting; `error` says for what | provide the missing capability, or see §7 for "needs your approval" |
    | `failed` | the file was refused, or `on_load` raised; `error` has the message, with file and line | fix the file; it is tried again on save |
 

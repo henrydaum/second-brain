@@ -14,6 +14,7 @@ from kernel import installs, paths, store
 from kernel.dispatch import Dispatcher
 from kernel.lifecycle import Lifecycle
 from kernel.security import Chain
+from kernel.syscalls import config
 from kernel import Denied, Failed
 
 
@@ -150,7 +151,7 @@ def test_first_load_installs_and_a_second_does_nothing(life, pip, asker):
     assert pip.runs == [["install", "newpkg>=1"]]                                    # only the missing spec
     assert settings()["tool.trace"] == "il" and settings()["tool.n"] == 7            # on_install ran before on_load
     e = installs.entry("tool")
-    assert e["pip"] == {"already-here": False, "newpkg>=1": True} and e["settings"] == {"trace": "", "n": 3}
+    assert e["pip"] == {"already-here": False, "newpkg>=1": True} and e["settings"] == ["trace", "n"]
     assert e["tree"] == "workspace" and e["path"].endswith("tool.py") and e["uninstall_hook"] is True
     assert (paths.DATA_DIR / "uninstall" / "tool" / "tool.py").is_file()
     assert state(life, "tool")["installed"] is True
@@ -179,15 +180,16 @@ def test_edits_follow_pip_and_settings(life, pip, asker):
     write("ed", source("ed", pip=["one", "two"], settings={"a": {"type": "integer", "default": 1}, "b": {"type": "integer", "default": 2}, "c": {"type": "integer", "default": 3}, "trace": {"type": "string", "default": ""}}))
     life.start()
     assert pip.runs == [["install", "one", "two"]]
-    store.update("settings", lambda s: s.__setitem__("ed.b", 20))            # the person changed b, not a
+    store.update("settings", lambda s: s.update({"ed.b": 20, "ed.c": 30}))   # the person changed b and c, not a
     write("ed", source("ed", pip=["two", "three"], settings={"a": {"type": "integer", "default": 10}, "b": {"type": "integer", "default": 5}, "d": {"type": "integer", "default": 4}, "trace": {"type": "string", "default": ""}}))
     life.sync()
     assert pip.runs[1:] == [["install", "three"], ["uninstall", "-y", "one"]]
     s = settings()
-    assert s["ed.a"] == 10 and s["ed.b"] == 20 and s["ed.d"] == 4 and "ed.c" not in s
+    assert "ed.a" not in s and s["ed.b"] == 20 and "ed.d" not in s and "ed.c" not in s   # only what someone changed
+    assert config.values("ed", life.get("ed").manifest.settings) == {"a": 10, "b": 20, "d": 4, "trace": "ill"}
     assert s["ed.trace"] == "ill"                                            # not installed again
     e = installs.entry("ed")
-    assert e["pip"] == {"two": True, "three": True} and e["settings"] == {"a": 10, "b": 5, "d": 4, "trace": ""}
+    assert e["pip"] == {"two": True, "three": True} and e["settings"] == ["a", "b", "d", "trace"]
     write("ed", source("ed", pip=["two>=2", "three"], settings={"a": {"type": "integer", "default": 10}, "b": {"type": "integer", "default": 5}, "d": {"type": "integer", "default": 4}, "trace": {"type": "string", "default": ""}}))
     life.sync()                                                              # a new version of the same package
     assert len(pip.runs) == 3 and installs.entry("ed")["pip"] == {"two>=2": True, "three": True}
@@ -219,13 +221,14 @@ def test_a_same_named_copy_in_another_tree_keeps_what_they_share(life, asker):
     mv = write("mv", source("mv", hooks=False))
     write("admin", ADMIN)
     life.start()
+    store.update("settings", lambda s: s.update({"mv.trace": "kept", "dup.shared": 5, "dup.own": 6}))
     mv.unlink()                                          # moving to the bundled copy only updates the entry
     life.sync()
-    assert installs.entry("mv")["tree"] == "bundled" and "mv.trace" in settings()
+    assert installs.entry("mv")["tree"] == "bundled" and settings()["mv.trace"] == "kept"
     assert installs.entry("dup")["tree"] == "workspace"
     asker.answers = ["once"]
     assert call(life, "admin.uninstall", "dup") == {"name": "dup", "uninstalled": True}
-    assert settings().get("dup.shared") == 1 and "dup.own" not in settings()
+    assert settings().get("dup.shared") == 5 and "dup.own" not in settings()
     p = state(life, "dup")
     assert p["state"] == "pending" and not p["installed"]
 
@@ -353,6 +356,7 @@ def test_startup_sweep_uninstalls_a_plugin_removed_while_away(life):
 def test_startup_sweep_refuses_when_in_doubt(life, logfile, how):
     path = write("doubt", source("doubt", hooks=False))
     life.start()
+    store.update("settings", lambda s: s.__setitem__("doubt.trace", "kept"))
     life.stop()
     if how == "moved":                                 # recorded in a workspace that is not the current one
         store.update("installed", lambda d: d["doubt"].update(path="/somewhere/else/plugins/doubt.py"))
@@ -368,7 +372,7 @@ def test_startup_sweep_refuses_when_in_doubt(life, logfile, how):
         path.unlink()
         write("renamed", "this is not python (")
     life.start()
-    assert installs.entry("doubt") is not None and "doubt.trace" in settings()
+    assert installs.entry("doubt") is not None and settings()["doubt.trace"] == "kept"
     if how != "broken_same":
         assert any("keeping 'doubt' installed" in line for line in log_lines(logfile))
 

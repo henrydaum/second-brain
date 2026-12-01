@@ -1,10 +1,10 @@
 """Installs: which plugins are installed, and what installing each one did.
 
 A plugin in a folder is only found; it is installed once the kernel has put in
-its pip packages, written its settings' defaults and run its on_install. The
-record is installed.json in the data folder, one entry per plugin name:
-{"tree", "path", "pip": {spec: True if this install put it there},
-"settings": {key: default at install}, "uninstall_hook": bool, "installed": iso time}.
+its pip packages and run its on_install. (Its settings are not written: settings.json
+holds only values other than the default.) The record is installed.json in the data
+folder, one entry per plugin name: {"tree", "path", "pip": {spec: True if this install
+put it there}, "settings": [its setting names], "uninstall_hook": bool, "installed": iso time}.
 
 The lifecycle installs a plugin at its first load, reconciles it with its
 manifest at every later one, and uninstalls when its files are gone. Nothing
@@ -106,7 +106,7 @@ def kernel_needs() -> set[str]:
 
 # --- installing -------------------------------------------------------------------------
 def prepare(m: Manifest, dispatcher, chain: Chain | None) -> dict[str, bool] | None:
-    """Before a plugin's box starts: install it (pip, then settings) and answer its
+    """Before a plugin's box starts: install it (pip) and answer its
     pip map for record(), or, if it is installed already, reconcile it and answer None.
     Raises Denied if pip needs a yes nobody gave, Failed if pip fails."""
     old = entry(m.name) or _renamed_from(m)
@@ -115,14 +115,12 @@ def prepare(m: Manifest, dispatcher, chain: Chain | None) -> dict[str, bool] | N
     if old is not None:
         reconcile(m, old, dispatcher, chain)
         return None
-    pip = add_pip(m, list(m.pip), dispatcher, chain)
-    add_settings(m.name, m.defaults())
-    return pip
+    return add_pip(m, list(m.pip), dispatcher, chain)
 
 
 def record(m: Manifest, pip: dict[str, bool]) -> dict:
     """After on_install ran: keep the uninstall copy and write the entry."""
-    e = {"tree": _tree(m), "path": str(m.path), "pip": pip, "settings": m.defaults(),
+    e = {"tree": _tree(m), "path": str(m.path), "pip": pip, "settings": list(m.settings),
          "uninstall_hook": keep_copy(m), "installed": datetime.now(timezone.utc).isoformat(timespec="seconds")}
     store.update(RECORD, lambda d: d.__setitem__(m.name, e))
     logger.info("%s: installed", m.name)
@@ -175,13 +173,6 @@ def add_pip(m: Manifest, specs: list[str], dispatcher, chain: Chain | None) -> d
     return {s: s in missing for s in specs}
 
 
-def add_settings(name: str, defaults: dict) -> None:
-    """Store each default unless a value is stored already (the person's value stays)."""
-    stored = store.read("settings")
-    if any(f"{name}.{k}" not in stored for k in defaults):
-        store.update("settings", lambda s: [s.setdefault(f"{name}.{k}", d) for k, d in defaults.items()])
-
-
 def reconcile(m: Manifest, old: dict, dispatcher, chain: Chain | None) -> None:
     """Bring an installed plugin's entry in line with its edited manifest. on_install does not run again."""
     old_pip, old_settings = old.get("pip", {}), old.get("settings", {})
@@ -190,20 +181,11 @@ def reconcile(m: Manifest, old: dict, dispatcher, chain: Chain | None) -> None:
     new = [s for s in m.pip if s not in pip]                  # new, or gone missing since
     if new:
         pip.update({s: v or ours.get(dist(s), False) for s, v in add_pip(m, new, dispatcher, chain).items()})
-    defaults = m.defaults()
-    add_settings(m.name, {k: d for k, d in defaults.items() if k not in old_settings})
-    moved = {k: d for k, d in defaults.items() if k in old_settings and old_settings[k] != d}
-    if moved:
-        def follow(s: dict) -> None:
-            for k, d in moved.items():                      # only values the person left at the old default
-                if s.get(f"{m.name}.{k}", old_settings[k]) == old_settings[k]:
-                    s[f"{m.name}.{k}"] = d
-        store.update("settings", follow)
-    e = {**old, "tree": _tree(m), "path": str(m.path), "pip": pip, "settings": defaults, "uninstall_hook": keep_copy(m)}
+    e = {**old, "tree": _tree(m), "path": str(m.path), "pip": pip, "settings": list(m.settings), "uninstall_hook": keep_copy(m)}
     if e != old:
         store.update(RECORD, lambda d: d.__setitem__(m.name, e))
         logger.info("%s: install record updated", m.name)
-    remove_settings(m.name, [k for k in old_settings if k not in defaults], m.path)
+    remove_settings(m.name, [k for k in old_settings if k not in m.settings], m.path)
     remove_pip(m.name, [s for s, v in old_pip.items() if v and dist(s) not in {dist(t) for t in m.pip}])
 
 

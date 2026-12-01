@@ -31,9 +31,9 @@ class Agent(Plugin):
     description = "Runs a conversation's turns: model call, tool calls, hooks, until the model answers in text."
     requires = ["conversations", "llm", "prompt"]
     settings = {
-        "max_steps": {"type": "integer", "default": 25,
+        "max_steps": {"type": "integer", "minimum": 1, "default": 25,
                       "description": "Model calls a turn may make before it ends as 'blocked'."},
-        "context_limit": {"type": "integer", "default": 60000,
+        "context_limit": {"type": "integer", "minimum": 1, "default": 60000,
                           "description": "Rough token count (characters / 4) above which the oldest half of the "
                                          "transcript is compacted into a summary before the model is called. "
                                          "A model that reads less is compacted for at three quarters of its size."},
@@ -180,7 +180,7 @@ class Agent(Plugin):
 
     def _loop(self, sdk, conversation, profile, state):
         """Steps 2-5 until the model answers in text, the step budget runs out, or stop() is seen."""
-        max_steps = self._setting_int("max_steps", 25)
+        max_steps = self.settings["max_steps"]
         send_backs = 0
         step = 0
         while step < max_steps:
@@ -515,13 +515,6 @@ class Agent(Plugin):
             sdk.log.warning(f"agent: could not publish {event.get('type')}: {exc}")
         return event
 
-    def _setting_int(self, key, default):
-        try:
-            value = int(self.settings.get(key, default))
-        except (TypeError, ValueError):
-            return default
-        return value if value > 0 else default
-
     # --- the compaction hook -----------------------------------------------------------------------
 
     @capability("agent", kind="hook", points=["before_model"], order=10, label="compact a long transcript")
@@ -545,7 +538,7 @@ class Agent(Plugin):
 
     def _limit(self, sdk, conversation):
         """The rough token count to compact above: the setting, or less when the turn's model reads less."""
-        limit, state = self._setting_int("context_limit", 60000), self._turns.get(conversation) or {}
+        limit, state = self.settings["context_limit"], self._turns.get(conversation) or {}
         if "context" not in state:                       # asked once a turn: a backend may go to its provider for this
             try:
                 profiles = sdk.llm.profiles()

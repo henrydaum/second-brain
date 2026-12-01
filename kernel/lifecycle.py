@@ -18,8 +18,9 @@ import threading
 from pathlib import Path
 from typing import Any, Callable
 
-from kernel import installs, paths, store
+from kernel import installs, manifest, paths, store
 from kernel.boxes import open_plugin
+from kernel.syscalls import config
 from kernel.dispatch import Dispatcher
 from kernel.security import Chain
 from kernel.registry import DISABLED, Changes, Record, Registry, State
@@ -173,9 +174,9 @@ class Lifecycle:
 
     # --- what the orders do (worker thread only) ----------------------------------------------
     def _sync(self, hold: tuple[str, ...] = ()) -> Changes:
-        wanted = store.read("settings").get("kernel.workspace") or None
+        wanted = config.values(config.KERNEL, config.KERNEL_SETTINGS)["workspace"] or None   # as config.read shows it
         try:
-            if paths.use_workspace(wanted if isinstance(wanted, str) else None):
+            if paths.use_workspace(wanted):
                 logger.info("the active workspace is now %s", paths.WORKSPACE.path)
         except OSError as e:
             logger.error("cannot use %r as the workspace: %s", wanted, e)
@@ -192,8 +193,16 @@ class Lifecycle:
                 del self.registry.records[name]
             logger.info("%s: removed", name)
             self._gone(name, record)
+        for record in [r for n, r in self.registry.records.items() if n not in changes.changed and r.path not in map(Path, hold)]:
+            record.broken = ""                       # its files read as the copy still running again: drop the note
         for name in changes.changed:
             old = self.registry.records[name]
+            if fresh[name].manifest is None and old.state is State.ACTIVE and old.path == fresh[name].path and any(
+                    not (p := old.manifest.root / rel).is_file() or manifest._sha(p) != sha for rel, sha in old.manifest.files.items()):
+                if old.broken != fresh[name].error:      # its own files saved so they do not read: the last good copy keeps running
+                    logger.warning("%s: still running the last good copy; %s", name, fresh[name].error)
+                old.broken = fresh[name].error
+                continue
             self._unload(old)
             with self._lock:
                 self.registry.records[name] = fresh[name]
@@ -208,7 +217,7 @@ class Lifecycle:
                 self.registry.records[name] = fresh[name]
             logger.info("%s: found in %s; %s", name, fresh[name].tree, _verdict(fresh[name]))
         for name in changes.added + changes.changed:
-            if fresh[name].state is State.FAILED:
+            if fresh[name].state is State.FAILED and self.registry.records.get(name) is fresh[name]:   # not a copy kept running
                 logger.warning("%s: %s", name, fresh[name].error)
         self._settle()
         return changes
@@ -329,6 +338,9 @@ class Lifecycle:
     # --- the two transitions ----------------------------------------------------------------
     def _load(self, record: Record, chain: Chain | None = None) -> None:
         """PENDING -> LOADING -> ACTIVE, or FAILED (or back to PENDING, held, if it needs a yes nobody gave)."""
+        if record.broken:                            # the last good copy stopped, and its file still does not read
+            record.state, record.error, record.broken, record.manifest = State.FAILED, record.broken, "", None
+            return
         record.state, record.error, record.clashed = State.LOADING, "", False
         record.against = {cap: p.name for cap in record.requires if (p := self.registry.provider(cap))}
         self._hook = record.name
