@@ -17,6 +17,7 @@ do more than one call each:
     GET  /api/events                                the stream of dialogs and notices only
     GET  /api/dialogs                               the questions waiting for an answer
     POST /api/dialogs/<id>               {answer}   answer one: for a choice, one of its options' "answer"
+    POST /api/dialogs/<id>          {dismiss: true} the person closed it (the X): no answer, closed everywhere
 
 The bridge is one SDK call per request, for everything else a client needs:
 
@@ -46,8 +47,9 @@ asks through the stream, and the answer goes to POST /api/dialogs/<id>.
 Every frame of a stream is one "data:" line of JSON with a "type":
     node          {"type": "node", "node": {id, kind, body, ...}}: appended to the conversation
     text, reasoning, tool_call, tool_result, done, hook_failed, undo, redo: as the agent publishes them
-    dialog        {"type": "dialog", "dialog": {id, kind, title, body, type, options, default, detail}}
-    dialog_closed {"type": "dialog_closed", "id"}: answered, here or on another front end
+    dialog        {"type": "dialog", "dialog": {id, kind, title, body, type, options, list,
+                  secret, default, detail}}: draw it by its declaration (kernel/values.py), with an X
+    dialog_closed {"type": "dialog_closed", "id"}: answered or closed, here or on another front end
     notice        a turn ended in a conversation nobody is showing (on /api/events only)
 A line starting with ":" is a keep-alive. An error is {"error": text, "code": code} with a fitting status.
 
@@ -93,10 +95,10 @@ class Http(Plugin):
     description = "The HTTP front end: conversations, turns and dialogs as JSON on 127.0.0.1, events as SSE."
     requires = ["conversations", "agent"]
     settings = {
-        "port": {"default": 0, "description": "The port on 127.0.0.1 to listen on, such as 8765; 0 is off. A new port is listened on at once; the old one is freed at the next reload or restart."},
-        "allowed_origins": {"default": "", "description": "Web origins besides localhost whose pages may call it, comma-separated (https://app.example.com)."},
-        "public_url": {"default": "", "description": "The address a proxy in front answers at (https://mini.tailnet.ts.net): its host and origin are let in, with the token."},
-        "secret_token": {"default": "", "description": "Required on every request that came through a proxy; if set, on local ones too: 'Authorization: Bearer <token>' or ?token=<token>."},
+        "port": {"type": "integer", "default": 0, "description": "The port on 127.0.0.1 to listen on, such as 8765; 0 is off. A new port is listened on at once; the old one is freed at the next reload or restart."},
+        "allowed_origins": {"type": "text", "default": "", "description": "Web origins besides localhost whose pages may call it, comma-separated (https://app.example.com)."},
+        "public_url": {"type": "text", "default": "", "description": "The address a proxy in front answers at (https://mini.tailnet.ts.net): its host and origin are let in, with the token."},
+        "secret_token": {"type": "text", "secret": True, "default": "", "description": "Required on every request that came through a proxy; if set, on local ones too: 'Authorization: Bearer <token>' or ?token=<token>."},
     }
 
     def on_load(self, sdk):
@@ -133,7 +135,8 @@ class Http(Plugin):
             waiting, self._dialogs = list(self._dialogs.values()), {}
             streams, self._follows = [s for s in self._follows.values() if s is not None], {}
         for entry in waiting:
-            entry["done"].set()              # unanswered here: the kernel passes us over
+            entry["gone"] = True             # not answered here, and nobody can now: the kernel passes us over
+            entry["done"].set()
         for stream in streams:
             stream.close()
 
@@ -468,11 +471,13 @@ class Http(Plugin):
         entry = {"dialog": dialog, "done": Event(), "answer": None}
         with self._lock:
             if not any(self._subs.values()):              # nobody is connected: leave it to the other front ends
-                return None
+                raise sdk.Failed("no browser is connected", "unavailable")
             self._dialogs[dialog["id"]] = entry
         self._send(sdk, None, {"type": "dialog", "dialog": dialog}, everywhere=True)
         entry["done"].wait()
-        return entry["answer"]
+        if entry.get("gone"):
+            raise sdk.Failed("the HTTP front end stopped before it was answered", "unavailable")
+        return entry["answer"]                            # None: the person closed it
 
     def _answer(self, sdk, id, body):
         with self._lock:
@@ -480,19 +485,17 @@ class Http(Plugin):
             dialog, answer = (entry or {}).get("dialog"), body.get("answer")
             if entry is None:
                 raise Refused(404, "that question is not open (any more); GET /dialogs lists the open ones", "not_found")
-            kind = dialog.get("type")
-            fits = (any(answer == o["answer"] and type(answer) is type(o["answer"]) for o in dialog.get("options") or [])
-                    if kind == "choice" else isinstance(answer, bool) if kind == "boolean" else isinstance(answer, str)
-                    if kind in ("text", "secret") else isinstance(answer, (int, float) if kind == "number" else int) and not isinstance(answer, bool))
-            if not fits:
-                raise Refused(400, f"{{\"answer\": ...}} must be a {kind} answer to this question"
-                              + (": one of " + ", ".join(json.dumps(o["answer"]) for o in dialog["options"]) if kind == "choice" else ""),
-                              "invalid_argument")
+            if body.get("dismiss") is True:                # the X: declined
+                answer = None
+            elif "answer" not in body:
+                raise Refused(400, 'send {"answer": ...}, or {"dismiss": true} for the X', "invalid_argument")
+            elif sdk.dialog.check(dialog, answer):        # the kernel's own check: what fits, it takes
+                raise Refused(400, f"that answer does not fit: {sdk.dialog.check(dialog, answer)}", "invalid_argument")
             del self._dialogs[id]
             entry["answer"] = answer
         entry["done"].set()
         self._send(sdk, None, {"type": "dialog_closed", "id": id}, everywhere=True)
-        return {"answered": True}
+        return {"answered": body.get("dismiss") is not True}
 
     @capability("http", kind="frontend", display_name="HTTP", supports_streams=True)
     def show(self, sdk, event):

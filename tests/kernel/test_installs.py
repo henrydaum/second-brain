@@ -64,7 +64,7 @@ def life(logfile, pip, asker):
 
 
 def source(name, pip=(), settings=None, hooks=True, extra=""):
-    settings = settings if settings is not None else {"trace": {"default": ""}}
+    settings = settings if settings is not None else {"trace": {"type": "text", "default": ""}}
     body = f'''
         from kernel import Plugin, capability
 
@@ -137,7 +137,7 @@ ADMIN = textwrap.dedent('''
 # --- installing ------------------------------------------------------------------------
 
 def test_first_load_installs_and_a_second_does_nothing(life, pip, asker):
-    write("tool", source("tool", pip=["already-here", "newpkg>=1"], settings={"trace": {"default": ""}, "n": {"default": 3}}))
+    write("tool", source("tool", pip=["already-here", "newpkg>=1"], settings={"trace": {"type": "text", "default": ""}, "n": {"type": "integer", "default": 3}}))
     store.update("settings", lambda s: s.__setitem__("tool.n", 7))          # the person's value is kept
     life.start()
     p = state(life, "tool")                       # unattended: pip needs a yes nobody could give
@@ -176,11 +176,11 @@ def test_a_failed_install_fails_the_load_and_records_nothing(life, pip):
 
 def test_edits_follow_pip_and_settings(life, pip, asker):
     store.write("settings", {"kernel.approval_mode": "yolo"})
-    write("ed", source("ed", pip=["one", "two"], settings={"a": {"default": 1}, "b": {"default": 2}, "c": {"default": 3}, "trace": {"default": ""}}))
+    write("ed", source("ed", pip=["one", "two"], settings={"a": {"type": "integer", "default": 1}, "b": {"type": "integer", "default": 2}, "c": {"type": "integer", "default": 3}, "trace": {"type": "text", "default": ""}}))
     life.start()
     assert pip.runs == [["install", "one", "two"]]
     store.update("settings", lambda s: s.__setitem__("ed.b", 20))            # the person changed b, not a
-    write("ed", source("ed", pip=["two", "three"], settings={"a": {"default": 10}, "b": {"default": 5}, "d": {"default": 4}, "trace": {"default": ""}}))
+    write("ed", source("ed", pip=["two", "three"], settings={"a": {"type": "integer", "default": 10}, "b": {"type": "integer", "default": 5}, "d": {"type": "integer", "default": 4}, "trace": {"type": "text", "default": ""}}))
     life.sync()
     assert pip.runs[1:] == [["install", "three"], ["uninstall", "-y", "one"]]
     s = settings()
@@ -188,7 +188,7 @@ def test_edits_follow_pip_and_settings(life, pip, asker):
     assert s["ed.trace"] == "ill"                                            # not installed again
     e = installs.entry("ed")
     assert e["pip"] == {"two": True, "three": True} and e["settings"] == {"a": 10, "b": 5, "d": 4, "trace": ""}
-    write("ed", source("ed", pip=["two>=2", "three"], settings={"a": {"default": 10}, "b": {"default": 5}, "d": {"default": 4}, "trace": {"default": ""}}))
+    write("ed", source("ed", pip=["two>=2", "three"], settings={"a": {"type": "integer", "default": 10}, "b": {"type": "integer", "default": 5}, "d": {"type": "integer", "default": 4}, "trace": {"type": "text", "default": ""}}))
     life.sync()                                                              # a new version of the same package
     assert len(pip.runs) == 3 and installs.entry("ed")["pip"] == {"two>=2": True, "three": True}
 
@@ -213,8 +213,8 @@ def test_deleting_the_file_uninstalls_only_what_nobody_else_needs(life, pip, log
 
 
 def test_a_same_named_copy_in_another_tree_keeps_what_they_share(life, asker):
-    write("dup", source("dup", settings={"shared": {"default": 1}}, hooks=False), tree="bundled")
-    write("dup", source("dup", settings={"shared": {"default": 1}, "own": {"default": 2}}, hooks=False))
+    write("dup", source("dup", settings={"shared": {"type": "integer", "default": 1}}, hooks=False), tree="bundled")
+    write("dup", source("dup", settings={"shared": {"type": "integer", "default": 1}, "own": {"type": "integer", "default": 2}}, hooks=False))
     write("mv", source("mv", hooks=False), tree="bundled")
     mv = write("mv", source("mv", hooks=False))
     write("admin", ADMIN)
@@ -374,14 +374,14 @@ def test_startup_sweep_refuses_when_in_doubt(life, logfile, how):
 
 
 def test_a_renamed_plugin_stays_installed_under_its_new_name(life, pip, asker):
-    path = write("alpha", source("alpha", pip=["left-pad"], settings={"color": {"default": "red"}, "trace": {"default": ""}}))
+    path = write("alpha", source("alpha", pip=["left-pad"], settings={"color": {"type": "text", "default": "red"}, "trace": {"type": "text", "default": ""}}))
     life.start()
     asker.answers = ["once"]
     life.load("alpha", chain=Chain("user"))
     assert state(life, "alpha")["state"] == "active"
     store.update("settings", lambda s: s.__setitem__("alpha.color", "blue"))         # the person's value
     runs = len(pip.runs)
-    path.write_text(source("beta", pip=["left-pad"], settings={"color": {"default": "red"}, "trace": {"default": ""}}))
+    path.write_text(source("beta", pip=["left-pad"], settings={"color": {"type": "text", "default": "red"}, "trace": {"type": "text", "default": ""}}))
     life.sync()
     assert state(life, "beta")["state"] == "active"
     assert "alpha" not in installs.entries() and "beta" in installs.entries()

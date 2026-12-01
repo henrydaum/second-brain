@@ -12,7 +12,7 @@ import threading
 import time
 from typing import TYPE_CHECKING, Any
 
-from kernel import store
+from kernel import store, values
 from kernel.sdk import Handle
 from kernel.security import Chain
 
@@ -29,9 +29,9 @@ ANSWERS: set[str] = set()   # answers to secret dialogs: kept in memory, never w
 
 
 def known() -> tuple[str, ...]:
-    """Every secret the kernel knows: the stored secret_ settings' values, and the answers to
+    """Every secret the kernel knows: the stored secret settings' values, and the answers to
     secret dialogs. The longest first, so one that contains another is hidden whole."""
-    stored = [v for k, v in store.read("settings").items() if k.rpartition(".")[2].startswith("secret_")]
+    stored = [v for k, v in store.read("settings").items() if k in values.SECRETS]
     found = {s for s in strings(stored) + list(ANSWERS) if len(s) >= SHORTEST}
     return tuple(sorted(found, key=len, reverse=True))
 
@@ -57,15 +57,19 @@ def cut(value: Any, secrets: tuple[str, ...] = ()) -> Any:
         return {str(k): cut(v, secrets) for k, v in list(value.items())[:ITEMS]}
     if isinstance(value, (list, tuple)):
         return [cut(v, secrets) for v in value[:ITEMS]]
-    return value if value is None or isinstance(value, (bool, int, float)) else cut(str(value), secrets)
+    if isinstance(value, (int, float)) and not isinstance(value, bool):    # a secret number, by its digits
+        return "(secret)" if str(value) in secrets else value
+    return value if value is None or isinstance(value, bool) else cut(str(value), secrets)
 
 
 def strings(value: Any) -> list[str]:
-    """Every string inside a setting's value: a secret may be a dict of tokens."""
+    """Every string inside a setting's value (a number as its digits): a secret may be a dict of tokens."""
     if isinstance(value, dict):
         return [s for v in value.values() for s in strings(v)]
     if isinstance(value, list):
         return [s for v in value for s in strings(v)]
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return [str(value)]
     return [value] if isinstance(value, str) else []
 
 

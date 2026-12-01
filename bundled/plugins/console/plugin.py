@@ -25,14 +25,15 @@ from kernel import Plugin, capability
 from . import commands, model as model_command, render
 
 
+
 class Console(Plugin):
     name = "console"
     description = "The terminal front end: the REPL, dialogs on the terminal, and the basic /commands."
     requires = ["conversations"]
     settings = {
-        "current": {"default": "", "description": "The conversation the console shows; it returns to it at the next start."},
-        "color": {"default": True, "description": "Dim tool lines with terminal colour codes (never on Windows: its classic console shows them as text)."},
-        "show_usage": {"default": True, "description": "After each turn, one dim line with the tokens it used and how many came from the prompt cache."},
+        "current": {"type": "text", "default": "", "description": "The conversation the console shows; it returns to it at the next start."},
+        "color": {"type": "boolean", "default": True, "description": "Dim tool lines with terminal colour codes (never on Windows: its classic console shows them as text)."},
+        "show_usage": {"type": "boolean", "default": True, "description": "After each turn, one dim line with the tokens it used and how many came from the prompt cache."},
     }
     kinds = {
         "command": {
@@ -116,7 +117,7 @@ class Console(Plugin):
             output = f"/{name}: {exc}"
         if output:
             self.write(sdk, output)
-        if name == "config" and ".secret_" in args and " " in args:      # a secret typed after the command: not kept
+        if name == "config" and " " in args.strip() and commands.secret(sdk, args.split(" ", 1)[0]):   # typed after it: not kept
             args = args.split(" ", 1)[0] + " (not kept)"
         record = {"command": name, "args": args, "output": output,
                   "show_to_model": bool(member["meta"].get("show_to_model", True))}
@@ -312,7 +313,7 @@ class Console(Plugin):
                 self.write(sdk, "(answered elsewhere - press Enter)")
             return None
         if getattr(self, "_context", None) is None:     # not holding the terminal (headless): leave it to others
-            return None
+            raise sdk.Failed("the console is not holding a terminal", "unavailable")
         self._dialogs.add(dialog.get("id"))
         try:
             lines = render.dialog_text(dialog)
@@ -324,9 +325,11 @@ class Console(Plugin):
                 self._midline = False
                 if dialog.get("id") not in self._dialogs:
                     return None
-                if not line.strip():
+                if not line.strip():                    # an empty line: the person declined
                     return None
                 ok, answer = render.parse_answer(dialog, line)
+                if ok and sdk.dialog.check(dialog, answer):     # the kernel's own check: what fits, it takes
+                    ok, answer = False, sdk.dialog.check(dialog, answer)
                 if ok:
                     return answer
                 self.write(sdk, answer)
@@ -403,7 +406,8 @@ class Console(Plugin):
 
     @capability("console", kind="command", usage="[plugin[.name [value]]]", show_to_model=False)
     def config(self, sdk, conversation, args):
-        """Show a plugin's settings, or change one (a secret is asked for, never typed after the command)."""
+        """Show a plugin's settings, or change one: with no value it is asked for the way its type is
+        (y/n, numbered options, a path), and a secret is never typed after the command."""
         return commands.settings(self, sdk, conversation, args)
 
     @capability("console", kind="command", usage="[remove <number>]", show_to_model=False)

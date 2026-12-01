@@ -178,8 +178,10 @@ that object; a person sees the sentence and buttons named by the label
 the method has no label. It is put to the person as an approval dialog (kernel/dialogs.py):
 a choice, sent at once to every answerer — the front end's own
 (`Kernel(answerer=...)`) and every running plugin with a member of the kind
-`dialog` — and the first valid answer wins; the others are told to take it
-down. Every dialog plugin is trusted with this, wherever it came from (Henry,
+`dialog` — and the first answer wins; the others are told to take it
+down. Closing it (an X, an empty line), or an answer that does not fit, is a
+no: "Deny once", nothing remembered. An answerer with nobody at its screen
+raises and is passed over. Every dialog plugin is trusted with this, wherever it came from (Henry,
 2026-11-21: a risk he accepts). The four answers:
 
 | answer | label | effect |

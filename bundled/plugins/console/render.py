@@ -172,17 +172,49 @@ def dialog_text(dialog):
 
 
 def dialog_prompt(dialog):
-    kind = dialog.get("type")
-    default = dialog.get("default")
+    kind, default = dialog.get("type"), dialog.get("default")
     hint = {"choice": f"1-{len(dialog.get('options') or [])}", "boolean": "y/n",
-            "integer": "a whole number", "number": "a number"}.get(kind, "")
+            "integer": "a whole number", "decimal": "a number", "file": "a file's full path",
+            "folder": "a folder's full path", "json": "JSON"}.get(kind, "")
+    if dialog.get("list"):
+        hint = f"a list like [\"a\", \"b\"], or one" + (f": {hint}" if hint else "")
     if default is not None:
-        hint = (hint + ", " if hint else "") + f"default {default}"
-    return f"({hint}; empty line: leave it) > " if hint else "(empty line: leave it) > "
+        shown = "(hidden)" if dialog.get("secret") else ("y" if default else "n") if kind == "boolean" else \
+            json.dumps(default) if dialog.get("list") or kind == "json" else default
+        hint = (hint + ", " if hint else "") + f"default {shown}"
+    empty = "empty line: deny" if dialog.get("kind") == "approval" else "empty line: no answer"
+    return f"({hint}; {empty}) > " if hint else f"({empty}) > "
 
 
 def parse_answer(dialog, line):
-    """The answer a typed line gives: (True, answer) or (False, what to type instead)."""
+    """The answer a typed line gives: (True, answer) or (False, what to type instead). Whether it fits
+    the question (a full path, JSON of the right shape) is the kernel's to say: sdk.dialog.check."""
+    kind, text = dialog.get("type"), line.strip()
+    if kind == "json":
+        try:
+            return True, json.loads(text)
+        except ValueError:
+            return False, 'type JSON, like {"name": "value"} or ["a", "b"]'
+    if not dialog.get("list"):
+        return _one(dialog, line)
+    if not text.startswith("["):                       # one value: a list of one
+        ok, answer = _one(dialog, line)
+        return (True, [answer]) if ok else (False, answer)
+    try:
+        items = json.loads(text)
+    except ValueError:
+        return False, 'type a list like ["a", "b"], or a single value'
+    answers = []
+    for item in items if isinstance(items, list) else [items]:
+        ok, answer = _one(dialog, item if isinstance(item, str) else json.dumps(item))
+        if not ok:
+            return False, f"{item!r}: {answer}"
+        answers.append(answer)
+    return True, answers
+
+
+def _one(dialog, line):
+    """One value of the dialog's type from typed text: (True, value) or (False, what to type instead)."""
     kind, text = dialog.get("type"), line.strip()
     if kind == "choice":
         options = dialog.get("options") or []
@@ -198,14 +230,10 @@ def parse_answer(dialog, line):
         if text.lower() in ("n", "no", "false"):
             return True, False
         return False, "type y or n"
-    if kind == "integer":
+    if kind in ("integer", "decimal"):
         try:
-            return True, int(text)
+            value = int(text) if kind == "integer" else float(text)
         except ValueError:
-            return False, "type a whole number"
-    if kind == "number":
-        try:
-            return True, float(text)
-        except ValueError:
-            return False, "type a number"
-    return True, line
+            return False, "type a whole number" if kind == "integer" else "type a number"
+        return True, value
+    return True, text if kind in ("file", "folder") else line

@@ -22,10 +22,10 @@ class Anthropic(Plugin):
     name = "anthropic"
     description = "Talks to Anthropic's Claude models through the Messages API."
     settings = {
-        "secret_api_key": {"default": "", "description": "Your Anthropic API key."},
-        "base_url": {"default": "https://api.anthropic.com", "description": "Where the Anthropic API lives."},
-        "max_output_tokens": {"default": 8192, "description": "max_tokens for a reply when the profile sets none."},
-        "timeout": {"default": 120, "description": "Seconds to wait for a reply to start, and between streamed lines."},
+        "secret_api_key": {"type": "text", "secret": True, "default": "", "description": "Your Anthropic API key."},
+        "base_url": {"type": "text", "default": "https://api.anthropic.com", "description": "Where the Anthropic API lives."},
+        "max_output_tokens": {"type": "integer", "default": 8192, "description": "max_tokens for a reply when the profile sets none."},
+        "timeout": {"type": "integer", "default": 120, "description": "Seconds to wait for a reply to start, and between streamed lines."},
     }
 
     def on_load(self, sdk):

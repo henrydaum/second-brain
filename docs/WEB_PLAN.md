@@ -97,7 +97,7 @@ The http plugin serves one app at `/`. It owns everything that has to be the sam
 - **The overlaid home button.** Always reachable, and a page can't cover it.
 - **The theme choice:** system, light or dark. The shell decides the scheme and tells every page. A page never asks the operating system itself; otherwise one box out of many disagrees with the rest after the person picks a theme.
 - **Dialogs.**
-  - Approvals, questions and forms from the kernel are drawn only here, on top of every page. That includes text, choice, number, secret and form fields, and a **path picker** that browses the workspace.
+  - Approvals and questions from the kernel are drawn only here, on top of every page. A question is drawn by its type, the same types settings have: text, secret, number and integer fields, two buttons for a boolean, a list for a choice, and a **path picker** for `file` and `folder` that browses the whole machine (with `fs.list`, which is free), starting at the default or the workspace. Approvals are always the plain allow/deny question.
   - They come from `/api/events`. Answering on one device closes the dialog on all of them (`dialog_closed`); that part works today.
 - **The notifications panel and toasts,** and the connection state (online, catching up, offline).
 - **The one event stream per device.** Browsers allow only about six HTTP/1.1 connections per host, so pages never open their own. The shell forwards the events each page asked for.
@@ -646,7 +646,7 @@ None of these needs the kernel. Each is a decision the http plugin, or a plugin 
   - Each device gets its own token, so one lost phone can be revoked from Settings without signing out the others.
   - The token lives only in the shell's origin, never in a frame.
 - **Sending push (step 7).**
-  - The "to check" is settled: a member of the kernel's `dialog` kind hears every dialog, so `push` can be one that returns `None`, leaving the answer to others.
+  - The "to check" is settled: a member of the kernel's `dialog` kind hears every dialog, so `push` can be one that sends the notification and then raises, leaving the answer to others. (Returning `None` would mean the person closed it, and would end the question everywhere.)
   - But a dialog member answers on the kernel's own chain, and anything it does that needs approval is refused. Nobody is there to ask while the phone is locked, either.
   - So the push services' hosts (`web.push.apple.com`, `fcm.googleapis.com` and the like) need an "Always allow". The person gives it once, by pressing **Send test** on the push page.
 - **Feedback for pages the agent writes (step 5, with the page skill).**

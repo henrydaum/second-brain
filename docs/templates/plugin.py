@@ -14,7 +14,7 @@ class Greeter(Plugin):
     requires = []                          # capabilities it cannot load without, e.g. ["db"]
     pip = []                               # e.g. ["rapidfuzz"] — installed before loading
     settings = {                           # read back as self.settings["greeting"]
-        "greeting": {"default": "hello", "description": "What hello() says."},
+        "greeting": {"type": "text", "default": "hello", "description": "What hello() says."},
     }
 
     def on_load(self, sdk):

@@ -51,7 +51,7 @@ class HealthTracker(Plugin):
     description = "Track daily health numbers."
     requires = ["db"]                  # capabilities; loading waits for them
     pip = []                           # pip packages to install first
-    settings = {"units": {"default": "metric", "description": "metric or imperial"}}
+    settings = {"units": {"type": "text", "default": "metric", "description": "metric or imperial"}}
 
     def on_load(self, sdk): ...        # runs once everything in requires is provided
     def on_unload(self, sdk): ...      # release threads/sockets before the plugin goes
@@ -88,9 +88,7 @@ box. `kernel.manifest.read(path)` gives `requires`; `provides` (from the
 `@capability` marks); `methods` with their parameters, return annotation,
 docstring, `kind` and `meta`; `kinds` (the kinds it defines); `files` (every file reached by relative import, with its sha256);
 `grants`; `policies`; and the other declarations (`pip`, `settings`, `hooks`,
-`subprocess`, `timeout`, `memory_mb`, `lockdown`, `storage`). A declaration
-that no longer exists (`autoload`, `min_approval_mode`) is refused, saying
-what to do instead.
+`subprocess`, `timeout`, `memory_mb`, `lockdown`, `storage`).
 
 Rules, each refused with a message naming the file and line:
 
@@ -320,8 +318,9 @@ CPU-heavy inline plugin slows every call in the app; give such a plugin
   chain's `observing` names the plugins whose observer did the work, and an
   event is never told to them, so an observer cannot hear itself and two
   cannot feed each other. Secrets are hidden by value, wherever they appear:
-  every string an event carries has each stored `secret_` setting's value,
-  and each answer to a `type="secret"` dialog (kept in memory only), replaced
+  every string an event carries has each stored secret setting's value (those
+  declared `"secret": True`, gathered in `values.SECRETS` as declarations are read),
+  and each answer to a `secret=True` question (kept in memory only), replaced
   by `(secret)` (`observers.hide`). The log file's formatter and
   `Dispatcher.dispatch`, for an error's message, hide them the same way. Calls with no plugin on the chain (the kernel's own) and
   stream reads are not observed.
@@ -605,11 +604,11 @@ The kernel's files, by the system each belongs to:
 
 | system | files |
 |---|---|
-| plugin contract | `plugin.py` (the base class, `@capability`, `@policy`, `@observe`), `manifest.py` (a plugin's declarations, read without importing it), `kinds.py` (what a method is for: definitions, checks, members) |
+| plugin contract | `plugin.py` (the base class, `@capability`, `@policy`, `@observe`), `manifest.py` (a plugin's declarations, read without importing it), `values.py` (the types a setting holds and a question asks for, and their check), `kinds.py` (what a method is for: definitions, checks, members) |
 | SDK | `sdk.py` (the object a plugin talks through: `sdk.fs.read`, handles, streams), `syscalls/` (the built-ins behind it: log, fs, net, proc, scripts, config, paths, plugins, app, info, approvals, dialog, kinds, timers, threading, terminal), `handles.py` (handles and streams on the kernel's side) |
 | validator | `validator.py` (reads the code with `ast`, never imports it: may it run, can it be trusted) |
 | sandbox | `boxes.py` (process and inline boxes from the kernel's side; `open_plugin`, `run_script`), `sandbox.py` (the inside of a box: loading the code, running its methods), `loader.py` (the files become a package, every byte checked), `wire.py` (one JSON object per line between a box and the kernel) |
-| security policy | `security.py` (verdicts, the chain, the modes, the standing answers), `rules.py` (the built-ins' own rules: folders, sites, commands, settings), `commands.py` (what a command line will run, and which files it named that it changed), `dialogs.py` (questions to the person: every answerer at once, first answer wins) |
+| security policy | `security.py` (verdicts, the chain, the modes, the standing answers), `rules.py` (the built-ins' own rules: folders, sites, commands, settings), `commands.py` (what a command line will run, and which files it named that it changed), `dialogs.py` (questions to the person: every answerer at once; the first to answer or close it ends it, one that raises is passed over) |
 | plugin watcher | `watcher.py` (notices that the plugin folders changed), `discovery.py` (finds plugin files and reads their manifests) |
 | registry | `registry.py` (every plugin and its state), `lifecycle.py` (the only thing that loads and unloads), `installs.py` (what installing each plugin did) |
 | shared | `dispatch.py` (the one path every call takes: it joins the sandbox, the policy and the SDK), `observers.py` (who hears about calls and the kernel's events after the fact: a queue and a thread per observing plugin), `paths.py` (every path, in one table), `store.py` (the kernel's JSON files), `log.py` (logging setup), `run.py` (the dispatcher, lifecycle and watcher started together), `__init__.py` (the front door plugins import) |
@@ -680,10 +679,10 @@ what a person is likely to change; the list is at the end.)
 | limit | value | where |
 |---|---|---|
 | waiting for an answer | no limit: a dialog waits until it is answered, or the kernel stops (then "no answer"); a front end that wants a limit imposes it itself | kernel/dialogs.py |
-| a text answer | 100,000 characters | `MAX_TEXT`, kernel/dialogs.py |
+| a text value (a setting's or an answer) | 100,000 characters | `MAX_TEXT`, kernel/values.py |
 | a waiting dialog noticing that the kernel is stopping, or that a dialog plugin went away | within 0.5 s | `POLL`, kernel/dialogs.py |
 | a dialog plugin hearing a cancel | 10 s | `CANCEL_TIMEOUT`, kernel/dialogs.py |
-| `sdk.dialog.ask`: title / body / options | 200 characters / 10,000 characters / 50 | kernel/syscalls/dialog.py |
+| `sdk.dialog.ask`: title / body / options | 200 characters / 10,000 characters / 50 | kernel/syscalls/dialog.py; options: `MAX_OPTIONS`, kernel/values.py |
 | a plugin with a "repl" member to be running after start, before the app runs headless | 5 s | `REPL_WAIT`, main.py |
 
 ### Files (`sdk.fs`)

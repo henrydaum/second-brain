@@ -218,12 +218,8 @@ def test_the_persons_always_allow_beats_a_lockdown_and_always_deny_beats_everyth
     assert len(life.person.asked) == 4
 
 
-def test_the_old_min_approval_mode_is_refused_with_what_to_write(tmp_path):
+def test_lockdown_takes_only_a_literal_true_or_false(tmp_path):
     from kernel import manifest
-    (tmp_path / "old.py").write_text(LOCKED.replace("lockdown = True", 'min_approval_mode = "lockdown"'))
-    with pytest.raises(manifest.ManifestError) as err:
-        manifest.read(tmp_path / "old.py")
-    assert "lockdown = True" in str(err.value)
     (tmp_path / "old.py").write_text(LOCKED.replace("lockdown = True", 'lockdown = "yes"'))
     with pytest.raises(manifest.ManifestError):                      # a literal True or False, nothing else
         manifest.read(tmp_path / "old.py")

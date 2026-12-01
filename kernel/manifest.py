@@ -22,13 +22,12 @@ from typing import Any
 
 from kernel.plugin import EVENTS, MAX_LABEL, MAX_MEMORY_MB, MAX_TIMEOUT, NAME_RE, OBSERVED_RE, Plugin
 from kernel.sdk import SDK
+from kernel import values
 
 ENTRY = "plugin.py"                        # the entry file of a folder plugin
 SCRIPT_ENTRY = "main.py"                   # the entry file of a folder script
 DECLARATIONS = ("name", "description", "requires", "pip", "settings", "subprocess", "timeout", "memory_mb",
                 "lockdown", "kinds", "storage")
-GONE = {"min_approval_mode": "write 'lockdown = True' instead",      # or the plugin would quietly run unlocked
-        "autoload": "every plugin loads at startup unless the person turns it off (plugins.disable)"}
 
 BASE_NAMES = ("Plugin", "kernel.Plugin", "kernel.plugin.Plugin")
 CAPABILITY_NAMES = ("capability", "kernel.capability", "kernel.plugin.capability")
@@ -198,10 +197,14 @@ def read(path: str | Path) -> Manifest:
     for key, spec in settings.items():
         if not NAME_RE.match(key):
             raise ManifestError(f"{at('settings')}: setting name {key!r} must match {NAME_RE.pattern!r}")
-        if "default" not in spec or not _is_json(spec["default"]):
-            raise ManifestError(f"{at('settings')}: setting '{key}' needs a JSON-shaped 'default'")
-        for extra in sorted(set(spec) - {"default", "description"}, key=str):    # a typo would be ignored without a word
-            raise ManifestError(f"{at('settings')}: setting '{key}' has {extra!r}; a setting takes only 'default' and 'description'")
+        try:
+            if "default" not in spec:
+                raise ValueError("it needs a 'default'")
+            settings[key] = values.declare(spec, (*values.KEYS, "description"))     # kernel/values.py
+        except ValueError as e:
+            raise ManifestError(f"{at('settings')}: setting '{key}': {e}") from None
+        if settings[key]["secret"]:
+            values.SECRETS.add(f"{name}.{key}")
 
     methods, hooks, policies, observers = _methods(where, cls)
     kinds = _kinds(at("kinds"), decl.get("kinds", {}))
@@ -369,8 +372,6 @@ def _declarations(path: Path, cls: ast.ClassDef | ast.Module, names: tuple = DEC
             key, value = node.target.id, node.value
         else:
             continue
-        if key in GONE and names is DECLARATIONS:          # a declaration that no longer exists: say so, not ignore it
-            raise ManifestError(f"{path}:{node.lineno}: '{key}' is gone: {GONE[key]}")
         if key not in names:
             near = next((d for d in names if d.replace("_", "") == key.replace("_", "").lower()), None)
             if near and names is DECLARATIONS:            # lock_down = True would be ignored, and the plugin run unlocked

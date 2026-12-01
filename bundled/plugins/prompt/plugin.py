@@ -34,7 +34,7 @@ class Prompt(Plugin):
     description = "Builds the agent's prompt: a stable system text and a short note of the facts that change."
     requires = ["conversations"]
     settings = {
-        "system_text": {"default": "",
+        "system_text": {"type": "text", "default": "",
                         "description": "Text to use instead of the bundled system.md at the top of the system "
                                        "prompt. Empty: use system.md."},
     }

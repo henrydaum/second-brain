@@ -21,7 +21,7 @@ import shlex
 from pathlib import Path
 from typing import Any
 
-from kernel import commands, paths, security
+from kernel import commands, paths, security, values
 from kernel.security import FREE, Ask, Never, Refused, Verdict, strictest
 
 MAX_GLOB = 2000            # files a command's wildcard is followed to, looking for one of Second Brain's own
@@ -190,7 +190,7 @@ def writes_setting(caller, request: dict) -> Verdict:
                    "changed without asking; only you may decide this", person=True)
     if owner == caller.name:
         return FREE
-    shown = "(hidden)" if short.startswith("secret_") else repr(args.get("value"))
+    shown = "(hidden)" if f"{owner}.{short}" in values.SECRETS else repr(args.get("value"))
     return Ask("Change another plugin's setting", f"{owner}.{short} = {shown}", (f"{owner}.{short}",), always=False)
 
 

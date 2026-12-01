@@ -43,7 +43,7 @@ class Screen(Plugin):
         if d["type"] == "choice":
             answers = [o["answer"] for o in d["options"]]
             return "always" if "always" in answers else answers[0]
-        return {"text": "from screen", "boolean": True, "integer": 7, "number": 2.5}[d["type"]]
+        return {"text": "from screen", "boolean": True, "integer": 7, "decimal": 2.5}[d["type"]]
 
     @capability("screen")
     def ask_myself(self, sdk) -> object:
@@ -78,7 +78,8 @@ class Asker(Plugin):
 
 
 class Person:
-    """A native answerer: answers in order, optionally after a delay; None = stays silent."""
+    """A native answerer: answers in order, optionally after a delay; None = declines, an
+    exception = it cannot ask."""
 
     def __init__(self, *answers, delay=0.0):
         self.answers, self.delay, self.seen, self.cancelled = list(answers), delay, [], []
@@ -86,7 +87,10 @@ class Person:
     def __call__(self, dialog):
         self.seen.append(dialog)
         time.sleep(self.delay)
-        return self.answers.pop(0) if self.answers else None
+        answer = self.answers.pop(0) if self.answers else None
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
 
     def cancel(self, dialog_id):
         self.cancelled.append(dialog_id)
@@ -191,14 +195,25 @@ def test_the_first_answer_wins_and_the_others_are_cancelled():
     assert waits_for(lambda: slow.cancelled == [d.id]) and fast.cancelled == []
 
 
-def test_silence_and_wrong_answers_are_passed_over():
+def test_an_answerer_that_cannot_ask_is_passed_over():
     dialogs = Dialogs(FakeDispatcher())
-    silent, wrong, right = Person(None), Person("maybe"), Person("b", delay=0.2)
-    for p in (silent, wrong, right):
+    away, right = Person(Failed("no browser", "unavailable")), Person("b", delay=0.2)
+    for p in (away, right):
         dialogs.add(p)
     d = Dialog("Pick", type="choice", options=[{"answer": "a", "label": "A"}, {"answer": "b", "label": "B"}])
     assert dialogs.ask(d, Chain("user")) == "b"
-    assert not Dialog("n", type="integer").fits(True) and Dialog("n", type="number").fits(3)
+    assert not Dialog("n", type="integer").fits(True) and Dialog("n", type="decimal").fits(3)
+
+
+@pytest.mark.parametrize("first", [None, "maybe"])                     # closed (the X), or an answer that does not fit
+def test_declining_or_a_wrong_answer_ends_it_for_everyone(first):
+    dialogs = Dialogs(FakeDispatcher())
+    quick, later = Person(first), Person("b", delay=0.5)
+    for p in (quick, later):
+        dialogs.add(p)
+    d = Dialog("Pick", type="choice", options=[{"answer": "a", "label": "A"}, {"answer": "b", "label": "B"}])
+    assert dialogs.ask(d, Chain("user")) is None                        # not left waiting on the other screen
+    assert waits_for(lambda: later.cancelled == [d.id])                 # which is told to take it down
 
 
 def test_nobody_means_no_answer_and_a_late_answer_is_waited_for():
@@ -256,8 +271,10 @@ def test_asking_needs_someone_there(stop):
 
 
 @pytest.mark.parametrize("kwargs,error", [
-    ({"type": "colour"}, "type must be"),
-    ({"type": "integer", "default": "7"}, "not a possible answer"),
+    ({"type": "colour"}, "needs a 'type'"),
+    ({"type": "integer", "default": "7"}, "does not fit: it must be a whole number"),
+    ({"type": "choice", "options": ["a", "b"], "default": "c"}, "does not fit: it must be one of a, b"),
+    ({"type": "text", "options": ["a"]}, "'options' are for a choice"),
 ])
 def test_bad_questions_are_refused(stop, kwargs, error):
     life = kernel()
@@ -336,3 +353,20 @@ def test_stopping_the_kernel_answers_no_to_every_open_question(stop):
     assert not any(t.is_alive() for t in threads) and time.monotonic() - started < 5.0
     assert isinstance(outcomes["ask"], Failed) and outcomes["ask"].code == "cancelled"
     assert outcomes["approve"] is False                                # an approval nobody answered is a no
+
+
+def test_check_agrees_with_what_the_kernel_takes(tmp_path):
+    """A front end checks an answer with sdk.dialog.check on the dialog exactly as it received it:
+    what passes there, the kernel takes; what fails, it says why."""
+    from kernel.syscalls.dialog import DialogSyscall
+    folder, file = tmp_path / "d", tmp_path / "f.txt"
+    folder.mkdir()
+    file.write_text("x")
+    asked = [(Dialog("Name?"), "Ann", 3),
+             (Dialog("Where?", type="folder"), str(folder), str(file)),
+             (Dialog("Which?", type="folder", list=True), [str(folder)], str(folder)),
+             (Dialog("Allow?", type="choice", options=[{"answer": "once", "label": "Allow once"}], kind="approval"),
+              "once", "always")]
+    for dialog, right, wrong in asked:
+        assert DialogSyscall().check(None, dialog.data(), right) == "" and dialog.fits(right)
+        assert DialogSyscall().check(None, dialog.data(), wrong).startswith("it must be") and not dialog.fits(wrong)

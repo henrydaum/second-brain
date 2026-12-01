@@ -3,17 +3,17 @@
 A setting is declared by its owner (a plugin's 'settings', KERNEL_SETTINGS
 below) and its value lives in settings.json (kernel/store.py), falling back to
 the default: 'max_results' is the caller's own, 'notes.max_results' the plugin
-notes's, 'kernel.max_download_mb' the kernel's. A 'secret_' setting is a
+notes's, 'kernel.max_download_mb' the kernel's. A setting declared 'secret' is a
 credential: only its owner reads it. A plugin gets its own settings as self.settings.
 """
 from __future__ import annotations
 
-import json
 import re
 from typing import Any
 
 from kernel import store
 from kernel import rules
+from kernel.values import KEYS, SECRETS, declare, expand, problem    # kernel/values.py
 from kernel.security import STANDING_DOC, Verdict
 from kernel.syscalls import Caller
 from kernel.plugin import capability, policy
@@ -22,16 +22,16 @@ from kernel.sdk import Failed
 KERNEL = "kernel"
 
 # The kernel's own settings. The security policy's standing permissions join these.
-KERNEL_SETTINGS: dict[str, dict[str, Any]] = {
-    "max_download_mb": {"default": 200, "min": 1, "description": "Largest file net.http(to_file=...) may download, in MB."},
-    "workspace": {"default": "", "description": "The active workspace: the folder whose plugins and scripts are "
+KERNEL_SETTINGS: dict[str, dict[str, Any]] = {k: declare(s, (*KEYS, "description")) for k, s in {
+    "max_download_mb": {"type": "integer", "default": 200, "description": "Largest file net.http(to_file=...) may download, in MB."},
+    "workspace": {"default": "", "type": "folder", "description": "The active workspace: the folder whose plugins and scripts are "
                   "watched and that can be written freely. Empty means the default, inside the data folder."},
-    "approval_mode": {"default": "ask", "description": "How requests that need approval are answered: lockdown, "
+    "approval_mode": {"type": "text", "default": "ask", "description": "How requests that need approval are answered: lockdown, "
                       "ask, yolo, or a mode a plugin offers. Change it with approvals.set_mode."},
-    "approval_mode_from": {"default": "", "description": "The plugin the approval mode was chosen from (empty for "
+    "approval_mode_from": {"type": "text", "default": "", "description": "The plugin the approval mode was chosen from (empty for "
                            "the kernel's own modes). The kernel's own note, written by approvals.set_mode."},
-    "standing": {"default": {}, "description": STANDING_DOC},
-}
+    "standing": {"type": "json", "default": {}, "description": STANDING_DOC},
+}.items()}
 
 class Config:
     name = "config"
@@ -46,7 +46,7 @@ class Config:
         values = current(caller.dispatcher, owner)
         if short not in values:
             raise Failed(f"no setting '{owner}.{short}'", "not_found")
-        hidden = short.startswith("secret_") and owner != caller.name and values[short]
+        hidden = f"{owner}.{short}" in SECRETS and owner != caller.name and values[short]
         return "(set)" if hidden else values[short]
 
     @capability("config", label="change a setting")
@@ -57,16 +57,9 @@ class Config:
         spec = declared(caller.dispatcher, owner).get(short)
         if spec is None:
             raise Failed(f"no setting '{owner}.{short}' is declared", "not_found")
-        try:
-            json.dumps(value)
-        except (TypeError, ValueError):
-            raise Failed(f"a setting's value must be JSON data, not {type(value).__name__}", "invalid_argument") from None
-        default = spec.get("default")
-        if default is not None and type(value) is not type(default) \
-                and not (isinstance(default, float) and type(value) is int):
-            raise Failed(f"{owner}.{short} takes a {type(default).__name__}, like {default!r}", "invalid_argument")
-        if owner == KERNEL and "min" in spec and value < spec["min"]:
-            raise Failed(f"kernel.{short} must be at least {spec['min']}", "invalid_argument")
+        if problem(spec, value):
+            raise Failed(f"{owner}.{short}: {problem(spec, value)}", "invalid_argument")
+        value = expand(spec, value)
         store.update("settings", lambda s: s.__setitem__(f"{owner}.{short}", value))
         if owner in caller.dispatcher.boxes:             # its running plugin: self.settings follows, without a reload
             caller.dispatcher.boxes[owner].setting(short, value, hook=owner != caller.name)

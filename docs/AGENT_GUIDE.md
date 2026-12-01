@@ -53,7 +53,7 @@ from kernel import Plugin, capability
 class Kv(Plugin):
     name = "kv"
     description = "A small key-value store kept in one JSON file in the workspace."
-    settings = {"file": {"default": "data/kv.json", "description": "Where the values are kept."}}
+    settings = {"file": {"type": "text", "default": "data/kv.json", "description": "Where the values are kept."}}
 
     def _load(self, sdk) -> dict:
         try:
@@ -316,14 +316,14 @@ The full reference, with every parameter, is **docs/SDK.md**. In short:
 | `sdk.caller`, `sdk.context`, `sdk.scope` | (attributes) | `sdk.caller` is the plugin that called you; `with sdk.scope(conversation="c12"):` tags every call made inside the block, and `sdk.context` reads the tags (docs/SDK.md, "Who called, and for what") |
 | `sdk.timers` | every, cancel, list | `every(60, "mail.poll", {"folder": "inbox"})` has the kernel call one of your own methods every 60 s (1 to 86400) — any method of your class by name, `"_poll"` too; cancelled when you unload |
 | `sdk.threading` | start, join, cancel, cancelled | `id = start("_fetch", {"url": u})` runs one of your own methods (private ones too) on a thread, on the chain of the call that started it; `join(ids, timeout=None)` → their results in order, or None if the time ran out; `cancel(id)` ends the command, question or join it waits in (Failed "cancelled"), `cancelled()` tells a loop of your own to stop; at most 32 running at once (docs/SDK.md, "Threads") |
-| `sdk.config` | read, write | your settings; names starting `secret_` are credentials (§8) |
+| `sdk.config` | read, write | your settings; a setting declared `"secret": True` is a credential (§8) |
 | `sdk.plugins` | list, describe, validate, load, unload, reload, enable, disable, install, uninstall | `describe(name)` lists a plugin's methods and parameters; `disable(name)` turns one off at every start (it asks the person), `enable(name)` back on, with what it needs that was off |
 | `sdk.log` | debug, info, warning, error | |
 | `sdk.paths` | get | `workspace`, `plugins`, `scripts`, `temp`, `python`… |
 | `sdk.info` | list, describe | every method you can call now, built in or from a plugin; `describe("fs.read")` gives its parameters and docs |
 | `sdk.approvals` | modes, mode, set_mode | the approval mode; a plugin can offer a mode as a member of the kind `approval_mode` (docs/SDK.md, "Kinds") |
 | `sdk.kinds` | list, call, defined | kinds: `list("tool")` names every running member of a kind, `call("tool", name, args)` calls one chosen at run time, `defined()` names the kinds (§9) |
-| `sdk.dialog` | ask, approve | ask the person something: `ask(title, body, type="text"\|"choice"\|"boolean"\|"number"\|"integer", options=, default=)` → the answer or None; it waits until answered, with no time limit; `approve(reason)` → True/False, answered as the approval mode says |
+| `sdk.dialog` | ask, approve, check | ask the person something: `ask(title, body, type="text"\|"boolean"\|"integer"\|"decimal"\|"choice"\|"file"\|"folder"\|"json", options=, list=, secret=, default=)` → the answer, or None if they closed it; it waits until answered, with no time limit; `approve(reason)` → True/False, answered as the approval mode says; `check(dialog, answer)` (for a front end) → "" if it fits, else what is wrong |
 | `sdk.app` | shutdown, restart | always asks |
 | any plugin's capability | `sdk.<capability>.<method>(...)` | `sdk.available()` lists what can be called right now |
 | an MCP server's tools | `mcp__<server>__<tool>` | the bundled `mcp` plugin offers the tools of the servers in `mcp.servers` (over HTTP, or a program it starts) to the agent by that name; each server/tool pair asks the person once. They are for the model to call, not for plugin code; a plugin calls one through `sdk.kinds.call("toolbox", "mcp.tools", {"name": ..., "args": {...}})` |
@@ -403,8 +403,9 @@ Two more things:
 
 ```python
 settings = {
-    "city": {"default": "Paris", "description": "Where to look up the weather."},
-    "secret_api_key": {"default": "", "description": "The weather service's key."},
+    "city": {"type": "text", "default": "Paris", "description": "Where to look up the weather."},
+    "units": {"type": "text", "default": "metric", "type": "choice", "options": ["metric", "imperial"]},
+    "api_key": {"type": "text", "default": "", "secret": True, "description": "The weather service's key."},
 }
 ```
 
@@ -414,14 +415,20 @@ same from the kernel; `sdk.config.write("city", "Oslo")` changes it. From the
 harness, `call("config.write", "weather.city", "Oslo")` sets another
 plugin's.
 
-A setting named `secret_...` is a credential. `sdk.config.read("secret_api_key")`
+Every setting declares its `"type"`: `text`, `boolean`, `integer`, `decimal`,
+`choice` (with `options`), `file`, `folder` or `json`. `"list": True` holds a
+list of them, and `"secret": True` makes it a credential. The person's screen shows each setting
+by its type, and a value that does not fit is refused (docs/SDK.md, "Settings
+and secrets").
+
+A setting declared `"secret": True` is a credential. `sdk.config.read("api_key")`
 gives your own plugin the value (`""` while it is unset, so
-`if not sdk.config.read("secret_api_key")` tells you to ask for it); put it in a
+`if not sdk.config.read("api_key")` tells you to ask for it); put it in a
 header, the query or the body of `sdk.net.http`. Any other plugin reads only
 `"(set)"`. Keep it out of what you return: the kernel hides it in the log, in
 error messages and from observers, but not in your results. The value sits in
 plain text in `<data>/settings.json`, which plugins cannot read. Always give
-an API key, token or password a `secret_` name: under any other name it is
+an API key, token or password `"secret": True`: without it the value is
 still kept in settings.json, but every plugin can read it and nothing hides it.
 
 ## 9. Bigger plugins

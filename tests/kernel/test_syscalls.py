@@ -78,8 +78,8 @@ from kernel import Plugin, capability, observe
 class Notes(Plugin):
     name = "notes"
     settings = {
-        "max_results": {"default": 10, "description": "how many"},
-        "secret_api_key": {"default": "", "description": "the key"},
+        "max_results": {"type": "integer", "default": 10, "description": "how many"},
+        "secret_api_key": {"type": "text", "secret": True, "default": "", "description": "the key"},
     }
 
     @observe("settings")
@@ -142,7 +142,7 @@ from kernel import Plugin, capability
 
 class Vault(Plugin):
     name = "vault"
-    settings = {"secret_key": {"default": "", "description": "the key"}}
+    settings = {"secret_key": {"type": "text", "secret": True, "default": "", "description": "the key"}}
 
     @capability("vault")
     def lend(self, sdk):

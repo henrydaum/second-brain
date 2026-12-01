@@ -197,7 +197,7 @@ STANDING_WORDS = {"proc.run": "run the command", "fs.write": "write files in", "
 
 
 def settings(console, sdk, conversation, args):
-    """/config, /config <plugin>, /config <plugin>.<name>, /config <plugin>.<name> <value>."""
+    """/config, /config <plugin>, /config <plugin>.<name> (asks for it), /config <plugin>.<name> <value>."""
     target, _, value = args.partition(" ")
     value = value.strip()
     if not target:
@@ -213,18 +213,37 @@ def settings(console, sdk, conversation, args):
     if name not in declared:
         raise sdk.Failed(f"{plugin} has no setting '{name}'; it has: {', '.join(sorted(declared)) or 'none'}", "not_found")
     spec = declared[name]
-    if name.startswith("secret_"):                       # never typed on the command line: it would be recorded
+    decl = {k: spec[k] for k in ("type", "options", "list", "secret") if k in spec}   # asked as declared
+    if spec.get("secret"):                               # never typed on the command line: it would be recorded
         if value:
             return "a secret is not typed after the command (it would be kept in the conversation); run it without a value"
-        answer = sdk.dialog.ask(f"{plugin}: {spec.get('description') or name}", SECRET_NOTE, type="secret")
-        if answer is None or not str(answer).strip():
+        answer = sdk.dialog.ask(f"{plugin}: {spec.get('description') or name}", SECRET_NOTE, **decl)
+        if answer is None or answer == "":
             return f"{plugin}.{name} is unchanged"
-        sdk.config.write(f"{plugin}.{name}", _parse_value(sdk, str(answer).strip(), spec.get("default")))
+        sdk.config.write(f"{plugin}.{name}", answer.strip() if isinstance(answer, str) else answer)
         return f"{plugin}.{name} is stored"
-    if not value:
+    if not value:                                        # asked the way it is declared: y/n, numbered options, a path
+        current = sdk.config.read(f"{plugin}.{name}")
+        question = (f"{plugin}.{name}", spec.get("description") or "")
+        try:
+            answer = sdk.dialog.ask(*question, **decl, default=current if current != "" else None)
+        except sdk.Failed:                               # what is stored no longer fits: ask without it
+            answer = sdk.dialog.ask(*question, **decl)
+        if answer is None:
+            return f"{plugin}.{name} is unchanged"
+        sdk.config.write(f"{plugin}.{name}", answer)
         return _setting_line(sdk, plugin, name, spec).strip()
     sdk.config.write(f"{plugin}.{name}", _parse_value(sdk, value, spec.get("default")))
     return _setting_line(sdk, plugin, name, spec).strip()
+
+
+def secret(sdk, target):
+    """Is 'plugin.name' a secret setting? Unknown counts as one: what was typed is then not kept."""
+    plugin, _, name = target.partition(".")
+    try:
+        return ((sdk.plugins.describe(plugin).get("settings") or {}).get(name) or {}).get("secret", False)
+    except sdk.Failed:
+        return True
 
 
 def _setting_line(sdk, plugin, name, spec):
@@ -232,7 +251,7 @@ def _setting_line(sdk, plugin, name, spec):
         value = sdk.config.read(f"{plugin}.{name}")
     except sdk.Failed:
         value = spec.get("default")
-    if name.startswith("secret_"):
+    if spec.get("secret"):
         shown = "(set)" if value else "(not set)"
     else:
         shown = _as_text(value)

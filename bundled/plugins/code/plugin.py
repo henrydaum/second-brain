@@ -26,7 +26,7 @@ class Code(Plugin):
     name = "code"
     description = "Runs Python written by the model against the SDK, with print captured and state kept."
     settings = {
-        "timeout": {"default": 120, "description": "Seconds one run may take (the longest the kernel allows is 3600)."},
+        "timeout": {"type": "integer", "default": 120, "description": "Seconds one run may take (the longest the kernel allows is 3600)."},
     }
 
     def on_load(self, sdk):

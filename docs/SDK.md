@@ -66,8 +66,8 @@ class Notes(Plugin):
     description = "Search the user's notes."
     requires = []                        # capabilities this can't run without, e.g. ["db"]
     pip = []                             # pip packages it needs, e.g. ["rapidfuzz>=3"]
-    settings = {                         # each takes a "default" and, optionally, a "description"; nothing else
-        "folder": {"default": "notes", "description": "Where the notes live."},
+    settings = {                         # a "default"; optionally "description", "type", "options", "list", "secret"
+        "folder": {"default": "", "type": "folder", "description": "Where the notes live."},
     }
     # optional, shown with their defaults:
     # subprocess = False                 # True: always its own process, even if it ships with the app
@@ -91,7 +91,7 @@ class Notes(Plugin):
     @capability("notes")                 # provides notes.search
     def search(self, sdk, query: str, limit: int = 10) -> list:
         """Find notes mentioning the query."""
-        hits = sdk.fs.search(query, path=self.settings["folder"], mode="files", limit=limit)
+        hits = sdk.fs.search(query, path=self.settings["folder"] or ".", mode="files", limit=limit)
         return hits["results"]
 ```
 
@@ -331,7 +331,7 @@ into `body`. Redirects come back as answers (`headers["location"]`): call
 again to follow one. **Downloads**: `to_file=path` streams the reply to disk
 (any size up to the user's limit) and answers `{status, path, bytes,
 content_type, final_url, ...}`; redirects within the same host are followed.
-Credentials: put your own `secret_` setting's value in a header, the query or
+Credentials: put your own secret setting's value in a header, the query or
 the body. `headers` may not set Host, Content-Length or Transfer-Encoding.
 
 **Waiting**: `timeout=` is the seconds to wait for the reply, and between
@@ -658,17 +658,57 @@ sdk.config.read("notes.max_results")         # another plugin's; "kernel.max_dow
 sdk.config.read()                            # all of yours
 sdk.config.write("max_results", 25)
 ```
-`config.write` takes a value of the same type as the setting's declared
-default (a whole number also fits a decimal default; a default of `None`
-takes anything), else `Failed`, code `invalid_argument`. The owner's
-`self.settings` follows the write at once. (A hand edit of settings.json
-while the app runs is seen by `config.read`, not by `self.settings`.)
+**Declaring a value.** A setting and a question to the person
+(`sdk.dialog.ask`) are declared the same way (kernel/values.py), so a front
+end shows a setting the way it shows a question (two buttons for a boolean, a
+list for a choice, a picker for a folder) and the kernel checks both alike:
 
-A setting whose name starts with `secret_` is a credential. Its owner reads
-it like any other setting (and has it in `self.settings`); any other plugin,
-including one the owner calls, reads only `"(set)"`, or the empty default
-while it is unset, so `if not sdk.config.read("notes.secret_api_key")` still
-asks "is it set?". Wherever the value turns up in the log, in an error's
+| `type` | the value | drawn as |
+|---|---|---|
+| `text` | a string | a text field |
+| `boolean` | True or False | two buttons, or a switch |
+| `integer` | a whole number | a number field |
+| `decimal` | a finite number, whole or not | a number field |
+| `choice` | one of the options' answers | a list or buttons, with the options' labels |
+| `file` | an absolute path, or `""` for none | a picker that chooses a file |
+| `folder` | an absolute path, or `""` for none | a picker that chooses a folder |
+| `json` | any JSON, shaped like the default | a JSON editor, or a page of its own |
+
+With any type: `options` (a choice's: strings, or `{"answer", "label"}`),
+`list` (True: a list of any number of such
+values), `secret` (below) and `default`. A setting adds `description`.
+
+```python
+settings = {
+    "units":      {"default": "metric", "type": "choice", "options": ["metric", "imperial"]},
+    "max_items":  {"type": "integer", "default": 25},
+    "export_to":  {"default": "", "type": "folder"},              # one folder; "" is none
+    "watched":    {"default": [], "type": "folder", "list": True},  # any number of folders
+    "api_key":    {"type": "text", "default": "", "secret": True},  # a credential (below)
+    "mapping":    {"type": "json", "default": {}},                # any JSON shaped like the default
+}
+```
+
+Every setting declares its `type`; nothing is guessed from the default (`5`
+could be an integer or a decimal, `""` text or a folder). A question's type is
+`text` unless it says otherwise. A `file` or `folder` need not exist yet, but
+what is there must be of that kind; `~` is expanded when it is stored or
+answered. `sdk.plugins.describe` gives every setting with `list` and `secret`
+filled in. A declaration that does not fit (a misspelt key, a default
+that is not one of the options) is refused when the plugin is read.
+
+`config.write` takes a value that fits the declaration (a whole number also
+fits a `decimal`), else `Failed`, code `invalid_argument`, saying what fits.
+The owner's `self.settings` follows the write at once. (A hand edit of
+settings.json while the app runs is seen by `config.read`, not by
+`self.settings`.)
+
+A setting declared `"secret": True` is a credential, of any type: text
+usually, or a dict of them (tokens by server name). Its owner reads it like any other setting (and has it in
+`self.settings`); any other plugin, including one the owner calls, reads only
+`"(set)"`, or the empty default while it is unset, so
+`if not sdk.config.read("notes.api_key")` still asks "is it set?". The name
+does not matter (the bundled plugins' start with `secret_` only by habit). Wherever the value turns up in the log, in an error's
 message or in what an observer hears, it reads `(secret)` ("Observing").
 
 ### Everything else
@@ -696,6 +736,7 @@ sdk.approvals.set_mode(name)                 # tightening is free (to lockdown; 
 sdk.approvals.forget(key, entry)             # take back one standing answer ("proc.run", "git push"); only the person may allow it
 sdk.dialog.ask(title, body="", type="text")  # ask the person; the answer, or None. See "Asking the person"
 sdk.dialog.approve(reason)                   # yes or no from the person: True / False; grants nothing
+sdk.dialog.check(dialog, answer)             # for a front end: "" if the answer fits, else what is wrong
 sdk.kinds.list(kind)                         # the running members of a kind: [{name, label, doc, params, schema, ...}]
 sdk.kinds.call(kind, name, args=None)        # call one member, chosen at run time; args by name. See "Kinds"
 sdk.kinds.defined()                          # every kind there is: [{name, definer, description, ...}]
@@ -1055,7 +1096,7 @@ and the plugin providing it.
 **Answering dialogs.** A plugin that puts questions in front of the person
 — a chat window, a phone app — offers one member of the kind `dialog`. The
 kernel sends it every dialog (approvals included) at the same time as every
-other answerer, and takes the first answer:
+other answerer, and the first to return ends it for everyone:
 
 ```python
 from kernel import Plugin, capability
@@ -1067,23 +1108,41 @@ class Window(Plugin):
 
     @capability("window", kind="dialog")
     def show(self, sdk, dialog):
-        if dialog["kind"] == "cancel":    # someone else answered dialog["id"]: take it down
+        if dialog["kind"] == "cancel":    # answered elsewhere: take dialog["id"] down
             return None
-        ...                               # show dialog["title"], dialog["body"]; dialog["type"] is
-        return answer                     # choice, boolean, text, secret (text: hide it), number or integer; a choice's
-                                          # answer is one of dialog["options"][i]["answer"]
+        if not self.connected:            # nobody at this screen: leave it to the others
+            raise sdk.Failed("no window is open", "unavailable")
+        ...                               # show dialog["title"], dialog["body"], drawn as declared
+        return answer                     # (kernel/values.py): type, options, list, secret
+                                          # (hide it as it is typed); a choice's answer is one of
+                                          # dialog["options"][i]["answer"]. None: the person closed it
 ```
 
 `dialog` holds `kind` ("approval", "input" or "cancel"), `id`, `title`,
-`body`, `type`, `options`, `default` and `detail`. **Show the person
+`body`, the answer's declaration (`type`, `options`, `list`,
+`secret`, `default`; an approval is a `choice`) and `detail`. **Show the person
 `title`, `body` and the options' `label`s** — they are written to be read
 as they are (the body of an approval is the plain sentence, "'helper' wants
 to run a command: git push origin main", and who started it). `detail` is
 for your code, not for the screen: for an approval, the whole request as an
 approval mode receives it (`text`, `label`, `call`, `args`, `caller`,
-`chain`, `grant`, …); for a question, who asks. Return None to leave the
-dialog to the others. An answer that does not fit the type is ignored. One
-dialog member per plugin.
+`chain`, `grant`, …); for a question, who asks.
+
+Return what the person did:
+
+- **their answer**, which ends the dialog on every screen;
+- **None** if they closed it (an X, an empty line), which ends it on every screen
+  too: the asker gets None, and an approval is a no ("Deny once");
+- **raise** `sdk.Failed` if you could not put it to them at all: no window
+  open, nobody connected. (Any error counts, but another kind is logged with
+  its traceback, on every dialog.) The kernel leaves it to the other answerers, and
+  waits for them.
+
+Check the answer before you return it, with the kernel's own check, and let
+the person correct a mistake there: `sdk.dialog.check(dialog, answer)` returns
+`""` if it fits, or what is wrong in words for the person ("it must be the
+full path of a folder (or empty)"). An answer that does not fit is taken as
+closed, and logged. One dialog member per plugin.
 
 Both kinds are closed: a plugin that calls `sdk.careful.careful(...)` or
 `sdk.window.show(...)` is refused with `Denied`, code `closed` ("'window.show' is a
@@ -1231,8 +1290,8 @@ lists and dicts keep their first 100 items; bytes show only their size.
 in any argument or result, inside a longer string or not, it reads
 `(secret)`: `"Authorization": "Bearer (secret)"`. The kernel knows every
 secret there is, so it hides them by what they are, not by where they travel:
-the value of every `secret_` setting, and every answer to a dialog asked with
-`type="secret"` (below), stored or not. A secret shorter than 4 characters
+the value of every setting declared `secret`, and every answer to a question asked
+with `secret=True` (below), stored or not. A secret shorter than 4 characters
 is not hidden; one that short would blank out ordinary words.
 
 **The event of `"plugins"`** is `{"observed", "time", "missed", "changes"}`,
@@ -1270,19 +1329,29 @@ need, not whole events.
 ```python
 folder = sdk.dialog.ask("Which folder?", "Where the export should go.", default="exports")
 fmt = sdk.dialog.ask("Format", type="choice", options=["md", "txt"])    # or [{"answer": "md", "label": "Markdown"}]
-n = sdk.dialog.ask("How many?", type="integer", default=10)            # also "boolean", "number"
-key = sdk.dialog.ask("Your API key", type="secret")                      # text, hidden as it is typed
+n = sdk.dialog.ask("How many?", type="integer", default=10)            # also "boolean", "decimal"
+src = sdk.dialog.ask("Which folder to sync?", type="folder")             # or "file": an absolute path
+key = sdk.dialog.ask("Your API key", secret=True)                        # text, hidden as it is typed
+ids = sdk.dialog.ask("Which issues?", type="integer", list=True)        # a list; also type="json"
 if sdk.dialog.approve("Email the summary to Ann?"):
     ...
 ```
 
-Ask for an API key, a token or a password with `type="secret"`: the answer is
-text, a front end that can hides it while it is typed, and no observer ever
-sees it ("Observing"). Store it in a `secret_` setting; don't log it or
+Ask for an API key, a token or a password with `secret=True`: a front end
+that can hides it while it is typed, and no observer ever sees it
+("Observing"). Store it in a setting declared `secret`; don't log it or
 return it.
 
-`dialog.ask` returns the person's answer, or None if every answerer passed
-it over. There is no time limit: a question waits until it is answered. (A
+A question is declared as a setting is ("Settings and secrets": `type`,
+`options`, `list`, `secret`, `default`), so it looks like the
+setting it fills. A `file` or `folder` answer is an absolute
+path with `~` expanded; front ends offer a picker where they can. Approvals
+are not typed: they are always the allow/deny question.
+
+`dialog.ask` returns the person's answer, or None if they closed the
+question or no screen could show it. Nothing asks again by itself: a None
+usually means stop, since the person chose not to answer. Ask again only when
+the answer itself is no good to you (a name that is taken). There is no time limit: a question waits until it is answered. (A
 front end that wants a limit imposes it itself, with its member of the kind
 `dialog`.) Your call's clock pauses while the question is open. If the kernel
 stops first, `dialog.ask` raises `sdk.Failed` with code `cancelled`, and an

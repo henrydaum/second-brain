@@ -31,9 +31,9 @@ class Agent(Plugin):
     description = "Runs a conversation's turns: model call, tool calls, hooks, until the model answers in text."
     requires = ["conversations", "llm", "prompt"]
     settings = {
-        "max_steps": {"default": 25,
+        "max_steps": {"type": "integer", "default": 25,
                       "description": "Model calls a turn may make before it ends as 'blocked'."},
-        "context_limit": {"default": 60000,
+        "context_limit": {"type": "integer", "default": 60000,
                           "description": "Rough token count (characters / 4) above which the oldest half of the "
                                          "transcript is compacted into a summary before the model is called. "
                                          "A model that reads less is compacted for at three quarters of its size."},

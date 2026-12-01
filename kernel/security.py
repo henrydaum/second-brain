@@ -444,7 +444,7 @@ class Policy:
             answer = self.approver(question)
         if answer is None:
             raise Denied(f"'{who}' needs your approval for {call} ({_what(verdict)}), "
-                         f"and nobody answered", "unattended")
+                         f"and it was not given (the question was closed, or nobody answered)", "unattended")
         return answer
 
     @staticmethod

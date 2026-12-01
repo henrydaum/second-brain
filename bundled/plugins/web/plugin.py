@@ -38,15 +38,15 @@ class Web(Plugin):
     name = "web"
     description = "Reads web pages as text and searches the web (DuckDuckGo, Brave or SearXNG)."
     settings = {
-        "provider": {"default": "duckduckgo",
+        "provider": {"default": "duckduckgo", "type": "choice", "options": ["duckduckgo", "brave", "searxng"],
                      "description": "Which search service web_search asks: duckduckgo (no key needed), "
                                     "brave (needs secret_brave_key) or searxng (needs searxng_url)."},
-        "secret_brave_key": {"default": "",
+        "secret_brave_key": {"type": "text", "secret": True, "default": "",
                              "description": "The Brave Search API key (api.search.brave.com), for provider brave."},
-        "searxng_url": {"default": "",
+        "searxng_url": {"type": "text", "default": "",
                         "description": "The address of a SearXNG server with JSON output on, e.g. "
                                        "http://localhost:8888, for provider searxng."},
-        "base_url": {"default": "",
+        "base_url": {"type": "text", "default": "",
                      "description": "Leave empty. For tests or a proxy: used instead of "
                                     "https://html.duckduckgo.com or https://api.search.brave.com."},
     }

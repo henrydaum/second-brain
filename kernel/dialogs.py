@@ -4,24 +4,29 @@ A dialog is one question with a typed answer: an approval, or something a
 plugin asks through sdk.dialog. The kernel draws nothing itself: it hands each
 dialog to every answerer at once — the callables a front end gave it, and every
 running plugin with a member of the kind "dialog" (its own asker included: it
-may be the very channel the person uses) — and takes the first valid answer;
-the others hear it was answered (.cancel(id), or {"kind": "cancel", "id"}).
+may be the very channel the person uses). The first to return ends the
+dialog for everyone; the others hear it was answered (.cancel(id), or
+{"kind": "cancel", "id"}).
 
-An answerer that raises, returns None or answers off-type is passed over. A
-dialog has no time limit. If nobody can answer, or the kernel stops first, the
-answer is None — for an approval, a no. docs/SDK.md, "Asking the person".
+An answerer returns what the person did: their answer, or None if they declined
+(closed it). An answer that does not fit counts as declined. An answerer that
+raises could not put the question to the person (nobody is at that screen) and
+is passed over; the others still may. A dialog has no time limit. Declined, nobody
+to ask, or the kernel stopping first: the answer is None — for an approval, a no.
+docs/SDK.md, "Asking the person".
 """
 from __future__ import annotations
 
 import itertools
 import logging
-import math
 import queue
 import threading
 from dataclasses import dataclass, field
 from typing import Any, Callable, TYPE_CHECKING
 
 from kernel import kinds
+from kernel import values
+from kernel.sdk import Denied, Failed
 from kernel.security import Chain
 
 if TYPE_CHECKING:
@@ -32,8 +37,6 @@ logger = logging.getLogger("kernel.dialogs")
 
 CANCEL_TIMEOUT = 10.0      # seconds a dialog plugin may take to hear a dialog was cancelled
 POLL = 0.5                 # seconds between looks at whether the kernel is stopping or a dialog plugin went away
-MAX_TEXT = 100_000         # longest text answer
-TYPES = ("choice", "boolean", "text", "secret", "number", "integer")    # secret: text never shown or observed
 
 _ids = itertools.count(1)
 
@@ -43,8 +46,8 @@ Answerer = Callable[["Dialog"], Any]
 @dataclass
 class Dialog:
     """One question for the person. 'kind' is "approval" (the kernel asks leave
-    for a call) or "input" (a plugin asks); 'type' is the answer's: "choice" (one
-    of 'options': [{"answer", "label"}]), "boolean", "text", "secret", "number", "integer".
+    for a call) or "input" (a plugin asks). 'type', 'options', 'list',
+    'secret' and 'default' declare the answer (kernel/values.py); an approval is a choice.
     'detail' is the whole request as plain data for an approval (Question.data),
     and who asks for input ({"who", "chain"}); 'question' is the Question itself
     (native answerers only)."""
@@ -53,6 +56,8 @@ class Dialog:
     type: str = "text"
     options: list[dict] = field(default_factory=list)
     default: Any = None
+    list: bool = False                     # a list of answers (a field: the builtin is not used in this class)
+    secret: bool = False
     kind: str = "input"
     detail: dict = field(default_factory=dict)
     question: "Question | None" = None
@@ -60,22 +65,17 @@ class Dialog:
 
     def data(self) -> dict:
         """The dialog as plain data: what a plugin's dialog member receives."""
-        return {"kind": self.kind, "id": self.id, "title": self.title, "body": self.body, "type": self.type,
-                "options": [dict(o) for o in self.options], "default": self.default, "detail": self.detail}
+        return {"kind": self.kind, "id": self.id, "title": self.title, "body": self.body, **self.declared(),
+                "options": [dict(o) for o in self.options], "detail": self.detail}
+
+    def declared(self) -> dict:
+        """The answer's declaration, as kernel/values.py reads one."""
+        return {"type": self.type, "options": self.options, "list": self.list,
+                "secret": self.secret, "default": self.default}
 
     def fits(self, answer: Any) -> bool:
         """Is this a valid answer to the dialog?"""
-        if self.type == "choice":
-            return any(answer == o["answer"] and type(answer) is type(o["answer"]) for o in self.options)
-        if self.type == "boolean":
-            return isinstance(answer, bool)
-        if self.type in ("text", "secret"):
-            return isinstance(answer, str) and len(answer) <= MAX_TEXT
-        if self.type == "integer":
-            return isinstance(answer, int) and not isinstance(answer, bool)
-        if self.type == "number":
-            return isinstance(answer, (int, float)) and not isinstance(answer, bool) and math.isfinite(answer)
-        return False
+        return values.fits({k: v for k, v in self.declared().items() if v is not None}, answer)
 
 
 class Dialogs:
@@ -129,7 +129,7 @@ class Dialogs:
         pending, winner, answer = {label for label, _, _ in askers}, None, None
         while pending:
             try:
-                label, value = answers.get(timeout=POLL)
+                label, asked, value = answers.get(timeout=POLL)
             except queue.Empty:
                 if self._closed.is_set() or chain.cancelled:
                     logger.info("dialog %s (%s): the kernel is stopping or the work was cancelled; no answer", dialog.id, dialog.title)
@@ -142,32 +142,34 @@ class Dialogs:
                         pending.discard(label)
                 continue
             pending.discard(label)
-            if value is not None and label in {l for l, _, _ in askers}:
+            if asked:                                # answered or declined: either ends it for everyone
                 winner, answer = label, value
                 break
         if winner:
-            logger.debug("dialog %s (%s) answered by %s", dialog.id, dialog.title, winner)
+            logger.debug("dialog %s (%s) %s at %s", dialog.id, dialog.title,
+                         "declined" if answer is None else "answered", winner)
         for label, fn, box in askers:
             if label != winner:
                 self._cancel(dialog, label, fn, box)
         return answer
 
     def _one(self, dialog: Dialog, label: str, fn, plugin, answers: queue.Queue) -> None:
-        value = None
         try:
             if fn is not None:
                 value = fn(dialog)
             else:
                 box, method = plugin                 # no time limit: the person may take as long as they like
                 value = box.call(method, [dialog.data()], chain=Chain("kernel"))
-            if value is not None and not dialog.fits(value):
-                logger.warning("dialog %s: %s answered %r, which does not fit a %s question; ignored",
-                               dialog.id, label, value, dialog.type)
+            if value is not None and not dialog.fits(value):     # a wrong answer that got through: declined
+                logger.warning("dialog %s: %s answered %s, which does not fit a %s question; taken as declined",
+                               dialog.id, label, "(a secret)" if dialog.secret else repr(value), dialog.type)
                 value = None
-        except Exception as e:  # noqa: BLE001 — one answerer failing must not stop the others
-            logger.warning("dialog %s: %s failed: %s", dialog.id, label, e)
-            value = None
-        answers.put((label, value))
+        except Exception as e:  # noqa: BLE001 — it could not ask the person; the others still may
+            (logger.debug if isinstance(e, (Failed, Denied)) else logger.warning)(
+                "dialog %s: %s could not ask: %s", dialog.id, label, e)
+            answers.put((label, False, None))
+            return
+        answers.put((label, True, value))
 
     def _cancel(self, dialog: Dialog, label: str, fn, plugin) -> None:
         def run() -> None:

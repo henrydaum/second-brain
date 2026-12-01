@@ -379,15 +379,17 @@ class Tools(Plugin):
 
     @capability("tools", kind="tool", exclusive=True, label="ask you a question")
     def ask_question(self, sdk, question: str, type: str = "text", options: list | None = None,
-                     default: str | int | float | bool | None = None) -> str:
+                     default: str | int | float | bool | list | dict | None = None, list: bool = False) -> str:
         """Ask the person a question and wait for the answer. Use it when you cannot go on
         without their choice; do not ask what you can find out yourself.
 
         Args:
             question: The question, in plain words.
-            type: "text", "choice" (one of options), "boolean", "number" or "integer".
+            type: "text", "choice" (one of options), "boolean", "integer", "decimal", "file" or
+                "folder" (the person picks one; the answer is its full path), or "json".
             options: For "choice": the possible answers, as strings.
             default: The answer to suggest.
+            list: True for a list of answers of the type (several files, several choices).
         """
         if not isinstance(question, str) or not question.strip():
             raise sdk.Failed("question must be text", "invalid_argument")
@@ -396,9 +398,9 @@ class Tools(Plugin):
         title, body = question.strip(), ""
         if len(title) > 200:
             title, body = "A question from the assistant", question.strip()
-        answer = sdk.dialog.ask(title, body, type=type, options=options, default=default)
+        answer = sdk.dialog.ask(title, body, type=type, options=options, default=default, list=list)
         if answer is None:
-            return "The person did not answer (the question was passed over)."
+            return "The person did not answer (they closed the question)."
         return f"The person answered: {answer if isinstance(answer, str) else json.dumps(answer)}"
 
     @capability("tools", kind="tool", label="keep the plan")

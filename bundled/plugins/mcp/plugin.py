@@ -66,14 +66,14 @@ class Mcp(Plugin):
     name = "mcp"
     description = "Calls tools on MCP servers, over HTTP or a program it starts, and offers them to the agent."
     settings = {
-        "servers": {"default": {},
+        "servers": {"type": "json", "default": {},
                     "description": "MCP servers by name: {\"docs\": {\"url\": \"http://127.0.0.1:8931/mcp\", "
                                    "\"headers\": {}}} over HTTP, or {\"files\": {\"command\": [\"npx\", \"-y\", "
                                    "\"@modelcontextprotocol/server-filesystem\", \"C:/notes\"]}} started here. "
                                    "The name is what tools and approvals are called by."},
-        "secret_tokens": {"default": {},
+        "secret_tokens": {"type": "json", "secret": True, "default": {},
                           "description": "Bearer tokens by server name, for the HTTP servers that need one."},
-        "secret_env": {"default": {},
+        "secret_env": {"type": "json", "secret": True, "default": {},
                        "description": "Environment variables by server name, for the started servers that read "
                                       "an API key from theirs: {\"github\": {\"GITHUB_TOKEN\": \"...\"}}."},
     }

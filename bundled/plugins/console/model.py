@@ -218,7 +218,7 @@ def key(console, sdk, args):
 def _ask_key(sdk, provider, label, backend):
     """Ask for a key in a dialog and store it; False when the person left it. The key goes
     straight from the answer to set_key and is never shown, returned or logged."""
-    answer = sdk.dialog.ask(f"API key for {label}", KEY_WARNING, type="secret")
+    answer = sdk.dialog.ask(f"API key for {label}", KEY_WARNING, secret=True)
     if answer is None or not str(answer).strip():
         return False
     if backend == "anthropic":

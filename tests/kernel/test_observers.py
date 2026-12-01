@@ -18,7 +18,7 @@ from kernel import Plugin, capability, observe
 
 class Watcher(Plugin):
     name = "watcher"
-    settings = {"secret_key": {"default": ""}}
+    settings = {"secret_key": {"type": "text", "secret": True, "default": ""}}
 
     def on_load(self, sdk):
         self.heard = []
@@ -56,7 +56,7 @@ class Watcher(Plugin):
 
     @capability("watcher")
     def ask_for_a_key(self, sdk) -> None:
-        typed = sdk.dialog.ask("An API key", type="secret")    # not stored anywhere yet
+        typed = sdk.dialog.ask("An API key", secret=True)    # not stored anywhere yet
         try:
             sdk.config.write("no_such_setting", typed)          # fails, so it is never stored either
         except sdk.Failed:

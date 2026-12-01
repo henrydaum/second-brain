@@ -49,11 +49,13 @@ SCREEN = '''
 
         @capability("screen", kind="dialog")
         def show(self, sdk, dialog: dict):
-            if dialog["kind"] != "input" or dialog["title"].startswith("pass"):
-                return None
+            if dialog["kind"] != "input":
+                raise sdk.Failed("approvals are not asked here", "unavailable")
+            if dialog["title"].startswith("pass"):
+                return None                                  # the person closed it
             if dialog["type"] == "choice":
                 return dialog["options"][-1]["answer"]
-            return {"text": "blue", "boolean": True, "integer": 7, "number": 2.5}[dialog["type"]]
+            return {"text": "blue", "boolean": True, "integer": 7, "decimal": 2.5}[dialog["type"]]
 '''
 
 TOOLS = ["tools.read_file", "tools.write_file", "tools.edit_file", "tools.list_files",
