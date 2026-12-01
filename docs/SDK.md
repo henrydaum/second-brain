@@ -1298,8 +1298,9 @@ in any argument or result, inside a longer string or not, it reads
 `(secret)`: `"Authorization": "Bearer (secret)"`. The kernel knows every
 secret there is, so it hides them by what they are, not by where they travel:
 the value of every setting declared `writeOnly`, and every answer to a question
-whose schema is `writeOnly` (below), stored or not. A secret shorter than 4 characters
-is not hidden; one that short would blank out ordinary words.
+whose schema is `writeOnly` (below), stored or not. A secret shorter than 8 characters
+is not hidden (GitLab's floor for masked values too); one that short would blank out ordinary
+words, and a plugin could find it by guessing.
 
 **The event of `"plugins"`** is `{"observed", "time", "missed", "changes"}`,
 once for each thing the lifecycle does. `changes` is a list of `{"name",

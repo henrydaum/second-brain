@@ -187,9 +187,9 @@ def test_the_host_judged_is_the_host_connected_to(http, server):
 
 def test_an_error_never_shows_a_secret(http, server):
     values.SECRETS.add("svc.secret_k")                          # as if a plugin svc declared it a secret
-    store.write("settings", {"svc.secret_k": "hunter2"})
-    err = failure(http, f"{server}/a b?k=hunter2")                 # urllib quotes the bad URL, key and all
-    assert err.code == "invalid_argument" and "k=(secret)" in str(err) and "hunter2" not in str(err)
+    store.write("settings", {"svc.secret_k": "hunter22"})
+    err = failure(http, f"{server}/a b?k=hunter22")                 # urllib quotes the bad URL, key and all
+    assert err.code == "invalid_argument" and "k=(secret)" in str(err) and "hunter22" not in str(err)
 
 
 # --- downloads ------------------------------------------------------------------------------------

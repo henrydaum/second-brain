@@ -25,7 +25,7 @@ logger = logging.getLogger("kernel.observers")
 QUEUE = 1000        # events one plugin may fall behind by; more are dropped and counted
 CUT = 1000          # characters of a string an event carries; the rest is cut, and the length said
 ITEMS = 100         # items of a list or dict an event carries
-SHORTEST = 4        # characters a secret needs to be hidden; a shorter one would blank out ordinary words
+SHORTEST = 8        # characters a secret needs to be hidden; shorter would blank out words and invite guesses
 ANSWERS: set[str] = set()   # answers to secret dialogs: kept in memory, never written
 
 
