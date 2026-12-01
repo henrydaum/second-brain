@@ -23,17 +23,17 @@ class OpenaiCompat(Plugin):
     name = "openai_compat"
     description = "Talks to OpenAI and every provider that speaks its chat format (DeepSeek, Groq, OpenRouter, Ollama...)."
     settings = {
-        "custom_base_url": {"type": "text", "default": "", "description": "The base URL of the 'custom' provider, e.g. http://my-server:8000/v1."},
+        "custom_base_url": {"type": "string", "default": "", "description": "The base URL of the 'custom' provider, e.g. http://my-server:8000/v1."},
         "timeout": {"type": "integer", "default": 120, "description": "Seconds to wait for a reply to start, and between streamed lines."},
-        "secret_openai_key": {"type": "text", "secret": True, "default": "", "description": "The API key for OpenAI."},
-        "secret_deepseek_key": {"type": "text", "secret": True, "default": "", "description": "The API key for DeepSeek."},
-        "secret_groq_key": {"type": "text", "secret": True, "default": "", "description": "The API key for Groq."},
-        "secret_openrouter_key": {"type": "text", "secret": True, "default": "", "description": "The API key for OpenRouter."},
-        "secret_mistral_key": {"type": "text", "secret": True, "default": "", "description": "The API key for Mistral."},
-        "secret_xai_key": {"type": "text", "secret": True, "default": "", "description": "The API key for xAI."},
-        "secret_together_key": {"type": "text", "secret": True, "default": "", "description": "The API key for Together AI."},
-        "secret_gemini_key": {"type": "text", "secret": True, "default": "", "description": "The API key for Google Gemini."},
-        "secret_custom_key": {"type": "text", "secret": True, "default": "", "description": "The API key for the custom server (optional)."},
+        "secret_openai_key": {"type": "string", "writeOnly": True, "default": "", "description": "The API key for OpenAI."},
+        "secret_deepseek_key": {"type": "string", "writeOnly": True, "default": "", "description": "The API key for DeepSeek."},
+        "secret_groq_key": {"type": "string", "writeOnly": True, "default": "", "description": "The API key for Groq."},
+        "secret_openrouter_key": {"type": "string", "writeOnly": True, "default": "", "description": "The API key for OpenRouter."},
+        "secret_mistral_key": {"type": "string", "writeOnly": True, "default": "", "description": "The API key for Mistral."},
+        "secret_xai_key": {"type": "string", "writeOnly": True, "default": "", "description": "The API key for xAI."},
+        "secret_together_key": {"type": "string", "writeOnly": True, "default": "", "description": "The API key for Together AI."},
+        "secret_gemini_key": {"type": "string", "writeOnly": True, "default": "", "description": "The API key for Google Gemini."},
+        "secret_custom_key": {"type": "string", "writeOnly": True, "default": "", "description": "The API key for the custom server (optional)."},
     }
 
     def on_load(self, sdk):

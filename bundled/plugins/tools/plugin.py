@@ -385,8 +385,9 @@ class Tools(Plugin):
 
         Args:
             question: The question, in plain words.
-            type: "text", "choice" (one of options), "boolean", "integer", "decimal", "file" or
-                "folder" (the person picks one; the answer is its full path), or "json".
+            type: "text", "choice" (one of options), "boolean", "integer", "number", "file" or
+                "folder" (the person picks one; the answer is its full path), or "json" (an
+                object of names and values).
             options: For "choice": the possible answers, as strings.
             default: The answer to suggest.
             list: True for a list of answers of the type (several files, several choices).
@@ -395,10 +396,16 @@ class Tools(Plugin):
             raise sdk.Failed("question must be text", "invalid_argument")
         if options and type == "text":
             type = "choice"
+        if options and type != "choice":
+            raise sdk.Failed("options are for a choice: type='choice'", "invalid_argument")
         title, body = question.strip(), ""
         if len(title) > 200:
             title, body = "A question from the assistant", question.strip()
-        answer = sdk.dialog.ask(title, body, type=type, options=options, default=default, list=list)
+        one = {"type": "string", "enum": options} if type == "choice" else \
+            {"type": "string", "format": type} if type in ("file", "folder") else {"type": "object"} if type == "json" else \
+            {"type": {"text": "string"}.get(type, type)}
+        schema = {"type": "array", "items": one} if list else one
+        answer = sdk.dialog.ask(title, body, schema={**schema, **({"default": default} if default is not None else {})})
         if answer is None:
             return "The person did not answer (they closed the question)."
         return f"The person answered: {answer if isinstance(answer, str) else json.dumps(answer)}"

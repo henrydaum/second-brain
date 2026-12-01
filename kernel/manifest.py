@@ -198,12 +198,12 @@ def read(path: str | Path) -> Manifest:
         if not NAME_RE.match(key):
             raise ManifestError(f"{at('settings')}: setting name {key!r} must match {NAME_RE.pattern!r}")
         try:
+            settings[key] = values.declare(spec)                                       # a schema: kernel/values.py
             if "default" not in spec:
                 raise ValueError("it needs a 'default'")
-            settings[key] = values.declare(spec, (*values.KEYS, "description"))     # kernel/values.py
         except ValueError as e:
             raise ManifestError(f"{at('settings')}: setting '{key}': {e}") from None
-        if settings[key]["secret"]:
+        if spec.get("writeOnly"):
             values.SECRETS.add(f"{name}.{key}")
 
     methods, hooks, policies, observers = _methods(where, cls)

@@ -53,9 +53,10 @@ SCREEN = '''
                 raise sdk.Failed("approvals are not asked here", "unavailable")
             if dialog["title"].startswith("pass"):
                 return None                                  # the person closed it
-            if dialog["type"] == "choice":
-                return dialog["options"][-1]["answer"]
-            return {"text": "blue", "boolean": True, "integer": 7, "decimal": 2.5}[dialog["type"]]
+            schema = dialog["schema"]
+            if "enum" in schema:
+                return schema["enum"][-1]
+            return {"string": "blue", "boolean": True, "integer": 7, "number": 2.5}[schema["type"]]
 '''
 
 TOOLS = ["tools.read_file", "tools.write_file", "tools.edit_file", "tools.list_files",

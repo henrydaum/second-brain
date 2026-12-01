@@ -194,7 +194,8 @@ def _describe(m: manifest.Manifest, known: dict[str, dict]) -> dict[str, Any]:
     return {
         "name": m.name, "description": m.description, "requires": list(m.requires),
         "provides": list(m.provides), "grants": list(m.grants), "pip": list(m.pip),
-        "settings": m.settings, "files": list(m.files), "kinds": m.kinds, "notes": kinds.notes(m, known),
+        "settings": {"type": "object", "properties": m.settings, "additionalProperties": False},   # one schema
+        "files": list(m.files), "kinds": m.kinds, "notes": kinds.notes(m, known),
         "policies": [{"method": p.method, "doc": p.doc} for p in m.policies],    # its own rules for its methods
         "methods": [{"name": x.full_name, "label": x.label, "doc": x.doc, "returns": x.returns,
                      "policy": _policy_doc(m, x.full_name), "kind": x.kind, "stream": x.stream,

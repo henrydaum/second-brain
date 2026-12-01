@@ -40,10 +40,11 @@ class Screen(Plugin):
         if d["title"].startswith("thread"):          # a question from a thread started while answering
             done = sdk.threading.join([sdk.threading.start("_ask_inside")], 5)
             return "hung" if done is None else done[0]
-        if d["type"] == "choice":
-            answers = [o["answer"] for o in d["options"]]
+        s = d["schema"]
+        if "oneOf" in s or "enum" in s:
+            answers = [o["const"] for o in s["oneOf"]] if "oneOf" in s else s["enum"]
             return "always" if "always" in answers else answers[0]
-        return {"text": "from screen", "boolean": True, "integer": 7, "decimal": 2.5}[d["type"]]
+        return {"string": "from screen", "boolean": True, "integer": 7, "number": 2.5}[s["type"]]
 
     @capability("screen")
     def ask_myself(self, sdk) -> object:
@@ -64,8 +65,8 @@ class Asker(Plugin):
     name = "asker"
 
     @capability("asker")
-    def ask(self, sdk, title: str, type: str = "text", options: list = None, default: object = None) -> object:
-        return sdk.dialog.ask(title, "more words", type=type, options=options, default=default)
+    def ask(self, sdk, title: str, schema: dict = None) -> object:
+        return sdk.dialog.ask(title, "more words", schema=schema)
 
     @capability("asker")
     def approve(self, sdk, reason: str) -> bool:
@@ -200,9 +201,9 @@ def test_an_answerer_that_cannot_ask_is_passed_over():
     away, right = Person(Failed("no browser", "unavailable")), Person("b", delay=0.2)
     for p in (away, right):
         dialogs.add(p)
-    d = Dialog("Pick", type="choice", options=[{"answer": "a", "label": "A"}, {"answer": "b", "label": "B"}])
+    d = Dialog("Pick", schema={"type": "string", "oneOf": [{"const": "a", "title": "A"}, {"const": "b", "title": "B"}]})
     assert dialogs.ask(d, Chain("user")) == "b"
-    assert not Dialog("n", type="integer").fits(True) and Dialog("n", type="decimal").fits(3)
+    assert not Dialog("n", schema={"type": "integer"}).fits(True) and Dialog("n", schema={"type": "number"}).fits(3)
 
 
 @pytest.mark.parametrize("first", [None, "maybe"])                     # closed (the X), or an answer that does not fit
@@ -211,7 +212,7 @@ def test_declining_or_a_wrong_answer_ends_it_for_everyone(first):
     quick, later = Person(first), Person("b", delay=0.5)
     for p in (quick, later):
         dialogs.add(p)
-    d = Dialog("Pick", type="choice", options=[{"answer": "a", "label": "A"}, {"answer": "b", "label": "B"}])
+    d = Dialog("Pick", schema={"type": "string", "oneOf": [{"const": "a", "title": "A"}, {"const": "b", "title": "B"}]})
     assert dialogs.ask(d, Chain("user")) is None                        # not left waiting on the other screen
     assert waits_for(lambda: later.cancelled == [d.id])                 # which is told to take it down
 
@@ -246,8 +247,8 @@ def test_a_plugin_asks_and_a_dialog_plugin_answers(stop):
     stop(life)
     assert {p["name"]: p["members"] for p in life.list()} == {"asker": {}, "screen": {"screen.show": "dialog"}}
     assert call(life, "asker.ask", "Name?") == "from screen"
-    assert call(life, "asker.ask", "How many?", type="integer") == 7
-    assert call(life, "asker.ask", "Format", type="choice", options=["md", "txt"]) == "md"
+    assert call(life, "asker.ask", "How many?", schema={"type": "integer"}) == 7
+    assert call(life, "asker.ask", "Format", schema={"type": "string", "enum": ["md", "txt"]}) == "md"
     assert call(life, "asker.approve", "Send it?") is True
 
 
@@ -271,10 +272,11 @@ def test_asking_needs_someone_there(stop):
 
 
 @pytest.mark.parametrize("kwargs,error", [
-    ({"type": "colour"}, "needs a 'type'"),
-    ({"type": "integer", "default": "7"}, "does not fit: it must be a whole number"),
-    ({"type": "choice", "options": ["a", "b"], "default": "c"}, "does not fit: it must be one of a, b"),
-    ({"type": "text", "options": ["a"]}, "'options' are for a choice"),
+    ({"schema": {"type": "colour"}}, "'colour' is not a type"),
+    ({"schema": {"type": "integer", "default": "7"}}, "does not fit: it must be a whole number"),
+    ({"schema": {"type": "string", "enum": ["a", "b"], "default": "c"}}, "does not fit: it must be one of a, b"),
+    ({"schema": {"type": "string", "items": {"type": "string"}}}, "'items' are for an array"),
+    ({"schema": {"type": "string", "minLength": 3}}, "'minLength' is not one of"),
 ])
 def test_bad_questions_are_refused(stop, kwargs, error):
     life = kernel()
@@ -363,10 +365,12 @@ def test_check_agrees_with_what_the_kernel_takes(tmp_path):
     folder.mkdir()
     file.write_text("x")
     asked = [(Dialog("Name?"), "Ann", 3),
-             (Dialog("Where?", type="folder"), str(folder), str(file)),
-             (Dialog("Which?", type="folder", list=True), [str(folder)], str(folder)),
-             (Dialog("Allow?", type="choice", options=[{"answer": "once", "label": "Allow once"}], kind="approval"),
+             (Dialog("Where?", schema={"type": "string", "format": "folder"}), str(folder), str(file)),
+             (Dialog("Which?", schema={"type": "array", "items": {"type": "string", "format": "folder"}}), [str(folder)], str(folder)),
+             (Dialog("Servers?", schema={"type": "object", "additionalProperties": {"type": "object", "properties": {
+                 "url": {"type": "string"}}, "required": ["url"]}}), {"docs": {"url": "http://x"}}, {"docs": {}}),
+             (Dialog("Allow?", schema={"type": "string", "oneOf": [{"const": "once", "title": "Allow once"}]}, kind="approval"),
               "once", "always")]
     for dialog, right, wrong in asked:
         assert DialogSyscall().check(None, dialog.data(), right) == "" and dialog.fits(right)
-        assert DialogSyscall().check(None, dialog.data(), wrong).startswith("it must be") and not dialog.fits(wrong)
+        assert DialogSyscall().check(None, dialog.data(), wrong) != "" and not dialog.fits(wrong)

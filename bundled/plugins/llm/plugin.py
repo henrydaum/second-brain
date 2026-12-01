@@ -57,14 +57,14 @@ class Llm(Plugin):
     name = "llm"
     description = "Routes chat requests to the language-model backend a profile names."
     settings = {
-        "profiles": {"type": "json", 
+        "profiles": {"type": "object", 
             "default": {"default": {"backend": "anthropic", "model": "claude-sonnet-5-5", "params": {}}},
             "description": ("Profiles by name: {backend: the backend plugin's capability (openai_compat, anthropic), "
                             "provider: a preset of that backend (openai, deepseek, ollama...; optional), model: its model id, "
                             "base_url: a different server address (optional), params: {temperature, max_output_tokens, "
                             "reasoning_effort, top_p, stop, extra}}."),
         },
-        "default_profile": {"type": "text", 
+        "default_profile": {"type": "string", 
             "default": "default",
             "description": "The profile llm.chat uses when the caller names none.",
         },

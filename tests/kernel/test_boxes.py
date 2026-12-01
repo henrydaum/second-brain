@@ -80,7 +80,7 @@ from kernel import Plugin, capability
 
 class Hello(Plugin):
     name = "hello"
-    settings = {"greeting": {"type": "text", "default": "Hello", "description": "word to use"}}
+    settings = {"greeting": {"type": "string", "default": "Hello", "description": "word to use"}}
 
     def on_load(self, sdk):
         sdk.log.info("Hello, world")

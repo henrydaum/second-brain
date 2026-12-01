@@ -51,7 +51,7 @@ class HealthTracker(Plugin):
     description = "Track daily health numbers."
     requires = ["db"]                  # capabilities; loading waits for them
     pip = []                           # pip packages to install first
-    settings = {"units": {"type": "text", "default": "metric", "description": "metric or imperial"}}
+    settings = {"units": {"type": "string", "default": "metric", "description": "metric or imperial"}}
 
     def on_load(self, sdk): ...        # runs once everything in requires is provided
     def on_unload(self, sdk): ...      # release threads/sockets before the plugin goes
@@ -319,8 +319,8 @@ CPU-heavy inline plugin slows every call in the app; give such a plugin
   event is never told to them, so an observer cannot hear itself and two
   cannot feed each other. Secrets are hidden by value, wherever they appear:
   every string an event carries has each stored secret setting's value (those
-  declared `"secret": True`, gathered in `values.SECRETS` as declarations are read),
-  and each answer to a `secret=True` question (kept in memory only), replaced
+  declared `"writeOnly": True`, gathered in `values.SECRETS` as declarations are read),
+  and each answer to a `writeOnly` question (kept in memory only), replaced
   by `(secret)` (`observers.hide`). The log file's formatter and
   `Dispatcher.dispatch`, for an error's message, hide them the same way. Calls with no plugin on the chain (the kernel's own) and
   stream reads are not observed.
@@ -604,7 +604,7 @@ The kernel's files, by the system each belongs to:
 
 | system | files |
 |---|---|
-| plugin contract | `plugin.py` (the base class, `@capability`, `@policy`, `@observe`), `manifest.py` (a plugin's declarations, read without importing it), `values.py` (the types a setting holds and a question asks for, and their check), `kinds.py` (what a method is for: definitions, checks, members) |
+| plugin contract | `plugin.py` (the base class, `@capability`, `@policy`, `@observe`), `manifest.py` (a plugin's declarations, read without importing it), `values.py` (the schema a setting holds and a question asks for, a small part of JSON Schema, and its check), `kinds.py` (what a method is for: definitions, checks, members) |
 | SDK | `sdk.py` (the object a plugin talks through: `sdk.fs.read`, handles, streams), `syscalls/` (the built-ins behind it: log, fs, net, proc, scripts, config, paths, plugins, app, info, approvals, dialog, kinds, timers, threading, terminal), `handles.py` (handles and streams on the kernel's side) |
 | validator | `validator.py` (reads the code with `ast`, never imports it: may it run, can it be trusted) |
 | sandbox | `boxes.py` (process and inline boxes from the kernel's side; `open_plugin`, `run_script`), `sandbox.py` (the inside of a box: loading the code, running its methods), `loader.py` (the files become a package, every byte checked), `wire.py` (one JSON object per line between a box and the kernel) |

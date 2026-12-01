@@ -137,9 +137,8 @@ def plugins(sdk, name: str) -> str:
             lines.append(f"{key}: {', '.join(d[key])}")
     if d.get("kinds"):
         lines.append("defines the kinds: " + ", ".join(d["kinds"]))
-    for key, decl in (d.get("settings") or {}).items():
-        decl = decl if isinstance(decl, dict) else {"default": decl}
-        lines.append(f"setting {key} (default {json.dumps(decl.get('default'), default=str)}): "
+    for key, decl in ((d.get("settings") or {}).get("properties") or {}).items():
+        lines.append(f"setting {key} ({decl.get('type')}, default {json.dumps(decl.get('default'), default=str)}): "
                      f"{decl.get('description', '')}")
     for note in d.get("notes") or []:
         lines.append(f"note: {note}")

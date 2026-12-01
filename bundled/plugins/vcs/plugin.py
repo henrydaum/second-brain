@@ -61,7 +61,7 @@ class Vcs(Plugin):
     description = "Git checkpoints of the workspace: a commit after every turn, revert to any node, history."
     requires = ["db", "conversations"]
     settings = {
-        "exclude": {"type": "text", "list": True, "default": ["temp/", ".venv/", "venv/", "node_modules/", "__pycache__/", "*.sqlite",
+        "exclude": {"type": "array", "items": {"type": "string"}, "default": ["temp/", ".venv/", "venv/", "node_modules/", "__pycache__/", "*.sqlite",
                                 "*.sqlite3", "*.db"],
                     "description": "Git exclude patterns for the workspace, besides files bigger than big_file_mb."},
         "big_file_mb": {"type": "integer", "default": 20,

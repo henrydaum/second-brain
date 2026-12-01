@@ -31,7 +31,7 @@ class Console(Plugin):
     description = "The terminal front end: the REPL, dialogs on the terminal, and the basic /commands."
     requires = ["conversations"]
     settings = {
-        "current": {"type": "text", "default": "", "description": "The conversation the console shows; it returns to it at the next start."},
+        "current": {"type": "string", "default": "", "description": "The conversation the console shows; it returns to it at the next start."},
         "color": {"type": "boolean", "default": True, "description": "Dim tool lines with terminal colour codes (never on Windows: its classic console shows them as text)."},
         "show_usage": {"type": "boolean", "default": True, "description": "After each turn, one dim line with the tokens it used and how many came from the prompt cache."},
     }

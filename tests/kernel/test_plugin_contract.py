@@ -20,7 +20,7 @@ class HealthTracker(Plugin):
     description = "Track daily health numbers."
     requires = ["db"]
     pip = ["rapidfuzz"]
-    settings = {"units": {"type": "text", "default": "metric", "description": "metric or imperial"}}
+    settings = {"units": {"type": "string", "default": "metric", "description": "metric or imperial"}}
 
     def on_load(self, sdk):
         sdk.db.define(table="health", columns=["day", "steps"])

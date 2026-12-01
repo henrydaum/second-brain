@@ -1,6 +1,6 @@
 """dialog — ask the person something.
 
-    sdk.dialog.ask("Which folder?", type="folder")              -> "C:\\Users\\ann\\notes", or None
+    sdk.dialog.ask("Which folder?", schema={"type": "string", "format": "folder"})   -> "C:\\Users\\ann\\notes", or None
     sdk.dialog.approve("Send the draft to Ann?")                 -> True / False
 
 The question goes to whoever answers the person's dialogs (kernel/dialogs.py);
@@ -33,20 +33,16 @@ class DialogSyscall:
                         "params": ["dialog"], "closed": True}}
 
     @capability("dialog", label="ask you a question")
-    def ask(self, caller: Caller, title: str, body: str = "", type: str = "text", options: list | None = None,
-            default: Any = None, list: bool = False, secret: bool = False) -> Any:
-        """Ask the person a question and return the answer, or None if they
-        declined (closed it) or nobody answered. The answer is declared as a setting is (kernel/values.py): type
-        "text" (the default), "boolean", "integer", "decimal", "choice" (one of 'options':
-        strings, or {"answer", "label"}), "file" or "folder" (an absolute path), or
-        "json"; 'list' asks for a list of them; 'secret'
-        (an API key) is hidden as it is typed and never seen by an observer.
-        'default' is the answer to suggest."""
-        decl = {k: v for k, v in {"type": type, "options": options, "list": list, "secret": secret,
-                                  "default": default}.items() if v is not None}
-        dialog = self._dialog(caller, title, body, decl)
-        answer = values.expand(dialog.declared(), self._ask(caller, dialog))
-        if secret and answer is not None:               # maybe not stored yet: hidden from observers by value
+    def ask(self, caller: Caller, title: str, body: str = "", schema: dict | None = None) -> Any:
+        """Ask the person a question and return the answer, or None if they declined (closed it)
+        or nobody answered. 'schema' declares the answer as a setting is declared (kernel/values.py,
+        a small part of JSON Schema); text if left out. {"type": "boolean"}, {"type": "string",
+        "enum": ["md", "txt"]}, {"type": "string", "format": "folder"}, {"type": "array", "items":
+        ...}; "writeOnly": True for a secret (an API key: hidden as it is typed, never seen by an
+        observer); "default": the answer to suggest."""
+        dialog = self._dialog(caller, title, body, schema or {"type": "string"})
+        answer = values.expand(dialog.schema, self._ask(caller, dialog))
+        if dialog.schema.get("writeOnly") and answer is not None:     # maybe not stored yet: hidden by value
             observers.ANSWERS.update(observers.strings(answer))
         return answer
 
@@ -55,10 +51,10 @@ class DialogSyscall:
         """What is wrong with 'answer' to a dialog, as a dialog member received it, in words for the
         person; "" if it fits. A front end checks before it returns an answer: what fits, the kernel takes."""
         try:
-            decl = values.declare({k: dialog.get(k) for k in values.KEYS if dialog.get(k) not in (None, [])})
-        except (AttributeError, ValueError) as e:
+            schema = values.declare(dialog["schema"])
+        except (KeyError, TypeError, ValueError) as e:
             raise Failed(f"that is not a dialog the kernel sent: {e}", "invalid_argument") from None
-        return values.problem(decl, answer)
+        return values.problem(schema, answer)
 
     @capability("dialog", label="ask for your yes or no")
     def approve(self, caller: Caller, reason: str) -> bool:
@@ -82,16 +78,16 @@ class DialogSyscall:
 
     # --- helpers ------------------------------------------------------------------
     @staticmethod
-    def _dialog(caller: Caller, title, body, decl: dict) -> Dialog:
+    def _dialog(caller: Caller, title, body, schema: dict) -> Dialog:
         if not isinstance(title, str) or not title.strip() or len(title) > MAX_TITLE:
             raise Failed(f"the title must be words, at most {MAX_TITLE} characters", "invalid_argument")
         if not isinstance(body, str) or len(body) > MAX_BODY:
             raise Failed(f"the body must be text, at most {MAX_BODY} characters", "invalid_argument")
         try:
-            declared = values.declare(decl)
+            schema = values.declare(schema)
         except ValueError as e:
             raise Failed(str(e), "invalid_argument") from None
-        return Dialog(title, body, **declared, kind="input", detail={"who": caller.key, "chain": str(caller.chain)})
+        return Dialog(title, body, schema, kind="input", detail={"who": caller.key, "chain": str(caller.chain)})
 
     @staticmethod
     def _ask(caller: Caller, dialog: Dialog) -> Any:

@@ -47,8 +47,8 @@ asks through the stream, and the answer goes to POST /api/dialogs/<id>.
 Every frame of a stream is one "data:" line of JSON with a "type":
     node          {"type": "node", "node": {id, kind, body, ...}}: appended to the conversation
     text, reasoning, tool_call, tool_result, done, hook_failed, undo, redo: as the agent publishes them
-    dialog        {"type": "dialog", "dialog": {id, kind, title, body, type, options, list,
-                  secret, default, detail}}: draw it by its declaration (kernel/values.py), with an X
+    dialog        {"type": "dialog", "dialog": {id, kind, title, body, schema, detail}}: draw it from its
+                  schema (kernel/values.py), with an X
     dialog_closed {"type": "dialog_closed", "id"}: answered or closed, here or on another front end
     notice        a turn ended in a conversation nobody is showing (on /api/events only)
 A line starting with ":" is a keep-alive. An error is {"error": text, "code": code} with a fitting status.
@@ -96,9 +96,9 @@ class Http(Plugin):
     requires = ["conversations", "agent"]
     settings = {
         "port": {"type": "integer", "default": 0, "description": "The port on 127.0.0.1 to listen on, such as 8765; 0 is off. A new port is listened on at once; the old one is freed at the next reload or restart."},
-        "allowed_origins": {"type": "text", "default": "", "description": "Web origins besides localhost whose pages may call it, comma-separated (https://app.example.com)."},
-        "public_url": {"type": "text", "default": "", "description": "The address a proxy in front answers at (https://mini.tailnet.ts.net): its host and origin are let in, with the token."},
-        "secret_token": {"type": "text", "secret": True, "default": "", "description": "Required on every request that came through a proxy; if set, on local ones too: 'Authorization: Bearer <token>' or ?token=<token>."},
+        "allowed_origins": {"type": "string", "default": "", "description": "Web origins besides localhost whose pages may call it, comma-separated (https://app.example.com)."},
+        "public_url": {"type": "string", "default": "", "description": "The address a proxy in front answers at (https://mini.tailnet.ts.net): its host and origin are let in, with the token."},
+        "secret_token": {"type": "string", "writeOnly": True, "default": "", "description": "Required on every request that came through a proxy; if set, on local ones too: 'Authorization: Bearer <token>' or ?token=<token>."},
     }
 
     def on_load(self, sdk):

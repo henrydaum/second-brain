@@ -1,31 +1,24 @@
-"""Values: one standard for what a setting holds and what a question asks for.
+"""Values: what a setting holds and what a question asks for, declared as JSON Schema.
 
-A plugin's setting and a question put to the person (sdk.dialog.ask) are declared
-alike, so a front end draws them alike and the kernel checks them alike.
+A plugin's setting and a question put to the person (sdk.dialog.ask) are both a
+schema — a small part of JSON Schema (json-schema.org), the format tools, OpenAPI,
+VS Code's settings and MCP's questions use — so a front end draws them alike and
+the kernel checks them alike:
 
-    type      the value                             drawn as
-    text      a string                              a text field
-    boolean   True or False                         two buttons, or a switch
-    integer   a whole number                        a number field
-    decimal   a finite number, whole or not         a number field
-    choice    one of the options' answers           a list or buttons, with the options' labels
-    file      an absolute path, or "" for none      a picker that chooses a file
-    folder    an absolute path, or "" for none      a picker that chooses a folder
-    json      any JSON, shaped like the default     a JSON editor, or a page of its own
+    {"type": "integer", "default": 25, "description": "How many results."}
+    {"type": "string", "enum": ["metric", "imperial"]}
+    {"type": "string", "oneOf": [{"const": "once", "title": "Allow once"}, ...]}   choices with labels
+    {"type": "string", "format": "folder"}                  an absolute path (or ""); a picker
+    {"type": "array", "items": {"type": "string", "format": "file"}}
+    {"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"],
+     "additionalProperties": False}
+    {"type": "string", "writeOnly": True}                   a secret: hidden as it is typed, never shown
+                                                            again, only its owner reads it back
 
-and, with any type:
-
-    options   a choice's: strings, or {"answer": str, "label": str}
-    list      True: a list of any number of such values
-    secret    hidden as it is typed and never shown again: only its owner reads it back
-              (others read "(set)"), and the log and observers see "(secret)"
-    default   the value to start from, or to suggest
-
-'type' is always declared: nothing is guessed from the default (a question's is
-text unless it says otherwise). A file or folder need not exist
-yet, but what is there must be of that kind; '~' in it is expanded when it is
-stored or answered. Approvals are not declared: they are always the allow/deny
-question.
+The keywords are those in KEYWORDS and nothing else; 'type' is always declared
+(string, boolean, integer, number, array, object). A file or folder need not
+exist yet, but what is there must be of that kind; '~' in it is expanded when it
+is stored or answered. Approvals are always the allow/deny choice.
 """
 from __future__ import annotations
 
@@ -35,95 +28,120 @@ import os
 from pathlib import Path
 from typing import Any
 
-TYPES = ("text", "boolean", "integer", "decimal", "choice", "file", "folder", "json")
-KEYS = ("type", "options", "list", "secret", "default")
+TYPES = {"string": lambda v: isinstance(v, str) and len(v) <= MAX_TEXT,
+         "boolean": lambda v: isinstance(v, bool),
+         "integer": lambda v: isinstance(v, int) and not isinstance(v, bool),
+         "number": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and (isinstance(v, int) or math.isfinite(v)),
+         "array": lambda v: isinstance(v, list),
+         "object": lambda v: isinstance(v, dict) and all(isinstance(k, str) for k in v)}
+NAMES = {"string": "text", "boolean": "true or false", "integer": "a whole number", "number": "a number",
+         "array": "a list", "object": "a JSON object (names and values)"}
+KEYWORDS = ("type", "enum", "oneOf", "items", "properties", "required", "additionalProperties", "format",
+            "writeOnly", "default", "description", "title")
+FORMATS = ("file", "folder")
 MAX_TEXT = 100_000                  # longest text value
 MAX_OPTIONS = 50
-SECRETS: set[str] = set()           # "owner.name" of every setting declared secret, learned as declarations are read
+SECRETS: set[str] = set()           # "owner.name" of every setting declared writeOnly, learned as declarations are read
 
 
-def declare(decl: dict, keys: tuple = KEYS) -> dict:
-    """A declaration checked, with 'list' and 'secret' filled in (a choice's options as
-    [{"answer", "label"}]). 'keys' are the keys it may have. ValueError says what is wrong."""
-    for extra in sorted(set(decl) - set(keys), key=str):        # a typo would be ignored without a word
-        raise ValueError(f"{extra!r} is not one of {', '.join(keys)}")
-    d = decl.get("default")
-    if not is_json(d):
-        raise ValueError("the default must be JSON data")
-    kind = decl.get("type")
-    if kind not in TYPES:
-        raise ValueError(f"it needs a 'type': one of {', '.join(TYPES)}")
-    out = {**decl, "list": decl.get("list", False), "secret": decl.get("secret", False)}
-    if not isinstance(out["list"], bool) or not isinstance(out["secret"], bool) or out["list"] and kind == "json":
-        raise ValueError("'list' and 'secret' are True or False, and json is never a 'list' (a JSON list is one value)")
-    if ("options" in decl) != (kind == "choice"):
-        raise ValueError("'options' are for a choice, and it needs them")
-    if kind == "choice":
-        out["options"] = choices(decl["options"])
-    if d is not None and problem(out, d):
-        raise ValueError(f"the default {d!r} does not fit: {problem(out, d)}")
-    out["default"] = expand(out, d)
-    return out
+def declare(schema: Any, where: str = "") -> dict:
+    """'schema' checked, and returned with its default as it is kept ('~' expanded). ValueError says
+    what is wrong, and where ("items: it needs a type"); a misspelt or unsupported keyword is refused
+    rather than ignored. Every bad schema is a ValueError: one plugin's must not stop the others."""
+    at, inner = (f"{where}: " if where else ""), (lambda part: f"{where}.{part}" if where else part)
+    if not isinstance(schema, dict):
+        raise ValueError(f"{at}it must be a schema, like {{'type': 'string'}}")
+    for key in sorted(set(schema) - set(KEYWORDS), key=str):
+        raise ValueError(f"{at}{key!r} is not one of {', '.join(KEYWORDS)}")
+    kind = schema.get("type")
+    if not isinstance(kind, str) or kind not in TYPES:      # "text", ["string", "null"]: not in this subset
+        raise ValueError(f"{at}{'it needs a type' if kind is None else f'{kind!r} is not a type'}: "
+                         f"'type' is one of {', '.join(TYPES)}")
+    if ("items" in schema and kind != "array") or ({"properties", "required", "additionalProperties"} & set(schema)
+                                                    and kind != "object") or ("format" in schema and kind != "string"):
+        raise ValueError(f"{at}'items' are for an array, 'properties' and the rest for an object, 'format' for a string")
+    if schema.get("format", "file") not in FORMATS:
+        raise ValueError(f"{at}'format' is one of {', '.join(FORMATS)}")
+    if "writeOnly" in schema and (where or not isinstance(schema["writeOnly"], bool)):   # nested: it would do nothing
+        raise ValueError(f"{at}'writeOnly' is True or False, on a whole setting or question (mark all of it secret)")
+    if not all(isinstance(schema.get(k, ""), str) for k in ("title", "description")) \
+            or not isinstance(schema.get("properties", {}), dict) or not isinstance(schema.get("required", []), list) \
+            or not all(isinstance(n, str) for n in schema.get("required", [])) \
+            or not isinstance(schema.get("additionalProperties", True), (bool, dict)):
+        raise ValueError(f"{at}'title' and 'description' are text, 'properties' maps names to schemas, 'required' "
+                         "lists names, 'additionalProperties' is True, False or a schema")
+    if "enum" in schema or "oneOf" in schema:
+        options = choices(schema)
+        if not 0 < len(options) <= MAX_OPTIONS or not all(is_json(o) and TYPES[kind](o) for o in options) \
+                or len(set(map(json.dumps, options))) != len(options):
+            raise ValueError(f"{at}its choices must be 1 to {MAX_OPTIONS} different {kind} values")
+    if "items" in schema:
+        declare(schema["items"], inner("items"))
+    for name, sub in (schema.get("properties") or {}).items():
+        declare(sub, inner(name))
+    if not set(schema.get("required", [])) <= set(schema.get("properties") or {}):
+        raise ValueError(f"{at}'required' names only its 'properties'")
+    if isinstance(schema.get("additionalProperties"), dict):
+        declare(schema["additionalProperties"], inner("(any other name)"))
+    if "default" in schema and problem(schema, schema["default"]):
+        raise ValueError(f"{at}the default {schema['default']!r} does not fit: {problem(schema, schema['default'])}")
+    return {**schema, "default": expand(schema, schema["default"])} if "default" in schema else schema
 
 
-def fits(decl: dict, value: Any) -> bool:
-    """May a value declared so (a declare() result) be 'value'?"""
-    if decl["type"] == "json":                     # like the default: a dict for a dict; with none, any JSON
-        d = decl.get("default")
-        return is_json(value) and (d is None or type(value) is type(d))
-    items = (value if isinstance(value, list) else None) if decl["list"] else [value]
-    return items is not None and all(one_fits(decl["type"], decl.get("options", []), v) for v in items)
+def choices(schema: dict) -> list:
+    """The values a choice allows: its 'enum', or its 'oneOf' consts ([] if it is not a choice)."""
+    if "enum" in schema and "oneOf" in schema:
+        raise ValueError("a choice has 'enum' or 'oneOf', not both")
+    if "oneOf" in schema:
+        options = schema["oneOf"]
+        if not isinstance(options, list) or not all(isinstance(o, dict) and "const" in o and set(o) <= {"const", "title"}
+                                                    and isinstance(o.get("title", ""), str) for o in options):
+            raise ValueError("'oneOf' is a list of {'const': value, 'title': label}")
+        return [o["const"] for o in options]
+    if not isinstance(schema.get("enum", []), list):
+        raise ValueError("'enum' is a list of the values allowed")
+    return list(schema.get("enum", []))
 
 
-def one_fits(type_: str, options: list, value: Any) -> bool:
-    """Is 'value' one value of this type, bounds aside?"""
-    if type_ == "choice":
-        return any(value == o["answer"] and type(value) is type(o["answer"]) for o in options)
-    if type_ == "boolean":
-        return isinstance(value, bool)
-    if type_ == "text":
-        return isinstance(value, str) and len(value) <= MAX_TEXT
-    if type_ in ("file", "folder"):                # absolute (or empty: none); if something is there, it is that kind
-        p = Path(os.path.expanduser(value)) if isinstance(value, str) and len(value) <= MAX_TEXT and "\0" not in value else None
-        return p is not None and (not value or p.is_absolute() and not (p.exists() and p.is_dir() != (type_ == "folder")))
-    if type_ == "integer":
-        return isinstance(value, int) and not isinstance(value, bool)
-    if type_ == "decimal":
-        return isinstance(value, (int, float)) and not isinstance(value, bool) and (isinstance(value, int) or math.isfinite(value))
-    return False
+def problem(schema: dict, value: Any, where: str = "") -> str:
+    """What is wrong with 'value' for this schema, in words for the person; "" if it fits."""
+    kind, at = schema["type"], f"{where}: " if where else ""
+    if not TYPES[kind](value) or kind in ("array", "object") and not is_json(value):
+        return f"{at}it must be {NAMES[kind]}"
+    options = choices(schema)
+    if options and not any(value == o and isinstance(value, bool) == isinstance(o, bool) for o in options):   # 2 is 2.0
+        shown = [o.get("title", o["const"]) for o in schema["oneOf"]] if "oneOf" in schema else options
+        return f"{at}it must be one of {', '.join(map(str, shown))}"
+    if schema.get("format") in FORMATS:          # absolute (or empty: none); if something is there, it is that kind
+        p = Path(os.path.expanduser(value)) if "\0" not in value else None
+        if value and not (p and p.is_absolute() and not (p.exists() and p.is_dir() != (schema["format"] == "folder"))):
+            return f"{at}it must be the full path of a {schema['format']} (or empty)"
+    for i, item in enumerate(value if kind == "array" and "items" in schema else []):
+        if why := problem(schema["items"], item, f"{where}[{i}]"):
+            return why
+    for name in (schema.get("required", []) if kind == "object" else []):
+        if name not in value:
+            return f"{at}it needs {name!r}"
+    for name, item in (value.items() if kind == "object" else []):
+        sub = (schema.get("properties") or {}).get(name, schema.get("additionalProperties", True))
+        if sub is False:
+            names = ", ".join(schema.get("properties") or {})
+            return f"{at}{name!r} is not allowed" + (f": only {names}" if names else "")
+        if isinstance(sub, dict) and (why := problem(sub, item, f"{where}.{name}" if where else name)):
+            return why
+    return ""
 
 
-def expand(decl: dict, value: Any) -> Any:
-    """'value' as it is kept: a file's or folder's '~' expanded (None stays None: no answer)."""
-    if value is None or decl["type"] not in ("file", "folder"):
-        return value
-    return [os.path.expanduser(v) for v in value] if isinstance(value, list) else os.path.expanduser(value)
-
-
-def choices(options: Any) -> list[dict]:
-    """A choice's options as [{"answer", "label"}], from strings or such dicts. ValueError says what is wrong."""
-    if not isinstance(options, list) or not 0 < len(options) <= MAX_OPTIONS:
-        raise ValueError(f"a choice needs options: a list of 1 to {MAX_OPTIONS}")
-    out = [{"answer": o, "label": o} if isinstance(o, str) else o for o in options]
-    if not all(isinstance(o, dict) and isinstance(o.get("answer"), str) and isinstance(o.get("label", ""), str) for o in out):
-        raise ValueError("each option is a string, or {'answer': str, 'label': str}")
-    if len({o["answer"] for o in out}) != len(out):
-        raise ValueError("two options have the same answer")
-    return [{"answer": o["answer"], "label": o.get("label", o["answer"])} for o in out]
-
-
-NAMES = {"text": "text", "boolean": "true or false", "integer": "a whole number", "decimal": "a number",
-         "file": "the full path of a file (or empty)", "folder": "the full path of a folder (or empty)", "json": "JSON"}
-
-
-def problem(decl: dict, value: Any) -> str:
-    """What is wrong with 'value' for this declaration, in words for the person; "" if it fits."""
-    if fits(decl, value):
-        return ""
-    kind, d = decl["type"], decl.get("default")
-    what = "one of " + ", ".join(o["answer"] for o in decl["options"]) if kind == "choice" else \
-        f"JSON shaped like {json.dumps(d)}" if kind == "json" and d is not None else NAMES[kind]
-    return f"it must be {'a list, each ' if decl['list'] else ''}{what}"
+def expand(schema: dict, value: Any) -> Any:
+    """'value' as it is kept: every file's and folder's '~' expanded (None stays None: no answer)."""
+    if isinstance(value, str) and schema.get("format") in FORMATS:
+        return os.path.expanduser(value)
+    if isinstance(value, list) and "items" in schema:
+        return [expand(schema["items"], v) for v in value]
+    if isinstance(value, dict) and schema.get("type") == "object":
+        props, other = schema.get("properties") or {}, schema.get("additionalProperties")
+        return {k: expand(props.get(k, other if isinstance(other, dict) else {}), v) for k, v in value.items()}
+    return value
 
 
 def is_json(value: Any) -> bool:

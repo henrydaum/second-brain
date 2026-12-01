@@ -66,8 +66,8 @@ class Notes(Plugin):
     description = "Search the user's notes."
     requires = []                        # capabilities this can't run without, e.g. ["db"]
     pip = []                             # pip packages it needs, e.g. ["rapidfuzz>=3"]
-    settings = {                         # a "default"; optionally "description", "type", "options", "list", "secret"
-        "folder": {"default": "", "type": "folder", "description": "Where the notes live."},
+    settings = {                         # each a schema (see "Settings and secrets") with a "default"
+        "folder": {"type": "string", "format": "folder", "default": "", "description": "Where the notes live."},
     }
     # optional, shown with their defaults:
     # subprocess = False                 # True: always its own process, even if it ships with the app
@@ -659,57 +659,64 @@ sdk.config.read()                            # all of yours
 sdk.config.write("max_results", 25)
 ```
 **Declaring a value.** A setting and a question to the person
-(`sdk.dialog.ask`) are declared the same way (kernel/values.py), so a front
-end shows a setting the way it shows a question (two buttons for a boolean, a
-list for a choice, a picker for a folder) and the kernel checks both alike:
+(`sdk.dialog.ask`) are both declared as a **schema**: a small part of JSON
+Schema (json-schema.org), the format agent tools, OpenAPI, VS Code's settings
+and MCP's questions use (kernel/values.py). A front end draws a setting the way
+it draws a question (two buttons for a boolean, a list for a choice, a picker
+for a folder, a form for an object) and the kernel checks both alike.
 
 | `type` | the value | drawn as |
 |---|---|---|
-| `text` | a string | a text field |
+| `string` | text | a text field |
 | `boolean` | True or False | two buttons, or a switch |
 | `integer` | a whole number | a number field |
-| `decimal` | a finite number, whole or not | a number field |
-| `choice` | one of the options' answers | a list or buttons, with the options' labels |
-| `file` | an absolute path, or `""` for none | a picker that chooses a file |
-| `folder` | an absolute path, or `""` for none | a picker that chooses a folder |
-| `json` | any JSON, shaped like the default | a JSON editor, or a page of its own |
+| `number` | a finite number, whole or not | a number field |
+| `array` | a list; `items` is the schema of each | a list of fields |
+| `object` | names and values; `properties` (each a schema), `required`, `additionalProperties` (True, False or a schema) | a form, or a JSON editor |
 
-With any type: `options` (a choice's: strings, or `{"answer", "label"}`),
-`list` (True: a list of any number of such
-values), `secret` (below) and `default`. A setting adds `description`.
+With these: `enum` (the values allowed) or `oneOf: [{"const": value, "title":
+label}]` (the same, with labels) for a choice; `format: "file"` or `"folder"`
+on a string for an absolute path (or `""` for none; a picker); `writeOnly:
+True` for a secret (below); `default`, `description` and `title`. Nothing
+else: a keyword outside this list is refused when the plugin is read, so a
+misspelt or unsupported one (`minLength`) never does nothing without a word.
 
 ```python
 settings = {
-    "units":      {"default": "metric", "type": "choice", "options": ["metric", "imperial"]},
-    "max_items":  {"type": "integer", "default": 25},
-    "export_to":  {"default": "", "type": "folder"},              # one folder; "" is none
-    "watched":    {"default": [], "type": "folder", "list": True},  # any number of folders
-    "api_key":    {"type": "text", "default": "", "secret": True},  # a credential (below)
-    "mapping":    {"type": "json", "default": {}},                # any JSON shaped like the default
+    "units":     {"type": "string", "enum": ["metric", "imperial"], "default": "metric"},
+    "max_items": {"type": "integer", "default": 25},
+    "export_to": {"type": "string", "format": "folder", "default": ""},     # one folder; "" is none
+    "watched":   {"type": "array", "items": {"type": "string", "format": "folder"}, "default": []},
+    "api_key":   {"type": "string", "writeOnly": True, "default": ""},      # a credential (below)
+    "servers":   {"type": "object", "default": {},                          # name -> {url, headers}
+                  "additionalProperties": {"type": "object", "required": ["url"], "properties": {
+                      "url": {"type": "string"}, "headers": {"type": "object"}}}},
 }
 ```
 
-Every setting declares its `type`; nothing is guessed from the default (`5`
-could be an integer or a decimal, `""` text or a folder). A question's type is
-`text` unless it says otherwise. A `file` or `folder` need not exist yet, but
-what is there must be of that kind; `~` is expanded when it is stored or
-answered. `sdk.plugins.describe` gives every setting with `list` and `secret`
-filled in. A declaration that does not fit (a misspelt key, a default
-that is not one of the options) is refused when the plugin is read.
+Each setting is its own schema, with a `default`, and the `settings` dict is
+the `properties` of the plugin's settings object: `sdk.plugins.describe` gives
+it as one schema, `{"type": "object", "properties": {...}}`, for a front end to
+draw as one form. Every schema declares its `type`; nothing is guessed from the
+default (`5` could be an integer or a number, `""` text or a folder). A
+question's schema is `{"type": "string"}` unless it says otherwise. A file or
+folder need not exist yet, but what is there must be of that kind; `~` in it
+is expanded when it is stored or answered.
 
-`config.write` takes a value that fits the declaration (a whole number also
-fits a `decimal`), else `Failed`, code `invalid_argument`, saying what fits.
-The owner's `self.settings` follows the write at once. (A hand edit of
-settings.json while the app runs is seen by `config.read`, not by
-`self.settings`.)
+`config.write` takes a value that fits the schema (a whole number also fits a
+`number`), else `Failed`, code `invalid_argument`, saying what is wrong and
+where (`servers.docs.url: it must be text`). The owner's `self.settings`
+follows the write at once. (A hand edit of settings.json while the app runs
+is seen by `config.read`, not by `self.settings`.)
 
-A setting declared `"secret": True` is a credential, of any type: text
-usually, or a dict of them (tokens by server name). Its owner reads it like any other setting (and has it in
-`self.settings`); any other plugin, including one the owner calls, reads only
-`"(set)"`, or the empty default while it is unset, so
-`if not sdk.config.read("notes.api_key")` still asks "is it set?". The name
-does not matter (the bundled plugins' start with `secret_` only by habit). Wherever the value turns up in the log, in an error's
-message or in what an observer hears, it reads `(secret)` ("Observing").
+A setting declared `"writeOnly": True` is a credential, of any type: text
+usually, or an object of them (tokens by server name). Its owner reads it like
+any other setting (and has it in `self.settings`); any other plugin, including
+one the owner calls, reads only `"(set)"`, or the empty default while it is
+unset, so `if not sdk.config.read("notes.api_key")` still asks "is it set?".
+The name does not matter (the bundled plugins' start with `secret_` only by
+habit). Wherever the value turns up in the log, in an error's message or in
+what an observer hears, it reads `(secret)` ("Observing").
 
 ### Everything else
 ```python
@@ -734,7 +741,7 @@ sdk.approvals.modes()                        # the approval modes: lockdown, ask
 sdk.approvals.mode()                         # the person's choice; it outlasts a restart
 sdk.approvals.set_mode(name)                 # tightening is free (to lockdown; to ask, unless from lockdown); anything looser asks
 sdk.approvals.forget(key, entry)             # take back one standing answer ("proc.run", "git push"); only the person may allow it
-sdk.dialog.ask(title, body="", type="text")  # ask the person; the answer, or None. See "Asking the person"
+sdk.dialog.ask(title, body="", schema=None)  # ask the person; the answer, or None. See "Asking the person"
 sdk.dialog.approve(reason)                   # yes or no from the person: True / False; grants nothing
 sdk.dialog.check(dialog, answer)             # for a front end: "" if the answer fits, else what is wrong
 sdk.kinds.list(kind)                         # the running members of a kind: [{name, label, doc, params, schema, ...}]
@@ -1112,16 +1119,16 @@ class Window(Plugin):
             return None
         if not self.connected:            # nobody at this screen: leave it to the others
             raise sdk.Failed("no window is open", "unavailable")
-        ...                               # show dialog["title"], dialog["body"], drawn as declared
-        return answer                     # (kernel/values.py): type, options, list, secret
-                                          # (hide it as it is typed); a choice's answer is one of
-                                          # dialog["options"][i]["answer"]. None: the person closed it
+        ...                               # show dialog["title"], dialog["body"], and a field drawn
+                                          # from dialog["schema"] (kernel/values.py; hidden if it is
+                                          # writeOnly); a choice's answer is one of its "enum", or a
+        return answer                     # "const" of its "oneOf". None: the person closed it
 ```
 
 `dialog` holds `kind` ("approval", "input" or "cancel"), `id`, `title`,
-`body`, the answer's declaration (`type`, `options`, `list`,
-`secret`, `default`; an approval is a `choice`) and `detail`. **Show the person
-`title`, `body` and the options' `label`s** — they are written to be read
+`body`, `schema` (the answer's, as a setting's is declared; an approval's is a
+string whose `oneOf` are its four answers and their labels) and `detail`. **Show the person
+`title`, `body` and a choice's `title`s** — they are written to be read
 as they are (the body of an approval is the plain sentence, "'helper' wants
 to run a command: git push origin main", and who started it). `detail` is
 for your code, not for the screen: for an approval, the whole request as an
@@ -1290,8 +1297,8 @@ lists and dicts keep their first 100 items; bytes show only their size.
 in any argument or result, inside a longer string or not, it reads
 `(secret)`: `"Authorization": "Bearer (secret)"`. The kernel knows every
 secret there is, so it hides them by what they are, not by where they travel:
-the value of every setting declared `secret`, and every answer to a question asked
-with `secret=True` (below), stored or not. A secret shorter than 4 characters
+the value of every setting declared `writeOnly`, and every answer to a question
+whose schema is `writeOnly` (below), stored or not. A secret shorter than 4 characters
 is not hidden; one that short would blank out ordinary words.
 
 **The event of `"plugins"`** is `{"observed", "time", "missed", "changes"}`,
@@ -1327,24 +1334,23 @@ need, not whole events.
 ## Asking the person
 
 ```python
-folder = sdk.dialog.ask("Which folder?", "Where the export should go.", default="exports")
-fmt = sdk.dialog.ask("Format", type="choice", options=["md", "txt"])    # or [{"answer": "md", "label": "Markdown"}]
-n = sdk.dialog.ask("How many?", type="integer", default=10)            # also "boolean", "decimal"
-src = sdk.dialog.ask("Which folder to sync?", type="folder")             # or "file": an absolute path
-key = sdk.dialog.ask("Your API key", secret=True)                        # text, hidden as it is typed
-ids = sdk.dialog.ask("Which issues?", type="integer", list=True)        # a list; also type="json"
+name = sdk.dialog.ask("File name?", "What to call the export.", schema={"type": "string", "default": "export.md"})
+fmt = sdk.dialog.ask("Format", schema={"type": "string", "enum": ["md", "txt"]})
+n = sdk.dialog.ask("How many?", schema={"type": "integer", "default": 10})        # also "boolean", "number"
+src = sdk.dialog.ask("Which folder to sync?", schema={"type": "string", "format": "folder"})
+key = sdk.dialog.ask("Your API key", schema={"type": "string", "writeOnly": True})  # hidden as it is typed
+ids = sdk.dialog.ask("Which issues?", schema={"type": "array", "items": {"type": "integer"}})
 if sdk.dialog.approve("Email the summary to Ann?"):
     ...
 ```
 
-Ask for an API key, a token or a password with `secret=True`: a front end
+Ask for an API key, a token or a password with `"writeOnly": True`: a front end
 that can hides it while it is typed, and no observer ever sees it
-("Observing"). Store it in a setting declared `secret`; don't log it or
+("Observing"). Store it in a setting declared `writeOnly`; don't log it or
 return it.
 
-A question is declared as a setting is ("Settings and secrets": `type`,
-`options`, `list`, `secret`, `default`), so it looks like the
-setting it fills. A `file` or `folder` answer is an absolute
+A question's schema is declared as a setting's is ("Settings and secrets"),
+so it looks like the setting it fills. A `file` or `folder` answer is an absolute
 path with `~` expanded; front ends offer a picker where they can. Approvals
 are not typed: they are always the allow/deny question.
 

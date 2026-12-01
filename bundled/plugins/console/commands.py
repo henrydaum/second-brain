@@ -204,7 +204,7 @@ def settings(console, sdk, conversation, args):
         names = sorted(p["name"] for p in sdk.plugins.list() if p.get("running"))
         return "settings are kept per plugin; /config <plugin> shows one's:\n  " + ", ".join(names)
     plugin, _, name = target.partition(".")
-    declared = sdk.plugins.describe(plugin).get("settings") or {}
+    declared = (sdk.plugins.describe(plugin).get("settings") or {}).get("properties") or {}
     if not name:
         if not declared:
             return f"{plugin} has no settings"
@@ -213,11 +213,11 @@ def settings(console, sdk, conversation, args):
     if name not in declared:
         raise sdk.Failed(f"{plugin} has no setting '{name}'; it has: {', '.join(sorted(declared)) or 'none'}", "not_found")
     spec = declared[name]
-    decl = {k: spec[k] for k in ("type", "options", "list", "secret") if k in spec}   # asked as declared
-    if spec.get("secret"):                               # never typed on the command line: it would be recorded
+    schema = {k: v for k, v in spec.items() if k != "default"}                       # asked as declared
+    if spec.get("writeOnly"):                            # never typed on the command line: it would be recorded
         if value:
             return "a secret is not typed after the command (it would be kept in the conversation); run it without a value"
-        answer = sdk.dialog.ask(f"{plugin}: {spec.get('description') or name}", SECRET_NOTE, **decl)
+        answer = sdk.dialog.ask(f"{plugin}: {spec.get('description') or name}", SECRET_NOTE, schema=schema)
         if answer is None or answer == "":
             return f"{plugin}.{name} is unchanged"
         sdk.config.write(f"{plugin}.{name}", answer.strip() if isinstance(answer, str) else answer)
@@ -226,14 +226,17 @@ def settings(console, sdk, conversation, args):
         current = sdk.config.read(f"{plugin}.{name}")
         question = (f"{plugin}.{name}", spec.get("description") or "")
         try:
-            answer = sdk.dialog.ask(*question, **decl, default=current if current != "" else None)
+            answer = sdk.dialog.ask(*question, schema={**schema, **({"default": current} if current != "" else {})})
         except sdk.Failed:                               # what is stored no longer fits: ask without it
-            answer = sdk.dialog.ask(*question, **decl)
+            answer = sdk.dialog.ask(*question, schema=schema)
         if answer is None:
             return f"{plugin}.{name} is unchanged"
         sdk.config.write(f"{plugin}.{name}", answer)
         return _setting_line(sdk, plugin, name, spec).strip()
-    sdk.config.write(f"{plugin}.{name}", _parse_value(sdk, value, spec.get("default")))
+    ok, parsed = render.parse_answer({"schema": spec}, value)        # read as the schema says, like a question
+    if not ok:
+        raise sdk.Failed(f"{plugin}.{name}: {parsed}", "invalid_argument")
+    sdk.config.write(f"{plugin}.{name}", parsed)
     return _setting_line(sdk, plugin, name, spec).strip()
 
 
@@ -241,7 +244,8 @@ def secret(sdk, target):
     """Is 'plugin.name' a secret setting? Unknown counts as one: what was typed is then not kept."""
     plugin, _, name = target.partition(".")
     try:
-        return ((sdk.plugins.describe(plugin).get("settings") or {}).get(name) or {}).get("secret", False)
+        settings = (sdk.plugins.describe(plugin).get("settings") or {}).get("properties") or {}
+        return (settings.get(name) or {}).get("writeOnly", False)
     except sdk.Failed:
         return True
 
@@ -251,7 +255,7 @@ def _setting_line(sdk, plugin, name, spec):
         value = sdk.config.read(f"{plugin}.{name}")
     except sdk.Failed:
         value = spec.get("default")
-    if spec.get("secret"):
+    if spec.get("writeOnly"):
         shown = "(set)" if value else "(not set)"
     else:
         shown = _as_text(value)
@@ -271,31 +275,6 @@ def _as_text(value):
         return "(empty)"
     if len(text) == 10 and text[1] == "-" and text[0] in "cn" and text[2:].isalnum():
         return "(kept by the plugin)"                    # a conversation's or node's id: not for showing
-    return text
-
-
-def _parse_value(sdk, text, default):
-    """The typed value for a setting, read the way its default is typed."""
-    import json
-    low = text.lower()
-    if isinstance(default, bool):
-        if low in ("on", "true", "yes", "1"):
-            return True
-        if low in ("off", "false", "no", "0"):
-            return False
-        raise sdk.Failed("this setting is on or off", "invalid_argument")
-    try:
-        if isinstance(default, int):
-            return int(text)
-        if isinstance(default, float):
-            return float(text)
-        if isinstance(default, (dict, list)) or default is None:
-            return json.loads(text)
-    except ValueError:
-        if default is None:
-            return text
-        kind = "a whole number" if isinstance(default, int) else "a number" if isinstance(default, float) else "JSON"
-        raise sdk.Failed(f"this setting takes {kind}, like {_as_text(default)}", "invalid_argument") from None
     return text
 
 

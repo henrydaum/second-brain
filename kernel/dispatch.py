@@ -135,8 +135,7 @@ class Dispatcher:
         """Put an approval to the person as a dialog: the answer is one of the
         question's options, or None if they closed it or nobody could answer."""
         body = f"{question.text}\n(started by {_who_started(question.chain)})"
-        dialog = Dialog(question.title, body, "choice",
-                        [{"answer": a, "label": l} for a, l in question.options],
+        dialog = Dialog(question.title, body, {"type": "string", "oneOf": [{"const": a, "title": l} for a, l in question.options]},
                         kind="approval", detail=question.data(), question=question)
         return self.dialogs.ask(dialog, question.chain)
 

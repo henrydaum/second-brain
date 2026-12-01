@@ -46,18 +46,14 @@ Answerer = Callable[["Dialog"], Any]
 @dataclass
 class Dialog:
     """One question for the person. 'kind' is "approval" (the kernel asks leave
-    for a call) or "input" (a plugin asks). 'type', 'options', 'list',
-    'secret' and 'default' declare the answer (kernel/values.py); an approval is a choice.
+    for a call) or "input" (a plugin asks). 'schema' declares the answer (kernel/values.py);
+    an approval's is a string whose 'oneOf' are its choices.
     'detail' is the whole request as plain data for an approval (Question.data),
     and who asks for input ({"who", "chain"}); 'question' is the Question itself
     (native answerers only)."""
     title: str
     body: str = ""
-    type: str = "text"
-    options: list[dict] = field(default_factory=list)
-    default: Any = None
-    list: bool = False                     # a list of answers (a field: the builtin is not used in this class)
-    secret: bool = False
+    schema: dict = field(default_factory=lambda: {"type": "string"})
     kind: str = "input"
     detail: dict = field(default_factory=dict)
     question: "Question | None" = None
@@ -65,17 +61,12 @@ class Dialog:
 
     def data(self) -> dict:
         """The dialog as plain data: what a plugin's dialog member receives."""
-        return {"kind": self.kind, "id": self.id, "title": self.title, "body": self.body, **self.declared(),
-                "options": [dict(o) for o in self.options], "detail": self.detail}
-
-    def declared(self) -> dict:
-        """The answer's declaration, as kernel/values.py reads one."""
-        return {"type": self.type, "options": self.options, "list": self.list,
-                "secret": self.secret, "default": self.default}
+        return {"kind": self.kind, "id": self.id, "title": self.title, "body": self.body, "schema": self.schema,
+                "detail": self.detail}
 
     def fits(self, answer: Any) -> bool:
         """Is this a valid answer to the dialog?"""
-        return values.fits({k: v for k, v in self.declared().items() if v is not None}, answer)
+        return not values.problem(self.schema, answer)
 
 
 class Dialogs:
@@ -162,7 +153,8 @@ class Dialogs:
                 value = box.call(method, [dialog.data()], chain=Chain("kernel"))
             if value is not None and not dialog.fits(value):     # a wrong answer that got through: declined
                 logger.warning("dialog %s: %s answered %s, which does not fit a %s question; taken as declined",
-                               dialog.id, label, "(a secret)" if dialog.secret else repr(value), dialog.type)
+                               dialog.id, label, "(a secret)" if dialog.schema.get("writeOnly") else repr(value),
+                               dialog.schema["type"])
                 value = None
         except Exception as e:  # noqa: BLE001 — it could not ask the person; the others still may
             (logger.debug if isinstance(e, (Failed, Denied)) else logger.warning)(
