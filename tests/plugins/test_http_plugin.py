@@ -11,8 +11,8 @@ stamp. The settings page never receives a secret.
 Keeping devices in step (docs/WEB_PLAN.md, "Speed, sync and reliability"): a plugin's write tells every device its
 pages should read again ("used"), and a page's reads never do (they would echo for ever); a call sent again with the
 same id is done once; and devices that drop and reconnect at random all end with the server's open questions.
-A page's stream reaches only the connection reading it, item by item, and a shared one is read once for all its
-readers and closed when the last leaves.
+A page's stream reaches only the connection reading it, item by item, a reader whose connection changed is sent
+what it missed, and a shared one is read once for all its readers and closed when the last leaves.
 Waits poll (20 s), never fixed sleeps.
 """
 import json
@@ -169,6 +169,9 @@ def test_a_page_from_another_site_is_refused_and_a_proxied_api_call_needs_the_to
     assert status == 403 and "elsewhere.example" in answer["error"]
     status, _, headers = ask(f"{base}/api/health", headers={"Origin": "http://localhost:5173"})
     assert status == 200 and headers["Access-Control-Allow-Origin"] == "http://localhost:5173"
+    image = {"Sec-Fetch-Dest": "image", "Sec-Fetch-Site": "cross-site"}                 # <img src=".../api/...">: no Origin
+    assert ask(f"{base}/api/health", headers=image)[0] == 403
+    assert "frame-ancestors 'self'" in fetch(f"{base}/")[2]["Content-Security-Policy"]    # nobody else frames the shell
     base.d.dispatch(Chain("user"), "config.write", ["http.public_url", "https://mini.tailnet.ts.net/"], {})
     proxied = {"Host": "mini.tailnet.ts.net"}
     assert ask(f"{base}/api/health", headers={"Host": "other.example"})[0] == 403
@@ -178,17 +181,19 @@ def test_a_page_from_another_site_is_refused_and_a_proxied_api_call_needs_the_to
     assert fetch(f"{base}/", headers=proxied)[0] == 200                                   # the shell is public
     assert ask(f"{base}/api/health")[0] == 200                                            # local: free while no token is set
     base.d.dispatch(Chain("user"), "config.write", ["http.secret_token", "s3cret"], {})
-    assert ask(f"{base}/api/plugins/list", headers=proxied)[0] == 401
-    assert ask(f"{base}/api/plugins/list")[0] == 401                                      # set: needed locally too
-    assert ask(f"{base}/api/plugins/list", headers={**proxied, "Authorization": "Bearer s3cret"})[0] == 200
-    assert ask(f"{base}/api/plugins/list?token=s3cret", headers=proxied)[0] == 200
+    assert ask(f"{base}/api/plugins/list", {}, proxied)[0] == 401
+    assert ask(f"{base}/api/plugins/list", {})[0] == 401                                  # set: needed locally too
+    assert ask(f"{base}/api/plugins/list", {}, {**proxied, "Authorization": "Bearer s3cret"})[0] == 200
+    assert ask(f"{base}/api/plugins/list", {}, {**proxied, "Authorization": "s3cret"})[0] == 401
+    assert ask(f"{base}/api/plugins/list?token=s3cret", {}, proxied)[0] == 200
     assert fetch(f"{base}/shell/main.js", headers=proxied)[0] == 200
     status, _, headers = ask(f"{base}/api/health?token=s3cret", headers={"Origin": "https://mini.tailnet.ts.net"})
     assert status == 200 and headers["Access-Control-Allow-Origin"] == "https://mini.tailnet.ts.net"
 
 
 def test_the_bridge_offers_only_the_kernel_calls_it_shows(base):
-    status, answer, _ = ask(f"{base}/api/plugins/list")                                   # GET, no arguments
+    assert ask(f"{base}/api/plugins/list")[0] == 405                                      # a GET never acts
+    status, answer, _ = ask(f"{base}/api/plugins/list", {})
     assert status == 200 and "http" in [p["name"] for p in answer["value"]]
     status, answer, _ = ask(f"{base}/api/plugins/describe", {"name": "http"})
     assert status == 200 and answer["value"]["name"] == "http"
@@ -394,6 +399,12 @@ def test_a_stream_comes_item_by_item_and_a_shared_one_is_read_once_until_its_las
     first, second = open("news", {}, "a")[1], open("news", {}, "b")[1]
     assert first["id"] == second["id"]                                                      # one reading
     device.sees(lambda e: e["type"] == "stream" and e["id"] == first["id"] and e["n"] >= 3)
+    moved = other.sees(lambda e: e["type"] == "hello")[1]["connection"]                    # a's device changed connection
+    claimed = ask(f"{base}/api/streams/claim", {"connection": moved, "members": {"a": {"id": first["id"], "next": 1}}})
+    assert claimed[0] == 200 and claimed[1] == {"streams": {"a": True}}
+    other.sees(lambda e: e["type"] == "stream" and e["id"] == first["id"] and e["n"] >= 6)
+    sent = {e["n"] + k for _, e in other.events if e["type"] == "stream" and e["id"] == first["id"] for k in range(len(e["items"]))}
+    assert sent == set(range(1, max(sent) + 1))                                              # what it missed, then on: no gap
     closes = lambda: ask(f"{base}/api/call", {"plugin": "pagey", "method": "closes", "args": {}})[1]["value"]
     assert ask(f"{base}/api/streams/{first['id']}/leave", {"member": "a"})[0] == 200
     assert closes() == 0                                                                    # b still reads it

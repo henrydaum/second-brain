@@ -43,7 +43,7 @@ export function newId() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-async function request(path, body) {
+async function request(path, body, keepalive = false) {
   const headers = {};
   if (token()) headers.Authorization = `Bearer ${token()}`;
   if (body !== undefined) {
@@ -58,6 +58,7 @@ async function request(path, body) {
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),
         cache: "no-store",
+        keepalive,
       });
       break;
     } catch {
@@ -96,7 +97,8 @@ export const pageStamp = (plugin, page) => request(`/api/pages/${encodeURICompon
 // A page's stream (sb.stream): open it on this browser's event connection, leave it, or claim them all on a new one.
 export const openStream = (plugin, method, args, connection, member) =>
   request("/api/streams", { plugin, method, args, connection, member });
-export const leaveStream = (id, member) => request(`/api/streams/${encodeURIComponent(id)}/leave`, { member });
+export const leaveStream = (id, member, closing = false) =>                  // closing: sent even as the tab closes
+  request(`/api/streams/${encodeURIComponent(id)}/leave`, { member }, closing);
 export const claimStreams = (connection, members) => request("/api/streams/claim", { connection, members });
 
 // An error in a page's script, for the log (where the agent that wrote the page can read it).

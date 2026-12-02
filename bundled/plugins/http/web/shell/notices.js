@@ -1,34 +1,67 @@
-// Toasts, and the notices panel behind the bell. Notices are kept on this device, so a reload keeps them.
+// The right end of the bar: "Notifications", which opens the list of notices, and in its place for a moment, a toast.
+// Notices are kept on this device, so a reload keeps them.
 
 import * as events from "./events.js";
 import * as keep from "./keep.js";
 import { h } from "./dom.js";
 
 const MAX = 50;
-const toasts = document.getElementById("toasts");
+const LINK = /\[([^\]\n]+)\]\(([^)\s]+)\)/g;                     // [label](address), as in markdown
+const GOES = /^(\/(?!\/)(?!api(\/|\?|#|$))|https?:\/\/)/i;          // a page here ("/settings?key=x"), or a site
 const panel = document.getElementById("notices");
 const bell = document.getElementById("bell");
-const count = document.getElementById("bell-count");
+const slot = document.getElementById("toast");
+const up = [];                        // the toasts not yet gone, oldest first; the newest is shown
 
-// A message at the foot of the screen; a tap closes it. With actions ([{label, run}]) it stays until one is
-// chosen or it is closed, and has a Close button: for a question about what is on screen ("This page was
-// updated"), not a record of what happened, which is a notice. Returns the element (el.remove() takes it away).
-export function toast(text, kind = "info", actions = []) {
-  const el = h("div", { class: `toast ${kind}`, role: kind === "error" ? "alert" : "status",
-    onclick: actions.length ? undefined : () => el.remove() },
-  h("span", {}, text),
-  actions.length ? h("span", { class: "toast-actions" },
-    actions.map((a) => h("button", { type: "button", onclick: () => { el.remove(); a.run(); } }, a.label)),
-    h("button", { type: "button", class: "secondary", onclick: () => el.remove() }, "Close")) : null);
-  toasts.append(el);
-  if (!actions.length) setTimeout(() => el.remove(), kind === "error" ? 8000 : 5000);
-  return el;
+// A message in the bar, where "Notifications" is, for a few seconds; a tap closes it (or does 'open', if given).
+// With actions ([{label, run}]) it stays until one is chosen or it is closed (x): for a question about what is on
+// screen ("This page was updated"), not a record of what happened, which is a notice. Returns a handle:
+// .remove() takes it away, .isConnected says whether it is still up.
+export function toast(text, kind = "info", actions = [], open = null) {
+  const t = {
+    text, kind, actions, open,
+    remove() {
+      const at = up.indexOf(t);
+      if (at < 0) return;
+      up.splice(at, 1);
+      clearTimeout(t.timer);
+      draw();
+    },
+    get isConnected() { return up.includes(t); },
+  };
+  up.push(t);
+  if (!actions.length) t.timer = setTimeout(() => t.remove(), kind === "error" ? 8000 : 5000);
+  draw(true);
+  return t;
+}
+
+// The newest toast in the slot, or none: then "Notifications" is back.
+function draw(fresh = false) {
+  const t = up[up.length - 1];
+  bell.hidden = Boolean(t);
+  slot.hidden = !t;
+  if (!t) return slot.replaceChildren();
+  const tap = () => {
+    t.remove();
+    if (t.open) t.open();
+  };
+  slot.className = `bar-toast ${t.kind}${fresh ? " fresh" : ""}`;
+  slot.setAttribute("role", t.kind === "error" ? "alert" : "status");
+  slot.replaceChildren(
+    t.actions.length ? h("span", { class: "toast-text", title: t.text }, h("span", {}, t.text))
+      : h("button", { type: "button", class: "bar-text toast-text", title: t.text, onclick: tap }, h("span", {}, t.text)),
+    ...t.actions.map((a) => h("button", { type: "button", class: "bar-text toast-action", onclick: () => { t.remove(); a.run(); } }, a.label)),
+    ...(t.actions.length ? [h("button", { type: "button", class: "bar-text toast-x", "aria-label": "Close", title: "Close", onclick: () => t.remove() }, "×")] : []));
+  if (fresh) {
+    void slot.offsetWidth;             // start the flash again for a toast that replaced another
+    slot.classList.add("fresh");
+  }
 }
 
 export function start() {
   // Another tab of this browser kept a notice, or read them: show the same list and count here.
   addEventListener("storage", (event) => {
-    if (event.key && event.key.startsWith("sb.keep.notices")) draw();
+    if (event.key && event.key.startsWith("sb.keep.notices")) list();
   });
   events.on("notice", (notice, id) => {
     const kept = keep.get("notices", []);
@@ -36,34 +69,73 @@ export function start() {
     const text = describe(notice);
     keep.set("notices", [{ id, text, url: notice.url || "", time: Date.now() }, ...kept].slice(0, MAX));
     keep.set("notices.unread", keep.get("notices.unread", 0) + 1);
-    toast(text);
-    draw();
+    toast(plain(text), "info", [], () => openList(true));
+    list();
   });
-  bell.addEventListener("click", () => {
-    panel.hidden = !panel.hidden;
-    bell.setAttribute("aria-expanded", String(!panel.hidden));
-    if (!panel.hidden) keep.set("notices.unread", 0);
-    draw();
+  bell.addEventListener("click", () => openList(panel.hidden));
+  panel.addEventListener("click", (event) => {             // a link followed: the list goes
+    if (event.target.closest && event.target.closest("a")) openList(false);
   });
-  draw();
+  addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !panel.hidden) openList(false);
+  });
+  document.addEventListener("click", (event) => {         // a tap anywhere else closes it (the path: a toast tapped
+    const path = event.composedPath();                     // is gone from the page by now)
+    if (!panel.hidden && ![panel, bell, slot].some((el) => path.includes(el))) openList(false);
+  });
+  addEventListener("blur", () => openList(false));       // a tap into the page's frame
+  list();
+}
+
+function openList(open) {
+  panel.hidden = !open;
+  bell.setAttribute("aria-expanded", String(open));
+  if (open) {
+    keep.set("notices.unread", 0);
+    for (const t of up.filter((t) => t.open)) t.remove();   // the notices' own toasts: the list has them all
+  }
+  list();
 }
 
 function describe(notice) {
   return notice.title || notice.text || notice.body || notice.message || "Something needs your attention";
 }
 
-function draw() {
+function list() {
   const kept = keep.get("notices", []);
   const unread = keep.get("notices.unread", 0);
-  count.textContent = unread ? ` ${unread}` : "";
+  bell.textContent = unread ? `Notifications (${unread})` : "Notifications";
+  bell.classList.toggle("unread", unread > 0);
   if (panel.hidden) return;
   panel.replaceChildren(
-    h("div", { class: "panel-head" },
-      h("h2", {}, "Notices"),
-      kept.length ? h("button", { type: "button", class: "ghost", onclick: () => { keep.set("notices", []); draw(); } }, "Clear") : null),
     kept.length
-      ? h("ul", { class: "list" }, kept.map((n) => h("li", {},
-        n.url ? h("a", { href: n.url }, n.text) : n.text,
-        h("span", { class: "muted time" }, new Date(n.time).toLocaleString()))))
-      : h("p", { class: "muted" }, "Nothing yet."));
+      ? h("ul", {}, kept.map((n) => h("li", {},
+        h("span", { class: "notice-time" }, when(n.time)),
+        GOES.test(n.url || "") && !n.text.match(LINK) ? h("a", { href: n.url }, n.text) : h("span", {}, linked(n.text)))))
+      : h("p", { class: "notice-none" }, "Nothing yet."),
+    ...(kept.length ? [h("button", { type: "button", class: "bar-text notice-clear", onclick: () => { keep.set("notices", []); list(); } }, "Clear")] : []));
+}
+
+// A notice's text with its [label](address) links made links: only to a page here or to a site, which opens in a
+// new tab; any other is left as it was written. Text stays text (h puts it in as text).
+function linked(text) {
+  const out = [];
+  let at = 0;
+  for (const m of text.matchAll(LINK)) {
+    out.push(text.slice(at, m.index), GOES.test(m[2])
+      ? h("a", m[2].startsWith("/") ? { href: m[2] } : { href: m[2], target: "_blank", rel: "noopener noreferrer" }, m[1]) : m[0]);
+    at = m.index + m[0].length;
+  }
+  out.push(text.slice(at));
+  return out;
+}
+
+// The same without the addresses, for a toast (a tap on it opens the list, where the links are).
+const plain = (text) => text.replace(LINK, (whole, label, href) => (GOES.test(href) ? label : whole));
+
+// "14:05" today, "Nov 30 14:05" before.
+function when(time) {
+  const d = new Date(time);
+  const clock = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return d.toDateString() === new Date().toDateString() ? clock : `${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${clock}`;
 }

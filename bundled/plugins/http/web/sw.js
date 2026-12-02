@@ -3,11 +3,11 @@
 // so are the kit's, until v1 is settled (then they never change, and the cache alone answers them: KIT_SETTLED);
 // /api and pages' own files are never touched,
 // and neither is a page's frame (an opaque origin this worker does not serve).
-const VERSION = "sb-shell-6";
+const VERSION = "sb-shell-7";
 const KIT_SETTLED = false;
 const SHELL = [
-  "/", "/manifest.webmanifest", "/icon.svg", "/shell/shell.css",
-  "/shell/main.js", "/shell/dom.js", "/shell/api.js", "/shell/events.js", "/shell/router.js", "/shell/keep.js",
+  "/", "/manifest.webmanifest", "/favicon.ico", "/icon.png", "/kit/v1/fonts/jetbrains-mono-400.woff2",
+  "/kit/v1/fonts/jetbrains-mono-600.woff2", "/shell/shell.css", "/shell/main.js", "/shell/bar.js", "/shell/dom.js", "/shell/api.js", "/shell/events.js", "/shell/router.js", "/shell/keep.js",
   "/shell/dialogs.js", "/shell/picker.js", "/shell/notices.js", "/shell/home.js",
   "/kit/v1/dom.js", "/kit/v1/form.js", "/kit/v1/form.css", "/kit/v1/base.css",
   "/shell/frames.js", "/shell/frame.html", "/shell/sb.js", "/shell/streams.js",
@@ -58,12 +58,24 @@ function tell() {
   self.clients.matchAll({ type: "window" }).then((tabs) => tabs.forEach((tab) => tab.postMessage({ type: "sb/shell-updated" })));
 }
 
+// The server said the shell's files changed ("web_changed"; every open tab asks, so one refresh serves them all):
+// fetch them all into the cache now, and tell the tabs if any differs, so a reload is drawn from the new ones.
+let refreshing = null;
+self.addEventListener("message", (event) => {
+  if (!event.data || event.data.type !== "sb/refresh") return;
+  refreshing = refreshing || Promise.all(SHELL.map((path) => caches.match(path).then((hit) => fetchAndKeep(new Request(path))
+    .then((reply) => Boolean(hit && reply.ok && reply.headers.get("ETag") !== hit.headers.get("ETag"))))
+    .catch(() => false)))
+    .then((changed) => changed.includes(true) && tell())
+    .finally(() => { refreshing = null; });
+  event.waitUntil(refreshing);
+});
+
+// Into the cache before it is handed back: a reload right after a refresh must find the new copy.
 function fetchAndKeep(request) {
   return fetch(request).then((reply) => {
-    if (reply.ok) {
-      const copy = reply.clone();
-      caches.open(VERSION).then((cache) => cache.put(request, copy));
-    }
-    return reply;
+    if (!reply.ok) return reply;
+    const copy = reply.clone();
+    return caches.open(VERSION).then((cache) => cache.put(request, copy)).then(() => reply, () => reply);
   });
 }

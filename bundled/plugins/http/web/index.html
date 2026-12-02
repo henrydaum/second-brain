@@ -5,28 +5,31 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#161616" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Second Brain">
 <title>Second Brain</title>
 <link rel="manifest" href="/manifest.webmanifest">
-<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="preload" href="/kit/v1/fonts/jetbrains-mono-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/kit/v1/form.css">
 <link rel="stylesheet" href="/shell/shell.css">
 <script type="module" src="/shell/main.js"></script>
 </head>
 <body>
 <header class="bar">
-  <a class="home" href="/" aria-label="Home">Second Brain</a>
-  <a class="bar-link" href="/settings">Settings</a>
-  <span id="connection" class="connection" role="status" aria-live="polite"></span>
-  <button id="bell" class="bell secondary" type="button" aria-controls="notices" aria-expanded="false">Notices<span id="bell-count" class="count"></span></button>
+  <nav id="crumbs" class="crumbs" aria-label="Where you are"><ol><li><a href="/">Home</a></li></ol></nav>
+  <div class="bar-end">
+    <span id="connection" class="connection" role="status" aria-live="polite"></span>
+    <span id="toast" class="bar-toast" aria-live="polite" hidden></span>
+    <button id="bell" class="bar-text bell" type="button" aria-controls="notices" aria-expanded="false">Notifications</button>
+  </div>
 </header>
 <main id="app"></main>
-<aside id="notices" class="panel" aria-label="Notices" hidden></aside>
+<aside id="notices" class="notices" aria-label="Notifications" hidden></aside>
 <div id="dialog-layer" class="layer" hidden></div>
-<div id="toasts" class="toasts" aria-live="polite"></div>
 </body>
 </html>

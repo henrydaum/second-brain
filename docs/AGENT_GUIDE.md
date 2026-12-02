@@ -234,7 +234,8 @@ Things to know about this harness:
   `POST /api/<capability>/<method>` with the arguments as a JSON object,
   for a listed set of the kernel's own calls (settings, approval modes,
   plugins) — its routes are in `sdk.plugins.describe("http")`, or the
-  docstring of `bundled/plugins/http/plugin.py`. A plugin may have web
+  docstring of `bundled/plugins/http/plugin.py`; `docs/HTTP.md` is the
+  full reference for writing pages. A plugin may have web
   pages: a folder plugin's `pages/<page>/index.html` (with any scripts,
   styles and images beside it) opens at `/<plugin>/<page>`, in a sandboxed
   frame with no network. Its script calls the plugin through
@@ -247,7 +248,14 @@ Things to know about this harness:
   {args}))`; leaving the loop stops it. Mark one `shared=True` when it
   is news from now on (a follow), so every page following it shares one
   reading. One that ends with code "interrupted" lost items while the
-  device was away: open it again.
+  device was away: open it again. A page that shows one of several
+  things (a conversation, a folder) puts which in its address with
+  `sb.go("?c=5")`, so a reload or back comes back to it: it reads the
+  address from `(await sb.ready()).url.search`, and follows back and
+  forward in `sb.on("address", ({search}) => ...)`. The shell's bar
+  shows Home > the page's title; `sb.crumbs(["Trip planning"])` adds
+  the page's own levels after it (`{label, search: "?c=5"}` for one
+  that links back to an address).
   Put results in with `textContent`, never `innerHTML`. The kit has
   `h()` (`/kit/v1/dom.js`) and fields drawn from a settings schema
   (`/kit/v1/form.js`). The http plugin's own Settings page

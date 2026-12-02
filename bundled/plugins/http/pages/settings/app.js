@@ -3,6 +3,7 @@
 // An unsaved edit is kept with sb.keep, so a reload keeps it; a secret is never kept, nor ever sent here.
 // A setting changed elsewhere (another tab or device, the console, a plugin) is drawn again when the shell says so
 // (sb.on("changed")); an edit not yet saved stays, as a draft.
+// /settings?key=plugin.setting opens at that setting: in view, marked, named in the bar (a notice links there).
 
 import { h } from "/kit/v1/dom.js";
 import { field, labelled } from "/kit/v1/form.js";
@@ -35,9 +36,24 @@ async function load() {
   }
 }
 
-await sb.ready();
+const { url } = await sb.ready();
 await load();
+aim(url.search);
 sb.on("changed", load);
+sb.on("address", ({ search }) => aim(search));
+
+// The setting ?key= names: scrolled to and marked, its field focused where there is a keyboard to type with.
+function aim(search) {
+  const key = new URLSearchParams(search).get("key") || "";
+  for (const el of box.querySelectorAll(".setting.aimed")) el.classList.remove("aimed");
+  const known = rows.get(key);
+  sb.crumbs(known ? [key] : []);
+  if (!known) return;
+  known.row.classList.add("aimed");
+  known.row.scrollIntoView({ block: "center" });
+  const input = known.row.querySelector("input, select, textarea");
+  if (input && matchMedia("(pointer: fine)").matches) input.focus({ preventScroll: true });
+}
 
 function plugin(p) {
   return h("section", { class: "plugin" },

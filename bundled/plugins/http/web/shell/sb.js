@@ -10,6 +10,16 @@
 //                                item by item as it makes them. Leaving the loop early (break, return) stops it. It
 //                                ends with an Error as a call fails; code "interrupted" if this device lost touch
 //                                and items were lost: open it again (and read again what the page shows)
+//   sb.go(search, {replace})     this page's own address: the query string after its path ("?c=5"; "" for none), so a
+//                                reload, back and forward, and a copied link come back to what it shows. A new entry
+//                                in the history, or replace: true for none. The page is not reloaded; sb.ready().url
+//                                .search gives the address it was opened at
+//   sb.on("address", fn)         fn({search}) when back or forward (or a link to this page) changes its address. A
+//                                page that listens is told and keeps running; one that does not is loaded again at the
+//                                new address
+//   sb.crumbs([label | {label, search}])   this page's own levels in the bar's breadcrumbs, after its title (Home >
+//                                page > ...); the last is where the person is. One with a search ("?c=5")
+//                                is a link to this page at that address, as sb.go. sb.crumbs([]) for none
 //   sb.open(url)                 "/plugin/page" goes there in the shell; an outside address opens in a new tab
 //   await sb.panel("/plugin/page")   that page as a popup over this one (any plugin's: it calls its own plugin);
 //                                resolves when the person closes it, with {ready}: the ms until its page was ready,
@@ -31,6 +41,13 @@
 // Links: <a href="/plugin/page"> goes there in the shell, like sb.open.
 (function () {
   "use strict";
+  // WebRTC reaches servers no Content-Security-Policy names: taken away, so a careless page has no way out but sb.
+  // (A determined one can still leak what its own plugin gives it: docs/HTTP.md, "How a page is boxed".)
+  ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel"].forEach(function (name) {
+    try {
+      delete window[name];
+    } catch (e) { /* not there */ }
+  });
   var pending = new Map();
   var next = 0;
   var kept = {};
@@ -184,14 +201,20 @@
     ready: function () { return ready; },
     call: function (name, args) { return request("tools/call", { name: String(name), arguments: args || {} }); },
     stream: stream,
+    go: function (search, options) {
+      return request("sb/go", { search: search == null ? "" : String(search), replace: Boolean(options && options.replace) });
+    },
+    crumbs: function (list) { return request("sb/crumbs", { crumbs: list || [] }); },
     open: function (url) { return request("ui/open-link", { url: String(url) }); },
     panel: function (path) { return request("sb/panel", { path: String(path) }); },
     close: function () { return request("sb/close", {}); },
     on: function (type, fn) {
       type = String(type);
       (listeners[type] = listeners[type] || []).push(fn);
+      if (type === "address") tell("sb/listen", { type: type });
       return function () {
         listeners[type] = (listeners[type] || []).filter(function (f) { return f !== fn; });
+        if (type === "address" && !listeners[type].length) tell("sb/listen", { type: type, off: true });
       };
     },
     pick: function (kind, start) { return request("sb/pick", { kind: String(kind), start: start ? String(start) : "" }); },

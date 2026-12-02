@@ -4,13 +4,15 @@
 // it. Each reading here is a "member", with the number of the next item it expects.
 //
 // After a reconnect (or another tab took the connection over), the new connection's "hello" arrives: every member
-// is claimed for it. Items sent to the old one are lost, so a member whose stream went past what it saw, or whose
-// stream is gone, ends with the code "interrupted": its page opens it again (and reads again what it shows).
+// is claimed for it, with the next item it expects, and the server sends again what went to the old one (it keeps
+// each stream's last 1,000 items), and the end if it came meanwhile. Only a member whose stream is gone, or went
+// further than that, ends with the code "interrupted": its page opens it again (and reads again what it shows).
+// A tab that closes leaves its streams as it goes.
 
 import { claimStreams, leaveStream, newId, openStream, CallError } from "./api.js";
 import * as events from "./events.js";
 
-const EARLY = 200;                    // items kept for a stream whose opening has not answered yet
+const EARLY = 200;                    // a stream's last events kept a while, for an opening that has not answered yet
 const members = new Map();            // member -> {id: the stream's, next: the n expected, sink: {items(list), end(error)}}
 const early = new Map();              // stream id -> its events that came before the open answered
 let connection = "";
@@ -25,23 +27,42 @@ export function start() {
   });
   events.on("stream", route);
   events.on("stream_end", route);
+  addEventListener("pagehide", () => {
+    for (const [member, m] of members) leaveStream(m.id, member, true).catch(() => {});
+  });
+  addEventListener("pageshow", (event) => {          // back from the browser's cache: what it read was left at pagehide
+    if (event.persisted) for (const member of [...members.keys()]) stop(member, "the page was put away");
+  });
+}
+
+function nextHello() {
+  return new Promise((resolve, reject) => {
+    waiting.push(resolve);
+    setTimeout(() => reject(new CallError("Second Brain could not be reached", "unreachable", 0)), 20000);
+  });
 }
 
 // Open 'method' of 'plugin' as a stream for a page: resolves to its member, once it reads; the sink gets its
 // items, then end(error or null). Rejects as a call does (not found, refused, busy).
 export async function open(plugin, method, args, sink) {
-  if (!connection) {
-    await new Promise((resolve, reject) => {
-      waiting.push(resolve);
-      setTimeout(() => reject(new CallError("Second Brain could not be reached", "unreachable", 0)), 20000);
-    });
+  for (let tried = false; ; tried = true) {
+    if (!connection) await nextHello();
+    const member = newId();
+    const sent = connection;
+    let opened;
+    try {
+      opened = await openStream(plugin, method, args, sent, member);
+    } catch (error) {
+      if (error.code !== "not_connected" || tried) throw error;
+      if (connection === sent) await nextHello();      // that connection just died: open on the next one
+      continue;
+    }
+    const m = { id: opened.id, next: opened.n, sink };
+    members.set(member, m);
+    for (const event of early.get(opened.id) || []) if (members.has(member)) take(member, m, event);
+    if (connection !== sent && members.has(member)) claim([member]);   // the connection changed while it opened
+    return member;
   }
-  const member = newId();
-  const { id, n } = await openStream(plugin, method, args, connection, member);
-  const m = { id, next: n, sink };
-  members.set(member, m);
-  for (const event of early.get(id) || []) if (members.has(member)) take(member, m, event);
-  return member;
 }
 
 // The page stopped reading (its loop ended early, or the page went away).
@@ -53,19 +74,14 @@ export function close(member) {
 }
 
 function route(event) {
-  let mine = false;
-  for (const [member, m] of [...members]) {
-    if (m.id === event.id) {
-      mine = true;
-      take(member, m, event);
-    }
+  for (const [member, m] of [...members]) if (m.id === event.id) take(member, m, event);
+  let kept = early.get(event.id);                      // for an opening of this tab's that has not answered yet
+  if (!kept) {
+    early.set(event.id, kept = []);
+    setTimeout(() => early.delete(event.id), 10000);
   }
-  if (!mine) {                                         // perhaps an opening of ours that has not answered yet
-    const kept = early.get(event.id) || [];
-    if (!kept.length) setTimeout(() => early.delete(event.id), 10000);
-    if (kept.length < EARLY) kept.push(event);
-    early.set(event.id, kept);
-  }
+  kept.push(event);
+  if (kept.length > EARLY) kept.shift();
 }
 
 function take(member, m, event) {
@@ -86,21 +102,21 @@ function stop(member, why) {
   m.sink.end({ message: `the stream was interrupted: ${why}; open it again`, code: "interrupted" });
 }
 
-// A new connection: every stream read here comes on it from now on.
-async function claim() {
-  if (!members.size) return;
-  const asked = Object.fromEntries([...members].map(([member, m]) => [member, m.id]));
-  let found;
+// A new connection: every stream read here (or only these members) comes on it from now on, from what it missed.
+async function claim(only) {
+  const asked = {};
+  for (const [member, m] of members) if (!only || only.includes(member)) asked[member] = { id: m.id, next: m.next };
+  if (!Object.keys(asked).length) return;
+  const sent = connection;
+  let found = null;
   try {
-    found = (await claimStreams(connection, asked)).streams;
+    found = (await claimStreams(sent, asked)).streams;
   } catch {
-    for (const member of Object.keys(asked)) stop(member, "Second Brain could not be reached");
-    return;
+    found = null;
   }
-  for (const [member, n] of Object.entries(found)) {
-    const m = members.get(member);
-    if (!m) continue;
-    if (n === null) stop(member, "it ended or was closed while the connection was down");
-    else if (n > m.next) stop(member, "items were sent while the connection was down");
+  if (connection !== sent) return claim(only);         // it changed again meanwhile: claim them on the newest
+  for (const member of Object.keys(asked)) {
+    if (!found) stop(member, "Second Brain could not be reached");
+    else if (!found[member]) stop(member, "it went on past what Second Brain keeps, or was closed, while the connection changed");
   }
 }

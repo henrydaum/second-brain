@@ -3,6 +3,10 @@
    step 3 (docs/WEB_PLAN.md, "The look"). Nothing is !important, so a page overrides any of it on purpose. */
 @import url("form.css");
 
+/* JetBrains Mono (fonts/, SIL Open Font License: fonts/OFL.txt), first in --sb-font-mono: the bar's font. */
+@font-face { font-family: "JetBrains Mono"; src: url("fonts/jetbrains-mono-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url("fonts/jetbrains-mono-600.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+
 * { box-sizing: border-box; }
 h1 { font-size: 1.5rem; margin: 0 0 1rem; }
 h2 { font-size: 1.05rem; margin: 0 0 0.5rem; }

@@ -2,6 +2,7 @@
 // address names. docs/WEB_PLAN.md, "The shell".
 
 import * as api from "./api.js";
+import { crumbs } from "./bar.js";
 import * as dialogs from "./dialogs.js";
 import * as events from "./events.js";
 import * as frames from "./frames.js";
@@ -20,13 +21,43 @@ api.takeTokenFromUrl();
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("/sw.js").catch((error) => console.warn("no service worker:", error));
   // This tab was drawn from the device's copy of the shell, and the server has a newer one (now kept for next time).
-  let offered = null;
   navigator.serviceWorker.addEventListener("message", (event) => {
-    if (event.data && event.data.type === "sb/shell-updated" && !(offered && offered.isConnected)) {
-      offered = notices.toast("Second Brain's web app was updated.", "info", [{ label: "Reload", run: () => location.reload() }]);
-    }
+    if (event.data && event.data.type === "sb/shell-updated") offerReload();
+  });
+  // A new service worker took over (sw.js itself changed): it starts from the server's copy of everything.
+  let had = Boolean(navigator.serviceWorker.controller);
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (had) offerReload();
+    had = true;
   });
 }
+
+let offered = null;
+function offerReload() {
+  if (!(offered && offered.isConnected)) {
+    offered = notices.toast("Second Brain's web app was updated.", "info", [{ label: "Reload", run: () => location.reload() }]);
+  }
+}
+
+// The server says what the shell's files are (in every "hello") and when they change ("web_changed"): this tab has
+// them fetched into the device's copy at once, and offers a reload when one differs (above). Without a service
+// worker a reload fetches them anyway.
+let web = "";
+function webIs(stamp) {
+  if (!stamp || stamp === web) return;
+  const first = !web;
+  web = stamp;
+  if (first) return;                  // what the server had when this tab connected: the load itself checked that
+  const worker = navigator.serviceWorker && navigator.serviceWorker.controller;
+  if (worker) {
+    worker.postMessage({ type: "sb/refresh" });
+    navigator.serviceWorker.getRegistration().then((r) => r && r.update()).catch(() => {});
+  } else {
+    offerReload();
+  }
+}
+events.on("hello", (hello) => webIs(hello.web));
+events.on("web_changed", (event) => webIs(event.web));
 
 // "/" is Home; "/<plugin>/<page>" is that plugin's page, in a frame; anything else is not found.
 function render(path) {
@@ -40,8 +71,13 @@ function render(path) {
   });
   if (parts.length === 2) return frames.show(app, parts[0], parts[1], location.search);
   frames.close();
-  if (path === "/") home(app);
-  else notFound(app, path);
+  if (path === "/") {
+    crumbs([{ label: "Home" }]);
+    home(app);
+  } else {
+    crumbs([{ label: "Home", href: "/" }, { label: "Not found" }]);
+    notFound(app, path);
+  }
 }
 
 function begin() {

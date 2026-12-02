@@ -14,12 +14,13 @@
 // note saying so; the page comes back by itself when its plugin runs again.
 
 import { frameKey, pageCall, pageError, pageStamp, pages, CallError } from "./api.js";
+import { crumbs } from "./bar.js";
 import { h } from "./dom.js";
 import * as events from "./events.js";
 import * as keep from "./keep.js";
 import { toast } from "./notices.js";
 import { pick } from "./picker.js";
-import { go } from "./router.js";
+import { go, mark } from "./router.js";
 import * as streams from "./streams.js";
 
 const MAX_PENDING = 64;               // calls one frame may have waiting at once
@@ -27,11 +28,17 @@ const MAX_STREAMS = 8;                // streams one frame may read at once
 const KEEP_PANELS = 3;                // popup frames kept alive after they close
 const CHANGE_GAP = 1000;              // ms between two "changed" told to one page: a page whose reads write (a loop)
                                       // reads once a second, not without end
+const MAX_ADDRESS = 2000;             // characters in a page's query string (sb.go)
+const MAX_KEEP = 256 * 1024;          // characters one page may keep on this device (sb.keep), keys and values
+const MAX_CRUMBS = 8;                 // a page's own breadcrumbs (sb.crumbs), after its title
+const MAX_ERRORS = 5;                 // a page's errors written to the log; the rest are dropped
+const NAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/;      // a plugin's or a page's name, as the server checks it
 const START_WAIT = 10000;             // ms a page has to start (its sb.js to say hello) before it is covered
 export const SHORT = { "/settings": ["http", "settings"] };    // short addresses for the http plugin's own pages
 
 // A box is one live frame: {where: "page" | "panel", plugin, page, search, frame, html, title, sent, pending, stamp,
-// updated (its "was updated" toast), started (its page said hello), cover and covered ("start" or "stopped"), the
+// updated (its "was updated" toast), started (its page said hello), addressed (it follows its own address), crumbs
+// (its own breadcrumbs: [{label, search}], search null for no link), cover and covered ("start" or "stopped"), the
 // "changed" not yet told (reason, timer, toldAt), errors, and for a panel: path, waiters (who awaits its closing),
 // asked (when opened), ready (ms from asking to the page's sb.ready, the first time)}.
 const boxes = new Set();
@@ -44,7 +51,7 @@ let layer, sheet, heading, body;      // the popup's place, made once
 // then the kit's base sheet, before its own styles.
 const THEME = `:root{color-scheme:light dark;--sb-bg:#fff;--sb-card:#f5f5f5;--sb-fg:#161616;--sb-muted:#6b6b6b;
 --sb-line:rgba(0,0,0,.12);--sb-accent:#161616;--sb-accent-fg:#fff;--sb-bad:#c62828;--sb-radius:10px;
---sb-font:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--sb-font-mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+--sb-font:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--sb-font-mono:"JetBrains Mono",ui-monospace,"SF Mono",Menlo,Consolas,monospace}
 @media (prefers-color-scheme:dark){:root{--sb-bg:#161616;--sb-card:#222;--sb-fg:#ededed;--sb-muted:#9a9a9a;
 --sb-line:rgba(255,255,255,.14);--sb-accent:#ededed;--sb-accent-fg:#161616;--sb-bad:#ef5350}}
 body{margin:0;background:var(--sb-bg);color:var(--sb-fg);font:15px/1.6 var(--sb-font)}`;
@@ -87,7 +94,7 @@ export function start() {
 
 function box(where, plugin, page, search) {
   return { where, plugin, page, search, frame: null, html: "", title: page, sent: false, pending: 0, stamp: "",
-    updated: null, started: false, cover: null, covered: "", reason: "", timer: 0, toldAt: 0, errors: 0,
+    updated: null, started: false, crumbs: [], cover: null, covered: "", reason: "", timer: 0, toldAt: 0, errors: 0,
     streams: new Map() };              // the page's name for a stream it reads -> its member here ("" while opening)
 }
 
@@ -128,6 +135,7 @@ function drop(b) {
 function reload(b) {
   if (b.where === "page") return show(b.app, b.plugin, b.page, b.search);
   const waiters = b.waiters || [];
+  const path = `/${b.plugin}/${b.page}${b.search}`;          // where sb.go left it
   const open = b === shown;
   b.waiters = [];
   if (open) {
@@ -136,7 +144,7 @@ function reload(b) {
   }
   panels.delete(b.path);
   drop(b);
-  if (open) openPanel(b.path, waiters).catch(() => {});
+  if (open) openPanel(path, waiters).catch(() => {});
 }
 
 // sb.js and the page's folder first in its <head>, then the theme, so the page's own styles come after it.
@@ -152,11 +160,19 @@ function prepare(html, base) {
 // --- the page --------------------------------------------------------------------------------------
 
 export async function show(app, plugin, page, search) {
+  const b = current;
+  if (b && b.plugin === plugin && b.page === page && b.search !== search && b.addressed && b.started && !b.covered) {
+    closePanel();                        // the page follows its own address (sb.on("address")): told, not reloaded
+    b.search = search;
+    post(b, "sb/event", { type: "address", search });
+    return;
+  }
   closePanel();
   drop(current);
   const mine = box("page", plugin, page, search);
   mine.app = app;
   current = mine;
+  where(mine);
   document.body.classList.add("framed");
   const holder = h("div", { class: "page-holder" }, h("p", { class: "muted" }, "Loading..."));
   app.replaceChildren(holder);
@@ -173,7 +189,29 @@ export async function show(app, plugin, page, search) {
   }
   if (current !== mine) return drop(mine);
   document.title = `${mine.title} - Second Brain`;
+  where(mine);
   holder.replaceChildren(mine.frame);
+}
+
+// The bar's breadcrumbs for the page on screen: Home > its title > its own. Only places one can go: a plugin is not
+// a page, so it is not one of them.
+function where(b) {
+  if (b !== current) return;
+  const path = Object.keys(SHORT).find((k) => SHORT[k][0] === b.plugin && SHORT[k][1] === b.page) || `/${b.plugin}/${b.page}`;
+  crumbs([{ label: "Home", href: "/" }, { label: b.title, href: path },
+    ...b.crumbs.map((c) => ({ label: c.label, href: c.search === null ? "" : path + c.search }))]);
+}
+
+// A page's query string ("?c=5", "" for none), as the address bar spells it; throws if it cannot be one.
+function query(search) {
+  search = String(search || "");
+  if (search && !search.startsWith("?")) {
+    throw new CallError(`${search} is not a query string: give one like "?c=5" ("" for none)`, "invalid_argument", 0);
+  }
+  if (search.length > MAX_ADDRESS) throw new CallError(`an address is at most ${MAX_ADDRESS} characters`, "invalid_argument", 0);
+  const url = new URL(search || "?", location.origin);
+  if (url.searchParams.has("token")) throw new CallError("a page's address cannot carry a token", "invalid_argument", 0);
+  return url.search;
 }
 
 // The shell draws something else: no page is on screen.
@@ -192,7 +230,9 @@ export function close() {
 async function openPanel(path, waiters = []) {
   const url = new URL(path, location.origin);
   const parts = SHORT[url.pathname] || url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
-  if (parts.length !== 2) throw new CallError(`${path} is not a page: give "/plugin/page"`, "invalid_argument", 0);
+  if (parts.length !== 2 || !parts.every((p) => NAME.test(p))) {
+    throw new CallError('that is not a page: give "/plugin/page"', "invalid_argument", 0);
+  }
   const id = `/${parts[0]}/${parts[1]}${url.search}`;
   let b = panels.get(id);
   if (b) {
@@ -204,7 +244,7 @@ async function openPanel(path, waiters = []) {
     try {
       await fill(b);
     } catch (error) {
-      toast(`${path}: ${error.message}`, "error");
+      toast(`/${parts[0]}/${parts[1]}: ${error.message}`, "error");
       throw error;
     }
     body.append(b.frame);                // placed at once, and on screen: a frame made off screen draws late
@@ -285,8 +325,23 @@ function changed(b, reason) {
     b.toldAt = performance.now();
     const told = b.reason;
     b.reason = "";
-    b.frame.contentWindow.postMessage({ jsonrpc: "2.0", method: "sb/event", params: { type: "changed", reason: told } }, "*");
+    post(b, "sb/event", { type: "changed", reason: told });
   }, Math.max(0, b.toldAt + CHANGE_GAP - performance.now()));
+}
+
+// One question to the person at a time from a page (the picker, "open this link?"): another while one is up is refused.
+async function once(b, ask) {
+  if (b.asking) throw new CallError("the person is already being asked something for this page", "busy", 0);
+  b.asking = true;
+  try {
+    return await ask();
+  } finally {
+    b.asking = false;
+  }
+}
+
+function post(b, method, params) {
+  if (boxes.has(b) && b.frame.contentWindow) b.frame.contentWindow.postMessage({ jsonrpc: "2.0", method, params }, "*");
 }
 
 // After plugins changed: cover a page whose plugin stopped (or whose page is gone), and bring one back that runs
@@ -397,11 +452,13 @@ async function handle(b, method, params) {
     }
     case "ui/open-link": {
       const url = String(params.url || "");
-      if (/^\/(?!\/)/.test(url)) {
+      if (/^\/(?!\/)/.test(url) && !/^\/api(\/|\?|#|$)/.test(url)) {
         closePanel();
         go(url);
       } else if (/^https?:\/\//i.test(url)) {
-        if (confirm(`Open ${url} in a new tab?`)) window.open(url, "_blank", "noopener,noreferrer");
+        await once(b, () => {                 // one question at a time: a page cannot stack them
+          if (confirm(`Open ${url} in a new tab?`)) window.open(url, "_blank", "noopener,noreferrer");
+        });
       } else {
         throw new CallError(`cannot open ${url}: give a path like /plugin/page, or an http(s) address`, "invalid_argument", 0);
       }
@@ -419,10 +476,11 @@ async function handle(b, method, params) {
       recheck(b);
       return {};
     case "sb/error": {
-      const message = String(params.message || "an error");
+      if (++b.errors > MAX_ERRORS) return {};          // sb.js stops at 5 too; a page posting its own is cut here
+      const message = String(params.message || "an error").slice(0, 500);
       console.warn(`/${b.plugin}/${b.page}:`, message);
       pageError(b.plugin, b.page, message).catch(() => {});
-      if (!b.errors++) toast(`${b.title}: ${message}`, "error", [{ label: "Reload", run: () => reload(b) }]);
+      if (b.errors === 1) toast(`${b.title}: ${message}`, "error", [{ label: "Reload", run: () => reload(b) }]);
       return {};
     }
     case "sb/stream": {
@@ -463,13 +521,47 @@ async function handle(b, method, params) {
       if (member) b.streams.delete(String(params.stream));
       return {};
     }
+    case "sb/go": {
+      // The page's own address: the query string after its path, so a reload, back and forward, and a link copied
+      // from the address bar come back to what it shows. A popup has no address bar: it is only remembered.
+      const search = query(params.search);
+      b.search = search;
+      if (b === current) mark(location.pathname + search, Boolean(params.replace));
+      return {};
+    }
+    case "sb/crumbs": {
+      // The page's own levels after its title (a conversation's name, a folder): the last is where the person is.
+      const list = Array.isArray(params.crumbs) ? params.crumbs : [];
+      if (list.length > MAX_CRUMBS) throw new CallError(`a page has at most ${MAX_CRUMBS} crumbs of its own`, "too_many", 0);
+      b.crumbs = list.map((c) => {
+        const label = String((c && typeof c === "object" ? c.label : c) ?? "").trim().slice(0, 100);
+        if (!label) throw new CallError('a crumb is a label, or {label, search: "?c=5"}', "invalid_argument", 0);
+        return { label, search: c && typeof c === "object" && c.search != null ? query(c.search) : null };
+      });
+      where(b);
+      return {};
+    }
+    case "sb/listen":
+      if (params.type === "address") b.addressed = !params.off;
+      return {};
     case "sb/pick": {
       if (params.kind !== "file" && params.kind !== "folder") throw new CallError('pick a "file" or a "folder"', "invalid_argument", 0);
-      return pick(params.kind, String(params.start || ""));
+      return once(b, () => pick(params.kind, String(params.start || "")));
     }
-    case "sb/keep":
-      keep.set(prefix + String(params.key), params.drop ? undefined : params.value);
+    case "sb/keep": {
+      const key = prefix + String(params.key);
+      if (!params.drop) {
+        let size = key.length + JSON.stringify(params.value ?? null).length;
+        for (const k of keep.keys(prefix)) if (k !== key) size += k.length + JSON.stringify(keep.get(k) ?? null).length;
+        if (size > MAX_KEEP) {                // the device's storage is shared with the shell's own drafts and token
+          if (!b.overKept) pageError(b.plugin, b.page, `sb.keep: over ${MAX_KEEP} characters kept; '${params.key}' was not`).catch(() => {});
+          b.overKept = true;
+          return {};
+        }
+      }
+      keep.set(key, params.drop ? undefined : params.value);
       return {};
+    }
     default:
       throw new CallError(`the shell has no method ${method}`, "not_found", 0);
   }

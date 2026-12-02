@@ -1,6 +1,7 @@
 """The HTTP front end: Second Brain's web shell, its event stream and the kernel's own calls, over a port on this computer.
 
-It requires nothing and knows no other plugin by name: it is the root of the web front end (docs/WEB_PLAN.md).
+It requires nothing and knows no other plugin by name: it is the root of the web front end. docs/HTTP.md is the map of
+it as built, with the page author's reference; docs/WEB_PLAN.md is the plan and why.
 The kernel listens on 127.0.0.1 (sdk.net.listen) and calls _request for each request; everything here is routing.
 
 The shell, which holds no secrets and needs no token:
@@ -11,7 +12,8 @@ The shell, which holds no secrets and needs no token:
     GET  /kit/v1/<file>             the kit pages use (web/kit/v1/): dom.js (h, which puts text in as text), form.js
                                     (fields drawn from a schema, as the dialogs and the settings page draw them),
                                     base.css. Versioned; checked with an ETag until v1 is settled, then cached forever
-    GET  /sw.js, /manifest.webmanifest, /icon.svg     the service worker and what makes the site installable
+    GET  /sw.js, /manifest.webmanifest, /favicon.ico, /icon.png     the service worker, and what makes the site
+                                    installable: the logo is one icon for every page
     GET  /shell/frame.html          the document every page runs in: sandboxed (an opaque origin), with no network
 
 Pages. A plugin's page is a folder of plain files in its own folder, pages/<page>/ with an index.html, and the person
@@ -49,14 +51,16 @@ The API, JSON in and JSON out:
                                                 the first and gets its items from then on
     POST /api/streams/<id>/leave {member}       stop reading; a stream nobody reads is closed (the generator's finally
                                                 runs)
-    POST /api/streams/claim {connection, members: {member: id}}    after a reconnect: the streams' items come on this
-                                                connection now. {streams: {member: n, or null if it is gone}}: an n
-                                                past the last item the device saw means some were lost on the way
+    POST /api/streams/claim {connection, members: {member: {id, next}}}    after a reconnect: the streams' items come
+                                                on this connection now, starting with what was sent from item 'next'
+                                                on while the device was away (the last 1,000 of each stream are kept),
+                                                and its end if it ended meanwhile. {streams: {member: true, or false if
+                                                it is gone or went past what is kept}}
 
-The bridge is one SDK call per request, for the kernel's own calls a client needs:
+The bridge is one SDK call per request, for the kernel's own calls a client needs. Always a POST, even for a call
+that takes nothing: a GET never acts (an <img> or a link could send one):
 
     POST /api/<capability>/<method>      {arguments by name}   {"value": ...}
-    GET  /api/<capability>/<method>                            the same, for a method that takes none
 
 It offers exactly these (the code names each, so the kernel grants them; anything else is 404 "not offered"):
     config      read {key?}, write {key, value}
@@ -68,7 +72,8 @@ It offers exactly these (the code names each, so the kernel grants them; anythin
     paths       get {name}
     app         restart, shutdown
 A POST may carry an "Idempotency-Key" header (the shell sends one with each call, the same when it tries again): a
-repeat of a key it saw in the last 10 minutes is not done again, and gets the first one's answer.
+repeat of a key it saw in the last 10 minutes is not done again, and gets the first one's answer; the same key with
+another body is refused.
 A call that fails answers {"error": message, "code": code} with a fitting status: 400 for bad arguments, 403 when
 the kernel refused it, 404 for what is not there, 409 busy, 503 unavailable. Every request counts as the person's own
 work (the kernel roots it at "user"): what needs approval asks through the stream.
@@ -84,8 +89,10 @@ The event stream. Every event is one "id:" line and one "data:" line of JSON wit
                   plugin's pages); heard from fs.write, write_bytes, delete, move and proc.run's 'changed'
     used          {"type": "used", "plugin"}: the plugin was used in a way that may change what its pages show (it
                   wrote a file or a setting, or one of its kind members was called): its open pages read again
+    web_changed   {"type": "web_changed", "web"}: the shell's own files changed; "web" is what they are now (a stamp,
+                  also in every "hello"): a device fetches them and offers a reload
 Live events have no id and "live": true; they are not kept, so a reconnect never replays them:
-    hello         {"type": "hello", "connection"}: the first on every connection; streams are opened and claimed for it
+    hello        {"type": "hello", "connection", "web"}: the first on every connection; streams are opened and claimed for it
     stream        {"type": "stream", "id", "n", "items"}: a stream's next items, n being the first one's number; only
                   to the connections reading it
     stream_end    {"type": "stream_end", "id", "error"?, "code"?}: it ended (with an error, if it failed). A device
@@ -95,9 +102,11 @@ A line starting with ":" is a keep-alive. Ids are "<series>.<n>": a client that 
 otherwise. The series changes when the plugin loads, so a device always takes a snapshot then.
 
 Who may call: any program on this computer, and pages served from localhost or 127.0.0.1 (or an origin in the setting
-allowed_origins); a page from anywhere else is refused, so a site you visit cannot drive Second Brain. A request must
-name this computer as its Host (127.0.0.1 or localhost). A page's frame has no origin of its own ("null"): it may
-fetch its own files under /pages, and nothing under /api.
+allowed_origins); a page from anywhere else is refused, so a site you visit cannot drive Second Brain. /api answers
+scripts only: a request a browser says an image, a script, a style or a frame made (Sec-Fetch-Dest) is refused, unless
+the person typed it. Nobody else may put the shell in a frame (frame-ancestors). A request must name this computer as
+its Host (127.0.0.1 or localhost). A page's frame has no origin of its own ("null"): it may fetch its own files under
+/pages, and nothing under /api.
 
 Kind defined here (open):
   page      a method a plugin's own pages may call through sb.call(name, args); any parameters, JSON in and out.
@@ -123,6 +132,7 @@ refuses every request until a reload or restart frees it.
 """
 
 import hashlib
+import hmac
 import json
 import posixpath
 import re
@@ -138,15 +148,16 @@ LOCAL = re.compile(r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$")
 STATUS = {"not_found": 404, "invalid_argument": 400, "illegal": 409, "busy": 409, "unavailable": 503, "too_many": 503}
 HERE = ("127.0.0.1", "localhost", "[::1]")       # the Host names that mean this computer
 BEAT = 15                        # seconds between keep-alives, which is also how soon a closed tab is noticed
+WEB_CHECK = 2                    # seconds between looks at the shell's own files (an editor's edit is not heard)
 RING = 2000                      # events kept for a device that reconnects
 MAX_FILE = 2 * 1024 * 1024       # bytes of one served file
 SEGMENT = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9._-]*$")      # one part of a file's path: no "..", nothing hidden
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
-         ".svg": "image/svg+xml", ".png": "image/png", ".json": "application/json",
-         ".webmanifest": "application/manifest+json"}
-AT_ROOT = ("sw.js", "manifest.webmanifest", "icon.svg")     # files served at / itself (a service worker's scope is its folder)
+         ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".json": "application/json",
+         ".webmanifest": "application/manifest+json", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8"}
+AT_ROOT = ("sw.js", "manifest.webmanifest", "favicon.ico", "icon.png")     # files served at / itself (a service worker's scope is its folder)
 SHELL_CSP = ("default-src 'self'; img-src 'self' data: blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; "
-             "form-action 'none'")
+             "form-action 'none'; frame-ancestors 'self'")
 # A page's frame (and a page file opened on its own): an opaque origin, its own folder and the shell's sb.js to load
 # from, and no network at all: everything goes through sb.js, to the shell, to the kernel.
 FRAME_CSP = ("sandbox allow-scripts allow-forms; default-src 'none'; script-src 'self' 'unsafe-inline'; "
@@ -157,9 +168,11 @@ KEY_LIFE = 3600                  # seconds a frame key lasts since it was last u
 USED_GAP = 0.2                   # seconds "used" events are collected for, so a burst of writes is one per plugin
 ONCE = 1000                      # Idempotency-Keys remembered (a device's call ids), the oldest forgotten first
 ONCE_LIFE = 600                  # seconds one is remembered
-ONCE_WAIT = 60                   # seconds a repeat waits for the first, still running, before it answers "busy"
+ONCE_WAIT = 330                  # seconds a repeat waits for the first, still running (a call may run 300), before
+                                 # it answers "busy"
 MAX_FLOWS = 16                   # pages' streams open at once: each is read on a thread of this plugin's (32 at most)
 LOST_GRACE = 30                  # seconds a stream waits for a device that lost its connection to claim it again
+FLOW_RING = 1000                 # a stream's last items kept, for a device whose connection changed to be sent again
 MAX_KEYS = 64                    # frame keys kept at once; the oldest goes first
 TITLE = re.compile(r"<title[^>]*>([^<]*)</title>", re.IGNORECASE)
 
@@ -195,7 +208,8 @@ class Http(Plugin):
         self._keys = {}                      # frame key -> {"plugin", "page", "folder", "until"}: one page's files
         self._streams = Lock()               # guards _subs, _seq and _ring, and keeps the events in order on every stream
         self._dialogs = {}                   # dialog id -> {"dialog", "done", "answer"}: asked here, not yet answered
-        self._subs = set()                   # the ids of the replies left open as event streams
+        self._subs = {}                      # the replies left open as event streams: id -> {"q": frames waiting
+                                             # to be sent, "busy": a thread is sending to it}
         self._series = secrets.token_hex(4)  # a new series each load: a device holding an id from another takes a snapshot
         self._seq = 0
         self._ring = deque(maxlen=RING)      # (n, frame) of the last events
@@ -205,8 +219,11 @@ class Http(Plugin):
         self._paged = set()                  # the plugins with a pages/ folder: the only ones whose use is told
         self._due, self._flushing = set(), False     # plugins used and not yet told; whether _flush is on its way
         self._done = {}                      # "path key" -> {"at", "done", "reply"}: POSTs with an Idempotency-Key
-        self._flows = {}                     # stream id -> {"key", "name", "shared", "stream", "n", "members"}: pages'
-                                             # streams being read; members: {member: {"conn", "lost"}}
+        self._flows = {}                     # stream id -> {"key", "name", "shared", "stream", "n", "members", "ring",
+                                             # "state", "end"}: pages' streams being read; members: {member: {"conn",
+                                             # "lost"}}; state: starting, open, closing (nobody reads it), ended (kept
+                                             # LOST_GRACE, with its "end", for a reader whose connection died)
+        self._web = self._web_stamp(sdk)     # what the shell's files are now: devices are told when they change
         self._know_plugins(sdk)
         if self.settings.get("port"):        # 0: off
             self._listen(sdk, self.settings["port"])
@@ -227,6 +244,7 @@ class Http(Plugin):
         sdk.net.listen(port, "_request")
         if not self._ports:
             sdk.timers.every(BEAT, "_beat")
+            sdk.timers.every(WEB_CHECK, "_check_web")
         self._ports.add(port)
         sdk.log.info(f"the HTTP front end listens on http://127.0.0.1:{port}")
 
@@ -253,6 +271,9 @@ class Http(Plugin):
         try:
             if origin and not welcome and not framed:
                 raise Refused(403, f"pages from {origin} may not call Second Brain; the setting http.allowed_origins names who may")
+            dest = request["headers"].get("sec-fetch-dest", "")
+            if api and dest not in ("", "empty") and request["headers"].get("sec-fetch-site") != "none":
+                raise Refused(403, f"the API answers scripts (fetch, EventSource), not a {dest} that names it")
             self._check(request, public.hostname or "", api)
             if request["method"] == "OPTIONS":
                 return {"status": 204, "headers": cors}
@@ -289,14 +310,18 @@ class Http(Plugin):
         if request["method"] != "POST" or not key:
             return self._answered(sdk, request)
         key, now = f"{request['path']} {key[:100]}", time.monotonic()
+        body = hashlib.sha1(request["body"] or b"").hexdigest()
         with self._lock:
-            while self._done and (len(self._done) >= ONCE or next(iter(self._done.values()))["at"] < now - ONCE_LIFE):
-                del self._done[next(iter(self._done))]                     # the oldest first: a dict keeps the order
+            finished = [k for k, e in self._done.items() if e["done"].is_set()]    # one still running is kept
+            for old in [k for k in finished if self._done[k]["at"] < now - ONCE_LIFE] + finished[:max(0, len(self._done) - ONCE + 1)]:
+                self._done.pop(old, None)                                  # the stale, then the oldest past ONCE
             entry = self._done.get(key)
             first = entry is None
             if first:
-                entry = self._done[key] = {"at": now, "done": Event(), "reply": None}
+                entry = self._done[key] = {"at": now, "done": Event(), "reply": None, "body": body}
         if not first:
+            if entry["body"] != body:
+                return 400, {"error": "this Idempotency-Key was sent with another call; make one per call", "code": "invalid_argument"}
             entry["done"].wait(ONCE_WAIT)
             return entry["reply"] or (409, {"error": "the same call is still running; ask again later", "code": "busy"})
         try:
@@ -326,7 +351,9 @@ class Http(Plugin):
             return
         if not token:
             raise Refused(401, "requests through the proxy need a token, and none is set: set http.secret_token", "unauthorized")
-        if token not in (parse_qs(request["query"]).get("token", [""])[0], request["headers"].get("authorization", "")[7:]):
+        auth = request["headers"].get("authorization", "")
+        given = [parse_qs(request["query"]).get("token", [""])[0], auth[7:] if auth[:7].lower() == "bearer " else ""]
+        if not any(hmac.compare_digest(g.encode(), token.encode()) for g in given):
             raise Refused(401, "this needs the token: send 'Authorization: Bearer <token>'", "unauthorized")
 
     def _route(self, sdk, request):
@@ -363,11 +390,14 @@ class Http(Plugin):
         if parts == ["streams"] and not get:
             return 200, self._flow_open(sdk, self._body(request))
         if parts == ["streams", "claim"] and not get:
-            return 200, self._flow_claim(self._body(request))
+            return 200, self._flow_claim(sdk, self._body(request))
         if len(parts) == 3 and parts[0] == "streams" and parts[2] == "leave" and not get:
             return 200, self._flow_leave(parts[1], self._body(request).get("member"))
         if len(parts) == 2 and f"{parts[0]}.{parts[1]}" in self._offered(sdk):
-            return 200, {"value": self._bridge(sdk, f"{parts[0]}.{parts[1]}", {} if get else self._body(request))}
+            if get:
+                raise Refused(405, f"{parts[0]}.{parts[1]} is a POST, with its arguments as JSON ({{}} for none): a GET "
+                                   "never acts", "invalid_argument")
+            return 200, {"value": self._bridge(sdk, f"{parts[0]}.{parts[1]}", self._body(request))}
         if len(parts) == 2:
             raise Refused(404, f"{parts[0]}.{parts[1]} is not offered over HTTP; the http plugin's description lists what is "
                                "(sdk.plugins.describe('http'))", "not_found")
@@ -529,19 +559,21 @@ class Http(Plugin):
         return None
 
     def _frame_key(self, sdk, body):
-        """A key for one page's files, for the frame the shell is about to open; refused if its plugin is not running."""
+        """A key for one page's files, for the frames the shell opens of it (one per page: every frame of it shares
+        it, so opening many never pushes another page's out); refused if its plugin is not running."""
         plugin, page = body.get("plugin"), body.get("page")
         entry, folder = self._page_folder(sdk, plugin, page)
         if entry["state"] != "active":
             why = entry.get("error") or entry["state"]
             raise Refused(409, f"the plugin '{plugin}' is not running: {why}", "not_running")
-        key = secrets.token_urlsafe(12)
         now = time.monotonic()
         with self._lock:
             for old in [k for k, v in self._keys.items() if v["until"] < now]:
                 del self._keys[old]
-            while len(self._keys) >= MAX_KEYS:
+            key = next((k for k, v in self._keys.items() if (v["plugin"], v["page"], v["folder"]) == (plugin, page, folder)), "")
+            while not key and len(self._keys) >= MAX_KEYS:
                 del self._keys[min(self._keys, key=lambda k: self._keys[k]["until"])]
+            key = key or secrets.token_urlsafe(12)
             self._keys[key] = {"plugin": plugin, "page": page, "folder": folder, "until": now + KEY_LIFE}
         return {"key": key, "base": f"/pages/{key}/{plugin}/{page}/", "stamp": self._stamp(sdk, folder, page)}
 
@@ -559,6 +591,20 @@ class Http(Plugin):
         return entry, folder
 
     @staticmethod
+    def _web_stamp(sdk):
+        """What the shell's own files (web/) are now, in a few characters; any change changes it."""
+        files = sdk.fs.list(f"{sdk.paths.get('self')}/web", recursive=True, files_only=True, details=True, limit=2000)["entries"]
+        return hashlib.sha1("|".join(sorted(f"{e['path']}|{e['size']}|{e['mtime']}" for e in files)).encode("utf-8")).hexdigest()[:16]
+
+    def _check_web(self, sdk):
+        """The shell's files changed (an edit, here or in an editor): tell every device ("web_changed"), whose shell has
+        its service worker fetch them and then offers a reload. Looked at every WEB_CHECK seconds."""
+        stamp = self._web_stamp(sdk)
+        if stamp != self._web:
+            self._web = stamp
+            self._emit(sdk, {"type": "web_changed", "web": stamp})
+
+    @staticmethod
     def _stamp(sdk, folder, page):
         """What the page's files are now (names, sizes, times), in a few characters; any change changes it. Read from
         the disk, so it sees an edit made anywhere, VS Code included."""
@@ -571,7 +617,8 @@ class Http(Plugin):
         the page can read it."""
         if not SEGMENT.match(plugin) or not SEGMENT.match(page):
             raise Refused(400, "name the plugin and the page", "invalid_argument")
-        sdk.log.warning(f"the page /{plugin}/{page} failed: {str(body.get('message') or '(no message)')[:500]}")
+        message = " ".join(str(body.get("message") or "(no message)").split())[:500]     # one line: none forged after it
+        sdk.log.warning(f"the page /{plugin}/{page} failed: {message}")
         return {}
 
     def _keyed(self, key, plugin, page):
@@ -606,28 +653,28 @@ class Http(Plugin):
     # --- pages' streams (sb.stream) ----------------------------------------------------------------------
 
     def _flow_open(self, sdk, body):
-        """Open a page's stream, or join the shared one already being read; read on a thread of ours (_pump)."""
+        """Open a page's stream, or join the shared one being read; read on a thread of ours (_pump)."""
         conn, member_id = body.get("connection"), body.get("member")
         if not isinstance(member_id, str) or not member_id:
             raise Refused(400, 'send {"plugin", "method", "args", "connection", "member"}', "invalid_argument")
-        with self._streams:
-            if conn not in self._subs:
-                raise Refused(409, "that event stream is not connected (any more): open the stream again once it is",
-                              "not_connected")
         member, args = self._member(sdk, body)
         if not member.get("stream"):
             raise Refused(400, f"{member['name']} does not yield: call it with sb.call", "invalid_argument")
         shared, key = bool((member.get("meta") or {}).get("shared")), json.dumps([member["name"], args], sort_keys=True)
-        with self._lock:
+        with self._streams, self._lock:             # the connection is still there as the member joins it (_lost)
+            if conn not in self._subs:
+                raise Refused(409, "that event stream is not connected (any more): open the stream again once it is",
+                              "not_connected")
             for sid, flow in self._flows.items():
-                if shared and flow["shared"] and flow["key"] == key:
+                if shared and flow["shared"] and flow["key"] == key and flow["state"] == "open":
                     flow["members"][member_id] = {"conn": conn, "lost": None}
                     return {"id": sid, "n": flow["n"]}
-            if len(self._flows) >= MAX_FLOWS:
+            if sum(f["state"] != "ended" for f in self._flows.values()) >= MAX_FLOWS:
                 raise Refused(503, f"pages have {MAX_FLOWS} streams open already; close one first", "busy")
             sid = secrets.token_urlsafe(9)
             flow = self._flows[sid] = {"key": key, "name": member["name"], "shared": shared, "stream": None, "n": 0,
-                                       "members": {member_id: {"conn": conn, "lost": None}}}
+                                       "members": {member_id: {"conn": conn, "lost": None}},
+                                       "ring": deque(maxlen=FLOW_RING), "state": "starting", "end": None}
         try:
             flow["stream"] = sdk.kinds.call("page", member["name"], args)
             sdk.threading.start("_pump", {"sid": sid})
@@ -637,6 +684,12 @@ class Http(Plugin):
             if flow["stream"] is not None:
                 flow["stream"].close()
             raise
+        with self._lock:
+            closing = flow["state"] == "closing"        # its reader left while it started
+            if flow["state"] == "starting":
+                flow["state"] = "open"
+        if closing:
+            flow["stream"].close()
         return {"id": sid, "n": 0}
 
     def _pump(self, sdk, sid):
@@ -650,6 +703,7 @@ class Http(Plugin):
                     raise Refused(400, f"{flow['name']} yielded something that cannot be sent as JSON", "invalid_argument") from None
                 with self._lock:
                     n, flow["n"] = flow["n"], flow["n"] + 1
+                    flow["ring"].append((n, item))
                 self._tell(sdk, flow, {"type": "stream", "id": sid, "n": n, "items": [item]})
         except (Refused, sdk.Denied, sdk.Failed) as exc:
             end.update(self._failed(sdk, exc)[1])
@@ -658,44 +712,64 @@ class Http(Plugin):
             raise
         finally:
             flow["stream"].close()
-            with self._lock:
-                self._flows.pop(sid, None)
+            with self._lock:                            # kept LOST_GRACE for a reader whose connection died unnoticed,
+                flow["state"], flow["end"], flow["ended"] = "ended", end, time.monotonic()    # to claim it (_sweep)
             self._tell(sdk, flow, end)
 
     def _tell(self, sdk, flow, item):
-        """A live event (no id, not kept) to the connections reading this stream."""
+        """A live event (no id, not kept) to the connections reading this stream now."""
         frame = f"data: {json.dumps({**item, 'live': True})}\n\n"
-        with self._lock:
-            conns = {m["conn"] for m in flow["members"].values() if m["lost"] is None}
         with self._streams:
-            gone = [c for c in conns if not sdk.net.push(c, frame)]
-            self._subs.difference_update(gone)
-        self._lost(gone)
+            with self._lock:
+                conns = {m["conn"] for m in flow["members"].values() if m["lost"] is None}
+            for conn in conns:
+                self._queue(conn, frame)
+        self._drain(sdk, conns)
 
     def _flow_leave(self, sid, member):
         with self._lock:
             flow = self._flows.get(sid)
-            if flow:
-                flow["members"].pop(member, None)
-            stop = flow and not flow["members"] and flow["stream"] is not None
-        if stop:                                          # _pump's read ends, and it says so to nobody
+            if not flow:
+                return {}
+            flow["members"].pop(member, None)
+            stop = not flow["members"] and flow["state"] in ("starting", "open")
+            if stop:
+                flow["state"] = "closing"               # nobody joins it now: it ends at its next yield
+            elif not flow["members"] and flow["state"] == "ended":
+                self._flows.pop(sid, None)
+        if stop and flow["stream"] is not None:         # _pump's read ends, and it says so to nobody
             flow["stream"].close()
         return {}
 
-    def _flow_claim(self, body):
+    def _flow_claim(self, sdk, body):
+        """A device's streams come on its new connection: first what was sent from 'next' on, and the end if it came."""
         conn, members = body.get("connection"), body.get("members")
-        if not isinstance(members, dict):
-            raise Refused(400, 'send {"connection", "members": {member: stream id}}', "invalid_argument")
+        if not isinstance(members, dict) or not all(isinstance(m, dict) for m in members.values()):
+            raise Refused(400, 'send {"connection", "members": {member: {"id", "next"}}}', "invalid_argument")
+        found = {}
         with self._streams:
             if conn not in self._subs:
                 raise Refused(409, "that event stream is not connected (any more)", "not_connected")
-        found = {}
-        with self._lock:
-            for member, sid in members.items():
-                flow = self._flows.get(sid)
-                if flow and member in flow["members"]:
-                    flow["members"][member] = {"conn": conn, "lost": None}
-                found[member] = flow["n"] if flow and member in flow["members"] else None
+            with self._lock:
+                for member, seen in members.items():
+                    sid, after = seen.get("id"), seen.get("next")
+                    flow = self._flows.get(sid) if isinstance(sid, str) else None
+                    missed = [(n, item) for n, item in flow["ring"] if n >= after] if flow and type(after) is int else []
+                    if (not flow or member not in flow["members"] or type(after) is not int
+                            or (after < flow["n"] and (not missed or missed[0][0] != after))):
+                        found[member] = False           # gone, or past what is kept
+                        continue
+                    if missed:
+                        self._queue(conn, f"data: {json.dumps({'type': 'stream', 'id': sid, 'n': after, 'items': [i for _, i in missed], 'live': True})}\n\n")
+                    if flow["state"] == "ended":
+                        self._queue(conn, f"data: {json.dumps({**flow['end'], 'live': True})}\n\n")
+                        del flow["members"][member]
+                        if not flow["members"]:
+                            self._flows.pop(sid, None)
+                    else:
+                        flow["members"][member] = {"conn": conn, "lost": None}
+                    found[member] = True
+        self._drain(sdk, [conn])
         return {"streams": found}
 
     def _lost(self, conns):
@@ -710,14 +784,20 @@ class Http(Plugin):
                         m["lost"] = now
 
     def _sweep(self):
-        """Close the streams whose readers all lost their connections over LOST_GRACE ago."""
+        """Forget the readers whose connections were lost over LOST_GRACE ago, and a stream ended that long ago; a stream
+        left with no readers is closed."""
         now, stop = time.monotonic(), []
         with self._lock:
-            for flow in self._flows.values():
+            for sid, flow in list(self._flows.items()):
+                if flow["state"] == "ended" and now - flow["ended"] > LOST_GRACE:
+                    self._flows.pop(sid, None)          # who read it to the end has it; who was away has had time
+                    continue
                 for member in [k for k, m in flow["members"].items() if m["lost"] and now - m["lost"] > LOST_GRACE]:
                     del flow["members"][member]
-                if not flow["members"] and flow["stream"] is not None:
-                    stop.append(flow["stream"])
+                if not flow["members"] and flow["state"] in ("starting", "open"):
+                    flow["state"] = "closing"
+                    if flow["stream"] is not None:
+                        stop.append(flow["stream"])
         for stream in stop:
             stream.close()
 
@@ -810,14 +890,14 @@ class Http(Plugin):
         after = request["headers"].get("last-event-id", "") or parse_qs(request["query"]).get("after", [""])[0]
         series, _, n = after.partition(".")
         with self._streams:
-            self._subs.add(request["id"])
+            self._subs[request["id"]] = {"q": [], "busy": False}
             oldest = self._ring[0][0] if self._ring else self._seq + 1
             if series == self._series and n.isdigit() and oldest - 1 <= int(n) <= self._seq:
                 first = [frame for seq, frame in self._ring if seq > int(n)]
             else:
                 snapshot = self._snapshot()
                 first = [_frame(snapshot.pop("id"), snapshot)]
-        hello = f"data: {json.dumps({'type': 'hello', 'connection': request['id'], 'live': True})}\n\n"
+        hello = f"data: {json.dumps({'type': 'hello', 'connection': request['id'], 'web': self._web, 'live': True})}\n\n"
         return (": connected\n\n" + hello + "".join(first)).encode("utf-8")
 
     def _snapshot(self):
@@ -833,18 +913,50 @@ class Http(Plugin):
             self._seq += 1
             frame = _frame(f"{self._series}.{self._seq}", item)
             self._ring.append((self._seq, frame))
-            gone = [id for id in self._subs if not sdk.net.push(id, frame)]
-            self._subs.difference_update(gone)
-            self._lost(gone)
+            for conn in self._subs:
+                self._queue(conn, frame)
+            conns = list(self._subs)
+        self._drain(sdk, conns)
 
     def _beat(self, sdk):
         """A keep-alive to every stream, which is how one whose client has gone is noticed; and the pages' streams
         nobody has claimed back are closed."""
         with self._streams:
-            gone = [id for id in self._subs if not sdk.net.push(id, ": still here\n\n")]
-            self._subs.difference_update(gone)
-            self._lost(gone)
+            for conn in self._subs:
+                self._queue(conn, ": still here\n\n")
+            conns = list(self._subs)
+        self._drain(sdk, conns)
         self._sweep()
+
+    def _queue(self, conn, frame):
+        """Put a frame in line for a connection. The caller holds _streams, and calls _drain once it lets it go: the
+        order frames are queued in, under the lock, is the order each connection receives them."""
+        out = self._subs.get(conn)
+        if out is not None:
+            out["q"].append(frame)
+
+    def _drain(self, sdk, conns):
+        """Send these connections what waits for them, outside the lock. One thread sends to a connection at a time
+        (another that finds it busy leaves its frames to that one), so a client that stops reading (a phone asleep:
+        the kernel waits up to 30 s on it) holds up only the thread sending to it, never every device. A connection
+        found gone is dropped, and its pages' streams wait for it to be claimed (_lost)."""
+        gone = []
+        for conn in conns:
+            while True:
+                with self._streams:
+                    out = self._subs.get(conn)
+                    if not out or out["busy"] or not out["q"]:
+                        break
+                    out["busy"], data = True, "".join(out["q"])
+                    out["q"].clear()
+                sent = sdk.net.push(conn, data)
+                with self._streams:
+                    out["busy"] = False
+                    if not sent:
+                        self._subs.pop(conn, None)
+                        gone.append(conn)
+                        break
+        self._lost(gone)
 
     # --- the kernel's dialogs, and notices ----------------------------------------------------------
 
@@ -944,7 +1056,8 @@ class Http(Plugin):
 
     @capability("http", kind="frontend", display_name="HTTP", supports_streams=True)
     def show(self, sdk, event):
-        """A notice for the person (a turn that ended unseen, say): to every device, as an event of the type "notice"."""
+        """A notice for the person (a turn that ended unseen, say): to every device, as an event of the type "notice".
+        Its text may link with markdown, "[agent.api_key](/settings?key=agent.api_key)" (docs/HTTP.md section 10)."""
         self._emit(sdk, {**(event if isinstance(event, dict) else {"text": str(event)}), "type": "notice"})
         return None
 

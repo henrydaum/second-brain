@@ -1,6 +1,6 @@
 # The web front end: a spec
 
-*Draft of 2026-11-30. Nothing is built yet. Everything here may change; once a part is built, its code and `docs/` hold the truth and this file stops being the reference.*
+*Draft of 2026-11-30. Everything here may change; once a part is built, its code and `docs/` hold the truth and this file stops being the reference. Steps 1 and 2 are largely built (2026-12-02): `docs/HTTP.md` is the map of what is.*
 
 Second Brain gets a website: a shell that hosts pages, where each page comes from a plugin. It works on desktop and phone, in light and dark, and on several devices at once (over Tailscale). The agent can write new pages, and they appear live, like any other plugin.
 
@@ -170,7 +170,7 @@ The old Second Brain web UI (`frame_ui` in the old repository) took a long time 
   - Control heights: `--sb-control-sm`, `--sb-control-md`, `--sb-touch`. Spacing: `--sb-space`.
   - A 0.5px hairline divider drawn as a fraction of the text colour, so seams read the same on white and near-black.
 - **Type.**
-  - The system font stacks `--sb-font` and `--sb-font-mono`. No web fonts.
+  - The system font stack `--sb-font`. `--sb-font-mono` puts JetBrains Mono first (the bar's font, kept in `kit/v1/fonts/`); no other web fonts.
   - Sizes `--sb-text` (0.875rem), `--sb-text-sm` and `--sb-text-xs`, at a line height of 1.6.
 - **Motion.**
   - One easing curve, `--sb-ease`.
@@ -357,7 +357,7 @@ Every page runs in an iframe, bundled or not. Uniform boxing keeps a page's CSS 
 - **Frame keys instead of the token.**
 
   - Through the Tailscale proxy, every request needs the token, which a frame must never hold. The shell mints a **key** for each open frame: random, short-lived, and good only for reading that one page's files (`/pages/<key>/...`) and the files `sb.url` named.
-  - Closing the frame or reloading the shell drops its keys.
+  - *As built:* a key is not dropped when its frame closes. Each page has one key, shared by every frame of it, and it lasts an hour after its last use (`docs/HTTP.md`, §5).
   - The kit itself is public.
 - **Browser permissions are declared.**
 
@@ -583,7 +583,22 @@ Each step ends with something to try on a phone and on a desktop.
        - the `page` kind, defined by http, and `POST /api/call`, which answers when the call ends, even after a question;
        - frame keys (`POST /api/frames`; a key lasts an hour after it was last used);
        - `/shell/frame.html` with its CSP, and a `sandbox` attribute on the iframe;
-       - `sb.js` with `ready`, `call`, `stream`, `on`, `open`, `panel`, `close`, `pick` (the shell's path picker) and `keep`. `keep` is kept on the device only.
+       - `sb.js` with `ready`, `call`, `stream`, `on`, `go`, `open`, `panel`, `close`, `pick` (the shell's path picker) and `keep`. `keep` is kept on the device only.
+         - **A page's own address** (`sb.go("?c=5")`, 2026-12-02): the query string after its path, pushed onto the history (or `{replace: true}`) without reloading the page, so a reload, back and forward and a copied link come back to what it shows. A page that listens (`sb.on("address")`) is told when back, forward or a link changes it and keeps running; one that doesn't is loaded again at the new address. In a popup it is only remembered. Checked in headless Edge.
+         - **Reviewed cold (2026-12-02)**, by two independent reviewers: the box's security, and sync and streams. The fixes:
+           - **Security:** the bridge acts only on POST, and `/api` refuses a request an image, script or frame made (`Sec-Fetch-Dest`). An `<img src="/api/app/restart">` in any page or website had raised the restart approval. Nobody else may frame the shell. WebRTC is taken out of pages. A page cannot put a token or an `/api` address in the shell's address. Page errors are capped and kept to one line each in the log. `sb.keep` is capped. Only one picker or "open this link?" at a time. A page's text no longer reaches the toasts. One frame key per page. The token check is constant-time and needs `Bearer `.
+           - **Sync:**
+             - a stream keeps its last 1,000 items, and a claim on a new connection is sent what it missed, so switching tabs no longer interrupts (and cancels) a busy stream;
+             - an open in flight across a connection change is claimed;
+             - a closing tab leaves its streams;
+             - events are queued per connection and sent outside the lock, so one sleeping phone no longer freezes every device for 30 s;
+             - a closing or starting shared stream is not joined;
+             - a stream that ended while its reader was away is still delivered, end included;
+             - a member joins a connection under the same lock that drops it;
+             - a repeated call waits as long as a call may run, and the same key with another body is refused;
+             - in `sb.go`, a page that stops listening is reloaded again, and a `#`-only change draws nothing.
+           - Each fix was checked against the reviewer's own reproduction, in headless Edge or by script. What was left is in `docs/KNOWN_ISSUES.md` (KI-105).
+         - **`sb.*` only grows.** Once pages the agent wrote exist, a change to `sb.js` adds and never breaks: they are not rewritten when it changes.
        - **Popups** (`sb.panel("/plugin/page")`), the popup kind only (no drawers or sheets yet):
          - The shell draws another page, any plugin's, over the page that asked. It is a frame beside the page's, never inside it, and its calls go to its own plugin.
          - It closes with its X, Escape (forwarded by `sb.js`), a click outside, or `sb.close()`.
@@ -662,6 +677,7 @@ These are settled for now. Revisit any of them if building shows otherwise.
 - **Page permissions are asked through the http plugin.** It's trusted, so it asks the person with `sdk.dialog` the first time a non-bundled page declares a permission, and keeps the standing answer in its own settings.
 - **Remembered write IDs are in memory.** The rare double run after a reload is accepted and recorded as a known issue.
 - **Push is a separate, optional plugin** with a fixed contract (see "Push notifications").
+- **The shell's chrome is one thin bar** (Henry, 2026-12-02), not a floating home button: a floating control fits no page's design, and a row of its own overlaps nothing. Breadcrumbs at the left (Home > page > the page's own, `sb.crumbs`; a plugin is not a crumb), "Notifications" at the right (a "|" before it only while the breadcrumbs scroll), and toasts in its place for a moment. The breadcrumbs stand in for a page index. Black on white, JetBrains Mono. The logo (`icon.ico`) is the favicon and the home-screen icon. Everything else (a header, a settings button, a status line) is the kit's, for pages to use as they like. docs/HTTP.md §10.
 
 Nothing is open beyond the checks in the steps: the frame's CSP on iOS Safari (step 2), the look (steps 1 and 5), and push on a real iPhone (step 7).
 

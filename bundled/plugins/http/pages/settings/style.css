@@ -11,3 +11,4 @@ main { max-width: 44rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
 .setting-actions button { min-height: 36px; }
 .saved { color: var(--sb-muted); font-size: 0.85rem; }
 .setting .sb-problem { margin: 0.4rem 0 0; }
+.setting.aimed { background: color-mix(in srgb, var(--sb-fg) 6%, transparent); }
