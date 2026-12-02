@@ -13,12 +13,14 @@
 <title>Second Brain</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/kit/v1/form.css">
 <link rel="stylesheet" href="/shell/shell.css">
 <script type="module" src="/shell/main.js"></script>
 </head>
 <body>
 <header class="bar">
   <a class="home" href="/" aria-label="Home">Second Brain</a>
+  <a class="bar-link" href="/settings">Settings</a>
   <span id="connection" class="connection" role="status" aria-live="polite"></span>
   <button id="bell" class="bell secondary" type="button" aria-controls="notices" aria-expanded="false">Notices<span id="bell-count" class="count"></span></button>
 </header>

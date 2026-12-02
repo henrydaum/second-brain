@@ -573,6 +573,34 @@ Each step ends with something to try on a phone and on a desktop.
 2. **Pages and the bridge.**
    - Page folders, the `page` kind for calls, frame keys, the frame's CSP, and `sb.js` with `ready`/`call`/`open`/`keep`.
    - The diagnostic page (the http plugin's own) and one trivial page from another bundled plugin.
+   - *Started 2026-12-02.* The bundled `example` plugin (two pages) showed the parts work; it was removed once the http plugin's own Settings page took its place.
+     - **Built:**
+       - `pages/<page>/` folders, listed on Home under their plugin (`GET /api/pages`), with an enable/disable button on each plugin;
+       - Home updating as plugins and pages come and go (event `pages`). A page on screen whose files change offers "This page was updated" with Reload, as a toast that stays until answered, rather than reloading under the person.
+         - Changes made through Second Brain are heard by observing `fs.*` and `proc.run` (`page_changed`).
+         - An edit from outside, such as VS Code, is caught when the tab gets focus or comes back into view: the shell compares the page's stamp (`GET /api/pages/<plugin>/<page>`, from its files' sizes and times). Focus that lands inside the page's frame is passed on by `sb.js` (`sb/focus`).
+       - The shell's own files: the service worker serves the device's copy and fetches the server's behind it. When the two differ, it tells the tab, which offers "Second Brain's web app was updated" with Reload; otherwise an edit would show only at the second load.
+       - the `page` kind, defined by http, and `POST /api/call`, which answers when the call ends, even after a question;
+       - frame keys (`POST /api/frames`; a key lasts an hour after it was last used);
+       - `/shell/frame.html` with its CSP, and a `sandbox` attribute on the iframe;
+       - `sb.js` with `ready`, `call`, `open`, `panel`, `close`, `pick` (the shell's path picker) and `keep`. `keep` is kept on the device only.
+       - **Popups** (`sb.panel("/plugin/page")`), the popup kind only (no drawers or sheets yet):
+         - The shell draws another page, any plugin's, over the page that asked. It is a frame beside the page's, never inside it, and its calls go to its own plugin.
+         - It closes with its X, Escape (forwarded by `sb.js`), a click outside, or `sb.close()`.
+         - The last 3 popups' frames are kept, hidden but on screen, so reopening one is instant and finds it as it was left.
+         - `sb.panel` resolves when the popup closes, with `{ready}`, the ms until its page was ready (`null` when it was kept).
+       - **The diagnostic page** (`/http/diagnostic`) checks each link in turn: the script runs, `sb.ready`, a call to Python and back, a tap, a kept value across a reload, a popup, and that the page can't reach the network. It also shows the device: https, installed, service worker, event stream.
+       - the kit's first files: `/kit/v1/dom.js` (`h`), `/kit/v1/form.js` (fields from a schema: the shell's dialogs and pages draw with the same code), `form.css` and `base.css`, which every page is given. Dialogs stay the shell's alone.
+       - **Settings** (`/settings`, the http plugin's page `http/pages/settings/`): every plugin's settings drawn with the kit's fields, through the http plugin's `page` methods `all_settings` and `change_setting`. A secret's value never reaches the page. An unsaved edit survives a reload.
+     - **Placed differently:**
+       - `frame.html` and `sb.js` are served from `/shell/`, not the kit.
+       - The kit is checked with an ETag, and the service worker refreshes it (`KIT_SETTLED = false`), rather than both caching it forever. Both change once v1 is settled.
+     - **Not yet:**
+       - kept-alive page frames (only popups are kept);
+       - drawers and sheets;
+       - page calls to the plugin's `tool` members;
+       - `sb.keep` on the server;
+       - the iOS checks.
    - **Done when:**
      - the diagnostic page passes on iOS Safari and on desktop;
      - on the iPhone, a kept-alive panel frame opens and closes with no visible delay, and a panel's first open takes under about 150 ms (measure both; a scratch test page can settle this before step 1);

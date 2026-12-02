@@ -4,7 +4,10 @@ kernel listens on, with http the only plugin loaded (it requires nothing).
 Plugin tests (see tests/README.md): a question from the kernel reaches every connected device through the one
 event stream and closes on all of them when one answers (tenet 11), and a device that reconnects is sent what it
 missed. The bridge offers only the kernel calls the plugin's code shows. A page from another site is refused, and an
-/api request through a proxy needs the token; the shell's files are public, and no path reaches outside them.
+/api request through a proxy needs the token; the shell's files are public, and no path reaches outside them. A
+plugin's page is read only with the key the shell was given for it, and reaches only its own plugin's kind="page"
+methods; a change to its files is heard, and every device told, and one made outside Second Brain changes its
+stamp. The settings page never receives a secret.
 Waits poll (20 s), never fixed sleeps.
 """
 import json
@@ -22,10 +25,40 @@ from kernel.lifecycle import Lifecycle
 from kernel.security import Chain
 
 
+PAGEY = """
+from kernel import Plugin, capability
+
+
+class Pagey(Plugin):
+    name = "pagey"
+    description = "A plugin with a page, for the tests."
+
+    @capability("pagey", kind="page")
+    def hello(self, sdk, name: str) -> str:
+        \"\"\"For its page.\"\"\"
+        return f"hello {name}"
+
+    @capability("pagey", kind="page")
+    def edit(self, sdk) -> None:
+        \"\"\"Change its own page, as the agent would.\"\"\"
+        sdk.fs.write(sdk.paths.get("self") + "/pages/one/app.js", "sb.ready() // edited")
+
+    @capability("pagey")
+    def hidden(self, sdk) -> str:
+        \"\"\"Not for pages.\"\"\"
+        return "no"
+"""
+
+
 @pytest.fixture
 def base(tmp_path, logfile, monkeypatch):
     paths.relocate(tmp_path / "data")                          # the real bundled plugins load; http needs none of them
     paths.ensure_layout()
+    page = paths.WORKSPACE.path / "plugins" / "pagey"         # and one with a page, in the workspace
+    (page / "pages" / "one").mkdir(parents=True)
+    (page / "plugin.py").write_text(PAGEY, encoding="utf-8")
+    (page / "pages" / "one" / "index.html").write_text("<title>One</title><p>one</p>", encoding="utf-8")
+    (page / "pages" / "one" / "app.js").write_text("sb.ready()", encoding="utf-8")
     monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
     with socket.socket() as s:                                 # a port that is free right now
         s.bind(("127.0.0.1", 0))
@@ -168,3 +201,46 @@ def test_the_shell_is_served_for_any_address_and_nothing_outside_it(base):
                  "/kit/v1/../../plugin.py", "/kit/v2/x.js", "/shell/main.py"):
         assert fetch(f"{base}{path}")[0] == 404, path
     assert fetch(f"{base}/", {"x": 1})[0] == 405
+
+
+def test_a_page_is_read_with_its_key_and_reaches_only_its_own_plugins_page_methods(base):
+    status, found, _ = ask(f"{base}/api/pages")
+    assert status == 200 and {"plugin": "pagey", "page": "one", "path": "/pagey/one", "title": "One"}.items() <=         next(p for p in found if p["plugin"] == "pagey").items()
+    status, key, _ = ask(f"{base}/api/frames", {"plugin": "pagey", "page": "one"})
+    assert status == 200 and key["base"].endswith("/pagey/one/")
+    status, body, headers = fetch(f"{base}{key['base']}app.js", headers={"Origin": "null"})   # a frame's module script
+    assert status == 200 and body == b"sb.ready()" and "sandbox" in headers["Content-Security-Policy"]
+    assert fetch(f"{base}/pages/wrongkey/pagey/one/app.js")[0] == 404
+    assert fetch(f"{base}{key['base'].replace('/one/', '/two/')}index.html")[0] == 404       # the key is for one page
+    assert fetch(f"{base}{key['base']}../../../plugin.py")[0] == 404
+    assert ask(f"{base}/api/health", headers={"Origin": "null"})[0] == 403                    # a frame reaches no /api
+    status, answer, _ = ask(f"{base}/api/call", {"plugin": "pagey", "method": "hello", "args": {"name": "Ann"}})
+    assert status == 200 and answer == {"value": "hello Ann"}
+    for method in ("hidden", "nowhere"):
+        assert ask(f"{base}/api/call", {"plugin": "pagey", "method": method, "args": {}})[0] == 404, method
+    assert ask(f"{base}/api/frames", {"plugin": "pagey", "page": "two"})[0] == 404
+    device = Stream(f"{base}/api/events")
+    device.sees(lambda e: e["type"] == "snapshot")
+    assert ask(f"{base}/api/call", {"plugin": "pagey", "method": "edit", "args": {}})[0] == 200
+    device.sees(lambda e: e == {"type": "page_changed", "plugin": "pagey", "page": "one"})
+    device.sees(lambda e: e["type"] == "pages")
+    status, before, _ = ask(f"{base}/api/pages/pagey/one")
+    (page := paths.WORKSPACE.path / "plugins" / "pagey" / "pages" / "one" / "style.css").write_text("p{}")  # an editor
+    assert status == 200 and ask(f"{base}/api/pages/pagey/one")[1]["stamp"] != before["stamp"]
+    assert fetch(f"{base}/kit/v1/form.js", headers={"Origin": "null"})[0] == 200               # a page imports the kit
+
+
+def test_the_settings_page_shows_every_setting_and_never_a_secret(base):
+    base.d.dispatch(Chain("user"), "config.write", ["http.secret_token", "s3cret-token"], {})
+    calling = {"Authorization": "Bearer s3cret-token"}
+    status, answer, _ = ask(f"{base}/api/call", {"plugin": "http", "method": "all_settings", "args": {}}, calling)
+    http = next(p for p in answer["value"] if p["plugin"] == "http")
+    rows = {r["name"]: r for r in http["settings"]}
+    assert status == 200 and rows["secret_token"]["value"] is None and rows["secret_token"]["set"] is True
+    assert "s3cret-token" not in json.dumps(answer)
+    status, answer, _ = ask(f"{base}/api/call", {"plugin": "http", "method": "change_setting",
+                                                 "args": {"plugin": "http", "name": "allowed_origins", "value": "https://a.example"}}, calling)
+    assert status == 200 and answer["value"]["value"] == "https://a.example"
+    status, answer, _ = ask(f"{base}/api/call", {"plugin": "http", "method": "change_setting",
+                                                 "args": {"plugin": "http", "name": "port", "value": "eighty"}}, calling)
+    assert status == 400                                                                        # the kernel's check

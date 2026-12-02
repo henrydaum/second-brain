@@ -14,6 +14,15 @@
   --touch: 44px;
   --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  /* The kit's names for the same, for /kit/v1/form.css */
+  --sb-bg: var(--bg);
+  --sb-fg: var(--fg);
+  --sb-muted: var(--muted);
+  --sb-line: var(--line);
+  --sb-accent: var(--accent);
+  --sb-accent-fg: var(--accent-fg);
+  --sb-bad: var(--bad);
+  --sb-radius: var(--radius);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -82,8 +91,8 @@ button {
   color: var(--accent-fg);
   cursor: pointer;
 }
-button.secondary { background: transparent; color: var(--fg); border-color: var(--line); }
-button.ghost { background: transparent; color: var(--fg); border-color: transparent; }
+button.secondary, button.sb-secondary { background: transparent; color: var(--fg); border-color: var(--line); }
+button.ghost, button.sb-ghost { background: transparent; color: var(--fg); border-color: transparent; }
 button[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
 button:disabled, .busy button { opacity: 0.5; pointer-events: none; }
 .bar button { min-height: 2.25rem; }
@@ -142,13 +151,6 @@ textarea { font-family: var(--mono); font-size: 0.9em; }
 .dialog .body { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 1rem; }
 .dialog .x { position: absolute; top: 0.5rem; right: 0.5rem; width: var(--touch); padding: 0; font-size: 1.4rem; }
 .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 1rem; }
-.fields { display: flex; flex-direction: column; gap: 0.9rem; }
-.field { display: flex; flex-direction: column; gap: 0.25rem; }
-.label { font-weight: 600; font-size: 0.9rem; }
-.required { color: var(--muted); }
-.toggles, .path, .item { display: flex; gap: 0.5rem; }
-.path input, .item > :first-child { flex: 1; min-width: 0; }
-.rows { display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 0.5rem; }
 
 /* The path picker, over the dialog */
 .picker {
@@ -200,7 +202,7 @@ textarea { font-family: var(--mono); font-size: 0.9em; }
   gap: 0.5rem;
   width: min(28rem, calc(100% - 2rem));
 }
-.toast { padding: 0.75rem 1rem; border-radius: var(--radius); background: var(--accent); color: var(--accent-fg); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2); }
+.toast { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem 0.75rem; padding: 0.75rem 1rem; border-radius: var(--radius); background: var(--accent); color: var(--accent-fg); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2); }
 .toast.error { background: var(--bad); color: #fff; }
 
 /* The token form */
@@ -209,3 +211,61 @@ textarea { font-family: var(--mono); font-size: 0.9em; }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }
+
+/* A plugin's page: its frame fills the window under the bar. */
+body.framed main { max-width: none; padding: calc(var(--touch) + env(safe-area-inset-top) + 1rem) 1rem 0; }
+.page-frame {
+  position: fixed;
+  top: calc(var(--touch) + env(safe-area-inset-top) + 1px);
+  left: 0;
+  width: 100%;
+  height: calc(100dvh - var(--touch) - env(safe-area-inset-top) - 1px);
+  border: 0;
+  background: var(--bg);
+}
+
+/* A plugin's pages, under it on Home. */
+.pages { list-style: none; margin: 0.35rem 0 0; padding: 0 0 0 0.9rem; border-left: 2px solid var(--line); }
+.pages > li { padding: 0.1rem 0; }
+.toast-actions { display: flex; gap: 0.5rem; margin-left: auto; }
+.toast-actions button { min-height: 2rem; padding: 0 0.75rem; background: var(--accent-fg); color: var(--accent); border-color: var(--accent-fg); }
+.toast-actions button.secondary { background: transparent; color: var(--accent-fg); border-color: currentColor; }
+.bar-link { text-decoration: none; color: var(--muted); }
+.bar-link:hover { color: var(--fg); }
+.plugin-head button.small { margin-left: auto; min-height: 2rem; padding: 0 0.75rem; font-size: 0.85rem; }
+
+/* A popup: another page over this one (sb.panel). Its frames are kept after closing, hidden but on screen. */
+.popup-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 25;
+  display: grid;
+  place-items: center;
+  padding: calc(1rem + env(safe-area-inset-top)) calc(1rem + env(safe-area-inset-right))
+    calc(1rem + env(safe-area-inset-bottom)) calc(1rem + env(safe-area-inset-left));
+  background: rgba(0, 0, 0, 0.4);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease-out;
+}
+.popup-layer.open { opacity: 1; pointer-events: auto; }
+.popup {
+  display: flex;
+  flex-direction: column;
+  width: min(40rem, 100%);
+  height: min(44rem, 100%);
+  border-radius: calc(var(--radius) * 1.5);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.3);
+  overflow: hidden;
+  transform: translateY(8px);
+  transition: transform 120ms ease-out;
+}
+.popup-layer.open .popup { transform: none; }
+.popup-head { display: flex; align-items: center; gap: 0.5rem; padding: 0.25rem 0.25rem 0.25rem 1rem; border-bottom: 1px solid var(--line); }
+.popup-title { flex: 1; margin: 0; font-size: 1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.popup-x { width: var(--touch); padding: 0; font-size: 1.4rem; }
+.popup-body { position: relative; flex: 1; }
+.popup-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: var(--bg); opacity: 0; pointer-events: none; }
+.popup-frame.shown { opacity: 1; pointer-events: auto; z-index: 1; }

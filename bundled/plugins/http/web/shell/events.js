@@ -7,7 +7,7 @@ const listeners = new Map();          // type -> Set of functions
 const watchers = new Set();           // connection-state functions
 let source = null;
 let last = "";                        // the id of the last event seen
-let state = "connecting";
+let current = "connecting";
 let tries = 0;
 let timer = 0;
 let hiddenAt = 0;
@@ -18,16 +18,21 @@ export function on(type, fn) {
   listeners.get(type).add(fn);
 }
 
+// "online", "catching up" (reconnecting) or "offline", now.
+export function state() {
+  return current;
+}
+
 // "online", "catching up" (reconnecting), "offline"; called at once with the state now.
 export function onState(fn) {
   watchers.add(fn);
-  fn(state);
+  fn(current);
 }
 
 function setState(next) {
-  if (next === state) return;
-  state = next;
-  for (const fn of watchers) fn(state);
+  if (next === current) return;
+  current = next;
+  for (const fn of watchers) fn(current);
 }
 
 export function connect() {

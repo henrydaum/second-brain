@@ -234,8 +234,21 @@ Things to know about this harness:
   `POST /api/<capability>/<method>` with the arguments as a JSON object,
   for a listed set of the kernel's own calls (settings, approval modes,
   plugins) — its routes are in `sdk.plugins.describe("http")`, or the
-  docstring of `bundled/plugins/http/plugin.py`. Plugins' own pages are
-  planned (docs/WEB_PLAN.md), not built. A request over it counts as
+  docstring of `bundled/plugins/http/plugin.py`. A plugin may have web
+  pages: a folder plugin's `pages/<page>/index.html` (with any scripts,
+  styles and images beside it) opens at `/<plugin>/<page>`, in a sandboxed
+  frame with no network. Its script calls the plugin through
+  `await sb.call("name", {args})`, which reaches only the plugin's methods
+  marked `@capability(..., kind="page")`; `sb.keep(key, value)` keeps a
+  draft on the device, and a link to `/<plugin>/<page>` goes there.
+  `await sb.panel("/<plugin>/<page>")` opens another page as a popup
+  over it; it resolves when the person closes it.
+  Put results in with `textContent`, never `innerHTML`. The kit has
+  `h()` (`/kit/v1/dom.js`) and fields drawn from a settings schema
+  (`/kit/v1/form.js`). The http plugin's own Settings page
+  (`bundled/plugins/http/pages/settings/`) is one to read. Home lists a
+  new page at once, and a person viewing a page you edit is offered a
+  reload. A request over it counts as
   the person's own work. The setting `http.port` names the port (0 turns it
   off); the first time it listens on one, the kernel asks the person. A port
   it stops using refuses requests until a reload or restart frees it. To reach it from another device, the person puts a proxy in

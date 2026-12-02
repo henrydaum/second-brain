@@ -10,10 +10,19 @@ const panel = document.getElementById("notices");
 const bell = document.getElementById("bell");
 const count = document.getElementById("bell-count");
 
-export function toast(text, kind = "info") {
-  const el = h("div", { class: `toast ${kind}`, role: kind === "error" ? "alert" : "status", onclick: () => el.remove() }, text);
+// A message at the foot of the screen; a tap closes it. With actions ([{label, run}]) it stays until one is
+// chosen or it is closed, and has a Close button: for a question about what is on screen ("This page was
+// updated"), not a record of what happened, which is a notice. Returns the element (el.remove() takes it away).
+export function toast(text, kind = "info", actions = []) {
+  const el = h("div", { class: `toast ${kind}`, role: kind === "error" ? "alert" : "status",
+    onclick: actions.length ? undefined : () => el.remove() },
+  h("span", {}, text),
+  actions.length ? h("span", { class: "toast-actions" },
+    actions.map((a) => h("button", { type: "button", onclick: () => { el.remove(); a.run(); } }, a.label)),
+    h("button", { type: "button", class: "secondary", onclick: () => el.remove() }, "Close")) : null);
   toasts.append(el);
-  setTimeout(() => el.remove(), kind === "error" ? 8000 : 5000);
+  if (!actions.length) setTimeout(() => el.remove(), kind === "error" ? 8000 : 5000);
+  return el;
 }
 
 export function start() {

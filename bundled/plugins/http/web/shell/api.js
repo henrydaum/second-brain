@@ -73,3 +73,11 @@ export async function call(capability, method, args = {}) {
 export const health = () => request("/api/health");
 export const answer = (id, body) => request(`/api/dialogs/${encodeURIComponent(id)}`, body);
 export const ask = (question) => request("/api/ask", question);
+export const pages = () => request("/api/pages");
+export const frameKey = (plugin, page) => request("/api/frames", { plugin, page });
+export const pageStamp = (plugin, page) => request(`/api/pages/${encodeURIComponent(plugin)}/${encodeURIComponent(page)}`);
+
+// A page's sb.call: a method of its own plugin marked kind="page".
+export async function pageCall(plugin, method, args) {
+  return (await request("/api/call", { plugin, method, args })).value;
+}

@@ -7,7 +7,8 @@ import * as api from "./api.js";
 import * as events from "./events.js";
 import * as keep from "./keep.js";
 import { h } from "./dom.js";
-import { field } from "./form.js";
+import { field, usePicker } from "/kit/v1/form.js";
+import { pick } from "./picker.js";
 import { toast } from "./notices.js";
 
 const layer = document.getElementById("dialog-layer");
@@ -17,6 +18,7 @@ let shown = null;                     // the dialog on screen
 const draftKey = (dialog) => `dialog:${dialog.id}:${dialog.title}`;   // the kernel's ids start again at each restart
 
 export function start() {
+  usePicker(pick);                    // the shell browses with its own picker
   events.on("snapshot", (event) => {
     open.clear();
     for (const dialog of event.dialogs) open.set(dialog.id, dialog);

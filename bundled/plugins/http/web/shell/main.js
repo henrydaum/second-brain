@@ -4,10 +4,11 @@
 import * as api from "./api.js";
 import * as dialogs from "./dialogs.js";
 import * as events from "./events.js";
+import * as frames from "./frames.js";
 import * as notices from "./notices.js";
 import * as router from "./router.js";
 import { h } from "./dom.js";
-import { home, notFound } from "./home.js";
+import { home, notFound, refresh } from "./home.js";
 
 const app = document.getElementById("app");
 const badge = document.getElementById("connection");
@@ -17,9 +18,27 @@ let asking = null;                    // the token form, while it is up
 api.takeTokenFromUrl();
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("/sw.js").catch((error) => console.warn("no service worker:", error));
+  // This tab was drawn from the device's copy of the shell, and the server has a newer one (now kept for next time).
+  let offered = null;
+  navigator.serviceWorker.addEventListener("message", (event) => {
+    if (event.data && event.data.type === "sb/shell-updated" && !(offered && offered.isConnected)) {
+      offered = notices.toast("Second Brain's web app was updated.", "info", [{ label: "Reload", run: () => location.reload() }]);
+    }
+  });
 }
 
+// "/" is Home; "/<plugin>/<page>" is that plugin's page, in a frame; anything else is not found.
 function render(path) {
+  if (frames.SHORT[path]) return frames.show(app, ...frames.SHORT[path], location.search);
+  const parts = path.split("/").filter(Boolean).map((p) => {
+    try {
+      return decodeURIComponent(p);
+    } catch {
+      return p;
+    }
+  });
+  if (parts.length === 2) return frames.show(app, parts[0], parts[1], location.search);
+  frames.close();
   if (path === "/") home(app);
   else notFound(app, path);
 }
@@ -72,6 +91,10 @@ events.onState((state) => {
 });
 dialogs.start();
 notices.start();
+frames.start();
+events.on("pages", refresh);
+events.on("snapshot", refresh);          // after a reconnect, whatever was missed
+addEventListener("focus", refresh);       // back from another window: an edit made there is not heard
 
 api.health().then(begin, (error) => {
   if (error.status !== 401) begin();      // unreachable: draw anyway, from the cache, and keep trying

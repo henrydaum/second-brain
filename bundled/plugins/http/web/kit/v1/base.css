@@ -1,0 +1,43 @@
+/* The base sheet every page is given, after the theme's tokens and before its own styles: the elements themselves
+   (a page that uses no class still looks right), plus a few classes. Plain for now; the old UI's look comes with
+   step 3 (docs/WEB_PLAN.md, "The look"). Nothing is !important, so a page overrides any of it on purpose. */
+@import url("form.css");
+
+* { box-sizing: border-box; }
+h1 { font-size: 1.5rem; margin: 0 0 1rem; }
+h2 { font-size: 1.05rem; margin: 0 0 0.5rem; }
+a { color: inherit; }
+code, pre { font-family: var(--sb-font-mono); font-size: 0.9em; }
+
+button {
+  font: inherit;
+  min-height: 44px;
+  padding: 0 1rem;
+  border: 1px solid var(--sb-accent);
+  border-radius: var(--sb-radius);
+  background: var(--sb-accent);
+  color: var(--sb-accent-fg);
+  cursor: pointer;
+}
+button.sb-secondary { background: transparent; color: var(--sb-fg); border-color: var(--sb-line); }
+button.sb-ghost { background: transparent; color: var(--sb-fg); border-color: transparent; }
+button[aria-pressed="true"] { background: var(--sb-accent); color: var(--sb-accent-fg); border-color: var(--sb-accent); }
+button:disabled { opacity: 0.5; cursor: default; }
+
+input, select, textarea {
+  font: inherit;
+  width: 100%;
+  min-height: 44px;
+  padding: 0.4rem 0.75rem;
+  border: 1px solid var(--sb-line);
+  border-radius: var(--sb-radius);
+  background: var(--sb-bg);
+  color: var(--sb-fg);
+}
+textarea { font-family: var(--sb-font-mono); font-size: 0.9em; }
+:focus-visible { outline: 2px solid var(--sb-accent); outline-offset: 2px; }
+
+.sb-muted { color: var(--sb-muted); }
+.sb-problem { color: var(--sb-bad); }
+.sb-problem:empty { display: none; }
+.sb-card { border: 1px solid var(--sb-line); border-radius: var(--sb-radius); padding: 1rem; }

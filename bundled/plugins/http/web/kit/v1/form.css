@@ -1,0 +1,9 @@
+/* The fields of /kit/v1/form.js: how they sit, in the --sb-* tokens. The shell's dialogs and pages both use it. */
+.sb-fields { display: flex; flex-direction: column; gap: 0.9rem; }
+.sb-field { display: flex; flex-direction: column; gap: 0.25rem; }
+.sb-label { font-weight: 600; font-size: 0.9rem; }
+.sb-hint { display: block; font-size: 0.85rem; color: var(--sb-muted); }
+.sb-required { color: var(--sb-muted); }
+.sb-toggles, .sb-path, .sb-item { display: flex; gap: 0.5rem; }
+.sb-path input, .sb-item > :first-child { flex: 1; min-width: 0; }
+.sb-rows { display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 0.5rem; }

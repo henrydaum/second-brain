@@ -1,9 +1,24 @@
-// A field drawn from a schema: the small part of JSON Schema the kernel uses for settings and questions
-// (kernel/values.py). field(schema, value, changed) -> {el, get, focus}: 'changed' is called on every edit,
-// 'get' returns the value as it stands (undefined: nothing given). The kernel checks the answer; this only draws.
+// Fields drawn from a schema: the small part of JSON Schema the kernel uses for settings and questions
+// (kernel/values.py). The shell draws its dialogs with this, and a page may draw its own forms with it:
+//
+//   import { field, labelled } from "/kit/v1/form.js";      (and <link rel="stylesheet" href="/kit/v1/base.css">,
+//                                                             which a page is given anyway)
+//   const f = field(schema, value, changed);   // {el, get, focus}: 'changed' is called on every edit, 'get' gives
+//                                              // the value as it stands (undefined: nothing given)
+//   form.append(labelled("Port", "The port to listen on", false, f));   // the label, the hint, the field
+//
+// It only draws: the kernel checks a value when it is stored or answered, and says what is wrong.
+// A path ("format": "file" or "folder") is browsed by the shell's picker: in a page through sb.pick, which the
+// shell answers; the shell itself sets its own with usePicker.
 
 import { h } from "./dom.js";
-import { pick } from "./picker.js";
+
+let pick = (kind, start) => (globalThis.sb && globalThis.sb.pick ? globalThis.sb.pick(kind, start) : Promise.resolve(null));
+
+// How a path field browses: fn(kind, start) -> the chosen path, or null.
+export function usePicker(fn) {
+  pick = fn;
+}
 
 export function choices(schema) {
   if (Array.isArray(schema.oneOf)) return schema.oneOf.map((o) => ({ value: o.const, label: o.title || String(o.const) }));
@@ -24,11 +39,11 @@ export function field(schema, value, changed = () => {}) {
   }
 }
 
-// A labelled row: the label, a hint from the description, then the field.
+// A labelled row: the label, a hint from the description, then the field. An element.
 export function labelled(label, description, required, f) {
-  return h("div", { class: "field" },
-    h("span", { class: "label" }, label, required ? h("span", { class: "required", title: "required" }, " *") : null),
-    description ? h("span", { class: "hint" }, description) : null,
+  return h("div", { class: "sb-field" },
+    h("span", { class: "sb-label" }, label, required ? h("span", { class: "sb-required", title: "required" }, " *") : null),
+    description ? h("span", { class: "sb-hint" }, description) : null,
     f.el);
 }
 
@@ -42,7 +57,7 @@ function text(schema, value, changed) {
   const f = { el: input, get: () => input.value, focus: () => input.focus() };
   if (schema.format !== "file" && schema.format !== "folder") return f;
   const browse = h("button", {
-    type: "button", class: "secondary", onclick: async () => {
+    type: "button", class: "sb-secondary", onclick: async () => {
       const chosen = await pick(schema.format, input.value);
       if (chosen !== null) {
         input.value = chosen;
@@ -50,7 +65,7 @@ function text(schema, value, changed) {
       }
     },
   }, "Browse");
-  return { ...f, el: h("div", { class: "path" }, input, browse) };
+  return { ...f, el: h("div", { class: "sb-path" }, input, browse) };
 }
 
 function number(schema, value, changed) {
@@ -69,7 +84,7 @@ function number(schema, value, changed) {
 function yesNo(value, changed) {
   let now = typeof value === "boolean" ? value : undefined;
   const make = (label, v) => h("button", {
-    type: "button", class: "secondary toggle", "aria-pressed": String(now === v), onclick: () => {
+    type: "button", class: "sb-secondary sb-toggle", "aria-pressed": String(now === v), onclick: () => {
       now = v;
       yes.setAttribute("aria-pressed", String(now === true));
       no.setAttribute("aria-pressed", String(now === false));
@@ -78,7 +93,7 @@ function yesNo(value, changed) {
   }, label);
   const yes = make("Yes", true);
   const no = make("No", false);
-  return { el: h("div", { class: "toggles", role: "group" }, yes, no), get: () => now, focus: () => yes.focus() };
+  return { el: h("div", { class: "sb-toggles", role: "group" }, yes, no), get: () => now, focus: () => yes.focus() };
 }
 
 function choice(schema, value, changed) {
@@ -100,7 +115,7 @@ function object(schema, value, changed) {
   const fields = Object.entries(schema.properties).map(([name, sub]) =>
     [name, field(sub, name in given ? given[name] : sub.default, changed), sub]);
   return {
-    el: h("div", { class: "fields" }, fields.map(([name, f, sub]) => labelled(sub.title || name, sub.description, required.has(name), f))),
+    el: h("div", { class: "sb-fields" }, fields.map(([name, f, sub]) => labelled(sub.title || name, sub.description, required.has(name), f))),
     get: () => {
       const out = {};
       for (const [name, f] of fields) {
@@ -115,12 +130,12 @@ function object(schema, value, changed) {
 
 function list(schema, value, changed) {
   const rows = [];
-  const box = h("div", { class: "rows" });
+  const box = h("div", { class: "sb-rows" });
   const add = (v) => {
     const f = field(schema.items, v, changed);
     const entry = { f };
-    entry.row = h("div", { class: "item" }, f.el, h("button", {
-      type: "button", class: "ghost", "aria-label": "Remove", onclick: () => {
+    entry.row = h("div", { class: "sb-item" }, f.el, h("button", {
+      type: "button", class: "sb-ghost", "aria-label": "Remove", onclick: () => {
         rows.splice(rows.indexOf(entry), 1);
         entry.row.remove();
         changed();
@@ -131,9 +146,9 @@ function list(schema, value, changed) {
     return f;
   };
   (Array.isArray(value) ? value : []).forEach((v) => add(v));
-  const more = h("button", { type: "button", class: "secondary", onclick: () => { add(schema.items.default).focus(); changed(); } }, "Add");
+  const more = h("button", { type: "button", class: "sb-secondary", onclick: () => { add(schema.items.default).focus(); changed(); } }, "Add");
   return {
-    el: h("div", { class: "array" }, box, more),
+    el: h("div", { class: "sb-array" }, box, more),
     get: () => rows.map((r) => r.f.get()).filter((v) => v !== undefined),
     focus: () => (rows.length ? rows[0].f.focus() : more.focus()),
   };

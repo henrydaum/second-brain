@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title></title>
+</head>
+<body>
+<script>
+// The document every page runs in (docs/WEB_PLAN.md, "How a page is boxed"). Its own header makes it a sandbox with
+// an opaque origin and no network. It takes one message from the shell, the page made ready to run (with sb.js and
+// a <base> at the page's folder), and becomes it; it never takes a second.
+addEventListener("message", function take(event) {
+  if (event.source !== parent || !event.data || event.data.type !== "sb/page" || typeof event.data.html !== "string") return;
+  removeEventListener("message", take);
+  document.open();
+  document.write(event.data.html);
+  document.close();
+});
+parent.postMessage({ type: "sb/frame" }, "*");
+</script>
+</body>
+</html>

@@ -8,8 +8,18 @@ The shell, which holds no secrets and needs no token:
     GET  /                          the shell (web/index.html); so is any other path outside /api, /shell and /kit,
                                     so a deep link or a reload lands in the shell, which routes it
     GET  /shell/<file>              the shell's own scripts and styles (web/shell/), checked with an ETag
-    GET  /kit/v1/<file>             the kit pages use (web/kit/v1/): versioned, cached forever
+    GET  /kit/v1/<file>             the kit pages use (web/kit/v1/): dom.js (h, which puts text in as text), form.js
+                                    (fields drawn from a schema, as the dialogs and the settings page draw them),
+                                    base.css. Versioned; checked with an ETag until v1 is settled, then cached forever
     GET  /sw.js, /manifest.webmanifest, /icon.svg     the service worker and what makes the site installable
+    GET  /shell/frame.html          the document every page runs in: sandboxed (an opaque origin), with no network
+
+Pages. A plugin's page is a folder of plain files in its own folder, pages/<page>/ with an index.html, and the person
+opens it at /<plugin>/<page>. The shell runs it in a frame and hands it sb.js (web/shell/sb.js), the page's only way
+out: sb.call reaches the plugin's methods marked kind="page" and nothing else. A frame holds no token; the shell asks
+for a key instead (POST /api/frames), good for that one page's files only:
+
+    GET  /pages/<key>/<plugin>/<page>/<file>    a file of the page's folder (index.html, its scripts, styles, images)
 
 The API, JSON in and JSON out:
 
@@ -20,6 +30,14 @@ The API, JSON in and JSON out:
     POST /api/dialogs/<id>    {dismiss: true}   the person closed it (the X): no answer, closed everywhere
     POST /api/ask   {title, body?, schema?, approve?}   202: put a question to the person (sdk.dialog.ask, or
                                                 dialog.approve), to try the dialogs; the answer goes to the log
+    GET  /api/pages                             every page of every plugin on disk, running or not:
+                                                [{plugin, page, path, title, running, state, error}]
+    GET  /api/pages/<plugin>/<page>             {stamp}: changes whenever one of the page's files does, however it
+                                                changed (the shell asks when it comes back into view)
+    POST /api/frames  {plugin, page}            a key for one page's files: {key, base, stamp}; 409 if its plugin is
+                                                not running
+    POST /api/call    {plugin, method, args}    call a plugin's method marked kind="page": {"value": ...}. The shell
+                                                names the plugin of the page that asked, so a page reaches its own only
 
 The bridge is one SDK call per request, for the kernel's own calls a client needs:
 
@@ -45,13 +63,24 @@ The event stream. Every event is one "id:" line and one "data:" line of JSON wit
                   (kernel/values.py), with an X
     dialog_closed {"type": "dialog_closed", "id"}: answered or closed, on this device or another
     notice        {"type": "notice", ...}: something for the person's attention
+    pages         {"type": "pages"}: a plugin or a page came, went or changed state: read GET /api/pages again
+    page_changed  {"type": "page_changed", "plugin", "page"}: a file of that page changed (page "": any of the
+                  plugin's pages); heard from fs.write, write_bytes, delete, move and proc.run's 'changed'
 A line starting with ":" is a keep-alive. Ids are "<series>.<n>": a client that reconnects with the last one it saw
 (the Last-Event-ID header, or ?after=) is sent what it missed, if the last 2,000 events still hold it, and a snapshot
 otherwise. The series changes when the plugin loads, so a device always takes a snapshot then.
 
 Who may call: any program on this computer, and pages served from localhost or 127.0.0.1 (or an origin in the setting
 allowed_origins); a page from anywhere else is refused, so a site you visit cannot drive Second Brain. A request must
-name this computer as its Host (127.0.0.1 or localhost).
+name this computer as its Host (127.0.0.1 or localhost). A page's frame has no origin of its own ("null"): it may
+fetch its own files under /pages, and nothing under /api.
+
+Kind defined here (open):
+  page      a method a plugin's own pages may call through sb.call(name, args); any parameters, JSON in and out.
+            Without the http plugin it is an ordinary method.
+
+Its own page: /http/settings (also /settings), every plugin's settings drawn from their schemas, through the methods
+all_settings and change_setting below.
 
 Through a proxy (tailscale serve, Caddy): set http.public_url to the address the proxy answers at, such as
 https://mini.tailnet.ts.net. Its host then passes the Host check and its origin the Origin check. Every /api request
@@ -67,10 +96,12 @@ on as soon as the setting names it (no reload needed). A port it no longer uses 
 refuses every request until a reload or restart frees it.
 """
 
+import hashlib
 import json
 import posixpath
 import re
 import secrets
+import time
 from collections import deque
 from threading import Event, Lock
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -90,6 +121,15 @@ TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=u
 AT_ROOT = ("sw.js", "manifest.webmanifest", "icon.svg")     # files served at / itself (a service worker's scope is its folder)
 SHELL_CSP = ("default-src 'self'; img-src 'self' data: blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; "
              "form-action 'none'")
+# A page's frame (and a page file opened on its own): an opaque origin, its own folder and the shell's sb.js to load
+# from, and no network at all: everything goes through sb.js, to the shell, to the kernel.
+FRAME_CSP = ("sandbox allow-scripts allow-forms; default-src 'none'; script-src 'self' 'unsafe-inline'; "
+             "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; "
+             "font-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'; "
+             "frame-ancestors 'self'")
+KEY_LIFE = 3600                  # seconds a frame key lasts since it was last used
+MAX_KEYS = 64                    # frame keys kept at once; the oldest goes first
+TITLE = re.compile(r"<title[^>]*>([^<]*)</title>", re.IGNORECASE)
 
 
 class Refused(Exception):
@@ -101,15 +141,23 @@ class Http(Plugin):
     name = "http"
     description = "The web front end: the shell, the kernel's dialogs on every device, and the kernel's own calls, on 127.0.0.1."
     requires = []
+    kinds = {
+        "page": {
+            "description": "A method a plugin's own web pages may call: sb.call(\"name\", {args}) in the page runs "
+                           "def name(self, sdk, ...) with the args by name; JSON in, JSON out. Nothing else on the "
+                           "plugin is reachable from its pages. The pages are folders: pages/<page>/index.html.",
+        },
+    }
     settings = {
-        "port": {"type": "integer", "default": 8765, "description": "The port on 127.0.0.1 to listen on; 0 is off. A new port is listened on at once; the old one is freed at the next reload or restart."},
+        "port": {"type": "integer", "minimum": 0, "maximum": 65535, "default": 8765, "description": "The port on 127.0.0.1 to listen on; 0 is off. A new port is listened on at once; the old one is freed at the next reload or restart."},
         "allowed_origins": {"type": "string", "default": "", "description": "Web origins besides localhost whose pages may call it, comma-separated (https://app.example.com)."},
         "public_url": {"type": "string", "default": "", "description": "The address a proxy in front answers at (https://mini.tailnet.ts.net): its host and origin are let in, with the token."},
         "secret_token": {"type": "string", "writeOnly": True, "default": "", "description": "Required on every /api request that came through a proxy; if set, on local ones too: 'Authorization: Bearer <token>' or ?token=<token>."},
     }
 
     def on_load(self, sdk):
-        self._lock = Lock()                  # guards _dialogs
+        self._lock = Lock()                  # guards _dialogs and _keys
+        self._keys = {}                      # frame key -> {"plugin", "page", "folder", "until"}: one page's files
         self._streams = Lock()               # guards _subs, _seq and _ring, and keeps the events in order on every stream
         self._dialogs = {}                   # dialog id -> {"dialog", "done", "answer"}: asked here, not yet answered
         self._subs = set()                   # the ids of the replies left open as event streams
@@ -117,6 +165,8 @@ class Http(Plugin):
         self._seq = 0
         self._ring = deque(maxlen=RING)      # (n, frame) of the last events
         self._ports = set()                  # the ports listened on since loading (a listener stays until the plugin unloads)
+        self._folders = {}                   # plugin name -> its folder, lower case with "/": whose pages a path is in
+        self._know_folders(sdk)
         if self.settings.get("port"):        # 0: off
             self._listen(sdk, self.settings["port"])
 
@@ -158,8 +208,9 @@ class Http(Plugin):
                 "Access-Control-Allow-Headers": "Content-Type, Authorization, Last-Event-ID",
                 "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Access-Control-Max-Age": "600"} if welcome else {}
         api = request["path"] == "/api" or request["path"].startswith("/api/")
+        framed = origin == "null" and request["path"].startswith(("/pages/", "/kit/"))   # a frame's module scripts send it
         try:
-            if origin and not welcome:
+            if origin and not welcome and not framed:
                 raise Refused(403, f"pages from {origin} may not call Second Brain; the setting http.allowed_origins names who may")
             self._check(request, public.hostname or "", api)
             if request["method"] == "OPTIONS":
@@ -217,6 +268,14 @@ class Http(Plugin):
             return 200, self._answer(sdk, parts[1], self._body(request))
         if parts == ["ask"] and not get:
             return 202, self._try(sdk, self._body(request))
+        if parts == ["pages"] and get:
+            return 200, self._pages(sdk)
+        if len(parts) == 3 and parts[0] == "pages" and get:
+            return 200, {"stamp": self._stamp(sdk, self._page_folder(sdk, parts[1], parts[2])[1], parts[2])}
+        if parts == ["frames"] and not get:
+            return 200, self._frame_key(sdk, self._body(request))
+        if parts == ["call"] and not get:
+            return 200, {"value": self._call(sdk, self._body(request))}
         if len(parts) == 2 and f"{parts[0]}.{parts[1]}" in self._offered(sdk):
             return 200, {"value": self._bridge(sdk, f"{parts[0]}.{parts[1]}", {} if get else self._body(request))}
         if len(parts) == 2:
@@ -231,33 +290,173 @@ class Http(Plugin):
         """One of the shell's files; any path that names none is the shell itself, which routes it in the browser."""
         if request["method"] not in ("GET", "HEAD"):
             raise Refused(405, f"{request['method']} is not used here; the API is under /api", "invalid_argument")
-        parts, forever = [unquote(p) for p in request["path"].split("/")[1:]], False
-        if parts[0] == "shell" and len(parts) > 1:
-            folder, rest = "web/shell", parts[1:]
-        elif parts[:2] == ["kit", "v1"] and len(parts) > 2:
-            folder, rest, forever = "web/kit/v1", parts[2:], True
-        elif parts[0] in ("shell", "kit"):
+        parts, forever, extra = [unquote(p) for p in request["path"].split("/")[1:]], False, {}
+        web = f"{sdk.paths.get('self')}/web"
+        if parts[0] == "pages" and len(parts) > 4:            # a page's own file, by the key its frame was given
+            folder, rest = self._keyed(parts[1], parts[2], parts[3]), parts[4:]
+            extra = {"Content-Security-Policy": FRAME_CSP, "Access-Control-Allow-Origin": "*"}
+        elif parts[0] == "shell" and len(parts) > 1:
+            folder, rest = f"{web}/shell", parts[1:]
+            if rest == ["frame.html"]:
+                extra = {"Content-Security-Policy": FRAME_CSP}
+        elif parts[:2] == ["kit", "v1"] and len(parts) > 2:     # cached forever once v1 is settled (forever = True)
+            folder, rest, extra = f"{web}/kit/v1", parts[2:], {"Access-Control-Allow-Origin": "*"}
+        elif parts[0] in ("shell", "kit", "pages"):
             raise Refused(404, f"there is no {request['path']} here", "not_found")
         elif len(parts) == 1 and parts[0] in AT_ROOT:
-            folder, rest = "web", parts
-        else:
-            folder, rest = "web", ["index.html"]
+            folder, rest = web, parts
+        else:                                                 # the shell itself, which routes the path
+            folder, rest, extra = web, ["index.html"], {"Content-Security-Policy": SHELL_CSP}
         kind = TYPES.get(posixpath.splitext(rest[-1])[1].lower())
         if not kind or not all(SEGMENT.match(p) for p in rest):
             raise Refused(404, f"there is no {request['path']} here", "not_found")
-        here = sdk.paths.get("self")
-        path = f"{here}/{folder}/{'/'.join(rest)}"
-        info = sdk.fs.stat(path)
+        path = f"{folder}/{'/'.join(rest)}"
+        try:
+            info = sdk.fs.stat(path)
+        except sdk.Failed as exc:
+            if exc.code != "not_found":
+                raise
+            info = {"is_file": False}
         if not info["is_file"] or info["size"] > MAX_FILE:
             raise Refused(404, f"there is no {request['path']} here", "not_found")
         tag = f'"{info["mtime"]:x}-{info["size"]:x}"'
         headers = {"ETag": tag, "X-Content-Type-Options": "nosniff",
-                   "Cache-Control": "public, max-age=31536000, immutable" if forever else "no-cache"}
-        if rest == ["index.html"]:
-            headers["Content-Security-Policy"] = SHELL_CSP
+                   "Cache-Control": "public, max-age=31536000, immutable" if forever else "no-cache", **extra}
         if request["headers"].get("if-none-match") == tag:
             return {"status": 304, "headers": headers}
         return {"status": 200, "headers": {**headers, "Content-Type": kind}, "body": sdk.fs.read_bytes(path)}
+
+    # --- plugins' pages ------------------------------------------------------------------------------
+
+    def _pages(self, sdk):
+        """Every page on disk: a folder pages/<page>/ holding index.html, in a plugin's folder, running or not."""
+        found = []
+        for p in sdk.plugins.list():
+            folder = p.get("path") or ""
+            if not SEGMENT.match(p["name"]) or not sdk.fs.exists(f"{folder}/pages"):   # a one-file plugin has none
+                continue
+            for entry in sdk.fs.list(f"{folder}/pages")["entries"]:
+                page = entry.replace("\\", "/").rsplit("/", 1)[-1]
+                index = f"{folder}/pages/{page}/index.html"
+                if not SEGMENT.match(page) or not sdk.fs.exists(index):
+                    continue
+                title = TITLE.search(sdk.fs.read_bytes(index, 0, 8192).decode("utf-8", "replace"))
+                found.append({"plugin": p["name"], "page": page, "path": f"/{p['name']}/{page}",
+                              "title": title.group(1).strip() if title and title.group(1).strip() else page,
+                              "running": p["state"] == "active", "state": p["state"], "error": p.get("error") or ""})
+        return found
+
+    def _know_folders(self, sdk):
+        self._folders = {p["name"]: (p.get("path") or "").replace("\\", "/").rstrip("/").lower() for p in sdk.plugins.list()
+                         if p.get("path")}
+
+    @observe("plugins")
+    def _plugins_changed(self, sdk, event):
+        """A plugin was added, removed, or changed state: Home's index shows it."""
+        self._know_folders(sdk)
+        self._emit(sdk, {"type": "pages"})
+
+    @observe("fs.write", "fs.write_bytes", "fs.delete", "fs.move", "proc.run")
+    def _files_changed(self, sdk, event):
+        """Files changed: those in a plugin's pages/ refresh Home's index, and a device showing the page is told
+        ("page_changed"; page "" is every page of the plugin). proc.run's 'changed' names only the files its command
+        line named; what changes outside Second Brain (an editor) is not heard."""
+        if not event.get("ok"):
+            return
+        result = event.get("result") if isinstance(event.get("result"), dict) else {}
+        if event["observed"] == "proc.run":
+            paths = [c.get("path") for c in result.get("changed") or [] if isinstance(c, dict)]
+        else:
+            paths = [result.get("path"), result.get("src"), result.get("dst")]
+        hit = {self._page_of(p) for p in paths if isinstance(p, str)} - {None}
+        for plugin, page in sorted(hit):
+            self._emit(sdk, {"type": "page_changed", "plugin": plugin, "page": page})
+        if hit:
+            self._emit(sdk, {"type": "pages"})
+
+    def _page_of(self, path):
+        """(plugin, page) for a path in a plugin's pages/<page>/; (plugin, "") for its folder or its pages/ itself."""
+        path = path.replace("\\", "/").rstrip("/")
+        low = path.lower()
+        for plugin, folder in self._folders.items():
+            if low in (folder, f"{folder}/pages"):
+                return plugin, ""
+            if low.startswith(f"{folder}/pages/"):
+                page = path[len(folder) + 7:].split("/")[0]
+                return (plugin, page) if SEGMENT.match(page) else None
+        return None
+
+    def _frame_key(self, sdk, body):
+        """A key for one page's files, for the frame the shell is about to open; refused if its plugin is not running."""
+        plugin, page = body.get("plugin"), body.get("page")
+        entry, folder = self._page_folder(sdk, plugin, page)
+        if entry["state"] != "active":
+            why = entry.get("error") or entry["state"]
+            raise Refused(409, f"the plugin '{plugin}' is not running: {why}", "not_running")
+        key = secrets.token_urlsafe(12)
+        now = time.monotonic()
+        with self._lock:
+            for old in [k for k, v in self._keys.items() if v["until"] < now]:
+                del self._keys[old]
+            while len(self._keys) >= MAX_KEYS:
+                del self._keys[min(self._keys, key=lambda k: self._keys[k]["until"])]
+            self._keys[key] = {"plugin": plugin, "page": page, "folder": folder, "until": now + KEY_LIFE}
+        return {"key": key, "base": f"/pages/{key}/{plugin}/{page}/", "stamp": self._stamp(sdk, folder, page)}
+
+    @staticmethod
+    def _page_folder(sdk, plugin, page):
+        """(the plugin's entry in plugins.list, its folder) for a page that is there."""
+        if not isinstance(plugin, str) or not isinstance(page, str) or not SEGMENT.match(plugin) or not SEGMENT.match(page):
+            raise Refused(400, 'send {"plugin": "...", "page": "..."}', "invalid_argument")
+        entry = next((p for p in sdk.plugins.list() if p["name"] == plugin), None)
+        if entry is None:
+            raise Refused(404, f"there is no plugin named '{plugin}'", "not_found")
+        folder = entry.get("path") or ""
+        if not sdk.fs.exists(f"{folder}/pages/{page}/index.html"):
+            raise Refused(404, f"the plugin '{plugin}' has no page '{page}'", "not_found")
+        return entry, folder
+
+    @staticmethod
+    def _stamp(sdk, folder, page):
+        """What the page's files are now (names, sizes, times), in a few characters; any change changes it. Read from
+        the disk, so it sees an edit made anywhere, VS Code included."""
+        files = sdk.fs.list(f"{folder}/pages/{page}", recursive=True, files_only=True, details=True, limit=2000)["entries"]
+        seen = sorted(f"{e['path']}|{e['size']}|{e['mtime']}" for e in files)
+        return hashlib.sha1("|".join(seen).encode("utf-8")).hexdigest()[:16]
+
+    def _keyed(self, key, plugin, page):
+        """The folder of the page a frame key was given for, if the path names that page; using a key keeps it."""
+        now = time.monotonic()
+        with self._lock:
+            entry = self._keys.get(key)
+            if not entry or entry["until"] < now or (entry["plugin"], entry["page"]) != (plugin, page):
+                raise Refused(404, "this page's key is not known (any more); open the page again", "not_found")
+            entry["until"] = now + KEY_LIFE
+            return f"{entry['folder']}/pages/{page}"
+
+    def _call(self, sdk, body):
+        """A page's sb.call: a method of the page's own plugin (the shell names it) marked kind="page"."""
+        plugin, method, args = body.get("plugin"), body.get("method"), body.get("args", {})
+        if not isinstance(plugin, str) or not isinstance(method, str) or not isinstance(args, dict):
+            raise Refused(400, 'send {"plugin": "...", "method": "...", "args": {...}}', "invalid_argument")
+        found = [m for m in sdk.kinds.list("page") if m["plugin"] == plugin and m["method"] == method]
+        if not found:
+            raise Refused(404, f"the plugin '{plugin}' has no method '{method}' its pages may call (a method marked "
+                               "kind=\"page\")", "not_found")
+        if found[0].get("stream"):
+            raise Refused(400, f"{found[0]['name']} answers a stream, which pages cannot read yet", "invalid_argument")
+        return self._plain(found[0]["name"], sdk.kinds.call("page", found[0]["name"], args))
+
+    @staticmethod
+    def _plain(name, value):
+        """The value, if it can be sent as JSON."""
+        try:
+            json.dumps(value)
+        except (TypeError, ValueError):
+            if hasattr(value, "close"):
+                value.close()
+            raise Refused(400, f"{name} answers a stream or a handle, which cannot be sent as JSON", "invalid_argument") from None
+        return value
 
     # --- the bridge: one SDK call per request --------------------------------------------------------
 
@@ -291,13 +490,7 @@ class Http(Plugin):
             value = self._offered(sdk)[name](**kw)
         except TypeError as exc:                      # the lambda took the arguments: the names did not fit
             raise Refused(400, f"{name} does not take these arguments: {exc}", "invalid_argument")
-        try:
-            json.dumps(value)
-        except (TypeError, ValueError):
-            if hasattr(value, "close"):
-                value.close()
-            raise Refused(400, f"{name} answers a stream or a handle, which cannot be sent as JSON", "invalid_argument") from None
-        return value
+        return self._plain(name, value)
 
     @staticmethod
     def _body(request):
@@ -410,6 +603,52 @@ class Http(Plugin):
         entry["done"].set()
         self._emit(sdk, {"type": "dialog_closed", "id": id})
         return {"answered": body.get("dismiss") is not True}
+
+    # --- its own pages: diagnostic, settings -------------------------------------------------------------
+
+    @capability("http", kind="page")
+    def ping(self, sdk, text: str = "") -> dict:
+        """For the diagnostic page: the text back, and when, so a page sees a call reach Python and return."""
+        return {"echo": str(text)[:200], "time": time.strftime("%H:%M:%S")}
+
+
+    @capability("http", kind="page")
+    def all_settings(self, sdk) -> list:
+        """Every plugin's settings, in the order declared: [{plugin, description, running, settings: [{name, schema,
+        value, set}]}]. A secret's value is never sent: 'set' says whether it has one."""
+        found = []
+        for p in sorted(sdk.plugins.list(), key=lambda p: p["name"]):
+            try:
+                declared = (sdk.plugins.describe(p["name"]).get("settings") or {}).get("properties") or {}
+            except sdk.Failed:                            # gone since it was listed, or unreadable
+                continue
+            if declared:
+                found.append({"plugin": p["name"], "description": p.get("description") or "",
+                              "running": p["state"] == "active",
+                              "settings": [self._setting(sdk, p["name"], name, spec) for name, spec in declared.items()]})
+        return found
+
+    @capability("http", kind="page")
+    def change_setting(self, sdk, plugin: str, name: str, value=None) -> dict:
+        """Store one setting (another plugin's asks the person first, as any config.write does); the setting as it
+        now reads."""
+        if not isinstance(plugin, str) or not isinstance(name, str):
+            raise sdk.Failed("name the plugin and the setting", "invalid_argument")
+        declared = (sdk.plugins.describe(plugin).get("settings") or {}).get("properties") or {}
+        if name not in declared:
+            raise sdk.Failed(f"{plugin} has no setting '{name}'", "not_found")
+        sdk.config.write(f"{plugin}.{name}", value)
+        return self._setting(sdk, plugin, name, declared[name])
+
+    @staticmethod
+    def _setting(sdk, plugin, name, spec):
+        try:
+            value = sdk.config.read(f"{plugin}.{name}")
+        except sdk.Failed:
+            value = spec.get("default")
+        if spec.get("writeOnly"):                         # our own reads in the clear: it never leaves here
+            return {"name": name, "schema": spec, "value": None, "set": bool(value)}
+        return {"name": name, "schema": spec, "value": value, "set": value != spec.get("default")}
 
     @capability("http", kind="frontend", display_name="HTTP", supports_streams=True)
     def show(self, sdk, event):

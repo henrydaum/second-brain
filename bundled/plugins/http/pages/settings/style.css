@@ -1,0 +1,13 @@
+main { max-width: 44rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+.plugin { margin: 2rem 0 0; }
+.plugin-head { display: flex; align-items: center; gap: 0.5rem; margin: 0 0 0.25rem; }
+.plugin-head h2 { margin: 0; }
+.plugin > .sb-muted { margin: 0 0 0.75rem; }
+.pill { font-size: 0.75rem; padding: 0 0.5rem; border-radius: 999px; border: 1px solid var(--sb-line); color: var(--sb-muted); }
+.settings { border: 1px solid var(--sb-line); border-radius: var(--sb-radius); }
+.setting { padding: 0.9rem 1rem; border-top: 1px solid var(--sb-line); }
+.setting:first-child { border-top: 0; }
+.setting-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; margin: 0.5rem 0 0; }
+.setting-actions button { min-height: 36px; }
+.saved { color: var(--sb-muted); font-size: 0.85rem; }
+.setting .sb-problem { margin: 0.4rem 0 0; }

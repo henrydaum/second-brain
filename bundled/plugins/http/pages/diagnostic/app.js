@@ -1,0 +1,81 @@
+// The diagnostic page: each link from this device to Second Brain, checked in order, for trying a deploy on a phone.
+
+import { h } from "/kit/v1/dom.js";
+
+const row = (name) => document.querySelector(`[data-check="${name}"]`);
+
+// Mark a check passed, failed or waiting, with a line of detail and, maybe, a button.
+function mark(name, state, detail, button) {
+  const li = row(name);
+  const badge = li.querySelector(".state");
+  badge.textContent = state;
+  badge.className = `state ${state}`;
+  li.querySelector(".detail")?.remove();
+  li.append(h("span", { class: "detail" }, detail || "", detail && button ? h("br") : null, button || null));
+}
+
+function within(ms, promise) {
+  return Promise.race([promise, new Promise((_, no) => setTimeout(() => no(new Error(`no answer in ${ms / 1000} s`)), ms))]);
+}
+
+mark("script", "passed", "");
+
+let context = null;
+try {
+  context = await within(5000, sb.ready());
+  mark("ready", "passed", `as ${context.displayMode}, ${context.platform}, ${context.theme} theme`);
+} catch (error) {
+  mark("ready", "failed", `${error.message}: the shell did not answer this frame`);
+}
+
+if (context) {
+  const started = performance.now();
+  try {
+    const answer = await within(10000, sb.call("ping", { text: "hello" }));
+    mark("call", answer.echo === "hello" ? "passed" : "failed",
+      `${Math.round(performance.now() - started)} ms there and back; Python's clock says ${answer.time}`);
+  } catch (error) {
+    mark("call", "failed", `${error.message}${error.code ? ` (${error.code})` : ""}`);
+  }
+
+  mark("tap", "waiting", "", h("button", {
+    type: "button", onclick: (event) => mark("tap", "passed", `a ${event.pointerType || "click"} arrived`),
+  }, "Tap here"));
+
+  const before = sb.keep("diagnostic.visit");
+  sb.keep("diagnostic.visit", new Date().toLocaleString());
+  if (before) mark("keep", "passed", `kept from your last visit: ${before}`);
+  else mark("keep", "waiting", "First visit here: reload the page (or close and reopen the app) to check.");
+
+  const popup = h("button", {
+    type: "button", onclick: async () => {
+      mark("popup", "waiting", "Open: close it (the X, Escape or outside it) to finish.");
+      try {
+        const { ready } = await sb.panel("/settings");
+        mark("popup", "passed", ready === null ? "It was kept from the last time: it opened at once." :
+          `Its page was ready ${ready} ms after asking. Open it again: a kept popup opens at once.`, popup);
+      } catch (error) {
+        mark("popup", "failed", error.message, popup);
+      }
+    },
+  }, "Open Settings as a popup");
+  mark("popup", "waiting", "", popup);
+
+  try {
+    await fetch("/api/health");
+    mark("sealed", "failed", "a fetch went through: the frame's rules are not applied");
+  } catch {
+    mark("sealed", "passed", "a fetch of /api/health was refused, as it should be");
+  }
+
+  const s = context.shell || {};
+  const yes = (v) => (v ? "yes" : "no");
+  document.getElementById("device").replaceChildren(...[
+    ["Secure connection", `${yes(s.secure)}${s.secure ? "" : " (a phone needs https, through tailscale serve)"}`],
+    ["Installed app", `${yes(s.installed)}${s.installed ? "" : " (a browser tab)"}`],
+    ["Service worker", s.serviceWorker ? "running" : "not running (the shell is not kept on this device)"],
+    ["Event stream", s.connection || "unknown"],
+    ["Language, time zone", `${context.locale}, ${context.timeZone}`],
+    ["Browser", s.userAgent || ""],
+  ].flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
+}
