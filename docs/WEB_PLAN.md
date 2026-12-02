@@ -560,6 +560,11 @@ Each step ends with something to try on a phone and on a desktop.
    - Dialogs from `/api/events`, including forms. The notifications panel.
    - Sequence numbers on events, the service worker, the manifest, and draft saving in the shell.
    - For this step, pretend that no plugins other than HTTP exist. It must be self-contained.
+   - *Built 2026-12-02 as a minimal shell: plain ES modules (no Preact yet), one shared `http.secret_token`, drafts kept on the device only.*
+     - Moved to step 2: `frame.html` and the frame's CSP, sending drafts to the server with `sb.keep`, and page calls that answer 202 with the result on the stream.
+     - Moved to step 3, with the look: `theme.css` and the theme choice. Nothing is in `/kit/v1/` yet.
+     - Moved to later: pairing, and a token for each device.
+     - `POST /api/ask` puts a question to the person, so the dialogs can be tried with no other plugin.
    - **Done when:**
      - the http plugin loads with no agent or conversations plugin installed;
      - an approval shows on phone and desktop at once, and answering on one closes it on the other;

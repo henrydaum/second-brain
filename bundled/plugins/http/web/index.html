@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#161616" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Second Brain">
+<title>Second Brain</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/shell/shell.css">
+<script type="module" src="/shell/main.js"></script>
+</head>
+<body>
+<header class="bar">
+  <a class="home" href="/" aria-label="Home">Second Brain</a>
+  <span id="connection" class="connection" role="status" aria-live="polite"></span>
+  <button id="bell" class="bell secondary" type="button" aria-controls="notices" aria-expanded="false">Notices<span id="bell-count" class="count"></span></button>
+</header>
+<main id="app"></main>
+<aside id="notices" class="panel" aria-label="Notices" hidden></aside>
+<div id="dialog-layer" class="layer" hidden></div>
+<div id="toasts" class="toasts" aria-live="polite"></div>
+</body>
+</html>

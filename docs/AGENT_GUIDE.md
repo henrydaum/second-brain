@@ -228,17 +228,16 @@ Things to know about this harness:
   SDK call does.
 - The body ends with who started the work and which plugins it passed
   through ("started by you, through todo").
-- The bundled `http` plugin is a second front end, for a web or desktop
-  client: JSON routes under `/api` for conversations, messages and
-  dialogs, server-sent events for what happens in a turn, and a bridge,
+- The bundled `http` plugin is the web front end, at http://localhost:8765:
+  a shell page at `/` that shows the kernel's questions and approvals on every
+  connected device, one event stream (`/api/events`), and a bridge,
   `POST /api/<capability>/<method>` with the arguments as a JSON object,
-  for a listed set of SDK calls (tools and /commands through `kinds.call`,
-  settings, approval modes, plugins) — its routes are in
-  `sdk.plugins.describe("http")`, or the docstring of
-  `bundled/plugins/http/plugin.py`. It has no web page of its own for now. A request over it counts as
-  the person's own work. It is off until the setting `http.port` names a port
-  (`sdk.config.write("http.port", 8765)`), and listens as soon as one is
-  set; the first time it listens there, the kernel asks the person. A port
+  for a listed set of the kernel's own calls (settings, approval modes,
+  plugins) — its routes are in `sdk.plugins.describe("http")`, or the
+  docstring of `bundled/plugins/http/plugin.py`. Plugins' own pages are
+  planned (docs/WEB_PLAN.md), not built. A request over it counts as
+  the person's own work. The setting `http.port` names the port (0 turns it
+  off); the first time it listens on one, the kernel asks the person. A port
   it stops using refuses requests until a reload or restart frees it. To reach it from another device, the person puts a proxy in
   front (`tailscale serve`) and sets `http.public_url` and
   `http.secret_token`: a request through the proxy must carry the token.

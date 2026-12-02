@@ -1,11 +1,11 @@
-"""The bundled HTTP front end (bundled/plugins/http), driven as a web client would: urllib against the
-port the kernel listens on, over the real conversations, agent, llm and tools plugins.
+"""The bundled HTTP front end (bundled/plugins/http), driven as a browser would: urllib against the port the
+kernel listens on, with http the only plugin loaded (it requires nothing).
 
-Plugin tests (see tests/README.md): a message becomes a turn whose events arrive on the stream, and an
-approval reaches the person through it and is answered over HTTP (tenets 4 and 11). The bridge makes one
-SDK call per request as the person's own work, and offers only the calls the plugin's code shows. A page
-from another site is refused, and a request through a proxy needs the token. Waits poll (20 s), never
-fixed sleeps.
+Plugin tests (see tests/README.md): a question from the kernel reaches every connected device through the one
+event stream and closes on all of them when one answers (tenet 11), and a device that reconnects is sent what it
+missed. The bridge offers only the kernel calls the plugin's code shows. A page from another site is refused, and an
+/api request through a proxy needs the token; the shell's files are public, and no path reaches outside them.
+Waits poll (20 s), never fixed sleeps.
 """
 import json
 import socket
@@ -24,19 +24,18 @@ from kernel.security import Chain
 
 @pytest.fixture
 def base(tmp_path, logfile, monkeypatch):
-    paths.relocate(tmp_path / "data")                          # the real bundled plugins load
+    paths.relocate(tmp_path / "data")                          # the real bundled plugins load; http needs none of them
     paths.ensure_layout()
     monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
     with socket.socket() as s:                                 # a port that is free right now
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    store.write("settings", {"http.port": port, "agent.max_steps": 3, "kernel.standing": {
-        "net.listen": {"allow": [f"http:{port}"]}, "proc.run": {"allow": ["git add", "git commit"]}}})   # (vcs checkpoints each turn)
+    store.write("settings", {"http.port": port, "kernel.standing": {"net.listen": {"allow": [f"http:{port}"]}}})
     d = Dispatcher()
     life = Lifecycle(d)
     life.start()
     states = {p["name"]: p for p in life.list()}
-    assert states["http"]["state"] == "active", states["http"]
+    assert states["http"]["state"] == "active" and states["http"]["requires"] == [], states["http"]
     yield Base(f"http://127.0.0.1:{port}", d)
     life.stop()
     d.close()
@@ -50,18 +49,24 @@ class Base(str):
         return self
 
 
-def ask(url, body=None, headers=None):
+def fetch(url, body=None, headers=None):
+    """(status, body bytes, headers) of one request; a JSON body is sent when one is given."""
     data = None if body is None else json.dumps(body).encode()
     request = urllib.request.Request(url, data=data, headers=headers or {})
     try:
         with urllib.request.urlopen(request, timeout=20) as reply:
-            return reply.status, json.loads(reply.read()), dict(reply.headers)
+            return reply.status, reply.read(), dict(reply.headers)
     except urllib.error.HTTPError as e:
-        return e.code, json.loads(e.read()), dict(e.headers)
+        return e.code, e.read(), dict(e.headers)
+
+
+def ask(url, body=None, headers=None):
+    status, data, headers = fetch(url, body, headers)
+    return status, json.loads(data), headers
 
 
 class Stream:
-    """An event stream read on a thread: .events is every frame's JSON so far."""
+    """An event stream read on a thread: .events is every frame so far, as (id, JSON)."""
 
     def __init__(self, url):
         self.events, self.reply = [], urllib.request.urlopen(url, timeout=60)
@@ -69,72 +74,97 @@ class Stream:
         threading.Thread(target=self._read, daemon=True).start()
 
     def _read(self):
+        id = ""
         try:
             for line in self.reply:
-                if line.startswith(b"data: "):
-                    self.events.append(json.loads(line[6:]))
+                if line.startswith(b"id: "):
+                    id = line[4:].strip().decode()
+                elif line.startswith(b"data: "):
+                    self.events.append((id, json.loads(line[6:])))
         except (OSError, ValueError):
             pass
 
     def sees(self, check, seconds=20.0):
+        """The first (id, event) whose event passes the check."""
         end = time.monotonic() + seconds
         while time.monotonic() < end:
-            found = [e for e in list(self.events) if check(e)]
+            found = [(id, e) for id, e in list(self.events) if check(e)]
             if found:
                 return found[0]
             time.sleep(0.02)
         raise AssertionError(f"never saw it; the stream: {self.events}")
 
 
-def test_a_page_from_another_site_is_refused_and_a_local_one_is_let_in(base):
-    status, answer, _ = ask(f"{base}/api/conversations", headers={"Origin": "https://elsewhere.example"})
+def test_a_page_from_another_site_is_refused_and_a_proxied_api_call_needs_the_token(base):
+    status, answer, _ = ask(f"{base}/api/health", headers={"Origin": "https://elsewhere.example"})
     assert status == 403 and "elsewhere.example" in answer["error"]
-    status, _, headers = ask(f"{base}/api/conversations", headers={"Origin": "http://localhost:5173"})
+    status, _, headers = ask(f"{base}/api/health", headers={"Origin": "http://localhost:5173"})
     assert status == 200 and headers["Access-Control-Allow-Origin"] == "http://localhost:5173"
-    base.d.dispatch(Chain("user"), "config.write", ["http.secret_token", "s3cret"], {})      # with a token set, it is needed
-    assert ask(f"{base}/api/conversations")[0] == 401
-    assert ask(f"{base}/api/conversations", headers={"Authorization": "Bearer s3cret"})[0] == 200
-    assert ask(f"{base}/api/conversations?token=s3cret")[0] == 200
-
-
-def test_the_bridge_makes_one_call_as_the_person_and_offers_only_what_it_shows(base, tmp_path):
-    status, made, _ = ask(f"{base}/api/conversations/create", {"title": "Bridged"})
-    c = made["value"]
-    assert status == 200 and isinstance(c, str)
-    assert ask(f"{base}/api/conversations/title", {"conversation": c, "text": "Renamed"})[0] == 200
-    assert [r["title"] for r in ask(f"{base}/api/conversations/list")[1]["value"]] == ["Renamed"]      # GET, no arguments
-    status, answer, _ = ask(f"{base}/api/conversations/read", {"conversation": c, "nowhere": 1})
-    assert status == 400 and "argument" in answer["error"]
-    status, answer, _ = ask(f"{base}/api/conversations/follow", {"conversation": c})                   # a stream cannot cross
-    assert status == 400 and "/events" in answer["error"]
-    status, answer, _ = ask(f"{base}/api/fs/read", {"path": "x"})                                      # not in the list
-    assert status == 404 and "not offered over HTTP" in answer["error"]
-    assert ask(f"{base}/api/conversations/nowhere")[0] == 404 and ask(f"{base}/conversations")[0] == 404
-    stream = Stream(f"{base}/api/events")
-    target, result = tmp_path / "outside.txt", []
-    worker = threading.Thread(target=lambda: result.append(ask(f"{base}/api/kinds/call", {
-        "kind": "tool", "name": "tools.write_file", "args": {"path": str(target), "text": "x"}})), daemon=True)
-    worker.start()
-    dialog = stream.sees(lambda e: e["type"] == "dialog")["dialog"]
-    assert dialog["kind"] == "approval" and "started by you, through http" in dialog["body"]          # the person's own work
-    assert ask(f"{base}/api/dialogs/{dialog['id']}", {"answer": "once"})[0] == 200
-    worker.join(20)
-    assert result and result[0][0] == 200 and target.read_text() == "x"
-    assert ask(f"{base}/api/kinds/call", {"kind": "llm_backend", "name": "mock", "args": {}})[0] == 404
-
-
-def test_through_a_proxy_the_public_address_is_let_in_and_the_token_is_required(base):
     base.d.dispatch(Chain("user"), "config.write", ["http.public_url", "https://mini.tailnet.ts.net/"], {})
     proxied = {"Host": "mini.tailnet.ts.net"}
-    status, answer, _ = ask(f"{base}/api/health", headers={"Host": "other.example"})
-    assert status == 403 and "public_url" in answer["error"]
-    status, answer, _ = ask(f"{base}/api/health", headers=proxied)                                   # no token set: refused
+    assert ask(f"{base}/api/health", headers={"Host": "other.example"})[0] == 403
+    assert fetch(f"{base}/", headers={"Host": "other.example"})[0] == 403
+    status, answer, _ = ask(f"{base}/api/health", headers=proxied)                       # no token set: refused
     assert status == 401 and "secret_token" in answer["error"]
-    assert ask(f"{base}/api/health")[0] == 200                                                        # local: still free
+    assert fetch(f"{base}/", headers=proxied)[0] == 200                                   # the shell is public
+    assert ask(f"{base}/api/health")[0] == 200                                            # local: free while no token is set
     base.d.dispatch(Chain("user"), "config.write", ["http.secret_token", "s3cret"], {})
-    assert ask(f"{base}/api/health", headers=proxied)[0] == 401
-    assert ask(f"{base}/api/health", headers={**proxied, "Authorization": "Bearer s3cret"})[0] == 200
-    assert ask(f"{base}/api/health?token=s3cret", headers=proxied)[0] == 200
+    assert ask(f"{base}/api/plugins/list", headers=proxied)[0] == 401
+    assert ask(f"{base}/api/plugins/list")[0] == 401                                      # set: needed locally too
+    assert ask(f"{base}/api/plugins/list", headers={**proxied, "Authorization": "Bearer s3cret"})[0] == 200
+    assert ask(f"{base}/api/plugins/list?token=s3cret", headers=proxied)[0] == 200
+    assert fetch(f"{base}/shell/main.js", headers=proxied)[0] == 200
     status, _, headers = ask(f"{base}/api/health?token=s3cret", headers={"Origin": "https://mini.tailnet.ts.net"})
     assert status == 200 and headers["Access-Control-Allow-Origin"] == "https://mini.tailnet.ts.net"
-    assert ask(f"{base}/api/health?token=s3cret", headers={"Origin": "https://other.example"})[0] == 403
+
+
+def test_the_bridge_offers_only_the_kernel_calls_it_shows(base):
+    status, answer, _ = ask(f"{base}/api/plugins/list")                                   # GET, no arguments
+    assert status == 200 and "http" in [p["name"] for p in answer["value"]]
+    status, answer, _ = ask(f"{base}/api/plugins/describe", {"name": "http"})
+    assert status == 200 and answer["value"]["name"] == "http"
+    status, answer, _ = ask(f"{base}/api/plugins/list", {"nowhere": 1})
+    assert status == 400 and "argument" in answer["error"]
+    for call in ("conversations/list", "fs/read", "kinds/call"):                          # not in the list
+        status, answer, _ = ask(f"{base}/api/{call}", {})
+        assert status == 404 and "not offered over HTTP" in answer["error"], call
+    assert ask(f"{base}/api/nowhere/at/all")[0] == 404
+
+
+def test_a_question_reaches_every_device_closes_on_all_and_a_reconnect_catches_up(base):
+    assert ask(f"{base}/api/ask", {"title": "Name?"})[0] == 202           # nobody connected: it is not put here
+    phone, desk = Stream(f"{base}/api/events"), Stream(f"{base}/api/events")
+    for device in (phone, desk):
+        assert device.sees(lambda e: e["type"] == "snapshot")[1]["dialogs"] == []
+    assert ask(f"{base}/api/ask", {"title": "Your name?", "schema": {"type": "string"}})[0] == 202
+    seen, dialog = phone.sees(lambda e: e["type"] == "dialog" and e["dialog"]["title"] == "Your name?")
+    assert desk.sees(lambda e: e["type"] == "dialog")[1]["dialog"]["id"] == dialog["dialog"]["id"]
+    id = dialog["dialog"]["id"]
+    assert [d["id"] for d in ask(f"{base}/api/dialogs")[1]] == [id]
+    status, answer, _ = ask(f"{base}/api/dialogs/{id}", {"answer": 5})                    # the kernel's own check
+    assert status == 400 and "text" in answer["error"]
+    assert ask(f"{base}/api/dialogs/{id}", {"answer": "Ann"})[0] == 200
+    for device in (phone, desk):
+        device.sees(lambda e: e["type"] == "dialog_closed" and e["id"] == id)
+    assert ask(f"{base}/api/dialogs")[1] == [] and ask(f"{base}/api/dialogs/{id}", {"answer": "Ann"})[0] == 404
+    back = Stream(f"{base}/api/events?after={seen}")                                       # what it missed, no snapshot
+    back.sees(lambda e: e["type"] == "dialog_closed" and e["id"] == id)
+    assert [e["type"] for _, e in back.events] == ["dialog_closed"]
+    request = urllib.request.Request(f"{base}/api/events", headers={"Last-Event-ID": "another.1"})
+    stale = Stream(request)                                                                # another series: a snapshot
+    assert stale.sees(lambda e: True)[1] == {"type": "snapshot", "dialogs": []}
+
+
+def test_the_shell_is_served_for_any_address_and_nothing_outside_it(base):
+    for path in ("/", "/vcs/history", "/some/deep/link?x=1"):
+        status, body, headers = fetch(f"{base}{path}")
+        assert status == 200 and headers["Content-Type"].startswith("text/html") and b"/shell/main.js" in body, path
+        assert "default-src 'self'" in headers["Content-Security-Policy"]
+    status, _, headers = fetch(f"{base}/shell/main.js")
+    assert status == 200 and headers["Content-Type"].startswith("text/javascript")
+    assert fetch(f"{base}/shell/main.js", headers={"If-None-Match": headers["ETag"]})[0] == 304
+    assert fetch(f"{base}/sw.js")[0] == 200 and fetch(f"{base}/manifest.webmanifest")[0] == 200
+    for path in ("/shell/../plugin.py", "/shell/%2e%2e/plugin.py", "/shell/.hidden.js", "/shell/nowhere.js",
+                 "/kit/v1/../../plugin.py", "/kit/v2/x.js", "/shell/main.py"):
+        assert fetch(f"{base}{path}")[0] == 404, path
+    assert fetch(f"{base}/", {"x": 1})[0] == 405

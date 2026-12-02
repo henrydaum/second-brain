@@ -1,14 +1,17 @@
-"""The bundled console plugin (bundled/plugins/console): the REPL on the kernel's terminal, driven by a
-pretend person at a pipe, over the real conversations, agent, llm and tools plugins.
+"""The bundled console plugin (bundled/plugins/console): the terminal, driven by a pretend person at a pipe.
 
-Plugin tests (see tests/README.md): the console's main paths end to end. Approvals reach the person
-through it (tenets 4 and 11). Waits are generous (20 s) and poll for the screen, never fixed sleeps.
+Plugin tests (see tests/README.md): the console's two jobs end to end. Questions and approvals reach the person
+through it and are answered by typing, checked by the kernel (tenets 4 and 11); one answered on another screen lets
+go of the terminal, so the next line is a command again (KI-53). A command that asks something is answered here
+too. A plugin that waited at startup for the person's yes is loaded from the console, which is how the web front
+end comes up on a fresh install. Waits are generous (20 s) and poll for the screen, never fixed sleeps.
 """
 import io
 import os
-import re
+import socket
 import threading
 import time
+import urllib.request
 
 import pytest
 
@@ -17,8 +20,6 @@ from kernel.dispatch import Dispatcher
 from kernel.lifecycle import Lifecycle
 from kernel.security import Chain
 from kernel.syscalls import terminal
-
-ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
 class Person:
@@ -31,132 +32,141 @@ class Person:
         self.term.holder = "console"
         box, member = kinds.members(life.dispatcher, "repl")[0]
         self.done = threading.Event()
-        self.error = []
 
         def run():
             try:
                 box.call(member.full_name, [], chain=Chain("user"))
-            except Exception as exc:  # noqa: BLE001
-                self.error.append(exc)
-            self.done.set()
+            finally:
+                self.done.set()
         threading.Thread(target=run, daemon=True).start()
+        self.sees("/help lists the commands")
 
     def type(self, text):
         os.write(self.w, (text + "\n").encode())
 
-    def end(self):
-        os.close(self.w)
-
     @property
     def screen(self):
-        return ANSI.sub("", self.term.stdout.getvalue())
+        return self.term.stdout.getvalue()
 
-    def sees(self, text, seconds=20.0):
+    def sees(self, text, seconds=20.0, after=0):
+        """Wait until 'text' is on the screen (past the first 'after' characters); where it ends."""
         end = time.monotonic() + seconds
         while time.monotonic() < end:
-            if text in self.screen:
-                return True
+            at = self.screen.find(text, after)
+            if at >= 0:
+                return at + len(text)
             time.sleep(0.02)
         raise AssertionError(f"never saw {text!r}; the screen:\n{self.screen}")
 
 
-@pytest.fixture
-def life(tmp_path, logfile, monkeypatch):
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def start(tmp_path, settings):
     paths.relocate(tmp_path / "data")                          # the real bundled plugins load
     paths.ensure_layout()
-    monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
-    store.write("settings", {"kernel.approval_mode": "yolo", "agent.max_steps": 3, "console.color": False})
+    store.write("settings", settings)
     d = Dispatcher()
-    made = Lifecycle(d)
-    made.start()
+    life = Lifecycle(d)
+    life.start()
+    return life
+
+
+@pytest.fixture
+def life(tmp_path, logfile, monkeypatch):
+    monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
+    made = start(tmp_path, {"http.port": 0})                    # http loads, and listens nowhere
     yield made
     made.stop()
-    d.close()
+    made.dispatcher.close()
 
 
-def call(life, method, *args, **kwargs):
-    return life.dispatcher.dispatch(Chain("user"), method, list(args), kwargs)
+def ask(life, *args, **kwargs):
+    """Put a question to the person from a thread; .result holds the answer once there is one."""
+    out = threading.Thread(daemon=True)
+    out.result = []
+    out.run = lambda: out.result.append(life.dispatcher.dispatch(Chain("user"), "dialog.ask", list(args), kwargs))
+    out.start()
+    return out
 
 
-def current(life):
-    return store.read("settings").get("console.current")
-
-
-def waits_for(check, seconds=20.0):
-    end = time.monotonic() + seconds
-    while time.monotonic() < end:
-        if check():
-            return True
-        time.sleep(0.02)
-    return False
-
-
-def test_new_list_switch_and_the_setting(life):
+def test_a_question_is_answered_by_typing_and_checked_by_the_kernel(life):
     person = Person(life)
-    person.sees("/help")
-    first = current(life)
-    person.type("/new Shopping")
-    person.sees("started Shopping")
-    second = current(life)
-    assert second != first
-    person.sees("Shopping > ")
-    person.type("/list")
-    person.sees("* 1. Shopping          (0 messages, just now)")
-    assert "  2. New conversation  (0 messages, just now)" in person.screen
-    person.type("/switch 2")
-    person.sees("now in New conversation")
-    assert current(life) == first
-    person.type("/switch shop")                                 # a title's prefix, any case
-    person.sees("now in Shopping")
-    assert current(life) == second
-    person.type("/switch 1")
-    person.sees("now in Shopping")
-    person.type("/switch 2")
-    assert waits_for(lambda: current(life) == first)
-    person.type("/switch 7")
-    person.sees("there is no conversation 7")
-    nodes = call(life, "conversations.read", first)
-    runs = [n["body"] for n in nodes if n["kind"] == "CommandRun"]
-    assert [r["command"] for r in runs][:2] == ["new", "switch"] and runs[0]["args"] == "Shopping"
-    assert runs[0]["show_to_model"] is False
-    person.type("/nonsense")
-    person.sees("no command /nonsense")
-    person.type("/config console.show_usage off")               # /config shows and changes a plugin's settings
-    person.sees("show_usage = off")
-    person.type("/config console")
-    person.sees("current = (kept by the plugin)")               # and never shows an id
-    person.type("/permissions")
-    person.sees("no standing answers")
-    from kernel import security                                 # a standing answer, then taken back by hand
-    security.remember("proc.run", ["git push"])
-    person.type("/permissions")
-    person.sees("1. always allow: run the command git push")
-    person.type("/permissions remove 1")
-    person.sees("Take back a standing answer")                   # only you may, and it asks every time
-    person.type("1")
-    person.sees("taken back: always allow: run the command git push")
-    assert security.standing("proc.run") == {"allow": [], "deny": []}
-    person.type("/config agent.max_steps 30")                    # another plugin's setting: an approval like any
-    person.sees("max_steps = 30")                                # (this fixture runs in yolo, so it is allowed)
-    person.type("/switch shop")
-    person.sees("now in Shopping")
-    person.end()                                                # end of input leaves like /quit
-    assert person.done.wait(20) and not person.error
-    again = Person(life)                                        # the console returns to the current conversation
-    again.sees("Second Brain - Shopping.")
-    again.type("/quit")
-    assert again.done.wait(20)
+    asked = ask(life, "How many?", schema={"type": "integer", "maximum": 10})
+    at = person.sees("(a whole number; empty line: no answer) > ")
+    person.type("lots")
+    at = person.sees("type a whole number", after=at)
+    person.type("42")
+    person.sees("at most 10", after=at)
+    person.type("7")
+    asked.join(20)
+    assert asked.result == [7]
+    approved = threading.Thread(daemon=True)
+    approved.result = []
+    approved.run = lambda: approved.result.append(
+        life.dispatcher.dispatch(Chain("user"), "dialog.approve", ["Let the test go ahead"], {}))
+    approved.start()
+    person.sees("Let the test go ahead")
+    person.type("")                                             # an empty line: declined
+    approved.join(20)
+    assert approved.result == [False]
 
 
-def test_reasoning_shows_as_one_dim_line(life):
+def test_a_question_answered_elsewhere_leaves_no_prompt_waiting(life):
+    """KI-53: the terminal's next line is a command again, not swallowed by a question nobody needs."""
     person = Person(life)
-    person.sees("/help")
-    c = current(life)
-    assert waits_for(lambda: call(life, "conversations.showing", c))
-    call(life, "conversations.publish", c, {"type": "reasoning", "delta": "The person wants a list. "})
-    call(life, "conversations.publish", c, {"type": "reasoning", "delta": "I will look\nat the folder first."})
-    call(life, "conversations.publish", c, {"type": "text", "delta": "Here it is."})
-    person.sees("thinking... The person wants a list. I will look...\nHere it is.")
-    assert "at the folder first" not in person.screen                             # only the first line, short
+    go = threading.Event()
+    life.dispatcher.dialogs.add(lambda dialog: (go.wait(20), "Ann")[1])     # another screen, which answers first
+    asked = ask(life, "Your name?")
+    at = person.sees("Your name?")
+    go.set()
+    asked.join(20)
+    assert asked.result == ["Ann"]
+    at = person.sees("(answered elsewhere)", after=at)
+    person.type("mode")                                         # the slash may be left out
+    person.sees("approval mode: ask", after=at)
+
+
+def test_a_command_that_asks_is_answered_here(life):
+    person = Person(life)
+    person.type("/config http.allowed_origins")
+    at = person.sees("http.allowed_origins")
+    person.type("https://app.example")
+    at = person.sees("wants to change a setting", after=at)          # another plugin's setting: an approval, typed here too
+    person.type("once")
+    at = person.sees("allowed_origins = https://app.example", after=at)
+    assert store.read("settings")["http.allowed_origins"] == "https://app.example"
+    person.type("/config http.secret_token")                    # a secret is asked for, and never shown
+    at = person.sees("never shown again", after=at)
+    person.type("s3cret-token-value")
+    at = person.sees("wants to change a setting", after=at)
+    person.type("once")
+    person.sees("http.secret_token is stored", after=at)
+    assert "s3cret-token-value" not in person.screen
+    person.type("/nowhere")
+    person.sees("no command /nowhere; /help lists them")
     person.type("/quit")
     assert person.done.wait(20)
+
+
+def test_a_plugin_waiting_for_a_yes_at_startup_is_loaded_from_the_console(tmp_path, logfile, monkeypatch):
+    """A fresh install: http waits to listen on its port, the console asks, and 'always' brings the web up."""
+    monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
+    port = free_port()
+    life = start(tmp_path, {"http.port": port})
+    try:
+        http = {p["name"]: p for p in life.list()}["http"]
+        assert http["state"] == "pending" and http["error"].endswith("nobody was there to give it"), http
+        person = Person(life)
+        at = person.sees("Listen for connections on this computer")
+        person.type("always")
+        person.sees("(loaded the plugin 'http')", after=at)
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=20) as reply:
+            assert reply.status == 200
+        assert store.read("settings")["kernel.standing"]["net.listen"]["allow"] == [f"http:{port}"]
+    finally:
+        life.stop()
+        life.dispatcher.close()

@@ -1,78 +1,77 @@
-"""The HTTP front end: Second Brain for a web or desktop client, over a port on this computer.
+"""The HTTP front end: Second Brain's web shell, its event stream and the kernel's own calls, over a port on this computer.
 
-The kernel listens on 127.0.0.1 (sdk.net.listen) and calls _request for each request; everything
-here is routing. JSON in, JSON out; what happens in a conversation arrives as server-sent events.
-Every route is under /api (there is no web page for now: one is being planned). The curated routes
-do more than one call each:
+It requires nothing and knows no other plugin by name: it is the root of the web front end (docs/WEB_PLAN.md).
+The kernel listens on 127.0.0.1 (sdk.net.listen) and calls _request for each request; everything here is routing.
 
-    GET  /api/health                                {ok, name}; HEAD too
-    GET  /api/conversations                         [{id, title, created, parent, running}], oldest first
-    POST /api/conversations              {title?}   201 {id, title}
-    GET  /api/conversations/<id>                    {id, title, running, nodes: [...]}
-    POST /api/conversations/<id>/messages  {text}   202 {node}: appended, and a turn started unless one is
-                                                    running (a running turn reads it at its next step)
-    POST /api/conversations/<id>/stop               {stopped}
-    GET  /api/conversations/<id>/events             the stream: see below. ?after=<node id> (or the
-                                                    Last-Event-ID header) first replays the nodes after it
-    GET  /api/events                                the stream of dialogs and notices only
-    GET  /api/dialogs                               the questions waiting for an answer
-    POST /api/dialogs/<id>               {answer}   answer one: for a choice, one of its options' "answer"
-    POST /api/dialogs/<id>          {dismiss: true} the person closed it (the X): no answer, closed everywhere
+The shell, which holds no secrets and needs no token:
 
-The bridge is one SDK call per request, for everything else a client needs:
+    GET  /                          the shell (web/index.html); so is any other path outside /api, /shell and /kit,
+                                    so a deep link or a reload lands in the shell, which routes it
+    GET  /shell/<file>              the shell's own scripts and styles (web/shell/), checked with an ETag
+    GET  /kit/v1/<file>             the kit pages use (web/kit/v1/): versioned, cached forever
+    GET  /sw.js, /manifest.webmanifest, /icon.svg     the service worker and what makes the site installable
+
+The API, JSON in and JSON out:
+
+    GET  /api/health                            {ok, name}; HEAD too
+    GET  /api/events                            the one event stream: see below
+    GET  /api/dialogs                           the questions waiting for an answer
+    POST /api/dialogs/<id>        {answer}      answer one: for a choice, one of its options' "const"
+    POST /api/dialogs/<id>    {dismiss: true}   the person closed it (the X): no answer, closed everywhere
+    POST /api/ask   {title, body?, schema?, approve?}   202: put a question to the person (sdk.dialog.ask, or
+                                                dialog.approve), to try the dialogs; the answer goes to the log
+
+The bridge is one SDK call per request, for the kernel's own calls a client needs:
 
     POST /api/<capability>/<method>      {arguments by name}   {"value": ...}
     GET  /api/<capability>/<method>                            the same, for a method that takes none
 
-It offers exactly these (the code names each, so the kernel grants them; anything else is 404
-"not offered over HTTP"):
-    conversations   create, act, read, phase, fork, undo, redo, list, title, showing, publish, notify, fire
-                    (follow is a stream: use /api/conversations/<id>/events)
-    kinds           list {kind}; call {kind, name, args} for the kinds "tool" and "command" (a
-                    /command takes {"conversation", "args"}: kinds.list("command") shows each one)
-    config          read {key?}, write {key, value}
-    approvals       mode, modes, set_mode {name}
-    plugins         list, describe {name}, validate {path}, load {name}, unload {name}, reload {name}
-    info            list, describe {name}
-    scripts         list
-    timers          list
-    app             restart
-    files           list {conversation, turn?} (when the files plugin is loaded)
-A call that fails answers {"error": message, "code": code} with a fitting status: 400 for bad
-arguments, 403 when the kernel refused it, 404 for what is not there, 409 busy, 503 unavailable.
-A value that cannot be sent as JSON (a stream, a handle) is a 400 that points at the event stream.
-Every request counts as the person's own work (the kernel roots it at "user"): what needs approval
-asks through the stream, and the answer goes to POST /api/dialogs/<id>.
+It offers exactly these (the code names each, so the kernel grants them; anything else is 404 "not offered"):
+    config      read {key?}, write {key, value}
+    approvals   mode, modes, set_mode {name}
+    plugins     list, describe {name}, enable {name}, disable {name}
+    kinds       defined, list {kind}
+    info        list, describe {name}
+    fs          list {path, ...} (the path picker)
+    paths       get {name}
+    app         restart, shutdown
+A call that fails answers {"error": message, "code": code} with a fitting status: 400 for bad arguments, 403 when
+the kernel refused it, 404 for what is not there, 409 busy, 503 unavailable. Every request counts as the person's own
+work (the kernel roots it at "user"): what needs approval asks through the stream.
 
-Every frame of a stream is one "data:" line of JSON with a "type":
-    node          {"type": "node", "node": {id, kind, body, ...}}: appended to the conversation
-    text, reasoning, tool_call, tool_result, done, hook_failed, undo, redo: as the agent publishes them
-    dialog        {"type": "dialog", "dialog": {id, kind, title, body, schema, detail}}: draw it from its
-                  schema (kernel/values.py), with an X
-    dialog_closed {"type": "dialog_closed", "id"}: answered or closed, here or on another front end
-    notice        a turn ended in a conversation nobody is showing (on /api/events only)
-A line starting with ":" is a keep-alive. An error is {"error": text, "code": code} with a fitting status.
+The event stream. Every event is one "id:" line and one "data:" line of JSON with a "type":
+    snapshot      {"type": "snapshot", "dialogs": [...]}: what is open now; forget what you held
+    dialog        {"type": "dialog", "dialog": {id, kind, title, body, schema, detail}}: draw it from its schema
+                  (kernel/values.py), with an X
+    dialog_closed {"type": "dialog_closed", "id"}: answered or closed, on this device or another
+    notice        {"type": "notice", ...}: something for the person's attention
+A line starting with ":" is a keep-alive. Ids are "<series>.<n>": a client that reconnects with the last one it saw
+(the Last-Event-ID header, or ?after=) is sent what it missed, if the last 2,000 events still hold it, and a snapshot
+otherwise. The series changes when the plugin loads, so a device always takes a snapshot then.
 
-Who may call: any program on this computer, and pages served from localhost or 127.0.0.1 (or an
-origin in the setting allowed_origins); a page from anywhere else is refused, so a site you visit
-cannot drive the agent. A request must name this computer as its Host (127.0.0.1 or localhost).
+Who may call: any program on this computer, and pages served from localhost or 127.0.0.1 (or an origin in the setting
+allowed_origins); a page from anywhere else is refused, so a site you visit cannot drive Second Brain. A request must
+name this computer as its Host (127.0.0.1 or localhost).
 
-Through a proxy (tailscale serve, Caddy): set http.public_url to the address the proxy answers at,
-such as https://mini.tailnet.ts.net. Its host then passes the Host check and its origin the Origin
-check. Every request whose Host is not this computer's came through the proxy and must carry the
-token, http.secret_token, as "Authorization: Bearer <token>" or "?token=<token>" (a browser's
-EventSource cannot send headers); with no token set, proxied requests are refused, since the
-plugin cannot tell a device on the tailnet from the person. A local request needs the token only
-if one is set. Never publish the port to the open internet (tailscale funnel).
+Through a proxy (tailscale serve, Caddy): set http.public_url to the address the proxy answers at, such as
+https://mini.tailnet.ts.net. Its host then passes the Host check and its origin the Origin check. Every /api request
+whose Host is not this computer's came through the proxy and must carry the token, http.secret_token, as
+"Authorization: Bearer <token>" or "?token=<token>" (a browser's EventSource cannot send headers); with no token set,
+proxied /api requests are refused, since the plugin cannot tell a device on the tailnet from the person. A local
+request needs the token only if one is set. Never publish the port to the open internet (tailscale funnel).
 
-It is off until the setting http.port names a port (8765, say). It listens as soon as the setting
-names one (no reload needed); the first time it listens there the kernel asks the person ("listen
-for connections on this computer"), and "always" settles it. A port it no longer uses (the setting
-moved, or went back to 0) refuses every request until a reload or restart frees it.
+It listens on http://localhost:8765 from the start (the setting http.port; 0 turns it off). The first time it listens
+on a port the kernel asks the person ("listen for connections on this computer"), and "always" settles it; at
+startup nobody is there yet, so it waits, pending, and the console asks as soon as it runs. A new port is listened
+on as soon as the setting names it (no reload needed). A port it no longer uses (the setting moved, or went to 0)
+refuses every request until a reload or restart frees it.
 """
 
 import json
+import posixpath
 import re
+import secrets
+from collections import deque
 from threading import Event, Lock
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -82,7 +81,15 @@ LOCAL = re.compile(r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$")
 STATUS = {"not_found": 404, "invalid_argument": 400, "illegal": 409, "busy": 409, "unavailable": 503, "too_many": 503}
 HERE = ("127.0.0.1", "localhost", "[::1]")       # the Host names that mean this computer
 BEAT = 15                        # seconds between keep-alives, which is also how soon a closed tab is noticed
-EVERYTHING = ""                  # the key of the streams that follow no conversation (GET /events)
+RING = 2000                      # events kept for a device that reconnects
+MAX_FILE = 2 * 1024 * 1024       # bytes of one served file
+SEGMENT = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9._-]*$")      # one part of a file's path: no "..", nothing hidden
+TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+         ".svg": "image/svg+xml", ".png": "image/png", ".json": "application/json",
+         ".webmanifest": "application/manifest+json"}
+AT_ROOT = ("sw.js", "manifest.webmanifest", "icon.svg")     # files served at / itself (a service worker's scope is its folder)
+SHELL_CSP = ("default-src 'self'; img-src 'self' data: blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; "
+             "form-action 'none'")
 
 
 class Refused(Exception):
@@ -92,23 +99,25 @@ class Refused(Exception):
 
 class Http(Plugin):
     name = "http"
-    description = "The HTTP front end: conversations, turns and dialogs as JSON on 127.0.0.1, events as SSE."
-    requires = ["conversations", "agent"]
+    description = "The web front end: the shell, the kernel's dialogs on every device, and the kernel's own calls, on 127.0.0.1."
+    requires = []
     settings = {
-        "port": {"type": "integer", "default": 0, "description": "The port on 127.0.0.1 to listen on, such as 8765; 0 is off. A new port is listened on at once; the old one is freed at the next reload or restart."},
+        "port": {"type": "integer", "default": 8765, "description": "The port on 127.0.0.1 to listen on; 0 is off. A new port is listened on at once; the old one is freed at the next reload or restart."},
         "allowed_origins": {"type": "string", "default": "", "description": "Web origins besides localhost whose pages may call it, comma-separated (https://app.example.com)."},
         "public_url": {"type": "string", "default": "", "description": "The address a proxy in front answers at (https://mini.tailnet.ts.net): its host and origin are let in, with the token."},
-        "secret_token": {"type": "string", "writeOnly": True, "default": "", "description": "Required on every request that came through a proxy; if set, on local ones too: 'Authorization: Bearer <token>' or ?token=<token>."},
+        "secret_token": {"type": "string", "writeOnly": True, "default": "", "description": "Required on every /api request that came through a proxy; if set, on local ones too: 'Authorization: Bearer <token>' or ?token=<token>."},
     }
 
     def on_load(self, sdk):
-        self._lock = Lock()
-        self._subs = {}                      # conversation (or EVERYTHING) -> the ids of the replies left open for it
-        self._follows = {}                   # conversation -> its follow stream (None while the relay thread starts)
-        self._turning = {}                   # conversation -> the gate of our turn thread for it (set once its words are in)
+        self._lock = Lock()                  # guards _dialogs
+        self._streams = Lock()               # guards _subs, _seq and _ring, and keeps the events in order on every stream
         self._dialogs = {}                   # dialog id -> {"dialog", "done", "answer"}: asked here, not yet answered
+        self._subs = set()                   # the ids of the replies left open as event streams
+        self._series = secrets.token_hex(4)  # a new series each load: a device holding an id from another takes a snapshot
+        self._seq = 0
+        self._ring = deque(maxlen=RING)      # (n, frame) of the last events
         self._ports = set()                  # the ports listened on since loading (a listener stays until the plugin unloads)
-        if self.settings.get("port"):        # off until the person names a port
+        if self.settings.get("port"):        # 0: off
             self._listen(sdk, self.settings["port"])
 
     @observe("settings")
@@ -133,12 +142,9 @@ class Http(Plugin):
     def on_unload(self, sdk):
         with self._lock:
             waiting, self._dialogs = list(self._dialogs.values()), {}
-            streams, self._follows = [s for s in self._follows.values() if s is not None], {}
         for entry in waiting:
             entry["gone"] = True             # not answered here, and nobody can now: the kernel passes us over
             entry["done"].set()
-        for stream in streams:
-            stream.close()
 
     # --- one request ------------------------------------------------------------------------------
 
@@ -151,12 +157,15 @@ class Http(Plugin):
         cors = {"Access-Control-Allow-Origin": origin, "Vary": "Origin",
                 "Access-Control-Allow-Headers": "Content-Type, Authorization, Last-Event-ID",
                 "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Access-Control-Max-Age": "600"} if welcome else {}
+        api = request["path"] == "/api" or request["path"].startswith("/api/")
         try:
             if origin and not welcome:
                 raise Refused(403, f"pages from {origin} may not call Second Brain; the setting http.allowed_origins names who may")
-            self._check(request, public.hostname or "")
+            self._check(request, public.hostname or "", api)
             if request["method"] == "OPTIONS":
                 return {"status": 204, "headers": cors}
+            if not api:
+                return self._file(sdk, request)
             status, answer = self._route(sdk, request)
         except Refused as exc:
             status, answer = exc.status, {"error": exc.text, "code": exc.code}
@@ -169,9 +178,9 @@ class Http(Plugin):
                     "headers": {**cors, "Content-Type": "text/event-stream", "Cache-Control": "no-cache"}}
         return {"status": status, "headers": {**cors, "Content-Type": "application/json"}, "body": json.dumps(answer)}
 
-    def _check(self, request, public):
-        """Refuse a Host that is neither this computer's nor the proxy's (a site that points its own name here); a request
-        through the proxy must carry the token, a local one only if there is one."""
+    def _check(self, request, public, api):
+        """Refuse a Host that is neither this computer's nor the proxy's (a site that points its own name here); an /api
+        request through the proxy must carry the token, a local one only if there is one. The shell's files are public."""
         host, _, port = request["headers"].get("host", "").rpartition(":")
         if not host or "]" in port:                       # no port in it ([::1] alone)
             host, port = request["headers"].get("host", ""), ""
@@ -183,7 +192,7 @@ class Http(Plugin):
             raise Refused(503, f"Second Brain's HTTP front end is on port {now} now" if now else
                           "Second Brain's HTTP front end is turned off (the setting http.port is 0)", "unavailable")
         token = self.settings.get("secret_token") or ""
-        if request["method"] == "OPTIONS" or (local and not token):
+        if request["method"] == "OPTIONS" or not api or (local and not token):
             return
         if not token:
             raise Refused(401, "requests through the proxy need a token, and none is set: set http.secret_token", "unauthorized")
@@ -191,47 +200,64 @@ class Http(Plugin):
             raise Refused(401, "this needs the token: send 'Authorization: Bearer <token>'", "unauthorized")
 
     def _route(self, sdk, request):
-        method, parts = request["method"], [unquote(p) for p in request["path"].strip("/").split("/")]
+        method, parts = request["method"], [unquote(p) for p in request["path"].strip("/").split("/")][1:]
         if method not in ("GET", "HEAD", "POST"):
             raise Refused(405, f"{method} is not used here; GET reads and POST acts", "invalid_argument")
         get = method != "POST"
-        if parts == ["api"] and get:
-            return 200, {"name": "Second Brain", "see": ["/api/health", "/api/conversations", "/api/dialogs", "/api/events"]}
-        if parts[0] != "api" or len(parts) == 1:
-            raise Refused(404, f"there is no {method} {request['path']} here; the routes are under /api (sdk.plugins.describe('http'))", "not_found")
-        parts = parts[1:]
+        if not parts and get:
+            return 200, {"name": "Second Brain", "see": ["/api/health", "/api/events", "/api/dialogs"]}
         if parts == ["health"] and get:
             return 200, {"ok": True, "name": "Second Brain"}
-        if len(parts) == 2 and f"{parts[0]}.{parts[1]}" in self._offered(sdk):
-            return 200, {"value": self._bridge(sdk, f"{parts[0]}.{parts[1]}", {} if get else self._body(request))}
-        if parts == ["conversations"]:
-            if get:
-                return 200, [self._listed(sdk, row) for row in sdk.conversations.list()]
-            c = sdk.conversations.create(str(self._body(request).get("title") or ""))
-            return 201, {"id": c, "title": self._row(sdk, c)["title"]}
         if parts == ["events"] and get:
-            return 200, self._open(sdk, request, EVERYTHING)
+            return 200, self._open(sdk, request)
         if parts == ["dialogs"] and get:
             with self._lock:
                 return 200, [entry["dialog"] for entry in self._dialogs.values()]
         if len(parts) == 2 and parts[0] == "dialogs" and not get:
             return 200, self._answer(sdk, parts[1], self._body(request))
-        if parts[0] == "conversations" and 2 <= len(parts) <= 3:
-            c, what = parts[1], (parts[2] if len(parts) == 3 else "")
-            row = self._row(sdk, c)                       # not_found for a conversation there is not
-            if not what and get:
-                return 200, {**self._listed(sdk, row), "nodes": sdk.conversations.read(c)}
-            if what == "events" and get:
-                return 200, self._open(sdk, request, c)
-            if what == "messages" and not get:
-                return 202, {"node": self._say(sdk, c, self._body(request).get("text"))}
-            if what == "stop" and not get:
-                return 200, {"stopped": bool(sdk.agent.stop(c))}
-        if len(parts) == 2 and parts[0] not in ("conversations", "dialogs"):
+        if parts == ["ask"] and not get:
+            return 202, self._try(sdk, self._body(request))
+        if len(parts) == 2 and f"{parts[0]}.{parts[1]}" in self._offered(sdk):
+            return 200, {"value": self._bridge(sdk, f"{parts[0]}.{parts[1]}", {} if get else self._body(request))}
+        if len(parts) == 2:
             raise Refused(404, f"{parts[0]}.{parts[1]} is not offered over HTTP; the http plugin's description lists what is "
                                "(sdk.plugins.describe('http'))", "not_found")
         raise Refused(404, f"there is no {method} {request['path']} here; the routes are in the http plugin's description "
                            "(sdk.plugins.describe('http'))", "not_found")
+
+    # --- the shell's files -------------------------------------------------------------------------
+
+    def _file(self, sdk, request):
+        """One of the shell's files; any path that names none is the shell itself, which routes it in the browser."""
+        if request["method"] not in ("GET", "HEAD"):
+            raise Refused(405, f"{request['method']} is not used here; the API is under /api", "invalid_argument")
+        parts, forever = [unquote(p) for p in request["path"].split("/")[1:]], False
+        if parts[0] == "shell" and len(parts) > 1:
+            folder, rest = "web/shell", parts[1:]
+        elif parts[:2] == ["kit", "v1"] and len(parts) > 2:
+            folder, rest, forever = "web/kit/v1", parts[2:], True
+        elif parts[0] in ("shell", "kit"):
+            raise Refused(404, f"there is no {request['path']} here", "not_found")
+        elif len(parts) == 1 and parts[0] in AT_ROOT:
+            folder, rest = "web", parts
+        else:
+            folder, rest = "web", ["index.html"]
+        kind = TYPES.get(posixpath.splitext(rest[-1])[1].lower())
+        if not kind or not all(SEGMENT.match(p) for p in rest):
+            raise Refused(404, f"there is no {request['path']} here", "not_found")
+        here = sdk.paths.get("self")
+        path = f"{here}/{folder}/{'/'.join(rest)}"
+        info = sdk.fs.stat(path)
+        if not info["is_file"] or info["size"] > MAX_FILE:
+            raise Refused(404, f"there is no {request['path']} here", "not_found")
+        tag = f'"{info["mtime"]:x}-{info["size"]:x}"'
+        headers = {"ETag": tag, "X-Content-Type-Options": "nosniff",
+                   "Cache-Control": "public, max-age=31536000, immutable" if forever else "no-cache"}
+        if rest == ["index.html"]:
+            headers["Content-Security-Policy"] = SHELL_CSP
+        if request["headers"].get("if-none-match") == tag:
+            return {"status": 304, "headers": headers}
+        return {"status": 200, "headers": {**headers, "Content-Type": kind}, "body": sdk.fs.read_bytes(path)}
 
     # --- the bridge: one SDK call per request --------------------------------------------------------
 
@@ -240,24 +266,6 @@ class Http(Plugin):
         """Every call the bridge offers, each written out so the kernel sees it and the person's approval of
         the plugin covers it. A call the person has not allowed still asks them, as any plugin's would."""
         return {
-            "conversations.create": lambda **kw: sdk.conversations.create(**kw),
-            "conversations.act": lambda **kw: sdk.conversations.act(**kw),
-            "conversations.read": lambda **kw: sdk.conversations.read(**kw),
-            "conversations.phase": lambda **kw: sdk.conversations.phase(**kw),
-            "conversations.fork": lambda **kw: sdk.conversations.fork(**kw),
-            "conversations.undo": lambda **kw: sdk.conversations.undo(**kw),
-            "conversations.redo": lambda **kw: sdk.conversations.redo(**kw),
-            "conversations.list": lambda **kw: sdk.conversations.list(**kw),
-            "conversations.title": lambda **kw: sdk.conversations.title(**kw),
-            "conversations.follow": lambda **kw: sdk.conversations.follow(**kw),
-            "conversations.showing": lambda **kw: sdk.conversations.showing(**kw),
-            "conversations.publish": lambda **kw: sdk.conversations.publish(**kw),
-            "conversations.notify": lambda **kw: sdk.conversations.notify(**kw),
-            "conversations.fire": lambda **kw: sdk.conversations.fire(**kw),
-            "kinds.list": lambda **kw: sdk.kinds.list(**kw),
-            "kinds.call": lambda kind="", name="", args=None: (
-                sdk.kinds.call("tool", name, args) if kind == "tool" else sdk.kinds.call("command", name, args)
-                if kind == "command" else _not_here(f"kinds.call reaches the kinds 'tool' and 'command' over HTTP, not {kind!r}")),
             "config.read": lambda **kw: sdk.config.read(**kw),
             "config.write": lambda **kw: sdk.config.write(**kw),
             "approvals.mode": lambda **kw: sdk.approvals.mode(**kw),
@@ -265,28 +273,22 @@ class Http(Plugin):
             "approvals.set_mode": lambda **kw: sdk.approvals.set_mode(**kw),
             "plugins.list": lambda **kw: sdk.plugins.list(**kw),
             "plugins.describe": lambda **kw: sdk.plugins.describe(**kw),
-            "plugins.validate": lambda **kw: sdk.plugins.validate(**kw),
-            "plugins.load": lambda **kw: sdk.plugins.load(**kw),
-            "plugins.unload": lambda **kw: sdk.plugins.unload(**kw),
-            "plugins.reload": lambda **kw: sdk.plugins.reload(**kw),
             "plugins.enable": lambda **kw: sdk.plugins.enable(**kw),
             "plugins.disable": lambda **kw: sdk.plugins.disable(**kw),
+            "kinds.defined": lambda **kw: sdk.kinds.defined(**kw),
+            "kinds.list": lambda **kw: sdk.kinds.list(**kw),
             "info.list": lambda **kw: sdk.info.list(**kw),
             "info.describe": lambda **kw: sdk.info.describe(**kw),
-            "scripts.list": lambda **kw: sdk.scripts.list(**kw),
-            "timers.list": lambda **kw: sdk.timers.list(**kw),
+            "fs.list": lambda **kw: sdk.fs.list(**kw),
+            "paths.get": lambda **kw: sdk.paths.get(**kw),
             "app.restart": lambda **kw: sdk.app.restart(**kw),
-            "files.list": lambda **kw: sdk.files.list(**kw),
+            "app.shutdown": lambda **kw: sdk.app.shutdown(**kw),
         }
 
     def _bridge(self, sdk, name, kw):
         """Make the call 'name' with the arguments 'kw', as the person's own work in this front end."""
-        tags = {"by": "user", "frontend": "http"}
-        if isinstance(kw.get("conversation"), str):
-            tags["conversation"] = kw["conversation"]
         try:
-            with sdk.scope(**tags):
-                value = self._offered(sdk)[name](**kw)
+            value = self._offered(sdk)[name](**kw)
         except TypeError as exc:                      # the lambda took the arguments: the names did not fit
             raise Refused(400, f"{name} does not take these arguments: {exc}", "invalid_argument")
         try:
@@ -294,8 +296,7 @@ class Http(Plugin):
         except (TypeError, ValueError):
             if hasattr(value, "close"):
                 value.close()
-            raise Refused(400, f"{name} answers a stream or a handle, which cannot be sent as JSON; what happens in a "
-                               "conversation is on GET /api/conversations/<id>/events", "invalid_argument") from None
+            raise Refused(400, f"{name} answers a stream or a handle, which cannot be sent as JSON", "invalid_argument") from None
         return value
 
     @staticmethod
@@ -305,156 +306,67 @@ class Http(Plugin):
         except ValueError:
             body = None
         if not isinstance(body, dict):
-            raise Refused(400, "the body must be a JSON object, like {\"text\": \"hello\"}", "invalid_argument")
+            raise Refused(400, "the body must be a JSON object, like {\"answer\": \"yes\"}", "invalid_argument")
         return body
 
-    def _row(self, sdk, c):
-        for row in sdk.conversations.list():
-            if row["conversation"] == c:
-                return row
-        raise Refused(404, "there is no such conversation; GET /conversations lists them", "not_found")
+    # --- trying the dialogs ----------------------------------------------------------------------------
 
-    @staticmethod
-    def _listed(sdk, row):
-        return {"id": row["conversation"], "title": row["title"], "created": row.get("created"),
-                "parent": row.get("parent_conversation"), "running": bool(sdk.agent.status(row["conversation"])["running"])}
-
-    # --- saying something, and the turn it starts ---------------------------------------------------
-
-    def _say(self, sdk, c, text):
-        if not isinstance(text, str) or not text.strip():
-            raise Refused(400, "say something: {\"text\": \"hello\"}", "invalid_argument")
-        with sdk.scope(by="user", frontend="http", conversation=c):
-            with self._lock:                              # the turn's thread first, waiting at its gate: if there is
-                gate = None if c in self._turning else self._turning.setdefault(c, Event())   # none to be had, nothing is recorded
-            if gate:
-                try:
-                    self._thread(sdk, "_turns", c)
-                except BaseException:
-                    with self._lock:
-                        del self._turning[c]              # no thread came of it: the next message starts one
-                    raise
-            try:
-                return sdk.conversations.act(c, "UserSaid", {"text": text})
-            finally:
-                if gate:
-                    gate.set()                            # (if the words were refused, the thread finds nothing to answer)
-
-    @staticmethod
-    def _thread(sdk, method, c):
+    def _try(self, sdk, body):
+        """Put a question to the person on a thread of ours, so the request does not wait for the answer."""
+        title, schema = body.get("title"), body.get("schema")
+        if not isinstance(title, str) or not title.strip() or (schema is not None and not isinstance(schema, dict)):
+            raise Refused(400, 'send {"title": "...", "body"?: "...", "schema"?: {...}, "approve"?: true}', "invalid_argument")
         try:
-            sdk.threading.start(method, {"c": c})
+            sdk.threading.start("_put", {"title": title, "body": str(body.get("body") or ""), "schema": schema,
+                                         "approve": body.get("approve") is True})
         except sdk.Failed as exc:
             if exc.code != "too_many":
                 raise
-            raise Refused(503, "too many conversations are being followed or answered at once; close a stream, "
-                               "or wait for a turn to end", "busy") from None
+            raise Refused(503, "too many questions are waiting; answer one first", "busy") from None
+        return {"asked": True}
 
-    def _turns(self, sdk, c):
-        """Drive turns on c until the person's last words are answered; the streams show them."""
-        gate = self._turning.get(c)
+    def _put(self, sdk, title, body, schema, approve):
         try:
-            gate.wait()
-            while True:
-                with self._lock:                          # decided under the lock _say checks
-                    if not self._unanswered(sdk, c):
-                        return
-                with sdk.scope(by="user", frontend="http", conversation=c):
-                    try:
-                        for _event in sdk.agent.turn(c):
-                            pass
-                    except sdk.Failed as exc:
-                        if exc.code != "busy":            # busy: someone else (the console) is driving it, and reads our words
-                            self._send(sdk, c, {"type": "done", "reason": "error", "detail": str(exc)})
-                        return
-        finally:
-            with self._lock:
-                if self._turning.get(c) is gate:
-                    del self._turning[c]
-
-    @staticmethod
-    def _unanswered(sdk, c):
-        """Whether the person spoke after the turn ended (words sent just as it closed)."""
-        for node in reversed(sdk.conversations.read(c)):
-            if node["kind"] == "TurnEnded":
-                return False
-            if node["kind"] == "UserSaid" and not node["body"].get("hook"):
-                return True
-        return False
-
-    # --- the streams --------------------------------------------------------------------------------
-
-    def _open(self, sdk, request, c):
-        """Leave this request's reply open as a stream for c; the first frames (as bytes) are what it missed."""
-        after = parse_qs(request["query"]).get("after", [""])[0] or request["headers"].get("last-event-id", "")
-        with self._lock:
-            self._subs.setdefault(c, set()).add(request["id"])
-            start = c != EVERYTHING and c not in self._follows
-            if start:
-                self._follows[c] = None
-            first = [{"type": "dialog", "dialog": entry["dialog"]} for entry in self._dialogs.values()]
-        try:
-            if start:
-                self._thread(sdk, "_relay", c)
-        except BaseException:                             # no follower came of it: leave nothing half-registered
-            with self._lock:
-                left = self._subs.pop(c, set()) - {request["id"]}
-                self._follows.pop(c, None)
-            for id in left:                               # (streams opened for c in the same instant: they reconnect)
-                sdk.net.close(id)
-            raise
-        if after and c != EVERYTHING:                     # registered first, so nothing falls between the two; a node
-            nodes = sdk.conversations.read(c)             # may arrive twice, and carries its id
-            ids = [n["id"] for n in nodes]
-            first = [{"type": "node", "node": n} for n in nodes[ids.index(after) + 1 if after in ids else 0:]] + first
-        return (": connected\n\n" + "".join(_frame(item) for item in first)).encode("utf-8")
-
-    def _relay(self, sdk, c):
-        """Follow conversation c for as long as a stream wants it, and pass on what happens."""
-        stream = None
-        try:
-            stream = sdk.conversations.follow(c)
-            with self._lock:
-                self._follows[c] = stream
-            for item in stream:
-                if "kind" in item:
-                    self._send(sdk, c, {"type": "node", "node": item})
-                elif item.get("type") != "node":          # the agent also publishes some of its nodes: once is enough
-                    self._send(sdk, c, item)
-                with self._lock:
-                    if not self._subs.get(c):             # the last one left
-                        self._follows.pop(c, None)
-                        break
+            answer = sdk.dialog.approve(title) if approve else sdk.dialog.ask(title, body, schema)
         except sdk.Failed as exc:
-            sdk.log.debug(f"http: stopped following a conversation: {exc}")
-        finally:
-            with self._lock:
-                cut = self._follows.get(c) is stream
-                left = self._subs.pop(c, set()) if cut else ()
-                if cut:
-                    del self._follows[c]
-            for id in left:                               # the follow was cut under them: they reconnect
-                sdk.net.close(id)
+            sdk.log.info(f"http: the question {title!r} could not be asked: {exc}")
+            return
+        shown = "(a secret)" if (schema or {}).get("writeOnly") and answer is not None else repr(answer)
+        sdk.log.info(f"http: the question {title!r} was answered {shown}")
 
-    def _send(self, sdk, c, item, everywhere=False):
-        """One frame to the streams of c (or of every conversation); those that have gone are forgotten."""
-        chunk = item if isinstance(item, str) else _frame(item)
-        with self._lock:
-            ids = [(key, id) for key, ids in self._subs.items() if everywhere or key == c for id in ids]
-        gone = [(key, id) for key, id in ids if not sdk.net.push(id, chunk)]
-        with self._lock:
-            for key, id in gone:
-                self._subs.get(key, set()).discard(id)
+    # --- the event stream -------------------------------------------------------------------------------
+
+    def _open(self, sdk, request):
+        """Leave this request's reply open as the event stream; the first frames (as bytes) are what it missed, or a
+        snapshot. Registered and built under the lock _emit holds, so no event falls between the two."""
+        # The header first: EventSource sends it on its own reconnects, newer than the ?after= it was opened with.
+        after = request["headers"].get("last-event-id", "") or parse_qs(request["query"]).get("after", [""])[0]
+        series, _, n = after.partition(".")
+        with self._streams:
+            self._subs.add(request["id"])
+            oldest = self._ring[0][0] if self._ring else self._seq + 1
+            if series == self._series and n.isdigit() and oldest - 1 <= int(n) <= self._seq:
+                first = [frame for seq, frame in self._ring if seq > int(n)]
+            else:
+                with self._lock:
+                    dialogs = [entry["dialog"] for entry in self._dialogs.values()]
+                first = [_frame(f"{self._series}.{self._seq}", {"type": "snapshot", "dialogs": dialogs})]
+        return (": connected\n\n" + "".join(first)).encode("utf-8")
+
+    def _emit(self, sdk, item):
+        """Number an event, keep it for devices that reconnect, and send it to every stream; those gone are forgotten."""
+        with self._streams:
+            self._seq += 1
+            frame = _frame(f"{self._series}.{self._seq}", item)
+            self._ring.append((self._seq, frame))
+            gone = [id for id in self._subs if not sdk.net.push(id, frame)]
+            self._subs.difference_update(gone)
 
     def _beat(self, sdk):
-        """A keep-alive to every stream, which is how one whose client has gone is noticed; a
-        conversation nobody watches any more is no longer followed (so it is no longer "shown")."""
-        self._send(sdk, None, ": still here\n\n", everywhere=True)
-        with self._lock:
-            idle = [c for c, stream in self._follows.items() if stream is not None and not self._subs.get(c)]
-            streams = [self._follows.pop(c) for c in idle]
-        for stream in streams:
-            stream.close()
+        """A keep-alive to every stream, which is how one whose client has gone is noticed."""
+        with self._streams:
+            gone = [id for id in self._subs if not sdk.net.push(id, ": still here\n\n")]
+            self._subs.difference_update(gone)
 
     # --- the kernel's dialogs, and notices ----------------------------------------------------------
 
@@ -466,14 +378,16 @@ class Http(Plugin):
                 entry = self._dialogs.pop(dialog.get("id"), None)
             if entry:
                 entry["done"].set()
-                self._send(sdk, None, {"type": "dialog_closed", "id": dialog.get("id")}, everywhere=True)
+                self._emit(sdk, {"type": "dialog_closed", "id": dialog.get("id")})
             return None
+        with self._streams:
+            connected = bool(self._subs)
+        if not connected:                                 # nobody is connected: leave it to the other front ends
+            raise sdk.Failed("no browser is connected", "unavailable")
         entry = {"dialog": dialog, "done": Event(), "answer": None}
         with self._lock:
-            if not any(self._subs.values()):              # nobody is connected: leave it to the other front ends
-                raise sdk.Failed("no browser is connected", "unavailable")
             self._dialogs[dialog["id"]] = entry
-        self._send(sdk, None, {"type": "dialog", "dialog": dialog}, everywhere=True)
+        self._emit(sdk, {"type": "dialog", "dialog": dialog})
         entry["done"].wait()
         if entry.get("gone"):
             raise sdk.Failed("the HTTP front end stopped before it was answered", "unavailable")
@@ -484,7 +398,7 @@ class Http(Plugin):
             entry = self._dialogs.get(id)
             dialog, answer = (entry or {}).get("dialog"), body.get("answer")
             if entry is None:
-                raise Refused(404, "that question is not open (any more); GET /dialogs lists the open ones", "not_found")
+                raise Refused(404, "that question is not open (any more); GET /api/dialogs lists the open ones", "not_found")
             if body.get("dismiss") is True:                # the X: declined
                 answer = None
             elif "answer" not in body:
@@ -494,21 +408,16 @@ class Http(Plugin):
             del self._dialogs[id]
             entry["answer"] = answer
         entry["done"].set()
-        self._send(sdk, None, {"type": "dialog_closed", "id": id}, everywhere=True)
+        self._emit(sdk, {"type": "dialog_closed", "id": id})
         return {"answered": body.get("dismiss") is not True}
 
     @capability("http", kind="frontend", display_name="HTTP", supports_streams=True)
     def show(self, sdk, event):
-        """A notice for a conversation nobody is showing: to the streams of GET /events."""
-        self._send(sdk, EVERYTHING, event)
+        """A notice for the person (a turn that ended unseen, say): to every device, as an event of the type "notice"."""
+        self._emit(sdk, {**(event if isinstance(event, dict) else {"text": str(event)}), "type": "notice"})
         return None
 
 
-def _not_here(text):
-    raise Refused(404, text, "not_found")
-
-
-def _frame(item):
-    """One server-sent event: a node carries its id, so a client that reconnects is sent what it missed."""
-    mark = f"id: {item['node']['id']}\n" if item.get("type") == "node" else ""
-    return f"{mark}data: {json.dumps(item)}\n\n"
+def _frame(id, item):
+    """One server-sent event, with its id, so a client that reconnects is sent what it missed."""
+    return f"id: {id}\ndata: {json.dumps(item)}\n\n"
