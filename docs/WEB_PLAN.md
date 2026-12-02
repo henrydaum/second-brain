@@ -35,6 +35,7 @@ The kernel does not change for any of this: it costs zero kernel lines. Everythi
 **It has `requires = []`.** It uses only the kernel's own calls: `net`, `fs`, `plugins`, `kinds`, `config`, `approvals`, `info`, `timers`, `threading`, `log` and `@observe`. It knows nothing about conversations, agents or any other plugin. Other plugins' pages come to it as folders, and their calls go through `kinds.call`.
 
 **What it owns:**
+
 - the listener and its checks: host, origin, token;
 - the shell, the kit, the page index, frames and frame keys;
 - the bridge: page calls, streams, `sb.keep`, `sb.url`;
@@ -49,12 +50,14 @@ The kernel does not change for any of this: it costs zero kernel lines. Everythi
 
 **Page plugins don't require http either.** A `pages/` folder is just files, and `kind="page"` is a label. Without the http plugin, the kernel notes "nobody defines the kind 'page'" and those methods load as ordinary methods. Nothing hard-depends on http, and http depends on nothing.
 
-**Several agent loops at once.** Each loop is a plugin with its own chat page, listed on Home like any other page. A loop may share the bundled pieces, such as the `conversations` store, `files` and `vcs`, or bring its own. Nothing in the shell assumes a single agent:
+**Several agent loops at once.** Each loop is a plugin with its own chat page, listed on Home like any other page. A loop may share the bundled pieces, such as the `conversations` store, `files` and `vcs`, or bring its own. Nothing in the shell assumes a single agent. It most likely wouldn't be practical to have more than one, but in theory it should be possible:
+
 - **Mentions go to the right chat.** `sb.say` (mention a file in chat) goes to the chat page that opened the panel, or else the chat page used most recently. A page that accepts mentions says so in its `<head>`: `<meta name="sb:accepts" content="mention">`.
 - **"Turn finished" notices name their source.** Each agent loop decides when a turn ended unseen: its chat page tells it which conversation is on screen. It raises the notice with its plugin and conversation, so a tap opens that loop's chat. Dialogs need no source: the kernel's dialog carries none, and the shell draws dialogs on top of every page anyway.
 - **The http plugin keeps its `kind="frontend"` member** for showing notices. That kind is defined on the agent side, and only its definer calls it, so with no agent loop installed the member simply goes unused. It doesn't need a `requires`.
 
 **Composing plugins: a frame boundary goes only where the eye already sees one.**
+
 - **Continuous surfaces are components.** Sidebars, docked drawers, lists and toolbars are part of the page's own layout, so they are components in that page, even when they show another plugin's data.
   - A frame there would show seams: scrolling, focus, text selection, blur and shadows don't cross a frame edge.
   - So the page's own plugin fetches the data and the page draws it. For example, the chat page's files drawer is drawn by the chat page from the `agent` plugin's `page` methods, which call `files`.
@@ -69,6 +72,7 @@ The kernel does not change for any of this: it costs zero kernel lines. Everythi
 **The kit stays generic.** It ships no chat components or anything else agent-shaped. Each agent loop builds its own UI; a loop that wants the bundled chat's code copies it.
 
 **Outside programs** (a desktop client, a script) use the same routes a page does, with the token:
+
 - `POST /api/call` for any plugin's `page` and `tool` members, by plugin and method name;
 - the kernel's own calls the http plugin offers: settings, approval modes, plugins, kinds and info.
 
@@ -126,10 +130,10 @@ vcs/
   <meta name="sb:panel" content="yes">               <!-- also works as a small panel -->
   <meta name="sb:permissions" content="microphone">  <!-- browser permissions it needs -->
   ```
-
 - **The http plugin reads page files itself.** `fs.read` is free everywhere except the kernel's own record files, so boxed and installed plugins need nothing special. It accepts only a plain relative path inside the page's folder: no `..`, no absolute paths, and a known file type.
 - **Only folder plugins can have pages.** A single-file plugin that wants one becomes a folder.
 - **Two URLs per page.**
+
   - `/<plugin>/<page>` (here `/vcs/history`) is where a person navigates. Query strings pass through to the page.
   - `/pages/<key>/<plugin>/<page>/<file>` is where the frame fetches the page's files. The key is explained under "How a page is boxed".
 - **Relative URLs inside the page work.** The shell gives the page a `<base href>` pointing at its folder, so `<script src="app.js">` and `<img src="icon.svg">` resolve there.
@@ -239,6 +243,7 @@ sb.call("restore")   JSON-RPC 2.0 over postMessage         ordinary HTTP routes
 1. **The page's API is ours:** `sb.call`, `sb.keep` and the rest. It's what page authors and the skill use, and it stays stable whatever happens to any standard.
 2. **The messages between `sb.js` and the shell** are JSON-RPC 2.0 over `postMessage`. Both ends are JavaScript we write, so this is a private agreement.
 3. **The http plugin's routes are ours.** They are:
+
    - the page files;
    - the page index;
    - **one** call route for pages, which only allows calls to the page's own plugin;
@@ -257,24 +262,25 @@ sb.call("restore")   JSON-RPC 2.0 over postMessage         ordinary HTTP routes
 That makes the shell nearly an MCP Apps host already. If the `mcp` plugin ever shows an outside MCP server's UI, the work is a small adapter in the shell, not a redesign.
 
 **The rule: compatible where it costs nothing, never dependent.**
+
 - We decide what our messages mean.
 - A change to the standard is adopted only when a page needs it.
 - Nothing in Second Brain requires MCP to be installed.
 - Running our pages in other MCP hosts is not a goal. They use `sb/` extensions those hosts don't have.
 
-| Page calls                               | Message (MCP Apps name, or ours)  | What Second Brain does                                                                                                                                       |
-| ---------------------------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `sb.ready()`                           | `ui/initialize`                 | Answers with the host context: `theme`, `styles.variables`, `displayMode`, `platform` ("web"/"mobile"), `locale`, `timeZone`, `safeAreaInsets` |
-| `sb.call(method, args)`                | `tools/call`                    | Calls a `page` or `tool` member **of the page's own plugin only**, through `sdk.kinds.call`. Bundled pages may also call the http plugin's `/api` routes.                         |
-| `sb.open(url)`                         | `ui/open-link`                  | A page path navigates in the shell. An outside URL opens a new tab after the shell confirms it.                                                              |
-| `sb.panel(path)` / `sb.fullscreen()` | `ui/request-display-mode`       | `inline` = a panel, `fullscreen` = the whole view                                                                                                        |
+| Page calls                               | Message (MCP Apps name, or ours)  | What Second Brain does                                                                                                                                                               |
+| ---------------------------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `sb.ready()`                           | `ui/initialize`                 | Answers with the host context: `theme`, `styles.variables`, `displayMode`, `platform` ("web"/"mobile"), `locale`, `timeZone`, `safeAreaInsets`                         |
+| `sb.call(method, args)`                | `tools/call`                    | Calls a `page` or `tool` member **of the page's own plugin only**, through `sdk.kinds.call`. Bundled pages may also call the http plugin's `/api` routes.              |
+| `sb.open(url)`                         | `ui/open-link`                  | A page path navigates in the shell. An outside URL opens a new tab after the shell confirms it.                                                                                      |
+| `sb.panel(path)` / `sb.fullscreen()` | `ui/request-display-mode`       | `inline` = a panel, `fullscreen` = the whole view                                                                                                                                |
 | `sb.stream(method, args)`              | (ours, `sb/stream`)             | The same as `sb.call`, for a method that returns a stream. The page gets an async iterator. Chat lives on this: `for await (const part of sb.stream("follow", {conversation}))`. |
-| `sb.say(text)`                         | `ui/message`                    | Puts the text **into a chat composer** for the person to send: the chat page that opened the panel, or else the one used most recently. It is never sent on its own. |
-| `sb.on(event, fn)`                     | `ui/notifications/*`            | `host-context-changed` (theme, size) is standard. `sb/event` is our extension for Second Brain events the page asked for.                                |
-| `sb.keep(key, value)`                  | (ours, `sb/keep`)               | The page's saved state: drafts, scroll position, choices. MCP Apps has none yet.                                                                             |
-| `sb.url(file)`                         | (ours, `sb/url`)                | A short-lived URL for one file's bytes, for `<video>`, `<audio>`, a big image or a PDF: anything that needs byte-range requests                          |
-| `sb.download(blob, name)`              | (ours, `sb/download`)           | The shell saves it; a sandboxed frame can't                                                                                                                  |
-| —                                       | `ui/notifications/size-changed` | Panels size themselves to their content                                                                                                                      |
+| `sb.say(text)`                         | `ui/message`                    | Puts the text **into a chat composer** for the person to send: the chat page that opened the panel, or else the one used most recently. It is never sent on its own.           |
+| `sb.on(event, fn)`                     | `ui/notifications/*`            | `host-context-changed` (theme, size) is standard. `sb/event` is our extension for Second Brain events the page asked for.                                                        |
+| `sb.keep(key, value)`                  | (ours, `sb/keep`)               | The page's saved state: drafts, scroll position, choices. MCP Apps has none yet.                                                                                                     |
+| `sb.url(file)`                         | (ours, `sb/url`)                | A short-lived URL for one file's bytes, for `<video>`, `<audio>`, a big image or a PDF: anything that needs byte-range requests                                                  |
+| `sb.download(blob, name)`              | (ours, `sb/download`)           | The shell saves it; a sandboxed frame can't                                                                                                                                          |
+| —                                       | `ui/notifications/size-changed` | Panels size themselves to their content                                                                                                                                              |
 
 How calls behave:
 
@@ -300,6 +306,7 @@ We write `sb.js` and the shell's side ourselves rather than ship the official np
 - **Links** between pages are plain `<a href="/vcs/history">`. `sb.js` catches the click and asks the shell to navigate.
 - **Hot reload, through observers.** The http plugin hears both kinds of change and sends the shell an event. The shell refreshes the index and reloads only the affected frames, keeping each page's `sb.keep` state.
   - **A page's files changed.** The http plugin observes the calls that change files and takes the paths each one reports. When a path falls under some plugin's `pages/<page>/`, exactly that page reloads.
+
     - `fs.write`, `fs.write_bytes`, `fs.delete` and `fs.move`: the path is in the call's arguments.
     - `proc.run`: the result's `changed` lists the files the command line named that it changed or deleted, so `cp`, `mv` or a `git restore` of named files is heard too.
     - **Scripts are covered already.** A script the agent runs (`scripts.run`, `run_python`) writes through its `sdk`, so its writes arrive as `fs.*` calls.
@@ -309,9 +316,9 @@ We write `sb.js` and the shell's side ourselves rather than ship the official np
     def files_changed(self, sdk, event):
         """Files under some plugin's pages/ changed: reload the frames showing those pages."""
     ```
-
   - **A plugin changed state.** The http plugin observes `"plugins"`: the frames of that plugin reload, and the index updates.
   - **What isn't heard:**
+
     - `proc.run`'s `changed` is a hint and never complete. It misses files the command line doesn't name (a `git checkout` of a branch, `npm install`) and lines with `>` or `$(...)`.
     - It also misses commands started with `proc.start`, and anything edited outside Second Brain, such as in an outside editor.
 
@@ -438,21 +445,27 @@ Every page runs in an iframe, bundled or not. Uniform boxing keeps a page's CSS 
 "Approval needed" and "the agent finished" reach the phone while the app is closed. Web push on iOS works only for home-screen apps and is fussy: it has broken in subtle ways between iOS releases and will need attention after updates. So it is **a separate, optional subsystem behind a small fixed contract**. The rest of the site never depends on it: in-app toasts and the notifications panel keep working without it.
 
 **Two halves, one contract.**
+
 - **The browser half** lives in two kit files, and only these touch the browser's Push and Notification APIs:
+
   - `/kit/push.js` asks for permission and subscribes;
   - `/kit/push-sw.js` is the service worker's push and notification-click handler.
 - **The server half** is a bundled plugin, `push`. It's optional, and the only part of the web work with a pip dependency. Web push needs elliptic-curve signing and AES-GCM encryption, which Python's standard library doesn't have, so it declares `pip = ["pywebpush"]`. It holds:
+
   - the signing keys (VAPID), in the data folder;
   - the devices' subscriptions;
   - the sending.
 - **The contract between the halves**, versioned:
+
   - the browser's standard `PushSubscription` JSON, going up;
   - `{v, title, body, url, tag}`, coming down.
 
   Neither half knows anything else about the other.
 
 **What sends a notification.**
+
 - The push plugin observes what's already there:
+
   - a dialog waiting for the person;
   - a turn ending in a conversation no device is showing (the existing `notice`).
 
@@ -463,6 +476,7 @@ Every page runs in an iframe, bundled or not. Uniform boxing keeps a page's CSS 
 - A tap opens `url` in the app, or focuses it if it's already open.
 
 **iOS rules, as known today.** Re-check these after every iOS release:
+
 - Only apps added to the home screen get push (iOS 16.4 and later), never a Safari tab.
 - The site needs HTTPS and a manifest with `display: standalone`.
 - Permission can only be asked for from a tap.
@@ -471,6 +485,7 @@ Every page runs in an iframe, bundled or not. Uniform boxing keeps a page's CSS 
 - The VAPID "subject" must be a valid `mailto:` or `https:` URL; Apple checks it. Use a generic address, never the person's own.
 
 **A push page for checking and repairs** (`/push`) shows:
+
 - the permission state;
 - whether this device is subscribed, and to which push service;
 - the service worker's version;
@@ -521,6 +536,7 @@ Because a page is plain files in a fixed shape, a weak model can write one. Beca
   Sync is tier 3. Its backend is the `agent` plugin's `kind="page"` methods, and its live replies come through `sb.stream`. Files open in the file viewer panel.
 - **Settings** (the http plugin's): grouped rows, with sub-pages for complex settings such as models and providers. The old settings dialog becomes a page.
 - **File viewer** (the `files` plugin's): any modality: text, code, markdown with preview, image, audio, video, PDF. Also works as a panel. The old `file-view.tsx` is the reference for each type.
+
   - **Later: watching the agent work.** An open file viewer updates live while the agent edits that file. The http plugin already observes `fs.*` and `proc.run` for hot reload, and passes along changes to any file an open viewer is showing.
 - **Workspace** (the `files` plugin's): browse the agent's workspace with an address bar, open files, and "mention in chat" (`sb.say`, which goes to the right chat page). Also works as a panel inside any chat page.
 - **History** (the `vcs` plugin): checkpoints matched to agent messages, diffs over time, restore.
