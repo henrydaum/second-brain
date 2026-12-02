@@ -8,9 +8,15 @@ missed. The bridge offers only the kernel calls the plugin's code shows. A page 
 plugin's page is read only with the key the shell was given for it, and reaches only its own plugin's kind="page"
 methods; a change to its files is heard, and every device told, and one made outside Second Brain changes its
 stamp. The settings page never receives a secret.
+Keeping devices in step (docs/WEB_PLAN.md, "Speed, sync and reliability"): a plugin's write tells every device its
+pages should read again ("used"), and a page's reads never do (they would echo for ever); a call sent again with the
+same id is done once; and devices that drop and reconnect at random all end with the server's open questions.
+A page's stream reaches only the connection reading it, item by item, and a shared one is read once for all its
+readers and closed when the last leaves.
 Waits poll (20 s), never fixed sleeps.
 """
 import json
+import random
 import socket
 import threading
 import time
@@ -26,7 +32,8 @@ from kernel.security import Chain
 
 
 PAGEY = """
-from kernel import Plugin, capability
+from threading import Event
+from kernel import Plugin, capability, when_closed
 
 
 class Pagey(Plugin):
@@ -42,6 +49,35 @@ class Pagey(Plugin):
     def edit(self, sdk) -> None:
         \"\"\"Change its own page, as the agent would.\"\"\"
         sdk.fs.write(sdk.paths.get("self") + "/pages/one/app.js", "sb.ready() // edited")
+
+    @capability("pagey", kind="page")
+    def bump(self, sdk) -> int:
+        \"\"\"Count, and write the count down.\"\"\"
+        self.n = getattr(self, "n", 0) + 1
+        sdk.fs.write("count.txt", str(self.n))
+        return self.n
+
+    @capability("pagey", kind="page")
+    def ticks(self, sdk, n: int):
+        \"\"\"0 to n-1, a stream.\"\"\"
+        yield from range(n)
+
+    @capability("pagey", kind="page", shared=True)
+    def news(self, sdk):
+        \"\"\"News, until nobody reads it.\"\"\"
+        gone, i = Event(), 0
+        when_closed(gone.set)
+        try:
+            while not gone.wait(0.05):
+                yield i
+                i += 1
+        finally:
+            self.closed = getattr(self, "closed", 0) + 1
+
+    @capability("pagey", kind="page")
+    def closes(self, sdk) -> int:
+        \"\"\"How many times news was closed.\"\"\"
+        return getattr(self, "closed", 0)
 
     @capability("pagey")
     def hidden(self, sdk) -> str:
@@ -182,10 +218,10 @@ def test_a_question_reaches_every_device_closes_on_all_and_a_reconnect_catches_u
     assert ask(f"{base}/api/dialogs")[1] == [] and ask(f"{base}/api/dialogs/{id}", {"answer": "Ann"})[0] == 404
     back = Stream(f"{base}/api/events?after={seen}")                                       # what it missed, no snapshot
     back.sees(lambda e: e["type"] == "dialog_closed" and e["id"] == id)
-    assert [e["type"] for _, e in back.events] == ["dialog_closed"]
+    assert [e["type"] for _, e in back.events if not e.get("live")] == ["dialog_closed"]
     request = urllib.request.Request(f"{base}/api/events", headers={"Last-Event-ID": "another.1"})
     stale = Stream(request)                                                                # another series: a snapshot
-    assert stale.sees(lambda e: True)[1] == {"type": "snapshot", "dialogs": []}
+    assert stale.sees(lambda e: not e.get("live"))[1] == {"type": "snapshot", "dialogs": []}
 
 
 def test_the_shell_is_served_for_any_address_and_nothing_outside_it(base):
@@ -244,3 +280,125 @@ def test_the_settings_page_shows_every_setting_and_never_a_secret(base):
     status, answer, _ = ask(f"{base}/api/call", {"plugin": "http", "method": "change_setting",
                                                  "args": {"plugin": "http", "name": "port", "value": "eighty"}}, calling)
     assert status == 400                                                                        # the kernel's check
+
+
+def test_a_write_tells_every_device_a_read_never_echoes_and_a_call_sent_again_is_done_once(base):
+    phone, desk = Stream(f"{base}/api/events"), Stream(f"{base}/api/events")
+    for device in (phone, desk):
+        device.sees(lambda e: e["type"] == "snapshot")
+    used = {"type": "used", "plugin": "http"}
+
+    def write(value):                                                                     # a write: http's pages
+        counts = [[e for _, e in device.events].count(used) for device in (phone, desk)]
+        status, _, _ = ask(f"{base}/api/call", {"plugin": "http", "method": "change_setting",
+                                                "args": {"plugin": "http", "name": "allowed_origins", "value": value}})
+        assert status == 200
+        for device, count in zip((phone, desk), counts):
+            device.sees(lambda e: [e for _, e in device.events].count(used) > count)
+
+    write("https://a.example")                               # whatever loading the plugins told has been told
+    before = list(phone.events)
+    for _ in range(3):                                                                    # reads: no news
+        assert ask(f"{base}/api/call", {"plugin": "pagey", "method": "hello", "args": {"name": "Ann"}})[0] == 200
+    write("https://b.example")
+    assert {"type": "used", "plugin": "pagey"} not in [e for _, e in phone.events[len(before):]]
+    bump, once = {"plugin": "pagey", "method": "bump", "args": {}}, {"Idempotency-Key": "a1"}
+    assert ask(f"{base}/api/call", bump, once)[1] == {"value": 1}
+    assert ask(f"{base}/api/call", bump, once)[1] == {"value": 1}                         # the answer was lost: again
+    assert ask(f"{base}/api/call", bump, {"Idempotency-Key": "a2"})[1] == {"value": 2}
+    for device in (phone, desk):
+        device.sees(lambda e: e == {"type": "used", "plugin": "pagey"})
+
+
+class Device:
+    """A device keeping the open questions as the stream tells them. Offline, it stops reading (as a phone that
+    changed networks: the server notices later); back online, it reconnects with the last id it saw."""
+
+    def __init__(self, base):
+        self.base, self.last, self.open, self.stream = base, "", {}, None
+        self.online()
+
+    def online(self):
+        if self.stream is None:
+            self.stream, self.read = Stream(f"{self.base}/api/events" + (f"?after={self.last}" if self.last else "")), 0
+
+    def offline(self):
+        self.catch_up()
+        self.stream = None
+
+    def catch_up(self):
+        events = list(self.stream.events) if self.stream else []
+        for id, e in events[self.read:]:
+            if e["type"] == "snapshot":
+                self.open = {d["id"]: d for d in e["dialogs"]}
+            elif e["type"] == "dialog":
+                self.open[e["dialog"]["id"]] = e["dialog"]
+            elif e["type"] == "dialog_closed":
+                self.open.pop(e["id"], None)
+            self.last = id
+        self.read = len(events)
+
+
+def test_devices_that_drop_and_reconnect_at_random_all_end_with_the_servers_questions(base):
+    luck = random.Random(7)
+    devices = [Device(base) for _ in range(3)]
+    for i in range(6):
+        assert ask(f"{base}/api/ask", {"title": f"Question {i}?", "schema": {"type": "string"}})[0] == 202
+
+    def asked(other=None):
+        end = time.monotonic() + 20
+        while time.monotonic() < end:
+            open = [d for d in ask(f"{base}/api/dialogs")[1] if d["id"] != other]
+            if open:
+                return open[0]["id"]
+            time.sleep(0.02)
+        raise AssertionError("no question came")
+
+    id = asked()
+    for _ in range(5):                                       # the kernel shows one at a time: answer five of six
+        away = [device for device in devices if luck.random() < 0.5]
+        for device in away:                                  # these miss the answer and the next question
+            device.offline()
+        once = {"Idempotency-Key": f"answer-{id}"}
+        assert ask(f"{base}/api/dialogs/{id}", {"answer": "yes"}, once)[0] == 200
+        if luck.random() < 0.5:                              # the answer was lost on the way: sent again
+            assert ask(f"{base}/api/dialogs/{id}", {"answer": "yes"}, once)[0] == 200
+        id = asked(id)
+        for device in away:
+            device.online()
+    end = time.monotonic() + 20
+    while time.monotonic() < end:
+        for device in devices:
+            device.catch_up()
+        if all(set(device.open) == {id} for device in devices):
+            break
+        time.sleep(0.02)
+    assert [set(device.open) for device in devices] == [{id}] * 3
+
+
+def test_a_stream_comes_item_by_item_and_a_shared_one_is_read_once_until_its_last_reader_leaves(base):
+    device, other = Stream(f"{base}/api/events"), Stream(f"{base}/api/events")
+    conn = device.sees(lambda e: e["type"] == "hello")[1]["connection"]
+
+    def open(method, args, member):
+        return ask(f"{base}/api/streams", {"plugin": "pagey", "method": method, "args": args, "connection": conn,
+                                           "member": member})
+
+    status, ticks, _ = open("ticks", {"n": 3}, "m1")
+    assert status == 200
+    device.sees(lambda e: e == {"type": "stream_end", "id": ticks["id"], "live": True})
+    assert [i for _, e in device.events if e["type"] == "stream" and e["id"] == ticks["id"] for i in e["items"]] == [0, 1, 2]
+    assert not [e for _, e in other.events if e["type"].startswith("stream")]              # only to its reader
+    assert ask(f"{base}/api/call", {"plugin": "pagey", "method": "ticks", "args": {"n": 1}})[0] == 400
+    assert open("hello", {"name": "Ann"}, "m2")[0] == 400                                   # not a stream
+    first, second = open("news", {}, "a")[1], open("news", {}, "b")[1]
+    assert first["id"] == second["id"]                                                      # one reading
+    device.sees(lambda e: e["type"] == "stream" and e["id"] == first["id"] and e["n"] >= 3)
+    closes = lambda: ask(f"{base}/api/call", {"plugin": "pagey", "method": "closes", "args": {}})[1]["value"]
+    assert ask(f"{base}/api/streams/{first['id']}/leave", {"member": "a"})[0] == 200
+    assert closes() == 0                                                                    # b still reads it
+    assert ask(f"{base}/api/streams/{first['id']}/leave", {"member": "b"})[0] == 200
+    end = time.monotonic() + 20
+    while closes() != 1 and time.monotonic() < end:
+        time.sleep(0.02)
+    assert closes() == 1

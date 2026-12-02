@@ -242,13 +242,23 @@ Things to know about this harness:
   marked `@capability(..., kind="page")`; `sb.keep(key, value)` keeps a
   draft on the device, and a link to `/<plugin>/<page>` goes there.
   `await sb.panel("/<plugin>/<page>")` opens another page as a popup
-  over it; it resolves when the person closes it.
+  over it; it resolves when the person closes it. A page method that
+  yields is read with `for await (const item of sb.stream("name",
+  {args}))`; leaving the loop stops it. Mark one `shared=True` when it
+  is news from now on (a follow), so every page following it shares one
+  reading. One that ends with code "interrupted" lost items while the
+  device was away: open it again.
   Put results in with `textContent`, never `innerHTML`. The kit has
   `h()` (`/kit/v1/dom.js`) and fields drawn from a settings schema
   (`/kit/v1/form.js`). The http plugin's own Settings page
   (`bundled/plugins/http/pages/settings/`) is one to read. Home lists a
   new page at once, and a person viewing a page you edit is offered a
-  reload. A request over it counts as
+  reload. A page that shows data reads it again in
+  `sb.on("changed", fn)`: it is called when the plugin was used
+  elsewhere (another device or tab, the agent, a reload). So a page
+  method that only reads must write nothing: a write tells every open
+  page to read again. An error a page's script throws goes to the log.
+  A request over it counts as
   the person's own work. The setting `http.port` names the port (0 turns it
   off); the first time it listens on one, the kernel asks the person. A port
   it stops using refuses requests until a reload or restart frees it. To reach it from another device, the person puts a proxy in

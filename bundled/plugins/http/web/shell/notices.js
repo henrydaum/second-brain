@@ -26,6 +26,10 @@ export function toast(text, kind = "info", actions = []) {
 }
 
 export function start() {
+  // Another tab of this browser kept a notice, or read them: show the same list and count here.
+  addEventListener("storage", (event) => {
+    if (event.key && event.key.startsWith("sb.keep.notices")) draw();
+  });
   events.on("notice", (notice, id) => {
     const kept = keep.get("notices", []);
     if (id && kept.some((n) => n.id === id)) return;     // replayed after a reconnect: already here

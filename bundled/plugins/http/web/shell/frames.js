@@ -7,22 +7,33 @@
 // beside the page's, never inside it: every frame talks to the shell alone, and is its own plugin. A popup's frame
 // is kept after it closes (the last few), hidden but on screen, so opening it again is instant and finds it as it
 // was left.
+//
+// Keeping a page in step: when its plugin is used (event "used": another tab or device wrote something, the agent
+// called it, it reloaded) or the stream lost touch and caught up (a snapshot), the shell tells the page
+// (sb.on("changed")), at most once a second. A page that never starts, or whose plugin stops, is covered with a
+// note saying so; the page comes back by itself when its plugin runs again.
 
-import { frameKey, pageCall, pageStamp, CallError } from "./api.js";
+import { frameKey, pageCall, pageError, pageStamp, pages, CallError } from "./api.js";
 import { h } from "./dom.js";
 import * as events from "./events.js";
 import * as keep from "./keep.js";
 import { toast } from "./notices.js";
 import { pick } from "./picker.js";
 import { go } from "./router.js";
+import * as streams from "./streams.js";
 
 const MAX_PENDING = 64;               // calls one frame may have waiting at once
+const MAX_STREAMS = 8;                // streams one frame may read at once
 const KEEP_PANELS = 3;                // popup frames kept alive after they close
+const CHANGE_GAP = 1000;              // ms between two "changed" told to one page: a page whose reads write (a loop)
+                                      // reads once a second, not without end
+const START_WAIT = 10000;             // ms a page has to start (its sb.js to say hello) before it is covered
 export const SHORT = { "/settings": ["http", "settings"] };    // short addresses for the http plugin's own pages
 
 // A box is one live frame: {where: "page" | "panel", plugin, page, search, frame, html, title, sent, pending, stamp,
-// updated (its "was updated" toast), and for a panel: path, waiters (who awaits its closing), asked (when opened),
-// ready (ms from asking to the page's sb.ready, the first time)}.
+// updated (its "was updated" toast), started (its page said hello), cover and covered ("start" or "stopped"), the
+// "changed" not yet told (reason, timer, toldAt), errors, and for a panel: path, waiters (who awaits its closing),
+// asked (when opened), ready (ms from asking to the page's sb.ready, the first time)}.
 const boxes = new Set();
 let current = null;                   // the page's box
 const panels = new Map();             // path -> a popup's box, the most recently used last
@@ -43,6 +54,14 @@ export function start() {
   events.on("page_changed", (event) => {
     for (const box of boxes) if (event.plugin === box.plugin && (!event.page || event.page === box.page)) recheck(box);
   });
+  events.on("used", (event) => {
+    for (const box of boxes) if (event.plugin === box.plugin) changed(box, "used");
+  });
+  events.on("snapshot", () => {
+    for (const box of boxes) changed(box, "resync");
+    running();
+  });
+  events.on("pages", running);
   // An edit made outside Second Brain (VS Code) is not heard: look at the files of what is on screen when the person
   // comes back from another window or tab. Clicking back into a page focuses its frame, not the shell: sb.js says
   // so ("sb/focus").
@@ -67,7 +86,9 @@ export function start() {
 // --- loading a page into a frame ---------------------------------------------------------------------
 
 function box(where, plugin, page, search) {
-  return { where, plugin, page, search, frame: null, html: "", title: page, sent: false, pending: 0, stamp: "", updated: null };
+  return { where, plugin, page, search, frame: null, html: "", title: page, sent: false, pending: 0, stamp: "",
+    updated: null, started: false, cover: null, covered: "", reason: "", timer: 0, toldAt: 0, errors: 0,
+    streams: new Map() };              // the page's name for a stream it reads -> its member here ("" while opening)
 }
 
 // Its key, its index.html made ready, and the frame that will run it (not yet placed). Throws what went wrong.
@@ -83,13 +104,39 @@ async function fill(b) {
   b.frame = h("iframe", { class: b.where === "page" ? "page-frame" : "popup-frame", src: "/shell/frame.html",
     sandbox: "allow-scripts allow-forms", title: b.title });
   boxes.add(b);
+  b.startTimer = setTimeout(() => {
+    if (!b.started && boxes.has(b)) {
+      cover(b, "This page did not start", "Its scripts never reached Second Brain. Reloading it may help; if not, "
+        + "the diagnostic page (/http/diagnostic) shows where it stops.", "start");
+    }
+  }, START_WAIT);
 }
 
 function drop(b) {
   if (!b) return;
   boxes.delete(b);
+  clearTimeout(b.startTimer);
+  clearTimeout(b.timer);
+  for (const member of b.streams.values()) if (member) streams.close(member);
+  b.streams.clear();
   if (b.updated) b.updated.remove();
+  if (b.cover) b.cover.remove();
   if (b.frame) b.frame.remove();
+}
+
+// Load the box's page again, from its files: a page in place, a popup reopened if it was open.
+function reload(b) {
+  if (b.where === "page") return show(b.app, b.plugin, b.page, b.search);
+  const waiters = b.waiters || [];
+  const open = b === shown;
+  b.waiters = [];
+  if (open) {
+    shown = null;
+    layer.classList.remove("open");
+  }
+  panels.delete(b.path);
+  drop(b);
+  if (open) openPanel(b.path, waiters).catch(() => {});
 }
 
 // sb.js and the page's folder first in its <head>, then the theme, so the page's own styles come after it.
@@ -221,16 +268,70 @@ async function recheck(b) {
 function offerReload(b) {
   if (b.updated && b.updated.isConnected) return;
   b.updated = toast(b.where === "page" ? "This page was updated." : `"${b.title}" was updated.`, "info", [{
-    label: "Reload", run: () => {
-      if (b.where === "page") return show(b.app, b.plugin, b.page, b.search);
-      const waiters = b.waiters || [];
-      b.waiters = [];
-      shown = null;
+    label: "Reload", run: () => reload(b),
+  }]);
+}
+
+// --- keeping pages in step ----------------------------------------------------------------------------
+
+// Tell the page what it shows may have changed; at most once every CHANGE_GAP, the last reason ("resync" first).
+function changed(b, reason) {
+  if (!b.started) return;                // not started yet: it reads afresh anyway
+  b.reason = b.reason === "resync" ? "resync" : reason;
+  if (b.timer) return;
+  b.timer = setTimeout(() => {
+    b.timer = 0;
+    if (!boxes.has(b) || !b.frame.contentWindow) return;
+    b.toldAt = performance.now();
+    const told = b.reason;
+    b.reason = "";
+    b.frame.contentWindow.postMessage({ jsonrpc: "2.0", method: "sb/event", params: { type: "changed", reason: told } }, "*");
+  }, Math.max(0, b.toldAt + CHANGE_GAP - performance.now()));
+}
+
+// After plugins changed: cover a page whose plugin stopped (or whose page is gone), and bring one back that runs
+// again. A kept popup that is not open is simply let go.
+async function running() {
+  if (!boxes.size) return;
+  let listed;
+  try {
+    listed = await pages();
+  } catch {
+    return;
+  }
+  for (const b of [...boxes]) {
+    if (!boxes.has(b)) continue;
+    const entry = listed.find((p) => p.plugin === b.plugin && p.page === b.page);
+    if (entry && entry.running) {
+      if (b.covered === "stopped") reload(b);
+    } else if (b.where === "panel" && b !== shown) {
       panels.delete(b.path);
       drop(b);
-      openPanel(b.path, waiters).catch(() => {});
-    },
-  }]);
+    } else if (b.covered !== "stopped") {
+      cover(b, entry ? `${b.plugin} is not running` : "This page is gone", entry
+        ? `${entry.error || `The plugin '${b.plugin}' is ${entry.state}.`} The page comes back here when it runs again.`
+        : `The plugin '${b.plugin}' has no page '${b.page}' any more.`, "stopped");
+    }
+  }
+}
+
+// A note over the box's frame, in its place, with what can be done.
+function cover(b, title, text, why) {
+  if (b.cover) b.cover.remove();
+  b.covered = why;
+  const actions = [h("button", { type: "button", onclick: () => reload(b) }, "Reload")];
+  actions.push(b.where === "page"
+    ? h("button", { type: "button", class: "secondary", onclick: () => go("/") }, "Home")
+    : h("button", { type: "button", class: "secondary", onclick: closePanel }, "Close"));
+  b.cover = h("div", { class: `frame-cover ${b.where}`, role: "alert" },
+    h("h2", {}, title), h("p", {}, text), h("div", { class: "frame-cover-actions" }, actions));
+  b.frame.after(b.cover);
+}
+
+function uncover(b) {
+  if (b.cover) b.cover.remove();
+  b.cover = null;
+  b.covered = "";
 }
 
 // --- what a frame asks ------------------------------------------------------------------------------
@@ -263,6 +364,9 @@ async function handle(b, method, params) {
   switch (method) {
     case "ui/initialize": {
       if (b.where === "panel" && b.readyFirst === undefined) b.readyFirst = Math.round(performance.now() - b.asked);
+      b.started = true;
+      clearTimeout(b.startTimer);
+      if (b.covered === "start") uncover(b);
       const kept = {};
       for (const key of keep.keys(prefix)) kept[key.slice(prefix.length)] = keep.get(key);
       return {
@@ -314,6 +418,51 @@ async function handle(b, method, params) {
     case "sb/focus":
       recheck(b);
       return {};
+    case "sb/error": {
+      const message = String(params.message || "an error");
+      console.warn(`/${b.plugin}/${b.page}:`, message);
+      pageError(b.plugin, b.page, message).catch(() => {});
+      if (!b.errors++) toast(`${b.title}: ${message}`, "error", [{ label: "Reload", run: () => reload(b) }]);
+      return {};
+    }
+    case "sb/stream": {
+      const name = String(params.stream || "");
+      if (!name || b.streams.has(name)) throw new CallError("give each stream a name of its own", "invalid_argument", 0);
+      if (b.streams.size >= MAX_STREAMS) throw new CallError(`more than ${MAX_STREAMS} streams are open`, "too_many", 0);
+      b.streams.set(name, "");
+      const post = (method, more) => {
+        if (boxes.has(b) && b.frame.contentWindow) {
+          b.frame.contentWindow.postMessage({ jsonrpc: "2.0", method, params: { stream: name, ...more } }, "*");
+        }
+      };
+      let member;
+      try {
+        member = await streams.open(b.plugin, String(params.name), params.arguments || {}, {
+          items: (items) => post("sb/stream-items", { items }),
+          end: (error) => {
+            b.streams.delete(name);
+            post("sb/stream-end", { error });
+          },
+        });
+      } catch (error) {
+        b.streams.delete(name);
+        throw error;
+      }
+      if (!boxes.has(b) || b.streams.get(name) !== "") {   // the page went, or stopped reading before it began
+        streams.close(member);
+        b.streams.delete(name);
+      } else {
+        b.streams.set(name, member);
+      }
+      return {};
+    }
+    case "sb/stream-close": {
+      const member = b.streams.get(String(params.stream || ""));
+      if (member) streams.close(member);
+      if (member !== undefined) b.streams.set(String(params.stream), "closed");
+      if (member) b.streams.delete(String(params.stream));
+      return {};
+    }
     case "sb/pick": {
       if (params.kind !== "file" && params.kind !== "folder") throw new CallError('pick a "file" or a "folder"', "invalid_argument", 0);
       return pick(params.kind, String(params.start || ""));

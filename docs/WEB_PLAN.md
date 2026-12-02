@@ -583,15 +583,34 @@ Each step ends with something to try on a phone and on a desktop.
        - the `page` kind, defined by http, and `POST /api/call`, which answers when the call ends, even after a question;
        - frame keys (`POST /api/frames`; a key lasts an hour after it was last used);
        - `/shell/frame.html` with its CSP, and a `sandbox` attribute on the iframe;
-       - `sb.js` with `ready`, `call`, `open`, `panel`, `close`, `pick` (the shell's path picker) and `keep`. `keep` is kept on the device only.
+       - `sb.js` with `ready`, `call`, `stream`, `on`, `open`, `panel`, `close`, `pick` (the shell's path picker) and `keep`. `keep` is kept on the device only.
        - **Popups** (`sb.panel("/plugin/page")`), the popup kind only (no drawers or sheets yet):
          - The shell draws another page, any plugin's, over the page that asked. It is a frame beside the page's, never inside it, and its calls go to its own plugin.
          - It closes with its X, Escape (forwarded by `sb.js`), a click outside, or `sb.close()`.
          - The last 3 popups' frames are kept, hidden but on screen, so reopening one is instant and finds it as it was left.
          - `sb.panel` resolves when the popup closes, with `{ready}`, the ms until its page was ready (`null` when it was kept).
-       - **The diagnostic page** (`/http/diagnostic`) checks each link in turn: the script runs, `sb.ready`, a call to Python and back, a tap, a kept value across a reload, a popup, and that the page can't reach the network. It also shows the device: https, installed, service worker, event stream.
+       - **The diagnostic page** (`/http/diagnostic`) checks each link in turn: the script runs, `sb.ready`, a call to Python and back, a stream, a tap, a kept value across a reload, a popup, and that the page can't reach the network. It also shows the device: https, installed, service worker, event stream.
        - the kit's first files: `/kit/v1/dom.js` (`h`), `/kit/v1/form.js` (fields from a schema: the shell's dialogs and pages draw with the same code), `form.css` and `base.css`, which every page is given. Dialogs stay the shell's alone.
        - **Settings** (`/settings`, the http plugin's page `http/pages/settings/`): every plugin's settings drawn with the kit's fields, through the http plugin's `page` methods `all_settings` and `change_setting`. A secret's value never reaches the page. An unsaved edit survives a reload.
+       - **Keeping devices and tabs in step** (2026-12-02), before the kit grows:
+         - **"Used" tells pages to read again.** When a plugin with pages is used, every device gets `used {plugin}`, and the shell tells that plugin's open pages: `sb.on("changed", fn)`, at most once a second per page. That covers another tab or device, the agent and a reload. On a snapshot (the stream lost touch) every page is told, with the reason `"resync"`. Settings redraws what changed elsewhere and keeps an unsaved edit.
+           - "Used" means: the plugin wrote a file or a setting, a command it ran changed files, another plugin wrote one of its settings, or one of its kind members was called (other than `page`). A page's own calls are not a use, or its reads would echo back for ever; what they write is heard as the write.
+           - Uses are collected for 0.2 s, so a burst of writes is one event.
+           - **Not `@observe("*")`, as planned above.** An observer of every call made each plugin call about 4 times slower (28 to 121 µs, measured 2026-12-02). Nearly all of that is the kernel reading settings.json again on every observed call to know which secrets to hide (KI-103). Until that is cached, http observes the named writes and `kinds.call` only, so a plugin's own data store (a database) is not heard (KI-104).
+         - **Call ids.** Every POST from the shell carries an `Idempotency-Key`. It is tried again with the same key, up to 3 times in about 6 s, when Second Brain could not be reached. The server does a repeated key once and answers it with the first answer; keys are kept 10 minutes in memory (KI-104).
+         - **One event stream per browser.** One tab holds it (a Web Lock) and passes events to the others (a BroadcastChannel). The tab on screen takes it over; a new tab starts from `GET /api/snapshot`; events are deduplicated by id. Measured in headless Edge on localhost: with a stream per tab, the 6th of 8 tabs never loaded and the 7th and 8th never connected (the browser's limit of 6 connections per host). With one stream, all 8 run, and a change in one tab reaches the others within a second. Where there are no Web Locks (a plain http address that is not localhost), every tab keeps its own stream.
+         - **A page that is broken says so.** A page whose plugin stops is covered with a note, and comes back by itself when the plugin runs again. A page that never starts (no word from its `sb.js` in 10 s) is covered with Reload. An error its script throws is shown once as a toast and written to the log (`POST /api/pages/<plugin>/<page>/error`), where the agent that wrote the page can read it.
+         - **`sb.stream(name, args)`** (2026-12-02): a page member that yields, read with `for await`. Leaving the loop early stops it, and the generator's `finally` runs.
+           - **No connection of its own.** The http plugin reads each stream on one of its threads (at most 16 streams at once). It sends the items on the browser's one event connection as live events: no id, not kept, never replayed. Only the connections reading that stream get them, so a long reply can't push dialogs out of the replay log.
+           - **Shared streams.** A member marked `shared=True` (a "follow": news from now on, the same for every reader; the page kind's one meta keyword) is read once. A second page that opens it with the same arguments joins from that point. It is closed when its last reader leaves.
+           - **Reconnects.** Each connection begins with a live `hello`. After a reconnect, or a tab takeover, the shell claims its streams on the new connection. If items were sent while it was away, or the stream is gone, the page's stream ends with code `"interrupted"`, and the page opens it again.
+           - **A device that goes for good.** If no device claims the stream within 30 s, it is closed.
+           - Checked in headless Edge:
+             - two tabs followed one shared stream, and the second took the connection over;
+             - the first kept every item through the takeover, with nothing lost and no interruption;
+             - the stream closed when the second tab left, and 32 s after both tabs were closed without leaving;
+             - the diagnostic page's new row received 5 pieces 300 ms apart.
+         - **The convergence test** (tests/plugins/test_http_plugin.py): three devices drop off and reconnect at random while questions are asked and answered, some answers sent twice, and all end with the server's open questions. It fails if a replay loses one event.
      - **Placed differently:**
        - `frame.html` and `sb.js` are served from `/shell/`, not the kit.
        - The kit is checked with an ETag, and the service worker refreshes it (`KIT_SETTLED = false`), rather than both caching it forever. Both change once v1 is settled.
@@ -599,7 +618,7 @@ Each step ends with something to try on a phone and on a desktop.
        - kept-alive page frames (only popups are kept);
        - drawers and sheets;
        - page calls to the plugin's `tool` members;
-       - `sb.keep` on the server;
+       - `sb.keep` on the server; the read cache, and writes queued while offline (tier 2's rest);
        - the iOS checks.
    - **Done when:**
      - the diagnostic page passes on iOS Safari and on desktop;

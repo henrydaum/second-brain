@@ -25,6 +25,8 @@ The API, JSON in and JSON out:
 
     GET  /api/health                            {ok, name}; HEAD too
     GET  /api/events                            the one event stream: see below
+    GET  /api/snapshot                          the stream's snapshot event, with its "id": a browser tab that joins
+                                                the stream another tab holds starts from it
     GET  /api/dialogs                           the questions waiting for an answer
     POST /api/dialogs/<id>        {answer}      answer one: for a choice, one of its options' "const"
     POST /api/dialogs/<id>    {dismiss: true}   the person closed it (the X): no answer, closed everywhere
@@ -38,6 +40,18 @@ The API, JSON in and JSON out:
                                                 not running
     POST /api/call    {plugin, method, args}    call a plugin's method marked kind="page": {"value": ...}. The shell
                                                 names the plugin of the page that asked, so a page reaches its own only
+    POST /api/pages/<plugin>/<page>/error  {message}   an error in the page's script, to the log
+    POST /api/streams {plugin, method, args, connection, member}    open a page's stream (sb.stream): a method of
+                                                the plugin's marked kind="page" that yields. {id, n}: its items come on
+                                                the event stream named 'connection' (its "hello"), from item n on. A
+                                                member marked shared=True (a "follow": news from now on, the same for
+                                                every reader) is read once however many open it: a second open joins
+                                                the first and gets its items from then on
+    POST /api/streams/<id>/leave {member}       stop reading; a stream nobody reads is closed (the generator's finally
+                                                runs)
+    POST /api/streams/claim {connection, members: {member: id}}    after a reconnect: the streams' items come on this
+                                                connection now. {streams: {member: n, or null if it is gone}}: an n
+                                                past the last item the device saw means some were lost on the way
 
 The bridge is one SDK call per request, for the kernel's own calls a client needs:
 
@@ -53,6 +67,8 @@ It offers exactly these (the code names each, so the kernel grants them; anythin
     fs          list {path, ...} (the path picker)
     paths       get {name}
     app         restart, shutdown
+A POST may carry an "Idempotency-Key" header (the shell sends one with each call, the same when it tries again): a
+repeat of a key it saw in the last 10 minutes is not done again, and gets the first one's answer.
 A call that fails answers {"error": message, "code": code} with a fitting status: 400 for bad arguments, 403 when
 the kernel refused it, 404 for what is not there, 409 busy, 503 unavailable. Every request counts as the person's own
 work (the kernel roots it at "user"): what needs approval asks through the stream.
@@ -66,6 +82,14 @@ The event stream. Every event is one "id:" line and one "data:" line of JSON wit
     pages         {"type": "pages"}: a plugin or a page came, went or changed state: read GET /api/pages again
     page_changed  {"type": "page_changed", "plugin", "page"}: a file of that page changed (page "": any of the
                   plugin's pages); heard from fs.write, write_bytes, delete, move and proc.run's 'changed'
+    used          {"type": "used", "plugin"}: the plugin was used in a way that may change what its pages show (it
+                  wrote a file or a setting, or one of its kind members was called): its open pages read again
+Live events have no id and "live": true; they are not kept, so a reconnect never replays them:
+    hello         {"type": "hello", "connection"}: the first on every connection; streams are opened and claimed for it
+    stream        {"type": "stream", "id", "n", "items"}: a stream's next items, n being the first one's number; only
+                  to the connections reading it
+    stream_end    {"type": "stream_end", "id", "error"?, "code"?}: it ended (with an error, if it failed). A device
+                  that lost its connection for over 30 seconds stops reading its streams, and they are closed
 A line starting with ":" is a keep-alive. Ids are "<series>.<n>": a client that reconnects with the last one it saw
 (the Last-Event-ID header, or ?after=) is sent what it missed, if the last 2,000 events still hold it, and a snapshot
 otherwise. The series changes when the plugin loads, so a device always takes a snapshot then.
@@ -77,7 +101,9 @@ fetch its own files under /pages, and nothing under /api.
 
 Kind defined here (open):
   page      a method a plugin's own pages may call through sb.call(name, args); any parameters, JSON in and out.
-            Without the http plugin it is an ordinary method.
+            One that yields is read with sb.stream(name, args) instead, item by item; shared=True on it lets every
+            page that opens it with the same arguments share one reading. Without the http plugin it is an ordinary
+            method.
 
 Its own page: /http/settings (also /settings), every plugin's settings drawn from their schemas, through the methods
 all_settings and change_setting below.
@@ -128,6 +154,12 @@ FRAME_CSP = ("sandbox allow-scripts allow-forms; default-src 'none'; script-src 
              "font-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'; "
              "frame-ancestors 'self'")
 KEY_LIFE = 3600                  # seconds a frame key lasts since it was last used
+USED_GAP = 0.2                   # seconds "used" events are collected for, so a burst of writes is one per plugin
+ONCE = 1000                      # Idempotency-Keys remembered (a device's call ids), the oldest forgotten first
+ONCE_LIFE = 600                  # seconds one is remembered
+ONCE_WAIT = 60                   # seconds a repeat waits for the first, still running, before it answers "busy"
+MAX_FLOWS = 16                   # pages' streams open at once: each is read on a thread of this plugin's (32 at most)
+LOST_GRACE = 30                  # seconds a stream waits for a device that lost its connection to claim it again
 MAX_KEYS = 64                    # frame keys kept at once; the oldest goes first
 TITLE = re.compile(r"<title[^>]*>([^<]*)</title>", re.IGNORECASE)
 
@@ -144,8 +176,11 @@ class Http(Plugin):
     kinds = {
         "page": {
             "description": "A method a plugin's own web pages may call: sb.call(\"name\", {args}) in the page runs "
-                           "def name(self, sdk, ...) with the args by name; JSON in, JSON out. Nothing else on the "
-                           "plugin is reachable from its pages. The pages are folders: pages/<page>/index.html.",
+                           "def name(self, sdk, ...) with the args by name; JSON in, JSON out. One that yields is read "
+                           "with sb.stream(\"name\", {args}), item by item; shared=True makes it one reading for every "
+                           "page that opens it with the same arguments (for news from now on, a follow). Nothing else "
+                           "on the plugin is reachable from its pages. The pages are folders: pages/<page>/index.html.",
+            "meta": {"shared": False},
         },
     }
     settings = {
@@ -166,7 +201,13 @@ class Http(Plugin):
         self._ring = deque(maxlen=RING)      # (n, frame) of the last events
         self._ports = set()                  # the ports listened on since loading (a listener stays until the plugin unloads)
         self._folders = {}                   # plugin name -> its folder, lower case with "/": whose pages a path is in
-        self._know_folders(sdk)
+        self._owners = {}                    # capability -> the plugin that provides it
+        self._paged = set()                  # the plugins with a pages/ folder: the only ones whose use is told
+        self._due, self._flushing = set(), False     # plugins used and not yet told; whether _flush is on its way
+        self._done = {}                      # "path key" -> {"at", "done", "reply"}: POSTs with an Idempotency-Key
+        self._flows = {}                     # stream id -> {"key", "name", "shared", "stream", "n", "members"}: pages'
+                                             # streams being read; members: {member: {"conn", "lost"}}
+        self._know_plugins(sdk)
         if self.settings.get("port"):        # 0: off
             self._listen(sdk, self.settings["port"])
 
@@ -205,7 +246,7 @@ class Http(Plugin):
             allowed.append(f"{public.scheme}://{public.netloc}")
         welcome = bool(LOCAL.match(origin)) or origin.lower() in [a.lower() for a in allowed]
         cors = {"Access-Control-Allow-Origin": origin, "Vary": "Origin",
-                "Access-Control-Allow-Headers": "Content-Type, Authorization, Last-Event-ID",
+                "Access-Control-Allow-Headers": "Content-Type, Authorization, Last-Event-ID, Idempotency-Key",
                 "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Access-Control-Max-Age": "600"} if welcome else {}
         api = request["path"] == "/api" or request["path"].startswith("/api/")
         framed = origin == "null" and request["path"].startswith(("/pages/", "/kit/"))   # a frame's module scripts send it
@@ -217,17 +258,55 @@ class Http(Plugin):
                 return {"status": 204, "headers": cors}
             if not api:
                 return self._file(sdk, request)
-            status, answer = self._route(sdk, request)
-        except Refused as exc:
-            status, answer = exc.status, {"error": exc.text, "code": exc.code}
-        except sdk.Denied as exc:
-            status, answer = 403, {"error": str(exc), "code": exc.code}
-        except sdk.Failed as exc:
-            status, answer = STATUS.get(exc.code, 500), {"error": str(exc), "code": exc.code}
+        except (Refused, sdk.Denied, sdk.Failed) as exc:
+            status, answer = self._failed(sdk, exc)
+        else:
+            status, answer = self._once(sdk, request)
         if isinstance(answer, bytes):        # a stream's first frames: the reply stays open
             return {"status": 200, "stream": True, "body": answer,
                     "headers": {**cors, "Content-Type": "text/event-stream", "Cache-Control": "no-cache"}}
         return {"status": status, "headers": {**cors, "Content-Type": "application/json"}, "body": json.dumps(answer)}
+
+    @staticmethod
+    def _failed(sdk, exc):
+        """(status, answer) for a call that failed."""
+        if isinstance(exc, Refused):
+            return exc.status, {"error": exc.text, "code": exc.code}
+        if isinstance(exc, sdk.Denied):
+            return 403, {"error": str(exc), "code": exc.code}
+        return STATUS.get(exc.code, 500), {"error": str(exc), "code": exc.code}
+
+    def _answered(self, sdk, request):
+        try:
+            return self._route(sdk, request)
+        except (Refused, sdk.Denied, sdk.Failed) as exc:
+            return self._failed(sdk, exc)
+
+    def _once(self, sdk, request):
+        """A POST carrying an Idempotency-Key (the shell makes one per call) is done once: a repeat, which is a device
+        trying again after an answer it never got, is given the first one's answer, after it if it is still running."""
+        key = request["headers"].get("idempotency-key", "")
+        if request["method"] != "POST" or not key:
+            return self._answered(sdk, request)
+        key, now = f"{request['path']} {key[:100]}", time.monotonic()
+        with self._lock:
+            while self._done and (len(self._done) >= ONCE or next(iter(self._done.values()))["at"] < now - ONCE_LIFE):
+                del self._done[next(iter(self._done))]                     # the oldest first: a dict keeps the order
+            entry = self._done.get(key)
+            first = entry is None
+            if first:
+                entry = self._done[key] = {"at": now, "done": Event(), "reply": None}
+        if not first:
+            entry["done"].wait(ONCE_WAIT)
+            return entry["reply"] or (409, {"error": "the same call is still running; ask again later", "code": "busy"})
+        try:
+            entry["reply"] = self._answered(sdk, request)
+        finally:
+            if entry["reply"] is None:                # it broke in a way nobody foresaw: a repeat may run it again
+                with self._lock:
+                    self._done.pop(key, None)
+            entry["done"].set()
+        return entry["reply"]
 
     def _check(self, request, public, api):
         """Refuse a Host that is neither this computer's nor the proxy's (a site that points its own name here); an /api
@@ -261,6 +340,9 @@ class Http(Plugin):
             return 200, {"ok": True, "name": "Second Brain"}
         if parts == ["events"] and get:
             return 200, self._open(sdk, request)
+        if parts == ["snapshot"] and get:
+            with self._streams:
+                return 200, self._snapshot()
         if parts == ["dialogs"] and get:
             with self._lock:
                 return 200, [entry["dialog"] for entry in self._dialogs.values()]
@@ -272,10 +354,18 @@ class Http(Plugin):
             return 200, self._pages(sdk)
         if len(parts) == 3 and parts[0] == "pages" and get:
             return 200, {"stamp": self._stamp(sdk, self._page_folder(sdk, parts[1], parts[2])[1], parts[2])}
+        if len(parts) == 4 and parts[0] == "pages" and parts[3] == "error" and not get:
+            return 200, self._page_error(sdk, parts[1], parts[2], self._body(request))
         if parts == ["frames"] and not get:
             return 200, self._frame_key(sdk, self._body(request))
         if parts == ["call"] and not get:
             return 200, {"value": self._call(sdk, self._body(request))}
+        if parts == ["streams"] and not get:
+            return 200, self._flow_open(sdk, self._body(request))
+        if parts == ["streams", "claim"] and not get:
+            return 200, self._flow_claim(self._body(request))
+        if len(parts) == 3 and parts[0] == "streams" and parts[2] == "leave" and not get:
+            return 200, self._flow_leave(parts[1], self._body(request).get("member"))
         if len(parts) == 2 and f"{parts[0]}.{parts[1]}" in self._offered(sdk):
             return 200, {"value": self._bridge(sdk, f"{parts[0]}.{parts[1]}", {} if get else self._body(request))}
         if len(parts) == 2:
@@ -346,33 +436,85 @@ class Http(Plugin):
                               "running": p["state"] == "active", "state": p["state"], "error": p.get("error") or ""})
         return found
 
-    def _know_folders(self, sdk):
-        self._folders = {p["name"]: (p.get("path") or "").replace("\\", "/").rstrip("/").lower() for p in sdk.plugins.list()
+    def _know_plugins(self, sdk):
+        listed = sdk.plugins.list()
+        self._folders = {p["name"]: (p.get("path") or "").replace("\\", "/").rstrip("/").lower() for p in listed
                          if p.get("path")}
+        self._owners = {cap: p["name"] for p in listed for cap in p.get("provides") or []}
+        self._paged = {p["name"] for p in listed if p.get("path") and sdk.fs.exists(f"{p['path']}/pages")}
 
     @observe("plugins")
     def _plugins_changed(self, sdk, event):
-        """A plugin was added, removed, or changed state: Home's index shows it."""
-        self._know_folders(sdk)
+        """A plugin was added, removed, or changed state: Home's index shows it, and the open pages of one that runs
+        (again: a reload is a fresh instance) read again. A plugin that stopped is not told: the shell covers its pages."""
+        self._know_plugins(sdk)
         self._emit(sdk, {"type": "pages"})
+        self._used(sdk, {c.get("name") for c in event.get("changes") or [] if isinstance(c, dict) and c.get("state") == "active"})
 
-    @observe("fs.write", "fs.write_bytes", "fs.delete", "fs.move", "proc.run")
-    def _files_changed(self, sdk, event):
-        """Files changed: those in a plugin's pages/ refresh Home's index, and a device showing the page is told
-        ("page_changed"; page "" is every page of the plugin). proc.run's 'changed' names only the files its command
-        line named; what changes outside Second Brain (an editor) is not heard."""
+    @observe("fs.write", "fs.write_bytes", "fs.delete", "fs.move", "fs.mkdir", "proc.run", "config.write", "kinds.call")
+    def _heard(self, sdk, event):
+        """What may change what a plugin's pages show, and its pages' own files changing.
+
+        A plugin is "used" (its open pages read again, on every device) when it writes a file or a setting, when a
+        command it runs changed files, when another writes one of its settings, and when one of its members of a
+        kind is called (an agent's tool, say). A page's own calls are not a use: a read would echo back as a change
+        and read again, for ever; what a page's call writes is heard as the write. Not heard: what a plugin keeps in
+        another plugin's store (a database), and a command that changes files its command line did not name.
+
+        Files in a plugin's pages/ refresh Home's index too, and a device showing that page is told ("page_changed";
+        page "" is every page of the plugin). What changes outside Second Brain (an editor) is not heard."""
         if not event.get("ok"):
             return
+        call, args, caller = event["observed"], event.get("args") or {}, (event.get("caller") or {}).get("name", "")
         result = event.get("result") if isinstance(event.get("result"), dict) else {}
-        if event["observed"] == "proc.run":
+        if call == "kinds.call":
+            if args.get("kind") != "page":
+                self._used(sdk, {self._owners.get(str(args.get("name") or "").partition(".")[0])})
+            return
+        if call == "config.write":
+            key = str(args.get("key") or "")
+            self._used(sdk, {caller, key.partition(".")[0] if "." in key else caller})
+            return
+        if call == "proc.run":
             paths = [c.get("path") for c in result.get("changed") or [] if isinstance(c, dict)]
         else:
             paths = [result.get("path"), result.get("src"), result.get("dst")]
+        if call != "proc.run" or paths:
+            self._used(sdk, {caller})
         hit = {self._page_of(p) for p in paths if isinstance(p, str)} - {None}
+        self._paged |= {plugin for plugin, _ in hit}
         for plugin, page in sorted(hit):
             self._emit(sdk, {"type": "page_changed", "plugin": plugin, "page": page})
         if hit:
             self._emit(sdk, {"type": "pages"})
+
+    def _used(self, sdk, names):
+        """Tell every device these plugins were used, so their open pages read again (sb.on("changed")); collected
+        for USED_GAP first, so a burst of writes is one event per plugin."""
+        names = {n for n in names if n in self._paged}
+        if not names:
+            return
+        with self._lock:
+            self._due |= names
+            if self._flushing:
+                return
+            self._flushing = True
+        try:
+            sdk.threading.start("_flush")
+        except sdk.Failed:                            # too many threads at once: the next use tries again
+            with self._lock:
+                self._flushing = False
+
+    def _flush(self, sdk):
+        while True:
+            time.sleep(USED_GAP)
+            with self._lock:
+                due, self._due = sorted(self._due), set()
+                if not due:
+                    self._flushing = False
+                    return
+            for name in due:
+                self._emit(sdk, {"type": "used", "plugin": name})
 
     def _page_of(self, path):
         """(plugin, page) for a path in a plugin's pages/<page>/; (plugin, "") for its folder or its pages/ itself."""
@@ -424,6 +566,14 @@ class Http(Plugin):
         seen = sorted(f"{e['path']}|{e['size']}|{e['mtime']}" for e in files)
         return hashlib.sha1("|".join(seen).encode("utf-8")).hexdigest()[:16]
 
+    def _page_error(self, sdk, plugin, page, body):
+        """An error in a page's script, which the shell reports: to the log, where the person and the agent who wrote
+        the page can read it."""
+        if not SEGMENT.match(plugin) or not SEGMENT.match(page):
+            raise Refused(400, "name the plugin and the page", "invalid_argument")
+        sdk.log.warning(f"the page /{plugin}/{page} failed: {str(body.get('message') or '(no message)')[:500]}")
+        return {}
+
     def _keyed(self, key, plugin, page):
         """The folder of the page a frame key was given for, if the path names that page; using a key keeps it."""
         now = time.monotonic()
@@ -436,6 +586,14 @@ class Http(Plugin):
 
     def _call(self, sdk, body):
         """A page's sb.call: a method of the page's own plugin (the shell names it) marked kind="page"."""
+        member, args = self._member(sdk, body)
+        if member.get("stream"):
+            raise Refused(400, f"{member['name']} yields: read it with sb.stream", "invalid_argument")
+        return self._plain(member["name"], sdk.kinds.call("page", member["name"], args))
+
+    @staticmethod
+    def _member(sdk, body):
+        """(the page member a page asks for, its arguments)."""
         plugin, method, args = body.get("plugin"), body.get("method"), body.get("args", {})
         if not isinstance(plugin, str) or not isinstance(method, str) or not isinstance(args, dict):
             raise Refused(400, 'send {"plugin": "...", "method": "...", "args": {...}}', "invalid_argument")
@@ -443,9 +601,125 @@ class Http(Plugin):
         if not found:
             raise Refused(404, f"the plugin '{plugin}' has no method '{method}' its pages may call (a method marked "
                                "kind=\"page\")", "not_found")
-        if found[0].get("stream"):
-            raise Refused(400, f"{found[0]['name']} answers a stream, which pages cannot read yet", "invalid_argument")
-        return self._plain(found[0]["name"], sdk.kinds.call("page", found[0]["name"], args))
+        return found[0], args
+
+    # --- pages' streams (sb.stream) ----------------------------------------------------------------------
+
+    def _flow_open(self, sdk, body):
+        """Open a page's stream, or join the shared one already being read; read on a thread of ours (_pump)."""
+        conn, member_id = body.get("connection"), body.get("member")
+        if not isinstance(member_id, str) or not member_id:
+            raise Refused(400, 'send {"plugin", "method", "args", "connection", "member"}', "invalid_argument")
+        with self._streams:
+            if conn not in self._subs:
+                raise Refused(409, "that event stream is not connected (any more): open the stream again once it is",
+                              "not_connected")
+        member, args = self._member(sdk, body)
+        if not member.get("stream"):
+            raise Refused(400, f"{member['name']} does not yield: call it with sb.call", "invalid_argument")
+        shared, key = bool((member.get("meta") or {}).get("shared")), json.dumps([member["name"], args], sort_keys=True)
+        with self._lock:
+            for sid, flow in self._flows.items():
+                if shared and flow["shared"] and flow["key"] == key:
+                    flow["members"][member_id] = {"conn": conn, "lost": None}
+                    return {"id": sid, "n": flow["n"]}
+            if len(self._flows) >= MAX_FLOWS:
+                raise Refused(503, f"pages have {MAX_FLOWS} streams open already; close one first", "busy")
+            sid = secrets.token_urlsafe(9)
+            flow = self._flows[sid] = {"key": key, "name": member["name"], "shared": shared, "stream": None, "n": 0,
+                                       "members": {member_id: {"conn": conn, "lost": None}}}
+        try:
+            flow["stream"] = sdk.kinds.call("page", member["name"], args)
+            sdk.threading.start("_pump", {"sid": sid})
+        except BaseException:
+            with self._lock:
+                self._flows.pop(sid, None)
+            if flow["stream"] is not None:
+                flow["stream"].close()
+            raise
+        return {"id": sid, "n": 0}
+
+    def _pump(self, sdk, sid):
+        """Read one stream to its end (or until nobody reads it, and it is closed), sending its items as they come."""
+        flow, end = self._flows[sid], {"type": "stream_end", "id": sid}
+        try:
+            for item in flow["stream"]:
+                try:
+                    json.dumps(item)
+                except (TypeError, ValueError):
+                    raise Refused(400, f"{flow['name']} yielded something that cannot be sent as JSON", "invalid_argument") from None
+                with self._lock:
+                    n, flow["n"] = flow["n"], flow["n"] + 1
+                self._tell(sdk, flow, {"type": "stream", "id": sid, "n": n, "items": [item]})
+        except (Refused, sdk.Denied, sdk.Failed) as exc:
+            end.update(self._failed(sdk, exc)[1])
+        except Exception as exc:  # noqa: BLE001 - a bug here must still end the stream for its readers
+            end.update({"error": f"reading {flow['name']} failed: {exc}", "code": "error"})
+            raise
+        finally:
+            flow["stream"].close()
+            with self._lock:
+                self._flows.pop(sid, None)
+            self._tell(sdk, flow, end)
+
+    def _tell(self, sdk, flow, item):
+        """A live event (no id, not kept) to the connections reading this stream."""
+        frame = f"data: {json.dumps({**item, 'live': True})}\n\n"
+        with self._lock:
+            conns = {m["conn"] for m in flow["members"].values() if m["lost"] is None}
+        with self._streams:
+            gone = [c for c in conns if not sdk.net.push(c, frame)]
+            self._subs.difference_update(gone)
+        self._lost(gone)
+
+    def _flow_leave(self, sid, member):
+        with self._lock:
+            flow = self._flows.get(sid)
+            if flow:
+                flow["members"].pop(member, None)
+            stop = flow and not flow["members"] and flow["stream"] is not None
+        if stop:                                          # _pump's read ends, and it says so to nobody
+            flow["stream"].close()
+        return {}
+
+    def _flow_claim(self, body):
+        conn, members = body.get("connection"), body.get("members")
+        if not isinstance(members, dict):
+            raise Refused(400, 'send {"connection", "members": {member: stream id}}', "invalid_argument")
+        with self._streams:
+            if conn not in self._subs:
+                raise Refused(409, "that event stream is not connected (any more)", "not_connected")
+        found = {}
+        with self._lock:
+            for member, sid in members.items():
+                flow = self._flows.get(sid)
+                if flow and member in flow["members"]:
+                    flow["members"][member] = {"conn": conn, "lost": None}
+                found[member] = flow["n"] if flow and member in flow["members"] else None
+        return {"streams": found}
+
+    def _lost(self, conns):
+        """These connections are gone: their streams wait LOST_GRACE for their devices to claim them again."""
+        if not conns:
+            return
+        now = time.monotonic()
+        with self._lock:
+            for flow in self._flows.values():
+                for m in flow["members"].values():
+                    if m["conn"] in conns and m["lost"] is None:
+                        m["lost"] = now
+
+    def _sweep(self):
+        """Close the streams whose readers all lost their connections over LOST_GRACE ago."""
+        now, stop = time.monotonic(), []
+        with self._lock:
+            for flow in self._flows.values():
+                for member in [k for k, m in flow["members"].items() if m["lost"] and now - m["lost"] > LOST_GRACE]:
+                    del flow["members"][member]
+                if not flow["members"] and flow["stream"] is not None:
+                    stop.append(flow["stream"])
+        for stream in stop:
+            stream.close()
 
     @staticmethod
     def _plain(name, value):
@@ -541,10 +815,17 @@ class Http(Plugin):
             if series == self._series and n.isdigit() and oldest - 1 <= int(n) <= self._seq:
                 first = [frame for seq, frame in self._ring if seq > int(n)]
             else:
-                with self._lock:
-                    dialogs = [entry["dialog"] for entry in self._dialogs.values()]
-                first = [_frame(f"{self._series}.{self._seq}", {"type": "snapshot", "dialogs": dialogs})]
-        return (": connected\n\n" + "".join(first)).encode("utf-8")
+                snapshot = self._snapshot()
+                first = [_frame(snapshot.pop("id"), snapshot)]
+        hello = f"data: {json.dumps({'type': 'hello', 'connection': request['id'], 'live': True})}\n\n"
+        return (": connected\n\n" + hello + "".join(first)).encode("utf-8")
+
+    def _snapshot(self):
+        """What is open now, as of the last event's id: a stream's first event, or a tab's start (GET /api/snapshot).
+        The caller holds _streams, so no event is numbered meanwhile."""
+        with self._lock:
+            dialogs = [entry["dialog"] for entry in self._dialogs.values()]
+        return {"type": "snapshot", "dialogs": dialogs, "id": f"{self._series}.{self._seq}"}
 
     def _emit(self, sdk, item):
         """Number an event, keep it for devices that reconnect, and send it to every stream; those gone are forgotten."""
@@ -554,12 +835,16 @@ class Http(Plugin):
             self._ring.append((self._seq, frame))
             gone = [id for id in self._subs if not sdk.net.push(id, frame)]
             self._subs.difference_update(gone)
+            self._lost(gone)
 
     def _beat(self, sdk):
-        """A keep-alive to every stream, which is how one whose client has gone is noticed."""
+        """A keep-alive to every stream, which is how one whose client has gone is noticed; and the pages' streams
+        nobody has claimed back are closed."""
         with self._streams:
             gone = [id for id in self._subs if not sdk.net.push(id, ": still here\n\n")]
             self._subs.difference_update(gone)
+            self._lost(gone)
+        self._sweep()
 
     # --- the kernel's dialogs, and notices ----------------------------------------------------------
 
@@ -611,6 +896,13 @@ class Http(Plugin):
         """For the diagnostic page: the text back, and when, so a page sees a call reach Python and return."""
         return {"echo": str(text)[:200], "time": time.strftime("%H:%M:%S")}
 
+
+    @capability("http", kind="page")
+    def count(self, sdk, to: int = 5):
+        """For the diagnostic page: 1 to 'to' (at most 20), one every 0.3 s, so a page sees a stream arrive in pieces."""
+        for i in range(1, min(int(to), 20) + 1):
+            time.sleep(0.3)
+            yield {"n": i, "time": time.strftime("%H:%M:%S")}
 
     @capability("http", kind="page")
     def all_settings(self, sdk) -> list:

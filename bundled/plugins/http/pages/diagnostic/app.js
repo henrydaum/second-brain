@@ -38,6 +38,20 @@ if (context) {
     mark("call", "failed", `${error.message}${error.code ? ` (${error.code})` : ""}`);
   }
 
+  (async () => {
+    const begun = performance.now(), times = [];
+    try {
+      for await (const item of sb.stream("count", { to: 5 })) {
+        times.push(Math.round(performance.now() - begun));
+        mark("stream", "waiting", `${item.n} of 5 so far`);
+      }
+      mark("stream", times.length === 5 ? "passed" : "failed",
+        `5 pieces, at ${times.join(", ")} ms (the server sends one every 300 ms)`);
+    } catch (error) {
+      mark("stream", "failed", `${error.message}${error.code ? ` (${error.code})` : ""}`);
+    }
+  })();
+
   mark("tap", "waiting", "", h("button", {
     type: "button", onclick: (event) => mark("tap", "passed", `a ${event.pointerType || "click"} arrived`),
   }, "Tap here"));
@@ -60,6 +74,15 @@ if (context) {
     },
   }, "Open Settings as a popup");
   mark("popup", "waiting", "", popup);
+
+  mark("changed", "waiting", "Change a setting in another tab or on another device (Settings), or reconnect: this "
+    + "row passes when the news reaches this page.");
+  let heard = 0;
+  sb.on("changed", ({ reason }) => {
+    heard++;
+    mark("changed", "passed", `${heard === 1 ? "once" : `${heard} times`}, the last at ${new Date().toLocaleTimeString()} `
+      + (reason === "resync" ? "(the shell caught up after losing touch)" : "(the http plugin was used elsewhere)"));
+  });
 
   try {
     await fetch("/api/health");

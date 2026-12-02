@@ -7,6 +7,7 @@ import * as events from "./events.js";
 import * as frames from "./frames.js";
 import * as notices from "./notices.js";
 import * as router from "./router.js";
+import * as streams from "./streams.js";
 import { h } from "./dom.js";
 import { home, notFound, refresh } from "./home.js";
 
@@ -92,6 +93,7 @@ events.onState((state) => {
 dialogs.start();
 notices.start();
 frames.start();
+streams.start();
 events.on("pages", refresh);
 events.on("snapshot", refresh);          // after a reconnect, whatever was missed
 addEventListener("focus", refresh);       // back from another window: an edit made there is not heard

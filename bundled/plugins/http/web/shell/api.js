@@ -1,7 +1,10 @@
 // Calls to the http plugin's API, with the token if this device has one.
 // The token is kept on the device only (an iOS home-screen app has storage of its own, apart from Safari's).
+// Every POST carries an id made here (Idempotency-Key). A call whose answer was lost on the way (the phone changed
+// networks) is sent again with the same id, a few times, and the server does it only once.
 
 const KEY = "sb.token";
+const RETRIES = [500, 1500, 4000];    // ms to wait before each new try, when Second Brain could not be reached
 let unauthorized = () => {};
 
 export class CallError extends Error {
@@ -35,20 +38,32 @@ export function whenUnauthorized(fn) {
   unauthorized = fn;
 }
 
+// An id for one call: random, and made without crypto.randomUUID, which a phone on a plain http address lacks.
+export function newId() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 async function request(path, body) {
   const headers = {};
   if (token()) headers.Authorization = `Bearer ${token()}`;
-  if (body !== undefined) headers["Content-Type"] = "application/json";
+  if (body !== undefined) {
+    headers["Content-Type"] = "application/json";
+    headers["Idempotency-Key"] = newId();
+  }
   let reply;
-  try {
-    reply = await fetch(path, {
-      method: body === undefined ? "GET" : "POST",
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-      cache: "no-store",
-    });
-  } catch {
-    throw new CallError("Second Brain could not be reached", "unreachable", 0);
+  for (let i = 0; ; i++) {
+    try {
+      reply = await fetch(path, {
+        method: body === undefined ? "GET" : "POST",
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+        cache: "no-store",
+      });
+      break;
+    } catch {
+      if (i >= RETRIES.length) throw new CallError("Second Brain could not be reached", "unreachable", 0);
+      await new Promise((resolve) => setTimeout(resolve, RETRIES[i]));
+    }
   }
   let data = null;
   try {
@@ -71,11 +86,22 @@ export async function call(capability, method, args = {}) {
 }
 
 export const health = () => request("/api/health");
+export const snapshot = () => request("/api/snapshot");
 export const answer = (id, body) => request(`/api/dialogs/${encodeURIComponent(id)}`, body);
 export const ask = (question) => request("/api/ask", question);
 export const pages = () => request("/api/pages");
 export const frameKey = (plugin, page) => request("/api/frames", { plugin, page });
 export const pageStamp = (plugin, page) => request(`/api/pages/${encodeURIComponent(plugin)}/${encodeURIComponent(page)}`);
+
+// A page's stream (sb.stream): open it on this browser's event connection, leave it, or claim them all on a new one.
+export const openStream = (plugin, method, args, connection, member) =>
+  request("/api/streams", { plugin, method, args, connection, member });
+export const leaveStream = (id, member) => request(`/api/streams/${encodeURIComponent(id)}/leave`, { member });
+export const claimStreams = (connection, members) => request("/api/streams/claim", { connection, members });
+
+// An error in a page's script, for the log (where the agent that wrote the page can read it).
+export const pageError = (plugin, page, message) =>
+  request(`/api/pages/${encodeURIComponent(plugin)}/${encodeURIComponent(page)}/error`, { message });
 
 // A page's sb.call: a method of its own plugin marked kind="page".
 export async function pageCall(plugin, method, args) {

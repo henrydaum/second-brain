@@ -1,20 +1,43 @@
 // The settings page: every plugin's settings, each drawn from its schema with the kit's fields (the same ones the
 // shell's dialogs use), read and stored through the http plugin's page methods all_settings and change_setting.
 // An unsaved edit is kept with sb.keep, so a reload keeps it; a secret is never kept, nor ever sent here.
+// A setting changed elsewhere (another tab or device, the console, a plugin) is drawn again when the shell says so
+// (sb.on("changed")); an edit not yet saved stays, as a draft.
 
 import { h } from "/kit/v1/dom.js";
 import { field, labelled } from "/kit/v1/form.js";
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const box = document.getElementById("plugins");
+const rows = new Map();               // "plugin.setting" -> {row, s}: each drawn setting, as last drawn
+let drawn = "";                       // which plugins and settings are drawn: when it changes, all is drawn again
+
+async function load() {
+  let plugins;
+  try {
+    plugins = await sb.call("all_settings");
+  } catch (error) {
+    if (!drawn) box.replaceChildren(h("p", { class: "sb-problem" }, error.message));
+    return;
+  }
+  const now = JSON.stringify(plugins.map((p) => [p.plugin, p.running, p.settings.map((s) => s.name)]));
+  if (now !== drawn) {
+    drawn = now;
+    rows.clear();
+    box.replaceChildren(...(plugins.length ? plugins.map(plugin) : [h("p", { class: "sb-muted" }, "No plugin has settings.")]));
+    return;
+  }
+  for (const p of plugins) {
+    for (const s of p.settings) {
+      const known = rows.get(`${p.plugin}.${s.name}`);
+      if (known && !(same(known.s.value, s.value) && known.s.set === s.set)) draw(known.row, p.plugin, s);
+    }
+  }
+}
 
 await sb.ready();
-try {
-  const plugins = await sb.call("all_settings");
-  box.replaceChildren(...(plugins.length ? plugins.map(plugin) : [h("p", { class: "sb-muted" }, "No plugin has settings.")]));
-} catch (error) {
-  box.replaceChildren(h("p", { class: "sb-problem" }, error.message));
-}
+await load();
+sb.on("changed", load);
 
 function plugin(p) {
   return h("section", { class: "plugin" },
@@ -33,6 +56,7 @@ function setting(owner, s) {
 function draw(row, owner, s) {
   const secret = s.schema.writeOnly === true;
   const key = `${owner}.${s.name}`;
+  rows.set(key, { row, s });
   const draft = secret ? undefined : sb.keep(key);
   const shown = draft !== undefined ? draft : s.value;
   const changed = () => {

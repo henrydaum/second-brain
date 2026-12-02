@@ -3,14 +3,14 @@
 // so are the kit's, until v1 is settled (then they never change, and the cache alone answers them: KIT_SETTLED);
 // /api and pages' own files are never touched,
 // and neither is a page's frame (an opaque origin this worker does not serve).
-const VERSION = "sb-shell-5";
+const VERSION = "sb-shell-6";
 const KIT_SETTLED = false;
 const SHELL = [
   "/", "/manifest.webmanifest", "/icon.svg", "/shell/shell.css",
   "/shell/main.js", "/shell/dom.js", "/shell/api.js", "/shell/events.js", "/shell/router.js", "/shell/keep.js",
   "/shell/dialogs.js", "/shell/picker.js", "/shell/notices.js", "/shell/home.js",
   "/kit/v1/dom.js", "/kit/v1/form.js", "/kit/v1/form.css", "/kit/v1/base.css",
-  "/shell/frames.js", "/shell/frame.html", "/shell/sb.js",
+  "/shell/frames.js", "/shell/frame.html", "/shell/sb.js", "/shell/streams.js",
 ];
 
 self.addEventListener("install", (event) => {

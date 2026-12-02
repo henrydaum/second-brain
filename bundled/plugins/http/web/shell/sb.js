@@ -6,6 +6,10 @@
 //   await sb.call(name, args)    a method of this page's own plugin marked kind="page"; the value it returns.
 //                                A failure rejects with an Error carrying .code and .status. A call may wait while
 //                                the person answers a question.
+//   for await (const item of sb.stream(name, args))   a method of this page's plugin that yields (kind="page"),
+//                                item by item as it makes them. Leaving the loop early (break, return) stops it. It
+//                                ends with an Error as a call fails; code "interrupted" if this device lost touch
+//                                and items were lost: open it again (and read again what the page shows)
 //   sb.open(url)                 "/plugin/page" goes there in the shell; an outside address opens in a new tab
 //   await sb.panel("/plugin/page")   that page as a popup over this one (any plugin's: it calls its own plugin);
 //                                resolves when the person closes it, with {ready}: the ms until its page was ready,
@@ -15,6 +19,14 @@
 //                                its path, or null. /kit/v1/form.js uses it for a path field.
 //   sb.keep(key, value)          keep a value for this page on this device (a draft, a choice); sb.keep(key) reads
 //                                it back, once sb.ready() has resolved. sb.keep(key, undefined) forgets it.
+//   sb.on("changed", fn)         fn({reason}) when what this page shows may have changed: read it again.
+//                                reason "used": someone used this page's plugin (another tab or device, the agent,
+//                                a reload of the plugin); "resync": the shell lost touch for a while and caught up.
+//                                A page's own calls are not told back, except what they wrote. Returns a function
+//                                that stops it.
+//
+// An error the page's script throws (and does not catch) is reported to the shell, which says so and writes it to
+// Second Brain's log, where the agent that wrote the page can read it.
 //
 // Links: <a href="/plugin/page"> goes there in the shell, like sb.open.
 (function () {
@@ -22,6 +34,72 @@
   var pending = new Map();
   var next = 0;
   var kept = {};
+  var listeners = {};
+  var reported = 0;
+  var flows = {};                     // a stream's name -> {items, waiter, done, error}
+  var streamed = 0;
+
+  function failure(e) {
+    var error = new Error((e && e.message) || "the call failed");
+    error.code = (e && (e.code || (e.data && e.data.code))) || "error";
+    error.status = (e && e.data && e.data.status) || 0;
+    return error;
+  }
+
+  // Hand the reader what it waits for, if there is something to hand.
+  function wake(flow) {
+    if (!flow.waiter) return;
+    var waiter = flow.waiter;
+    if (flow.items.length) {
+      flow.waiter = null;
+      waiter.resolve({ value: flow.items.shift(), done: false });
+    } else if (flow.done) {
+      flow.waiter = null;
+      if (flow.error) waiter.reject(flow.error);
+      else waiter.resolve({ value: undefined, done: true });
+      flow.error = null;
+    }
+  }
+
+  function stream(name, args) {
+    var id = "s" + (++streamed);
+    var flow = { items: [], waiter: null, done: false, error: null };
+    flows[id] = flow;
+    request("sb/stream", { name: String(name), arguments: args || {}, stream: id }).catch(function (error) {
+      if (!flows[id]) return;
+      delete flows[id];
+      flow.done = true;
+      flow.error = error;
+      wake(flow);
+    });
+    var iterator = {
+      next: function () {
+        if (flow.items.length) return Promise.resolve({ value: flow.items.shift(), done: false });
+        if (flow.done) {
+          var error = flow.error;
+          flow.error = null;
+          return error ? Promise.reject(error) : Promise.resolve({ value: undefined, done: true });
+        }
+        return new Promise(function (resolve, reject) { flow.waiter = { resolve: resolve, reject: reject }; });
+      },
+      return: function () {
+        if (flows[id]) {
+          delete flows[id];
+          tell("sb/stream-close", { stream: id });
+        }
+        flow.done = true;
+        flow.items = [];
+        wake(flow);
+        return Promise.resolve({ value: undefined, done: true });
+      },
+    };
+    iterator[Symbol.asyncIterator] = function () { return iterator; };
+    return iterator;
+  }
+
+  function tell(method, params) {
+    parent.postMessage({ jsonrpc: "2.0", method: method, params: params }, "*");
+  }
 
   function request(method, params) {
     return new Promise(function (resolve, reject) {
@@ -33,7 +111,30 @@
 
   addEventListener("message", function (event) {
     var msg = event.data;
-    if (event.source !== parent || !msg || msg.jsonrpc !== "2.0" || !pending.has(msg.id)) return;
+    if (event.source !== parent || !msg || msg.jsonrpc !== "2.0") return;
+    if ((msg.method === "sb/stream-items" || msg.method === "sb/stream-end") && msg.params && flows[msg.params.stream]) {
+      var flow = flows[msg.params.stream];
+      if (msg.method === "sb/stream-items") {
+        flow.items.push.apply(flow.items, msg.params.items || []);
+      } else {
+        delete flows[msg.params.stream];
+        flow.done = true;
+        if (msg.params.error) flow.error = failure(msg.params.error);
+      }
+      wake(flow);
+      return;
+    }
+    if (msg.method === "sb/event" && msg.params && listeners[msg.params.type]) {
+      listeners[msg.params.type].slice().forEach(function (fn) {
+        try {
+          fn(msg.params);
+        } catch (error) {
+          setTimeout(function () { throw error; });     // the page's own error: reported as one
+        }
+      });
+      return;
+    }
+    if (!pending.has(msg.id)) return;
     var waiting = pending.get(msg.id);
     pending.delete(msg.id);
     if (!msg.error) return waiting.resolve(msg.result);
@@ -45,11 +146,22 @@
 
   // The person came back to this page from another window (where they may have edited it): the shell looks again.
   addEventListener("focus", function () {
-    parent.postMessage({ jsonrpc: "2.0", method: "sb/focus", params: {} }, "*");
+    tell("sb/focus", {});
   });
   // Escape closes a popup, as it would if the shell had the keyboard.
   addEventListener("keydown", function (event) {
-    if (event.key === "Escape" && !event.defaultPrevented) parent.postMessage({ jsonrpc: "2.0", method: "sb/key", params: { key: "Escape" } }, "*");
+    if (event.key === "Escape" && !event.defaultPrevented) tell("sb/key", { key: "Escape" });
+  });
+  // The page's own errors, the first few.
+  function report(message) {
+    if (++reported <= 5) tell("sb/error", { message: String(message).slice(0, 500) });
+  }
+  addEventListener("error", function (event) {
+    if (event.message) report(event.message + (event.lineno ? " (" + (event.filename || "").split("/").pop() + ":" + event.lineno + ")" : ""));
+  });
+  addEventListener("unhandledrejection", function (event) {
+    var reason = event.reason;
+    report("a promise failed: " + (reason && reason.message ? reason.message : String(reason)));
   });
 
   var ready = request("ui/initialize", {}).then(function (context) {
@@ -71,16 +183,24 @@
   window.sb = Object.freeze({
     ready: function () { return ready; },
     call: function (name, args) { return request("tools/call", { name: String(name), arguments: args || {} }); },
+    stream: stream,
     open: function (url) { return request("ui/open-link", { url: String(url) }); },
     panel: function (path) { return request("sb/panel", { path: String(path) }); },
     close: function () { return request("sb/close", {}); },
+    on: function (type, fn) {
+      type = String(type);
+      (listeners[type] = listeners[type] || []).push(fn);
+      return function () {
+        listeners[type] = (listeners[type] || []).filter(function (f) { return f !== fn; });
+      };
+    },
     pick: function (kind, start) { return request("sb/pick", { kind: String(kind), start: start ? String(start) : "" }); },
     keep: function (key, value) {
       key = String(key);
       if (arguments.length < 2) return kept[key];
       if (value === undefined) delete kept[key];
       else kept[key] = value;
-      parent.postMessage({ jsonrpc: "2.0", method: "sb/keep", params: { key: key, value: value === undefined ? null : value, drop: value === undefined } }, "*");
+      tell("sb/keep", { key: key, value: value === undefined ? null : value, drop: value === undefined });
       return value;
     },
   });
