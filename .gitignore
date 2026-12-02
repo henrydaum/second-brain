@@ -8,3 +8,4 @@ __pycache__/
 desktop.ini
 *.egg-info/
 .claude/
+.VSCodeCounter/
