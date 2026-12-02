@@ -186,6 +186,7 @@ class Dispatcher:
     # --- the path -------------------------------------------------------------
     def dispatch(self, chain: Chain, method: str, args: list, kwargs: dict, via: str = "") -> Any:
         """'via': the kind this call was made through (sdk.kinds.call(via, method, args)), or "".
+        A plugin's 'args' and 'kwargs' are plain (read off a pipe, or copied by its box): a box gets them uncopied.
         A plugin's call that someone observes is told to them when it ends, refused calls too.
         An error's message has every secret hidden: it may quote a header or what a server echoed."""
         try:
@@ -262,7 +263,7 @@ class Dispatcher:
             if _policy_of(box, method):               # the plugin's own rule for this method
                 seen["approval"] = self._check(chain, method, self._judge_policy(box, method, named, chain), named,
                                                label=member.label, via=via) or seen["approval"]
-        return box.call(method, args, kwargs, chain, timeout=box.timeout or CALL_TIMEOUT)
+        return box.call(method, args, kwargs, chain, timeout=box.timeout or CALL_TIMEOUT, plain=bool(chain.links))
 
     def _request(self, chain: Chain, method: str, named: dict) -> dict:
         """What a built-in's policy is asked about — the same shape a plugin's

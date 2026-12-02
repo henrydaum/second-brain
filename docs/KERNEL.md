@@ -242,7 +242,8 @@ runaway loop stays inside it (the memory ceiling, `memory_mb`, is applied on
 Linux only); it can be killed (threads can't); a hung call times out;
 C-library output can't corrupt the kernel; it starts with a clean environment (no API keys in `os.environ`) and can't import kernel code by
 default. Cost, as measured on the build machine: ~150 µs per call (inline
-~12 µs), ~100 ms to start plus its own imports, ~20 MB idle.
+~12 µs), ~100 ms to start plus its own imports, ~20 MB idle. What a call
+costs between plugins on Windows, and with data in it, is under "Speed" below.
 
 **What it does not buy, by design: a security wall.** The child runs as the
 same user; a determined plugin can read the kernel's environment from
@@ -402,6 +403,111 @@ log); if the script fails, the end of what it printed rides on the error. `scrip
 kernel keeps in its temp folder for the length of the run. Its grants are found the
 same way as a plugin's. Whether its code may run is judged like a plugin's
 (POLICY.md §3), with the caller's chain.
+
+### Speed: what runs in real time
+
+Second Brain is the brain of a live application, not its renderer. It can
+decide, talk and react many times a second; it cannot carry video, or be the
+frame loop of a game. These figures were measured on Windows 11 with
+Python 3.14 (2026-12-01), as medians, with plugins calling plugins through
+the SDK.
+
+**Where a call's time goes.** Three things, in this order:
+
+- **A thread per call.** Each call into a box starts a thread, about
+  0.1 ms on Windows. So an empty call takes about 0.16 ms inline to inline,
+  and 0.34 ms between two process boxes.
+- **Converting the data.** Every value crosses as JSON, and bytes as base64.
+  One conversion moves about 125 MB/s. A value is converted once each time
+  it leaves a box: an inline plugin's arguments as it calls, its results as
+  it returns, and a process box's messages on the pipe. Values the kernel
+  makes itself are converted once more on the way in: built-ins' results,
+  its own streams' items, a timer's arguments. A call between two process
+  boxes crosses two pipes each way, so it converts its data twice.
+- **The kernel's one interpreter.** Every call passes through the kernel's
+  process, even a call between two process boxes (below).
+
+| one call carrying | inline → inline | process → process |
+|---|---|---|
+| nothing | 0.16 ms | 0.34 ms |
+| 100 entities (4 numbers each) | 0.5 ms | 0.9 ms |
+| 1,000 entities | 3.5 ms | 5.6 ms |
+| 10,000 entities | 33 ms | 54 ms |
+| a 64×64 image (16 KB) | 0.26 ms | 0.6 ms |
+| a 320×240 image (300 KB) | 2.5 ms | 5.8 ms |
+| a 640×480 image (1.2 MB) | 9.8 ms | 26 ms |
+| a 1920×1080 image (8.3 MB) | 63 ms | 175 ms |
+
+Bandwidth for large values: about 125 MB/s inline to inline, 95 MB/s inline
+to a process box, 50 MB/s the other way, 47 MB/s between two process boxes.
+A stream read costs about what a call costs: 0.06 ms inline for a small item,
+0.35 ms between processes.
+
+**A frame loop** is a thread of the plugin's own (`sdk.threading.start`) that
+sleeps until each frame's deadline and checks `sdk.threading.cancelled()`;
+a timer cannot do it, since its shortest period is a second. With one call per
+frame carrying 100 entities, such a loop held 60 Hz and 240 Hz with no missed
+frame, inline or across process boxes (1 to 2 ms a frame). 1000 Hz did not
+hold. These loops were measured before the
+single conversion described above, so they are now a little faster.
+
+**Programs outside the app** (a game engine, a speech front end) talk to a
+plugin in one of two ways:
+
+- **Over stdio.** `proc.start(stdio=True)`, one line each way: about 0.1 ms
+  a round trip. Fastest, but starting a program by its path asks the person
+  every time.
+- **Over HTTP.** `net.listen`, which asks once and can be always allowed. The
+  program sends its input as POSTs, at about 0.8 ms each since every request
+  is a new connection. It reads replies from one GET that the plugin keeps
+  open and `push`es into: about 0.04 ms per small message, and up to
+  120 MB/s. A plugin cannot open a WebSocket, a UDP port or a raw socket.
+
+**The interpreter lock is the real-time risk.** One CPU-busy inline plugin
+stalled a 60 Hz loop between two process boxes by about 100 ms at a time,
+and three stalled it by up to half a second. The loop's calls pass through
+the kernel's process, and each handoff between its threads can wait out
+Python's 5 ms switch interval. Give any bundled plugin that computes for
+long `subprocess = True`. (In a trial, a 0.5 ms switch interval cut the
+stall to 3.5 ms; the kernel does not set one.)
+
+**What it is for, then.** Second Brain fits these jobs:
+
+- the decisions, dialogue and characters of a game, for tens to hundreds of
+  entities at 10 to 60 Hz;
+- events, tokens, sensor readings and controls;
+- voice in small chunks: 20 ms of 16 kHz speech is 640 bytes;
+- small images, such as thumbnails, at frame rate.
+
+It is not for:
+
+- rendering or moving video frames, which takes 28 to 175 ms a call from 720p up;
+- physics, or anything else run each frame for thousands of entities;
+- hard real time: Python, its garbage collector and the operating system's
+  scheduler give no guarantee under a millisecond;
+- being a game's frame loop.
+
+To use it with a game engine, let the engine own the frame loop and the GPU,
+and keep drawing with its last answer. Second Brain sends it decisions
+alongside, never in the frame's path.
+
+**When the data outgrows a call.** Above about 1 MB a frame, or over the
+16 MiB limit (`too_large`), change what crosses rather than how:
+
+1. **Keep the data where it is made.** Return a handle, so the object stays in
+   its owner's box and callers pass the handle back to the owner's methods. Or
+   have the plugin that makes the data also use it, so that nothing crosses.
+2. **Send less.** Send what changed rather than the whole state, a smaller
+   image, or a summary. `zlib` is allowed in plugin code, for data that
+   compresses.
+3. **Pack numbers into bytes.** 4,000 numbers packed with `struct` or `array`
+   take about 0.08 ms to prepare and cross as one short string, where a JSON
+   list of them costs 1.5 ms a conversion.
+4. **Pass a file path** for anything over the 16 MiB a message may carry
+   (`fs.write`, then the path).
+5. **Leave media to the program built for it.** Pixels, audio buffers and
+   physics stay in the engine or on the GPU, and Second Brain tells that
+   program what to do.
 
 ## 5. The security policy (kernel/security.py)
 

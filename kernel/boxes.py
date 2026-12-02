@@ -92,9 +92,10 @@ class Box:
         raise NotImplementedError
 
     def call(self, method: str, args: list | None = None, kwargs: dict | None = None,
-             chain: Chain | None = None, timeout: float | None = None, waited: bool = True) -> Any:
+             chain: Chain | None = None, timeout: float | None = None, waited: bool = True, plain: bool = False) -> Any:
         """Run one method in the box. Raises Failed / Denied as the box does.
-        waited=False: a thread of the plugin's own (sdk.threading) — no call in flight that stop() waits for."""
+        waited=False: a thread of the plugin's own (sdk.threading) — no call in flight that stop() waits for.
+        plain=True: the arguments are already plain copies nobody else holds (dispatch, from another box)."""
         if self.dead:
             raise Failed(f"'{self.name}' is not running", "box_exited")
         chain = chain or Chain()
@@ -109,7 +110,7 @@ class Box:
                 raise Failed(f"'{self.name}' is already running {MAX_CALLS} calls; try again", "busy", True)
             self._busy += waited
         try:
-            value = self._call(method, args, kwargs, chain, timeout)
+            value = self._call(method, args, kwargs, chain, timeout, plain)
         finally:
             with self._idle:
                 self._busy -= waited
@@ -157,7 +158,7 @@ class Box:
         raise NotImplementedError
 
     # --- what each kind supplies ------------------------------------------------------
-    def _call(self, method: str, args: list, kwargs: dict, chain: Chain, timeout: float | None) -> Any:
+    def _call(self, method: str, args: list, kwargs: dict, chain: Chain, timeout: float | None, plain: bool) -> Any:
         raise NotImplementedError
 
     def _end(self) -> None:
@@ -245,7 +246,7 @@ class ProcessBox(Box):
             err = answer.get("error") or {"kind": "failed", "message": self._stopped(), "code": "box_exited"}
             wire.raise_error({**err, "message": f"'{self.name}' could not start: {err.get('message')}"})
 
-    def _call(self, method, args, kwargs, chain, timeout):
+    def _call(self, method, args, kwargs, chain, timeout, plain=False):
         cid = next(self.ids)
         state = self.calls[cid] = _Call(self._enter(chain))
         state.chain = state.chain.timed(state)
@@ -285,8 +286,8 @@ class ProcessBox(Box):
         self._kill()
 
     # --- internals ------------------------------------------------------------
-    def _send(self, message: dict) -> None:
-        data = wire.pack(message)
+    def _send(self, message: dict | bytes) -> None:
+        data = message if isinstance(message, bytes) else wire.pack(message)
         with self.write_lock:
             try:
                 self.proc.stdin.write(data)
@@ -335,17 +336,16 @@ class ProcessBox(Box):
                 chain = chain.tagged(msg.get("tags"))     # what sdk.scope() put on this call
                 value = self.dispatcher.dispatch(chain, str(msg.get("method")), list(msg.get("args") or []),
                                                  dict(msg.get("kwargs") or {}))
-                answer = {"k": "result", "id": msg.get("id"), "ok": True, "value": value}
-                wire.pack(answer)                          # will it cross? if not, say so instead
+                answer = wire.pack({"k": "result", "id": msg.get("id"), "ok": True, "value": value})   # or say why not
             except BaseException as e:  # noqa: BLE001 — every request gets exactly one answer
                 if not isinstance(e, Failed):
                     logger.exception("request %s from %s failed", msg.get("method"), self.name)
-                answer = {"k": "result", "id": msg.get("id"), "ok": False, "error": wire.error_of(e)}
+                answer = wire.pack({"k": "result", "id": msg.get("id"), "ok": False, "error": wire.error_of(e)})
             self._answer(msg, answer=answer)
         finally:
             self.requests.release()
 
-    def _answer(self, msg: dict, error: dict | None = None, answer: dict | None = None) -> None:
+    def _answer(self, msg: dict, error: dict | None = None, answer: bytes | None = None) -> None:
         with contextlib.suppress(Failed):  # the box is gone; nobody to tell
             self._send(answer or {"k": "result", "id": msg.get("id"), "ok": False, "error": error})
 
@@ -424,17 +424,18 @@ class InlineBox(Box):
             self.log.exception("could not start")
             raise Failed(f"'{self.name}' could not start: {type(e).__name__}: {e}", "error") from e
 
-    def _call(self, method, args, kwargs, chain, timeout):
+    def _call(self, method, args, kwargs, chain, timeout, plain=False):
         clock = _Call(self._enter(chain))                 # the same pausable clock a process box's call has
         self.calls[id(clock)] = clock
         token = _current.set(clock.chain.timed(clock))
         who = (chain.caller, dict(chain.tags))           # for sdk.caller and sdk.context
         try:
+            if not plain:                                # the kernel's own values (a request, a timer's args): the plugin's own copy
+                args, kwargs = wire.roundtrip(args), wire.roundtrip(kwargs)
             if timeout:                                  # a hung call must not hang the kernel (the thread can't be killed)
                 ctx = contextvars.copy_context()
-                args, kwargs = wire.roundtrip(args), wire.roundtrip(kwargs)
                 return wire.roundtrip(_with_grace(lambda: ctx.run(invoke, self, method, args, kwargs, *who), timeout, clock, self))
-            return wire.roundtrip(invoke(self, method, wire.roundtrip(args), wire.roundtrip(kwargs), *who))
+            return wire.roundtrip(invoke(self, method, args, kwargs, *who))
         except Failed:
             raise
         except Terminated:
@@ -466,7 +467,7 @@ class InlineBox(Box):
             chain = self._enter(Chain("plugin"))
         chain = chain.tagged(getattr(self.sdk._here, "scoped", None))     # what sdk.scope() put on this call
         value = self.dispatcher.dispatch(chain, method, wire.roundtrip(args), wire.roundtrip(kwargs))
-        return wire.roundtrip(value)
+        return wire.roundtrip(value) if method in self.dispatcher.syscalls or method.startswith("stream.") else value  # a box's is plain
 
     def _end(self) -> None:
         loader.unload(self.package)

@@ -271,8 +271,8 @@ class Child:
         self.sdk: SDK | None = None
         self.owned = Owned()
 
-    def send(self, message: dict) -> None:
-        data = wire.pack(message)                    # may raise Failed (not crossable / too large)
+    def send(self, message: dict | bytes) -> None:
+        data = message if isinstance(message, bytes) else wire.pack(message)   # may raise Failed (not crossable / too large)
         with self.write_lock:
             try:
                 self.wout.write(data)
@@ -348,16 +348,15 @@ class Child:
     def serve(self, msg: dict) -> None:
         self.local.call = msg["id"]
         try:
-            answer = {"k": "return", "id": msg["id"], "ok": True,
-                      "value": invoke(self, msg["method"], msg.get("args") or [], msg.get("kwargs") or {},
-                                      msg.get("caller") or "kernel", msg.get("tags"))}
-            wire.pack(answer)                            # can it cross? if not, say so instead
+            answer = wire.pack({"k": "return", "id": msg["id"], "ok": True,     # if it can't cross, say so instead
+                                "value": invoke(self, msg["method"], msg.get("args") or [], msg.get("kwargs") or {},
+                                                msg.get("caller") or "kernel", msg.get("tags"))})
         except Terminated:
             return
         except BaseException as e:  # noqa: BLE001 — every call gets an answer
             if not isinstance(e, Failed):
                 traceback.print_exc(file=sys.stderr)
-            answer = {"k": "return", "id": msg["id"], "ok": False, "error": wire.error_of(e)}
+            answer = wire.pack({"k": "return", "id": msg["id"], "ok": False, "error": wire.error_of(e)})
         with contextlib.suppress(Terminated):
             self.send(answer)
 
