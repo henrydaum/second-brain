@@ -215,9 +215,15 @@ export async function show(app, plugin, page, search) {
 // a page, so it is not one of them.
 function where(b) {
   if (b !== current) return;
-  const path = Object.keys(SHORT).find((k) => SHORT[k][0] === b.plugin && SHORT[k][1] === b.page) || `/${b.plugin}/${b.page}`;
+  const path = address(b.plugin, b.page);
   crumbs([{ label: "Home", href: "/" }, { label: b.title, href: path },
     ...b.crumbs.map((c) => ({ label: c.label, href: c.search === null ? "" : path + c.search }))]);
+}
+
+// A page's own address: its short one, "/<plugin>" for a page named index, else "/<plugin>/<page>".
+function address(plugin, page) {
+  return Object.keys(SHORT).find((k) => SHORT[k][0] === plugin && SHORT[k][1] === page)
+    || (page === "index" ? `/${plugin}` : `/${plugin}/${page}`);
 }
 
 // A page's query string ("?c=5", "" for none), as the address bar spells it; throws if it cannot be one.
@@ -273,9 +279,10 @@ function notRunning(app, plugin, page, search, error) {
 // from asking to its page's sb.ready, or null if its frame was kept from before (instant).
 async function openPanel(path, waiters = []) {
   const url = new URL(path, location.origin);
-  const parts = SHORT[url.pathname] || url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+  let parts = SHORT[url.pathname] || url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+  if (parts.length === 1) parts = [parts[0], "index"];
   if (parts.length !== 2 || !parts.every((p) => NAME.test(p))) {
-    throw new CallError('that is not a page: give "/plugin/page"', "invalid_argument", 0);
+    throw new CallError('that is not a page: give "/plugin/page" or "/plugin"', "invalid_argument", 0);
   }
   const id = `/${parts[0]}/${parts[1]}${url.search}`;
   let b = panels.get(id);

@@ -32,7 +32,7 @@ Contents:
 | word | meaning |
 |---|---|
 | **shell** | the web app itself (`web/index.html` and `web/shell/`). It loads once per tab and owns the event stream, the dialogs, the notices, the router and every page's frame. It is the only code in the browser that holds the token. |
-| **page** | a folder `pages/<page>/` in a plugin's folder, holding an `index.html` and anything beside it. It opens at `/<plugin>/<page>`. |
+| **page** | a folder `pages/<page>/` in a plugin's folder, holding an `index.html` and anything beside it. It opens at `/<plugin>/<page>`; a page named `index` opens at `/<plugin>` too (the agent's chat is `/agent`). |
 | **page member** | a method of the plugin marked `@capability(..., kind="page")`. It is the only thing a page can call. The `page` kind is defined by `http`, and without `http` it is an ordinary method. |
 | **frame**, **box** | the sandboxed iframe a page runs in. In `frames.js` a *box* is the shell's record of one live frame: a page or a popup. |
 | **popup**, **panel** | another page drawn over the current one with `sb.panel(...)`. It is a frame beside the page's, never inside it. |
@@ -55,7 +55,7 @@ All are under `bundled/plugins/http/`.
 | `web/index.html` | the shell document: the bar (the breadcrumbs, the connection, the toast slot, Notifications), `#app`, the notices list and the dialog layer. No inline script. |
 | `web/sw.js` | the service worker. The shell and kit are served from the device and refreshed behind it, and a tab is told when they changed: at its next load, or at once when the server sends `web_changed` (the shell asks the worker to fetch every file, and one reload then draws the new ones). It never touches `/api` or `/pages`. Bump `VERSION` when the list of files changes. |
 | `web/manifest.webmanifest`, `web/favicon.ico`, `web/icon.png` | what makes it installable on a home screen. The logo (the repo root's `icon.ico`; `icon.png` is its 256 px image) is the one icon for every page. |
-| `web/shell/main.js` | the start: token, service worker, routes (`/` is Home; `/<plugin>/<page>` is a page; anything else is not found). |
+| `web/shell/main.js` | the start: token, service worker, routes (`/` is Home; `/<plugin>/<page>` is a page, `/<plugin>` its page named `index`; anything else is not found). |
 | `web/shell/api.js` | every call to `/api`, with the token. Every POST carries an `Idempotency-Key` and is retried on a network failure. |
 | `web/shell/events.js` | the browser's one event stream: the Web Lock, the BroadcastChannel, snapshots, deduplication, takeover. |
 | `web/shell/router.js` | History API routing. Links inside the app never reload it. `mark()` changes the address without drawing (`sb.go`). |
@@ -169,7 +169,7 @@ mount(App);                                              // waits for sb.ready()
 - `Code` (`/kit/v1/code.js`): `` html`<${Code} text=${source} lang=${languageOf("a.py")} wrap=${false} />` ``. It colours by pattern, not by parsing (comments, strings, numbers, keywords, called names, types, and a few marks per language) for Python, JavaScript and TypeScript, the C family (C, C++, C#, Java, Go, Rust, Swift, Kotlin...), shell, PowerShell, CSS, HTML and XML, JSON, YAML, TOML and INI, SQL, Markdown and diffs; `languageOf(name)` picks one from a file's name, `languageNamed(word)` from a fence's ```` ```py ````. Line numbers are drawn by CSS, so copying takes none, and stay put as a long line scrolls. Past 400,000 characters it draws plain text, and past 20,000 lines it numbers none. Its colours are tokens: `--sb-code-comment`, `-keyword`, `-string`, `-number`, `-function`, `-type`, `-property`, `-meta`, `-added`, `-removed`.
 - `Markdown` (`/kit/v1/markdown.js`): `` html`<${Markdown} text=${reply} />` ``. Headings (with ids, for `#links`), emphasis, strike, code (coloured by `Code`), quotes, nested and task lists, tables, rules, links and images. It builds elements and never HTML, so what a model or a file wrote can't run or restyle anything; HTML in the text shows as text, except `<br>`. `link(href)` and `image(src)` props let the page decide where links go and where pictures load from (by default, as written, and only `data:` pictures, since a page loads nothing from outside).
 
-**Two looks.** Blocky is the default (Henry, 2026-12-02): one mono font, square corners, hard 1px lines, no shadows, headings in capitals after a `> `, and the terminal's line spinner (`| / - \`). Round is for a page that writes `<html data-look="round">`: V3's, with round corners, a sans face and a ring spinner (a chat with bubbles, say, for variety). Blocky is a set of tokens and a few rules over Round's (`:root:not([data-look="round"])`), in the kit's layers like the rest, so a page's own CSS still wins over it.
+**Two looks.** Blocky is the default (Henry, 2026-12-02): one mono font, square corners, hard 1px lines, no shadows, headings in capitals after a `> `, and the terminal's line spinner (`| / - \`). Round is for a page that writes `<html data-look="round">`: V3's, with round corners, a sans face and a ring spinner (a chat with bubbles, say, for variety). Any element with `data-look="round"` is Round inside, so a Blocky page can hold a Round part: the agent's chat has a Blocky side panel beside a Round column of bubbles. (The tokens made from others, the corners and the focus line, are made again on that element: a custom property is worked out where it is set.) Blocky is a set of tokens and a few rules over Round's (`:root:not([data-look="round"])`), in the kit's layers like the rest, so a page's own CSS still wins over it.
 
 **Where a page's own look goes.** The kit's rules are in cascade layers (`sb.tokens`, `sb.base`, `sb.components`). Whatever a page writes outside a layer wins over all of them: no `!important`, no specificity contest. The kit is the floor, never the ceiling. In order of how far a page goes:
 1. **Set tokens:** `:root { --sb-accent: hotpink; --sb-round: 0; --sb-font-display: "My Face", serif; }`. Every component follows.
@@ -258,6 +258,7 @@ All of this is in `_request` and `_check`.
 | `page_changed` | `plugin`, `page`: a file of that page changed (`""` is any of the plugin's) | yes |
 | `used` | `plugin`: its open pages read again | yes |
 | `web_changed` | `web`: the shell's own files changed (a stamp of them); the shell has its service worker fetch them, then offers a reload | yes |
+| `mode` | `mode`: the approval mode changed (Home, the command bar, or the terminal's `/mode`); Home shows the new one | yes |
 | `hello` | `connection`: this stream's name; `web`: the shell's files as they are now | live |
 | `stream` | `id`, `n`, `items`: a page stream's next items, only to the connections reading it | live |
 | `stream_end` | `id`, and `error` and `code` if it failed | live |

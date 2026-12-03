@@ -386,8 +386,9 @@ Live objects never cross; data and references do.
   in chunks.
 
 So a model backend is an ordinary plugin: a member of the kind `llm_backend`
-whose `chat` yields a stream of chunks and whose `models` lists what it
-offers.
+whose `chat` yields a stream of chunks, whose `models` lists what it
+offers, and whose `providers` and `set_key` (both optional) list the
+providers it reaches and store their keys, for the llm plugin's Models page.
 
 ### Scripts
 
@@ -744,16 +745,16 @@ one's design is in the docstring at the top of its `plugin.py`.
 
 | plugin | what it is |
 |---|---|
-| conversations | each conversation is an append-only log of typed actions, a DAG with a head; every change goes through `act`, which checks the action is legal now. Defines the kinds `hook` and `frontend`. |
-| agent | the loop; it keeps nothing in memory but the current step. Defines the kinds `tool` and `toolbox` (tools known only at run time: a member lists them each step and runs one by name). |
+| conversations | each conversation is an append-only log of typed actions, a DAG with a head; every change goes through `act`, which checks the action is legal now. Each has a small JSON meta (`info`, `set`): its kind (main, side or task), a task's parent, its model. `tail` reads the last nodes of a long path. Defines the kinds `hook` and `frontend`. |
+| agent | the loop; it keeps nothing in memory but the current step. `say`/`wake` drive turns on a thread of its own until nothing is left unanswered; `main()` is the main chat (meta kind "main"); a conversation's meta `profile` is its model. Defines the kinds `tool` and `toolbox` (tools known only at run time: a member lists them each step and runs one by name). |
 | llm | the router: profiles and the kind `llm_backend`, whose members are openai_compat and anthropic |
 | prompt | the system prompt |
 | tools, code, web, memory, skills | the model's tools (`code` runs Python against the SDK) |
-| subagents, timekeeper | work nobody watches, so both declare `lockdown = True` |
+| subagents, timekeeper | work nobody watches, so both declare `lockdown = True`; subagents runs tasks in the background (`start_task`), and a task's report wakes the conversation that started it |
 | console | the terminal, requiring nothing: it answers the kernel's questions and runs commands, and loads a plugin that waited at startup for the person's yes; defines the kind `command` (`def name(self, sdk, args)`), open to any front end |
 | http | the web front end, requiring nothing: the shell at `/` (docs/WEB_PLAN.md), the kernel's dialogs on every connected device through one event stream with sequence numbers (`/api/events`), and a bridge (`POST /api/<capability>/<method>`) for a listed set of the kernel's own calls; plugins' pages (`pages/<page>/` in a plugin's folder, at `/<plugin>/<page>`) in a sandboxed frame, read with a key per frame, calling only their own plugin's methods of the kind `page`, which it defines; its own Settings page (`/settings`) and the kit (`/kit/v1/`: `dom.js`, `form.js`, the fields the dialogs use); a request counts as the person's own work; on port 8765 unless `http.port` says otherwise (0 is off); behind a proxy (`http.public_url`) every `/api` request needs `http.secret_token` |
-| vcs | a git checkpoint of the workspace after every turn; `/undo` puts back only the files the undone turns changed (`revert(node, paths=...)`, with the list from `files`), and `/redo` (`conversations.redo`, a stack of undos the person's next message clears) brings them back |
-| files | which files each turn changed, heard with `@observe` (fs writes, moves and deletes, and `proc.run`'s `changed`) and keyed by the turn and tool call, so a conversation's files are its path's turns' files; it lists the files tools showed (attachments) too, and `after=<node>` gives what undoing to that node would put back; `files.list`, `/files`, and the panel on the web page |
+| vcs | a git checkpoint of the workspace after every turn of the main chat, so its history is one line; `agent.undo` there puts back only the files the undone turns changed (`revert(node, paths=...)`, with the list from `files`), and `agent.redo` (`conversations.redo`, a stack of undos the person's next message clears) brings them back |
+| files | which files each turn changed, heard with `@observe` (fs writes, moves and deletes, and `proc.run`'s `changed`) and keyed by the turn and tool call, so a conversation's files are its path's turns' files; it lists the files tools showed (attachments) and the files a message names ("mentioned") too, and `after=<node>` gives what undoing to that node would put back; `files.list`, and the panel on the web page |
 | database | the `db` capability: one SQLite file, in its storage folder (so uninstalling it deletes every table); any plugin reads any table and writes only its own |
 | mcp | MCP, client side, with no kernel code: it speaks JSON-RPC 2.0 to the servers in `mcp.servers`, over MCP's Streamable HTTP transport through `net.http` (a reply may be JSON or an event stream) or over stdio to a program it starts (`proc.start` with `stdio=True`; a thread of its own reads each server), and offers their tools to the agent as a `toolbox`, named `mcp__<server>__<tool>`. A call asks once per server and tool; a bearer token per server lives in the secret `mcp.secret_tokens`. What a server sends (tool descriptions, results) is outside text that reaches the model. An API key a started server reads from its environment lives in the secret `mcp.secret_env`. `/mcp` lists the servers and their tools; `/mcp refresh` reconnects (and ends the started ones). |
 

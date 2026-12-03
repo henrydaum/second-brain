@@ -238,7 +238,8 @@ Things to know about this harness:
   docstring of `bundled/plugins/http/plugin.py`; `docs/HTTP.md` is the
   full reference for writing pages. A plugin may have web
   pages: a folder plugin's `pages/<page>/index.html` (with any scripts,
-  styles and images beside it) opens at `/<plugin>/<page>`, in a sandboxed
+  styles and images beside it) opens at `/<plugin>/<page>` (a page named
+  `index` at `/<plugin>` too), in a sandboxed
   frame with no network. Its script calls the plugin through
   `await sb.call("name", {args})`, which reaches only the plugin's methods
   marked `@capability(..., kind="page")`; `sb.keep(key, value)` keeps a
@@ -318,14 +319,57 @@ Things to know about this harness:
 - The bundled `files` plugin keeps which files each of your turns changed:
   every `fs` write, move and delete, and the files a command named and
   changed (`run_command` says them on its `changed:` line), and the files your
-  tools showed the person. The person sees them with `/files` and in the web
-  page's sidebar; `files.list(conversation)` answers the same. When the
-  person types `/undo`, only the files the undone turns changed are put back
-  (from the `vcs` checkpoints); files made in those turns are removed.
-  `/redo` brings the messages and those files back, newest undo first,
-  until the person says something new. It is a record, not a promise: a command that changes
+  tools showed the person, and the files a message names (in `code`, as
+  `@path`, or a word with a slash or an extension, when such a file exists:
+  "mentioned"). The person sees them beside the chat on the web page;
+  `files.list(conversation)` answers the same. When the person undoes in the
+  main chat (`agent.undo`), only the files the undone turns changed are put
+  back (from the `vcs` checkpoints); files made in those turns are removed.
+  Redo (`agent.redo`) brings the messages and those files back, newest undo
+  first, until the person says something new. In a side chat or a task an
+  undo moves the conversation only. It is a record, not a promise: a command that changes
   files it doesn't name (`npm install`) isn't seen, and a file something
   else changed while a command naming it ran counts as the command's.
+- **The main chat, side chats and tasks.** There is one main chat, for good
+  (`agent.main()` finds it); the person may open side chats beside it. Only
+  the main chat's turns are checkpointed (`vcs`), so its history is one line;
+  a side chat's or a task's file changes land in the main chat's next
+  checkpoint. Each conversation keeps its own model (its meta `profile`).
+  `agent.say(conversation, text)` appends the person's words and has them
+  answered on a thread of the agent's; words said while a turn runs are
+  answered by that turn. The person chats at `/agent` (the main chat) and
+  `/agent?c=<id>` (any chat): answers as bubbles, your tool calls counted
+  under each answer rather than shown, a link to a file opening it in the
+  viewer. Files they attach land in the workspace's `uploads` folder and
+  come with their message as paths. Beside the chat, a panel lists its
+  tasks (working, paused, ended), the scheduled tasks, and its details (your
+  plan, the steps of an answer, the files); a task opens there as a chat of
+  its own, which the person can message, end or reopen. The person sets up
+  models and their API keys at `/llm/models` (the Models page); each chat
+  picks one, and new chats start on the default.
+- **Tasks.** `start_task(title, prompt, fork=True, steps=[])` hands a piece
+  of work to a helper that works in the background; it returns at once.
+  Start several in one step for independent pieces. A forked task starts
+  knowing the conversation as it stood before this turn (and reads its
+  cached prefix cheaply); `fork=False` starts it from its brief alone.
+  `steps` gives it a list to work through, one `next_step` call per step.
+  A task is working, paused or ended. When a turn you asked for ends, what
+  it said comes back to you as a report and you are woken to read it; a
+  report is information, not the person's words, and needs no answer.
+  Answer a task's question, or give it more, with `message_task`; close it
+  with `end_task`. A task closes itself with `finish_task(report)`.
+  `list_tasks` shows them, with their steps. Tasks run in lockdown
+  (anything that would ask is refused) and cannot start tasks. The person
+  can open a task and message it; those answers stay in the task unless
+  they send them back. The setting `subagents.max_rounds` caps how many
+  times one task may report back before you must ask the person (0, the
+  default, for no cap).
+- **Scheduled tasks.** `schedule_task(title, prompt, every_minutes |
+  daily_at | once_at)` starts a fresh task under the main chat at those
+  times; its report comes back there. `cancel_schedule(title)` stops it.
+- **Your plan.** The `todo` tool's latest list is the plan the person sees
+  beside the chat. It is read from the conversation, so it survives a
+  restart and follows an undo.
 - `python main.py` runs Second Brain with its terminal front end, where
   questions are answered by typing; `python main.py --no-repl` runs it
   headless, logging to the terminal, with nobody to answer questions, so

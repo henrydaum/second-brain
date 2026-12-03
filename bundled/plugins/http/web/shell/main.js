@@ -60,7 +60,8 @@ function webIs(stamp) {
 events.on("hello", (hello) => webIs(hello.web));
 events.on("web_changed", (event) => webIs(event.web));
 
-// "/" is Home; "/<plugin>/<page>" is that plugin's page, in a frame; anything else is not found.
+// "/" is Home; "/<plugin>/<page>" is that plugin's page, in a frame, and "/<plugin>" its page named index; anything
+// else is not found.
 function render(path) {
   if (frames.SHORT[path]) return frames.show(app, ...frames.SHORT[path], location.search);
   const parts = path.split("/").filter(Boolean).map((p) => {
@@ -71,6 +72,7 @@ function render(path) {
     }
   });
   if (parts.length === 2) return frames.show(app, parts[0], parts[1], location.search);
+  if (parts.length === 1) return frames.show(app, parts[0], "index", location.search);   // a plugin's page named index
   frames.close();
   if (path === "/") {
     crumbs([{ label: "Home" }]);

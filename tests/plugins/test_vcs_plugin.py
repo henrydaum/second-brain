@@ -1,8 +1,9 @@
-"""The bundled vcs plugin (bundled/plugins/vcs): a git checkpoint after every turn, revert, history.
+"""The bundled vcs plugin (bundled/plugins/vcs): a git checkpoint after every turn of the main chat, revert, history.
 Loads the real bundled tree on a scratch data folder with a real git.
 
-Plugin tests (see tests/README.md): checkpoint, revert and history end to end; on_install makes the
-repository (tenet 7); the checkpoint is a member of the kind "hook" (tenet 8).
+Plugin tests (see tests/README.md): checkpoint, revert and history end to end; only the main chat's turns
+checkpoint, so the history is one line; on_install makes the repository (tenet 7); the checkpoint is a member of
+the kind "hook" (tenet 8).
 """
 import shutil
 import sqlite3
@@ -83,6 +84,11 @@ def call(life, method, *args, **kwargs):
     return life.dispatcher.dispatch(Chain("user"), method, list(args), kwargs)
 
 
+def main_chat(life, title=""):
+    """A conversation marked as the main chat: the one vcs checkpoints."""
+    return call(life, "conversations.create", title, meta={"kind": "main"})
+
+
 def states(life):
     return {p["name"]: p["state"] for p in life.list()}
 
@@ -114,7 +120,7 @@ def test_install_makes_the_repository_and_status_reports_it(life):
     st = call(life, "vcs.status")
     assert st["repository"] == str(gitdir()) and st["workspace"] == str(paths.WORKSPACE.path)
     assert st["dirty"] is True and "?? plugins/" in st["changes"]       # driver.py (and the seed skills), not yet checkpointed
-    call(life, "driver.turn", call(life, "conversations.create"))
+    call(life, "driver.turn", main_chat(life))
     assert call(life, "vcs.status")["dirty"] is False
     write("new.txt", "x\n")
     st = call(life, "vcs.status")
@@ -122,7 +128,11 @@ def test_install_makes_the_repository_and_status_reports_it(life):
 
 
 def test_turn_ended_commits_and_records_the_node(life):
-    c = call(life, "conversations.create", "work")
+    side = call(life, "conversations.create", "aside", meta={"kind": "side"})
+    write("aside.txt", "from a side chat\n")
+    call(life, "driver.turn", side)                                    # not the main chat: no checkpoint
+    assert call(life, "db.query", "SELECT sha FROM vcs_commits") == []
+    c = main_chat(life, "work")
     write("notes.txt", "first\n")
     ended = call(life, "driver.turn", c)
     assert ended["kind"] == "TurnEnded"
@@ -131,9 +141,10 @@ def test_turn_ended_commits_and_records_the_node(life):
     assert rows[0]["message"] == "work, turn 1"                         # the title and the turn's number, no ids
     assert git("log", "--format=%H %s").strip() == f"{rows[0]['sha']} work, turn 1"
     assert "notes.txt" in git("ls-files", "--full-name", ":/")
+    assert "aside.txt" in git("ls-files", "--full-name", ":/")         # the side chat's change: in the main chat's next
     assert git("status", "--porcelain").strip() == ""
     # history makes old messages (with ids) readable
-    c = call(life, "conversations.create", "Old times")
+    c = main_chat(life, "Old times")
     write("a.txt", "a\n")
     ended = call(life, "driver.turn", c)
     with sqlite3.connect(paths.STORAGE / "database" / "database.db") as db:     # as an older version wrote it
@@ -142,7 +153,7 @@ def test_turn_ended_commits_and_records_the_node(life):
 
 
 def test_no_change_means_no_commit(life):
-    c = call(life, "conversations.create")
+    c = main_chat(life)
     write("a.txt", "a\n")
     call(life, "driver.turn", c)
     write("temp/scratch.txt", "ignored\n")                             # excluded: not a change
@@ -155,7 +166,7 @@ def test_no_change_means_no_commit(life):
 def test_a_turn_in_lockdown_checkpoints_only_once_git_is_always_allowed(life, logfile):
     put("helper", HELPER)
     life.sync()
-    c = call(life, "conversations.create", "helping")
+    c = main_chat(life, "helping")
     write("a.txt", "a\n")
     call(life, "helper.turn", c)                                       # git add would ask: skipped, and quietly
     assert call(life, "vcs.history") == []
@@ -167,7 +178,7 @@ def test_a_turn_in_lockdown_checkpoints_only_once_git_is_always_allowed(life, lo
 
 
 def test_revert_checks_out_commits_anew_and_saves_your_edits_first(life):
-    c = call(life, "conversations.create", "Docs")
+    c = main_chat(life, "Docs")
     write("doc.md", "version one\n")
     first = call(life, "driver.turn", c)
     write("doc.md", "version two\n")
@@ -190,7 +201,7 @@ def test_revert_checks_out_commits_anew_and_saves_your_edits_first(life):
         call(life, "vcs.revert", "n-nowhere")
     assert e.value.code == "not_found"
     # a dirty tree is saved as "your edits" before a revert
-    c = call(life, "conversations.create")
+    c = main_chat(life)
     call(life, "driver.say", c, "Fix the readme please")              # names the conversation
     write("doc.md", "one\n")
     first = call(life, "driver.turn", c)

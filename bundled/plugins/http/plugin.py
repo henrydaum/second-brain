@@ -100,6 +100,7 @@ The event stream. Every event is one "id:" line and one "data:" line of JSON wit
                   wrote a file or a setting, or one of its kind members was called): its open pages read again
     web_changed   {"type": "web_changed", "web"}: the shell's own files changed; "web" is what they are now (a stamp,
                   also in every "hello"): a device fetches them and offers a reload
+    mode          {"type": "mode", "mode"}: the approval mode was changed, here or elsewhere (the terminal's /mode)
 Live events have no id and "live": true; they are not kept, so a reconnect never replays them:
     hello        {"type": "hello", "connection", "web"}: the first on every connection; streams are opened and claimed for it
     stream        {"type": "stream", "id", "n", "items"}: a stream's next items, n being the first one's number; only
@@ -493,7 +494,8 @@ class Http(Plugin):
                 if not SEGMENT.match(page) or not sdk.fs.exists(index):
                     continue
                 title = TITLE.search(sdk.fs.read_bytes(index, 0, 8192).decode("utf-8", "replace"))
-                found.append({"plugin": p["name"], "page": page, "path": f"/{p['name']}/{page}",
+                found.append({"plugin": p["name"], "page": page,
+                              "path": f"/{p['name']}" if page == "index" else f"/{p['name']}/{page}",
                               "title": title.group(1).strip() if title and title.group(1).strip() else page,
                               "running": p["state"] == "active", "state": p["state"], "error": p.get("error") or ""})
         return found
@@ -512,6 +514,12 @@ class Http(Plugin):
         self._know_plugins(sdk)
         self._emit(sdk, {"type": "pages"})
         self._used(sdk, {c.get("name") for c in event.get("changes") or [] if isinstance(c, dict) and c.get("state") == "active"})
+
+    @observe("approvals.set_mode")
+    def _mode_changed(self, sdk, event):
+        """The approval mode changed: every device's Home shows the new one."""
+        if event.get("ok"):
+            self._emit(sdk, {"type": "mode", "mode": event.get("result")})
 
     @observe("fs.write", "fs.write_bytes", "fs.delete", "fs.move", "fs.mkdir", "proc.run", "config.write", "kinds.call")
     def _heard(self, sdk, event):

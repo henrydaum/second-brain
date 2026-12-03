@@ -1,11 +1,12 @@
 // Home: Second Brain's control panel, drawn with the kit (/kit/v1/ui.js) as a page is. The command bar first (always
-// here: a phone has no Ctrl+K), then every page, by plugin; light
-// or dark, and restarting or quitting Second Brain; and the plugins, each turned on or off here. (The sample
+// here: a phone has no Ctrl+K), then every page, by plugin; light or dark, the approval mode (the kernel's three
+// and any a plugin offers), and restarting or quitting Second Brain; and the plugins, each turned on or off here. (The sample
 // questions, to try the dialogs with, are on the diagnostic page.) Read again when the server says a plugin or a page changed (the event "pages": refresh).
 
-import { html, render, useState, useEffect, Header, Section, List, Row, Button, Pill, Tabs, Callout, Spinner }
+import { html, render, useState, useEffect, Header, Section, List, Row, Button, Pill, Tabs, Select, Callout, Spinner }
   from "/kit/v1/ui.js";
 import { call, pages } from "./api.js";
+import * as events from "./events.js";
 import { h } from "./dom.js";
 import { toast } from "./notices.js";
 import { HomeBar } from "./commands.js";
@@ -15,6 +16,9 @@ const SCHEMES = [{ id: "system", label: "System" }, { id: "light", label: "Light
 
 let root = null;                      // Home's element, while Home is drawn
 let reread = null;                    // reads the plugins and pages again, while Home is on screen
+let rereadMode = null;                // reads the approval modes again, while Home is on screen
+
+events.on("mode", () => rereadMode && rereadMode());     // changed here, on another device or at the terminal
 
 export function home(app) {
   if (root) render(null, root);       // the last Home's effects end
@@ -25,7 +29,9 @@ export function home(app) {
 
 // A plugin or a page came, went or changed: read them again, if Home is on screen.
 export function refresh() {
-  if (reread && root && root.isConnected) reread();
+  if (!root || !root.isConnected) return;
+  if (reread) reread();
+  if (rereadMode) rereadMode();
 }
 
 function Home() {
@@ -76,12 +82,51 @@ function Controls() {
   return html`<${List} class="home-controls">
     <${Row} title="Appearance" detail="Light or dark, on this device. Every page follows it."
       actions=${html`<${Tabs} tabs=${SCHEMES} value=${choice} onChange=${scheme.choose} aria-label="Appearance" />`} />
+    <${ApprovalMode} />
     <${Row} title="Restart" detail="Unload every plugin and start Second Brain again."
       actions=${html`<${Button} variant="secondary" size="sm" icon="refresh" busy=${busy === "restart"} onClick=${() => stop("restart")}>Restart<//>`} />
     <${Row} title="Quit" detail="Stop Second Brain. Start it again on its computer."
       actions=${html`<${Button} variant="secondary" size="sm" icon="power" class="sb-danger-text" busy=${busy === "shutdown"} onClick=${() => stop("shutdown")}>Quit<//>`} />
   <//>`;
 }
+
+// The approval mode: what happens when a plugin or the agent does something that needs approval. Tightening is
+// free; loosening (to yolo, to a plugin's mode, out of lockdown) asks the person first, and a no leaves it as it was.
+function ApprovalMode() {
+  const [modes, setModes] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let live = true;
+    const read = () => call("approvals", "modes").then((found) => live && setModes(found), () => {});
+    rereadMode = read;
+    read();
+    return () => { live = false; if (rereadMode === read) rereadMode = null; };
+  }, []);
+  const current = modes && (modes.find((m) => m.current) || modes[0]);
+  const choose = async (name) => {
+    if (!current || name === current.name) return;
+    setBusy(true);
+    try {
+      await call("approvals", "set_mode", { name });
+    } catch (error) {
+      if (error.code !== "refused") toast(error.message, "error");      // the person said no: nothing to say
+    }
+    setBusy(false);
+    if (rereadMode) rereadMode();
+  };
+  return html`<${Row} title="Approval mode" detail=${current ? firstLine(current.description) : "Reading the modes"}
+    actions=${modes ? html`<${Select} options=${modes.map((m) => ({ value: m.name, label: modeLabel(m) }))}
+      value=${current.name} disabled=${busy} aria-label="Approval mode"
+      onChange=${(event) => choose(event.currentTarget.value)} />` : html`<${Spinner} />`} />`;
+}
+
+// A mode's name for people: capitalised (YOLO in capitals), and a plugin's with its plugin when that is another name.
+export function modeLabel(mode) {
+  const name = mode.name === "yolo" ? "YOLO" : mode.name.charAt(0).toUpperCase() + mode.name.slice(1);
+  return mode.provider === "kernel" || mode.provider === mode.name ? name : `${name} (${mode.provider})`;
+}
+
+const firstLine = (text) => String(text || "").trim().split(/\r?\n/)[0];
 
 function Plugins({ plugins, reread }) {
   return html`<${List}>

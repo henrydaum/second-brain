@@ -20,26 +20,10 @@
     color-scheme: light dark;
 
     /* Type. --sb-font-display is for headings: give it a font with character and the page has a voice. */
-    --sb-font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
     --sb-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    --sb-font-display: var(--sb-font);
-    --sb-text: 0.875rem;
     --sb-text-sm: 0.8125rem;
     --sb-text-xs: 0.75rem;
     --sb-leading: 1.6;
-    --sb-heading-weight: 600;
-    --sb-heading-tracking: -0.01em;
-    --sb-heading-case: none;              /* uppercase, for one */
-
-    /* Shape. A corner is picked by what a thing is, never by eye. --sb-round scales them all: 0 is square. */
-    --sb-round: 1;
-    --sb-radius-control: calc(0.625rem * var(--sb-round));
-    --sb-radius-row: calc(0.75rem * var(--sb-round));
-    --sb-radius-surface: calc(0.875rem * var(--sb-round));
-    --sb-radius-dialog: calc(1rem * var(--sb-round));
-    --sb-radius-pill: calc(999px * var(--sb-round));
-    --sb-radius: var(--sb-radius-control);          /* the first kit's one radius, kept for pages that use it */
-    --sb-hairline: 0.5px;
 
     /* Size and space. */
     --sb-control-sm: 2rem;
@@ -63,7 +47,6 @@
     --sb-card: light-dark(oklch(1 0 0), oklch(0.205 0 0));
     --sb-surface: light-dark(oklch(0.97 0 0), oklch(0.269 0 0));
     --sb-muted: light-dark(oklch(0.556 0 0), oklch(0.708 0 0));
-    --sb-line: light-dark(oklch(0.922 0 0), oklch(1 0 0 / 10%));
     --sb-ring: light-dark(oklch(0.708 0 0), oklch(0.556 0 0));
     --sb-accent: light-dark(oklch(0.205 0 0), oklch(0.922 0 0));
     --sb-accent-fg: light-dark(oklch(0.985 0 0), oklch(0.205 0 0));
@@ -75,9 +58,6 @@
     --sb-highlight: light-dark(#fff04d, #f2d600);
     --sb-highlight-fg: #000000;
     --sb-tint: light-dark(oklch(0.59 0 0), oklch(0.76 0 0));
-    --sb-shadow: 0 8px 28px light-dark(rgb(0 0 0 / 7%), rgb(0 0 0 / 24%)), 0 2px 6px light-dark(rgb(0 0 0 / 3%), rgb(0 0 0 / 12%));
-    --sb-shadow-subtle: 0 2px 8px light-dark(rgb(0 0 0 / 4%), rgb(0 0 0 / 12%));
-    --sb-focus-line: light-dark(color-mix(in srgb, var(--sb-tint) 65%, var(--sb-line)), color-mix(in srgb, var(--sb-tint) 40%, var(--sb-line)));
     --sb-focus-halo: light-dark(color-mix(in srgb, var(--sb-tint) 12%, transparent), color-mix(in srgb, var(--sb-tint) 5%, transparent));
     --sb-divider: color-mix(in srgb, var(--sb-fg) 10%, transparent);   /* a hairline is a fraction of the text */
 
@@ -96,9 +76,23 @@
 
   }
 
-  /* Blocky, the kit's default look: one mono font, square corners, hard lines, no shadows, headings in capitals, and
-     the line spinner (ui.css). The values above are Round's, the other look (V3's), for a page that puts
-     <html data-look="round">: Blocky's are set over them unless it does. */
+  /* The two looks. Round is V3's: a sans font, rounded corners, soft lines and shadows. Blocky is the kit's default:
+     one mono font, square corners, hard lines, no shadows, headings in capitals, and the line spinner (ui.css). A page
+     is Blocky unless it puts <html data-look="round">; any element with data-look="round" is Round inside, so a
+     Blocky page can hold a Round part (a chat column). Tokens made from these (the corners, the focus line) are
+     made again in each block, because a custom property is worked out where it is set, then inherited as it is. */
+  :root, [data-look="round"] {
+    --sb-font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --sb-text: 0.875rem;
+    --sb-heading-weight: 600;
+    --sb-heading-tracking: -0.01em;
+    --sb-heading-case: none;              /* uppercase, for one */
+    --sb-round: 1;                        /* scales every corner: 0 is square. A corner is picked by what a thing is. */
+    --sb-hairline: 0.5px;
+    --sb-line: light-dark(oklch(0.922 0 0), oklch(1 0 0 / 10%));
+    --sb-shadow: 0 8px 28px light-dark(rgb(0 0 0 / 7%), rgb(0 0 0 / 24%)), 0 2px 6px light-dark(rgb(0 0 0 / 3%), rgb(0 0 0 / 12%));
+    --sb-shadow-subtle: 0 2px 8px light-dark(rgb(0 0 0 / 4%), rgb(0 0 0 / 12%));
+  }
   :root:not([data-look="round"]) {
     --sb-font: var(--sb-font-mono);
     --sb-text: 0.8125rem;
@@ -111,6 +105,17 @@
     --sb-heading-tracking: 0.04em;
     --sb-heading-weight: 400;
   }
+  :root, [data-look="round"] {
+    --sb-font-display: var(--sb-font);
+    --sb-radius-control: calc(0.625rem * var(--sb-round));
+    --sb-radius-row: calc(0.75rem * var(--sb-round));
+    --sb-radius-surface: calc(0.875rem * var(--sb-round));
+    --sb-radius-dialog: calc(1rem * var(--sb-round));
+    --sb-radius-pill: calc(999px * var(--sb-round));
+    --sb-radius: var(--sb-radius-control);          /* the first kit's one radius, kept for pages that use it */
+    --sb-focus-line: light-dark(color-mix(in srgb, var(--sb-tint) 65%, var(--sb-line)), color-mix(in srgb, var(--sb-tint) 40%, var(--sb-line)));
+  }
+  [data-look="round"] { font-family: var(--sb-font); font-size: var(--sb-text); }
 
   /* The person's choice, set by the shell; without it, the system's. A page that sets color-scheme itself wins. */
   :root[data-scheme="light"] { color-scheme: light; }

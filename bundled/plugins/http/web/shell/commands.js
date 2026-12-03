@@ -6,7 +6,7 @@
 // (/help lists them). "/" lists them as you type; the rest of the best match shows as ghost text, and Tab (or the
 // right arrow) takes it; once a command's name is whole, its usage shows the same way. Enter runs it on the server,
 // as the person's own work, and its answer is shown under the bar. What it asks is asked as every question is, in
-// the shell's dialogs. Without the "/", the same box finds pages and appearances (and commands by name; a line that
+// the shell's dialogs. Without the "/", the same box finds pages, appearances and approval modes (and commands by name; a line that
 // finds nothing and starts with a command's name runs it, as "config http" does on the terminal). The arrow
 // keys go through what is listed, or, when nothing is, through the commands run before on this device.
 
@@ -15,6 +15,8 @@ import { call, pages } from "./api.js";
 import { go } from "./router.js";
 import * as scheme from "./scheme.js";
 import { h } from "./dom.js";
+import { toast } from "./notices.js";
+import { modeLabel } from "./home.js";
 
 const HISTORY = "sb.commands";                   // the command lines run on this device, newest last
 const MOST = 50;
@@ -84,8 +86,9 @@ async function readCommands() {
 
 const firstLine = (doc) => String(doc || "").split(/(?<=\.)\s|\n/)[0].trim();
 
-// What plain words find: pages, the appearances, and the commands by name. Each {id, label, detail, words, run}.
-function things(commands, found) {
+// What plain words find: pages, the appearances, the approval modes, and the commands by name. Each
+// {id, label, detail, words, run}.
+function things(commands, found, modes) {
   const looks = ["Light", "Dark", "System"].map((label) => ({
     id: `look:${label}`, label: `${label} appearance`, detail: "Home > Controls", words: `${label} appearance theme scheme`,
     run: () => scheme.choose(label.toLowerCase()),
@@ -97,8 +100,17 @@ function things(commands, found) {
       words: `${p.title} ${p.plugin} ${p.page}`, run: () => go(p.path),
     })),
     ...looks,
+    ...modes.map((m) => ({
+      id: `mode:${m.name}`, label: `${modeLabel(m)} approval mode`, detail: m.current ? "the mode now" : "Home > Controls",
+      words: `${m.name} approval mode permissions`, run: () => chooseMode(m.name),
+    })),
     ...commands.map(commandThing),
   ];
+}
+
+// Loosening the mode asks the person first; a no leaves it as it was, and needs no word.
+function chooseMode(name) {
+  call("approvals", "set_mode", { name }).catch((error) => error.code !== "refused" && toast(error.message, "error"));
 }
 
 const commandThing = (c) => ({ id: `command:${c.name}`, label: `/${c.method}`, detail: firstLine(c.doc), words: c.method, command: c });
@@ -124,7 +136,7 @@ function listFor(text, data) {
   const typed = text.trim().toLowerCase();
   if (!typed) return [];
   const words = typed.split(/\s+/);
-  return things(data.commands, data.pages)
+  return things(data.commands, data.pages, data.modes)
     .filter((t) => words.every((w) => t.words.toLowerCase().includes(w) || t.label.toLowerCase().includes(w)))
     .sort((a, b) => !a.label.toLowerCase().startsWith(typed) - !b.label.toLowerCase().startsWith(typed))
     .slice(0, SHOWN);
@@ -168,12 +180,12 @@ function Bar({ over }) {
   const [text, setText] = useState("");
   const [picked, setPicked] = useState(0);
   const [focused, setFocused] = useState(Boolean(over));
-  const [data, setData] = useState({ commands: [], pages: [] });
+  const [data, setData] = useState({ commands: [], pages: [], modes: [] });
   const [result, setResult] = useState(null);          // {line, busy, output, error}: the last command run
   const back = useRef(-1);                             // where the arrows are in the history; -1: not in it
 
-  const read = () => Promise.all([readCommands(), pages()])
-    .then(([commands, found]) => setData({ commands, pages: found }), () => {});
+  const read = () => Promise.all([readCommands(), pages(), call("approvals", "modes").catch(() => [])])
+    .then(([commands, found, modes]) => setData({ commands, pages: found, modes }), () => {});
   useEffect(() => {
     read();
     if (over) {

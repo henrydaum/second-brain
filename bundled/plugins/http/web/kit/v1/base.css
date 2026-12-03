@@ -162,7 +162,7 @@
   ::-webkit-scrollbar-track { background: transparent; }
 
   /* Blocky, the default (tokens.css): a page's title is a prompt. */
-  :root:not([data-look="round"]) h1::before { content: "> "; color: var(--sb-muted); }
+  :root:not([data-look="round"]) h1:not([data-look="round"] h1)::before { content: "> "; color: var(--sb-muted); }
 
   /* The first kit's few classes, kept for the pages that use them (sb.* only grows). */
   .sb-muted { color: var(--sb-muted); }

@@ -1,0 +1,25 @@
+/* The chat page's three zones: a side panel on each side of a centre column. */
+
+html, body { height: 100%; }
+body { margin: 0; overflow: hidden; }
+
+.chat-app {
+  display: grid;
+  grid-template-columns: 17rem minmax(0, 1fr) 24rem;
+  height: 100dvh;
+}
+
+.side {
+  min-width: 0;
+  overflow-y: auto;
+  background: var(--sb-bg);
+}
+.side.left { border-right: var(--sb-hairline) solid var(--sb-line); }
+.side.right { border-left: var(--sb-hairline) solid var(--sb-line); }
+
+.centre {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--sb-bg);
+}

@@ -3,7 +3,7 @@
 // so are the kit's, until v1 is settled (then they never change, and the cache alone answers them: KIT_SETTLED);
 // /api and pages' own files are never touched,
 // and neither is a page's frame (an opaque origin this worker does not serve).
-const VERSION = "sb-shell-14";
+const VERSION = "sb-shell-16";
 const KIT_SETTLED = false;
 const SHELL = [
   "/", "/manifest.webmanifest", "/favicon.ico", "/icon.png", "/kit/v1/fonts/jetbrains-mono-400.woff2",
