@@ -1,5 +1,5 @@
 """The bundled memory and skills plugins (bundled/plugins/memory, bundled/plugins/skills): notes and
-procedures kept as plain files in the workspace, listed in the system prompt, read on demand.
+procedures kept as plain files in the workspace, listed in the context note, read on demand.
 Loads the real bundled tree on a scratch data folder and calls the tools the way the agent does.
 
 Plugin tests (see tests/README.md): each tool's main path end to end, called through the kind 'tool';

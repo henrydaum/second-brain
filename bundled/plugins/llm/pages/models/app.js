@@ -52,6 +52,7 @@ function summary(params) {
   if (params.temperature !== undefined) out.push(`temperature ${params.temperature}`);
   if (params.max_output_tokens) out.push(`${params.max_output_tokens} tokens out`);
   if (params.reasoning_effort) out.push(`${params.reasoning_effort} effort`);
+  if (params.context) out.push(`reads ${params.context} tokens`);
   return out.join(", ");
 }
 
@@ -103,6 +104,7 @@ function ProfileForm({ profile, providers: offered, first, done }) {
   const [temperature, setTemperature] = useState(params.temperature ?? "");
   const [tokens, setTokens] = useState(params.max_output_tokens ?? "");
   const [effort, setEffort] = useState(params.reasoning_effort || "");
+  const [context, setContext] = useState(params.context ?? "");
   const [makeDefault, setMakeDefault] = useState(first);
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
@@ -123,10 +125,11 @@ function ProfileForm({ profile, providers: offered, first, done }) {
     try {
       if (needsKey && key.trim()) await sb.call("key", { backend: chosen.backend, provider: chosen.provider, key });
       const out = { ...params };                          // what the form does not show is kept as it was
-      for (const k of ["temperature", "max_output_tokens", "reasoning_effort"]) delete out[k];
+      for (const k of ["temperature", "max_output_tokens", "reasoning_effort", "context"]) delete out[k];
       if (temperature !== "") out.temperature = Number(temperature);
       if (tokens !== "") out.max_output_tokens = Number.parseInt(tokens, 10);
       if (effort) out.reasoning_effort = effort;
+      if (context !== "") out.context = Number.parseInt(context, 10);
       await sb.call("save", { name: name.trim(), backend: chosen.backend, provider: chosen.provider === chosen.backend ? "" : chosen.provider,
         model: model.trim(), base_url: base.trim(), params: out, was: profile.name || "", default: makeDefault });
       done();
@@ -168,6 +171,9 @@ function ProfileForm({ profile, providers: offered, first, done }) {
         <${Select} value=${effort} onChange=${(e) => setEffort(e.currentTarget.value)} options=${EFFORTS} />
       <//>
     </div>
+    <${Field} label="Most it reads" hint="In tokens. Chats are summarized as they near it. Empty: the model's own figure, or what its errors say. Less costs less.">
+      <input type="number" min="1000" step="1000" value=${context} onInput=${(e) => setContext(e.currentTarget.value)} />
+    <//>
     ${profile.default ? null : html`<${Switch} checked=${makeDefault} onChange=${setMakeDefault} label="Make it the default" />`}
     ${problem ? html`<p class="sb-problem" role="alert">${problem}</p>` : null}
     <div class="buttons">

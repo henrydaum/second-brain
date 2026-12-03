@@ -1,10 +1,9 @@
-"""What the agent's pages show, read from a conversation's nodes: plain functions, no SDK."""
+"""What the chat page shows, read from a conversation's nodes: plain functions, no SDK."""
 
 import json
 
 SHOWN = 2000                                   # characters of a tool's arguments or result the steps show
 NAMED_BY = ("path", "command", "query", "prompt", "url", "title", "name", "pattern", "text", "code")
-TODO = ("todo", "tools__todo")                 # the names the model calls the todo tool by
 STATUSES = ("todo", "doing", "done")
 ENDINGS = {"cancelled": "Stopped", "error": "Something went wrong", "blocked": "Stopped: too many steps"}
 
@@ -12,12 +11,13 @@ ENDINGS = {"cancelled": "Stopped", "error": "Something went wrong", "blocked": "
 def items(nodes):
     """The chat's items for a run of nodes (root side first), in the order they happened.
 
-    {type: "user", id, text, attachments, from, at}: the person's words, or ("from": "agent") the main agent's to a
-        task (a hook's send-backs are left out).
+    {type: "user", id, text, attachments, from, at}: the person's words, or ("from": "agent" or "schedule") the main
+        agent's or a schedule's to a task (a hook's send-backs are left out).
     {type: "turn", id, turn, parts: [{id, text, interrupted}], steps, end, running, at}: the agent's answers in one
         turn, its tool calls counted (steps) but not shown; end is None or {reason, label, detail} for a turn that
         did not complete. A turn something else broke into (the person's words, a task) goes on in a new item.
-    {type: "task", id, task, title, at}: a task was started.  {type: "report", id, task, title, text, failed, final, at}.
+    {type: "task", id, task, title, at}: a task was started.  {type: "report", id, task, title, text, failed, final, quiet, at}: quiet is
+        a report for the person (a scheduled task's), which wakes no one.
     {type: "compacted", id, at}: what came before was summarized for the model (the person still sees it all).
     """
     out, current, ended = [], None, set()
@@ -27,7 +27,8 @@ def items(nodes):
             if not body.get("hook"):
                 current = _put(out, {"type": "user", "id": node["id"], "text": str(body.get("text") or ""),
                                      "attachments": [a for a in body.get("attachments") or [] if isinstance(a, str)],
-                                     "from": "agent" if body.get("from") == "agent" else "person", "at": node["at"]})
+                                     "from": body.get("from") if body.get("from") in ("agent", "schedule") else "person",
+                                     "at": node["at"]})
         elif kind == "SubagentSpawned":
             current = _put(out, {"type": "task", "id": node["id"], "task": body.get("child"),
                                  "title": str(body.get("title") or body.get("prompt") or "")[:200], "at": node["at"]})
@@ -35,7 +36,7 @@ def items(nodes):
             current = _put(out, {"type": "report", "id": node["id"], "task": body.get("child"),
                                  "title": str(body.get("title") or ""), "text": str(body.get("report") or ""),
                                  "failed": str(body.get("failed") or ""), "final": bool(body.get("final")),
-                                 "at": node["at"]})
+                                 "quiet": bool(body.get("quiet")), "at": node["at"]})
         elif kind == "Compacted":
             current = _put(out, {"type": "compacted", "id": node["id"], "at": node["at"]})
         elif turn and kind in ("TurnBegan", "ModelSaid", "ToolCalled", "TurnEnded"):
@@ -135,40 +136,6 @@ def whole_turns(nodes, more):
         if node.get("turn") != first:
             return nodes[i:]
     return nodes
-
-
-def plan(nodes):
-    """The plan: the items of the latest todo call that went through, as [{text, status}]; [] when there is none.
-
-    It is read from the conversation, not kept anywhere, so it outlasts a restart and follows an undo."""
-    answered = {n["body"].get("call_id"): n["body"] for n in nodes if n["kind"] == "ToolAnswered"}
-    for node in reversed(nodes):
-        body = node.get("body") or {}
-        if node["kind"] != "ToolCalled" or body.get("tool") not in TODO:
-            continue
-        answer = answered.get(body.get("call_id"))
-        if answer is None or answer.get("error"):
-            continue                                       # refused, or not run yet: the plan before it stands
-        items = (body.get("args") or {}).get("items")
-        out = []
-        for item in items if isinstance(items, list) else []:
-            if isinstance(item, str):
-                item = {"text": item}
-            if isinstance(item, dict) and isinstance(item.get("text"), str) and item["text"].strip():
-                status = str(item.get("status") or "todo").strip().lower()
-                out.append({"text": " ".join(item["text"].split()), "status": status if status in STATUSES else "todo"})
-        return out
-    return []
-
-
-def task_steps(meta):
-    """A task's steps (its meta "steps") as a plan: [{text, status}], the first not done "doing"."""
-    out, doing = [], False
-    for step in meta.get("steps") or []:
-        status = "done" if step.get("done") else "todo" if doing else "doing"
-        doing = doing or status == "doing"
-        out.append({"text": str(step.get("text") or ""), "status": status})
-    return out
 
 
 def base_name(path):

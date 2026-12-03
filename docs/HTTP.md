@@ -32,7 +32,7 @@ Contents:
 | word | meaning |
 |---|---|
 | **shell** | the web app itself (`web/index.html` and `web/shell/`). It loads once per tab and owns the event stream, the dialogs, the notices, the router and every page's frame. It is the only code in the browser that holds the token. |
-| **page** | a folder `pages/<page>/` in a plugin's folder, holding an `index.html` and anything beside it. It opens at `/<plugin>/<page>`; a page named `index` opens at `/<plugin>` too (the agent's chat is `/agent`). |
+| **page** | a folder `pages/<page>/` in a plugin's folder, holding an `index.html` and anything beside it. It opens at `/<plugin>/<page>`; a page named `index` opens at `/<plugin>` too (the chat plugin's page is `/chat`). |
 | **page member** | a method of the plugin marked `@capability(..., kind="page")`. It is the only thing a page can call. The `page` kind is defined by `http`, and without `http` it is an ordinary method. |
 | **frame**, **box** | the sandboxed iframe a page runs in. In `frames.js` a *box* is the shell's record of one live frame: a page or a popup. |
 | **popup**, **panel** | another page drawn over the current one with `sb.panel(...)`. It is a frame beside the page's, never inside it. |

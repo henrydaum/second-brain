@@ -4,9 +4,9 @@ A skill is a folder <workspace>/skills/<name>/ holding SKILL.md, whose first lin
 "description: <one line>" and whose rest is the procedure in plain Markdown. Other files in the
 folder are the skill's own scripts and templates. The person can read and edit all of it.
 
-The model sees one line per skill in its system prompt (name: description), which changes only
-when a skill is added, removed or its description changes, so the prompt cache keeps hitting;
-use_skill reads one in full. save_skill writes one.
+The model sees one line per skill in its context note (name: description); when a skill is added,
+removed or redescribed, a new context note is added to the conversation, and the cached prefix before
+it stays. use_skill reads one in full. save_skill writes one.
 
 Seed skills ship in this plugin's seed/ folder; on_install copies each one into the workspace
 unless a skill of that name is already there. After that they are the person's (and the
@@ -20,7 +20,7 @@ from threading import Lock
 from kernel import Plugin, capability
 
 FOLDER = "skills"                 # in the workspace
-INDEX_LINES = 50                  # skills named in the system prompt
+INDEX_LINES = 50                  # skills named in the context note
 DESCRIPTION_CAP = 160             # characters of a description shown in the index
 READ_CAP = 30_000                 # characters of one SKILL.md that use_skill answers
 FILES_SHOWN = 50                  # other files of a skill that use_skill names
@@ -51,9 +51,9 @@ class Skills(Plugin):
 
     # --- the prompt ------------------------------------------------------------------------
 
-    @capability("skills", kind="prompt", where="system", label="list the agent's skills")
+    @capability("skills", kind="prompt", where="context", label="list the agent's skills")
     def index(self, sdk, conversation: str) -> str:
-        """One line per skill for the system prompt; stable while the skills are."""
+        """One line per skill, for the context note (see memory.index for why not the system prompt)."""
         skills = self._skills(sdk)
         if not skills:
             return (f"Skills: none yet. save_skill(name, description, text) writes a procedure you worked out "
@@ -70,7 +70,7 @@ class Skills(Plugin):
     def use_skill(self, sdk, name: str) -> str:
         """Read a skill - a procedure written down earlier - before doing the work it describes.
 
-        The skills and what each is for are listed in the system prompt. Read the one that
+        The skills and what each is for are listed in the <context> note. Read the one that
         fits the task before you start, then follow it; where it turns out wrong or out of
         date, fix it with save_skill. Answers the skill's text and the other files in its
         folder (scripts, templates), which you can read or run from there.

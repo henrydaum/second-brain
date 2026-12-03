@@ -15,7 +15,7 @@ from kernel.dispatch import Dispatcher
 from kernel.lifecycle import Lifecycle
 from kernel.security import Chain
 
-# Drives turns, records what the model was sent, and offers prompt members of both kinds.
+# Drives turns and offers prompt members of both kinds.
 DRIVER = '''
     from kernel import Plugin, capability
 
@@ -24,7 +24,6 @@ DRIVER = '''
         requires = ["agent", "conversations", "prompt"]
 
         def on_load(self, sdk):
-            self.sent = []
             self.mood = "calm"
 
         @capability("driver")
@@ -40,14 +39,6 @@ DRIVER = '''
         @capability("driver")
         def set_mood(self, sdk, mood):
             self.mood = mood
-
-        @capability("driver")
-        def sent_messages(self, sdk):
-            return self.sent
-
-        @capability("driver", kind="hook", points=["before_model"])
-        def record(self, sdk, event):
-            self.sent.append(event["messages"])
 
         @capability("driver", kind="prompt", where="context", order=10)
         def mood_line(self, sdk, conversation):
@@ -168,10 +159,12 @@ def test_build_gives_a_stable_system_and_the_facts_as_context(life):
     assert today.strftime("%A") not in system and str(today.year) not in system  # nothing that changes per day
     context = first["context"].splitlines()
     assert context[0] == "Mood: calm"                                           # members first, then the plugin's facts
-    assert context[1] == f"Today: {today:%A} {today.day} {today:%B} {today.year}"
-    assert context[2].startswith("Approval mode: yolo")
-    assert context[3] == "Conversation title: Weekend plans"
-    assert len(context) == 4                                                    # the broken member left nothing
+    assert context[-3] == f"Today: {today:%A} {today.day} {today:%B} {today.year}"
+    assert context[-2].startswith("Approval mode: yolo")
+    assert context[-1] == "Conversation title: Weekend plans"
+    indexes = ("Memory: you have no notes", "Skills you can use")              # the notes and skills change: not here
+    assert not any(i in system for i in indexes) and all(i in first["context"] for i in indexes)
+    assert not any("broken" in line for line in context)                        # the broken member left nothing
     assert all(line.isascii() for line in context)
     # the prompt plugin defines the kind "prompt"
     states = {p["name"]: p["state"] for p in life.list()}

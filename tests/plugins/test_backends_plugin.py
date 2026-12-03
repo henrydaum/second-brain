@@ -321,7 +321,7 @@ def test_anthropic_text_streams_with_cache_breakpoints_and_usage(life):
     path, headers, body = SEEN[-1]
     assert path == "/v1/messages"
     assert headers["x-api-key"] == "sk-ant-456" and headers["anthropic-version"] == "2023-06-01"
-    assert body["system"] == [{"type": "text", "text": "be brief", "cache_control": {"type": "ephemeral"}}]
+    assert body["system"] == [{"type": "text", "text": "be brief", "cache_control": {"type": "ephemeral", "ttl": "1h"}}]
     assert body["messages"] == [{"role": "user", "content": [
         {"type": "text", "text": "say hi there", "cache_control": {"type": "ephemeral"}}]}]
     assert body["max_tokens"] == 1000 and body["temperature"] == 0.5 and "thinking" not in body

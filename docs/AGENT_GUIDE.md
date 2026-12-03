@@ -316,13 +316,13 @@ Things to know about this harness:
   A quiet Drives menu opens the other drives. The viewer's folder line links
   back to it. To show a folder from a page of yours, link to it or
   `sb.panel("/explorer/browse?path=" + encodeURIComponent(folder))`.
-- The bundled `files` plugin keeps which files each of your turns changed:
+- The bundled `file_tracker` plugin keeps which files each of your turns changed:
   every `fs` write, move and delete, and the files a command named and
   changed (`run_command` says them on its `changed:` line), and the files your
   tools showed the person, and the files a message names (in `code`, as
   `@path`, or a word with a slash or an extension, when such a file exists:
   "mentioned"). The person sees them beside the chat on the web page;
-  `files.list(conversation)` answers the same. When the person undoes in the
+  `file_tracker.list(conversation)` answers the same. When the person undoes in the
   main chat (`agent.undo`), only the files the undone turns changed are put
   back (from the `vcs` checkpoints); files made in those turns are removed.
   Redo (`agent.redo`) brings the messages and those files back, newest undo
@@ -337,39 +337,53 @@ Things to know about this harness:
   checkpoint. Each conversation keeps its own model (its meta `profile`).
   `agent.say(conversation, text)` appends the person's words and has them
   answered on a thread of the agent's; words said while a turn runs are
-  answered by that turn. The person chats at `/agent` (the main chat) and
-  `/agent?c=<id>` (any chat): answers as bubbles, your tool calls counted
-  under each answer rather than shown, a link to a file opening it in the
-  viewer. Files they attach land in the workspace's `uploads` folder and
-  come with their message as paths. Beside the chat, a panel lists its
-  tasks (working, paused, ended), the scheduled tasks, and its details (your
-  plan, the steps of an answer, the files); a task opens there as a chat of
-  its own, which the person can message, end or reopen. The person sets up
-  models and their API keys at `/llm/models` (the Models page); each chat
-  picks one, and new chats start on the default.
+  answered by that turn, at its next step. `agent.stop(conversation)` cuts
+  a turn short (and keeps one that was about to start from starting); the
+  next message sets the conversation going again, and you read where you
+  were stopped. A long conversation is summarized for you as it nears what
+  your model can read (the profile's "context" parameter, the model's own
+  figure, or what an "out of context" error said): the oldest part becomes
+  a Compacted node you read as a summary. Nothing is deleted:
+  `conversations.read(c, folded=False)` still has every node, and
+  `agent.compact(c)` does it on request (the chat page's button). The
+  person chats at `/chat` (the main chat) and `/chat?c=<id>` (any chat;
+  the `chat` plugin's page); the page is being rebuilt. Files they attach
+  land in the workspace's `uploads` folder and come with their message as
+  paths. The person sets up models and their API keys at `/llm/models` (the
+  Models page); each chat picks one, and new chats start on the default.
 - **Tasks.** `start_task(title, prompt, fork=True, steps=[])` hands a piece
   of work to a helper that works in the background; it returns at once.
-  Start several in one step for independent pieces. A forked task starts
-  knowing the conversation as it stood before this turn (and reads its
-  cached prefix cheaply); `fork=False` starts it from its brief alone.
-  `steps` gives it a list to work through, one `next_step` call per step.
-  A task is working, paused or ended. When a turn you asked for ends, what
-  it said comes back to you as a report and you are woken to read it; a
-  report is information, not the person's words, and needs no answer.
-  Answer a task's question, or give it more, with `message_task`; close it
-  with `end_task`. A task closes itself with `finish_task(report)`.
-  `list_tasks` shows them, with their steps. Tasks run in lockdown
-  (anything that would ask is refused) and cannot start tasks. The person
-  can open a task and message it; those answers stay in the task unless
-  they send them back. The setting `subagents.max_rounds` caps how many
+  Start several in one step for independent pieces (six may run at once).
+  The main chat and side chats start tasks; a task cannot. A forked task
+  starts knowing the conversation as it stood before this turn (and reads
+  its cached prefix cheaply); `fork=False` starts it from its brief alone.
+  `steps` is its plan: it keeps it with `todo` like you keep yours, adding
+  steps as it goes, and `finish_task` is refused while a step is not done.
+  A task is running, paused or stopped. It pauses by ending its turn (no
+  tool needed): what it said last comes back to you as a report, and you are
+  woken to read it, even if your own turn ended meanwhile. A report is
+  information, not the person's words, and needs no answer. Answer a task's
+  question, or give it more, with `message_task` (a running task reads it at
+  its next step; a paused or stopped one starts again); stop it for good
+  with `end_task`. A task stops itself with `finish_task(report)`.
+  `list_tasks` shows each one's state, plan and what it is doing or said
+  last. Tasks have your permissions; the setting `subagents.lockdown` runs
+  them in lockdown instead (anything that would ask is refused). The person
+  can open a task and message it (those answers stay in the task unless they
+  send them back), pause it (nothing comes back to you), stop it, or make it
+  a side chat of its own. The setting `subagents.max_rounds` caps how many
   times one task may report back before you must ask the person (0, the
   default, for no cap).
-- **Scheduled tasks.** `schedule_task(title, prompt, every_minutes |
-  daily_at | once_at)` starts a fresh task under the main chat at those
-  times; its report comes back there. `cancel_schedule(title)` stops it.
-- **Your plan.** The `todo` tool's latest list is the plan the person sees
-  beside the chat. It is read from the conversation, so it survives a
-  restart and follows an undo.
+- **Scheduled tasks.** `schedule(prompt, when, title)` (the `timekeeper`
+  plugin) starts a fresh task under the main chat at those times ("every day
+  at 08:00"); `schedules()` lists the jobs and `unschedule(title_or_number)`
+  removes one. A scheduled task runs in lockdown, and its report is shown to
+  the person in the main chat without waking you: you see it at your next
+  turn there.
+- **Your plan.** The plan is your last `todo` call in the conversation
+  (`tools.plan(conversation)` reads it); it is the plan the person sees
+  beside the chat. An undo takes it back with the turns, and a copy of the
+  chat keeps it. A task starts with its `steps` as its plan.
 - `python main.py` runs Second Brain with its terminal front end, where
   questions are answered by typing; `python main.py --no-repl` runs it
   headless, logging to the terminal, with nobody to answer questions, so

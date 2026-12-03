@@ -16,7 +16,7 @@ from .router import BadRequest, Relay, check_messages, check_tools, pick_profile
 RETRIES = 2                                    # tries again after a retryable failure, this many times
 
 
-PARAMS = ("temperature", "top_p", "max_output_tokens", "reasoning_effort", "stop")   # kept in params itself
+PARAMS = ("temperature", "top_p", "max_output_tokens", "reasoning_effort", "stop", "context")   # kept in params itself
 RESERVED = ("model", "messages", "tools", "stream", "api_key", "api_base", "base_url")  # set elsewhere, never in extra
 EFFORTS = ("low", "medium", "high")
 
@@ -37,6 +37,8 @@ def _check_param(sdk, name, value):
         raise sdk.Failed("top_p is a number from 0 to 1", "invalid_argument")
     if name == "max_output_tokens" and not (isinstance(value, int) and not isinstance(value, bool) and value > 0):
         raise sdk.Failed("max_output_tokens is a whole number above 0", "invalid_argument")
+    if name == "context" and not (isinstance(value, int) and not isinstance(value, bool) and value >= 1000):
+        raise sdk.Failed("context is a whole number of tokens, 1000 or more (200K is 200000)", "invalid_argument")
     if name == "reasoning_effort" and value not in EFFORTS:
         raise sdk.Failed("reasoning_effort is low, medium or high", "invalid_argument")
     if name == "stop" and not (isinstance(value, str) or (isinstance(value, list)
@@ -62,7 +64,8 @@ class Llm(Plugin):
             "description": ("Profiles by name: {backend: the backend plugin's capability (openai_compat, anthropic), "
                             "provider: a preset of that backend (openai, deepseek, ollama...; optional), model: its model id, "
                             "base_url: a different server address (optional), params: {temperature, max_output_tokens, "
-                            "reasoning_effort, top_p, stop, extra}}."),
+                            "reasoning_effort, top_p, stop, context (the most tokens the model reads: set it when the "
+                            "model's own figure is unknown or too much), extra}}."),
         },
         "default_profile": {"type": "string", 
             "default": "default",
@@ -169,6 +172,34 @@ class Llm(Plugin):
                                     id=str(row.get("id", "")), context=row.get("context") or 0))
         return out
 
+    @capability("llm", label="find how much a model reads")
+    def context(self, sdk, profile: str = "") -> dict:
+        """The most tokens a profile's model reads at once: the profile's own "context" parameter when the
+        person set one, else what its backend lists for the model.
+
+        Args:
+            profile: The profile's name; "" for the default.
+
+        Returns:
+            {"profile": its name, "model": its model, "context": the tokens, 0 when not known, "source": "profile",
+            "model" or ""}.
+        """
+        try:
+            name, prof = pick_profile(sdk.config.read("profiles"), profile, sdk.config.read("default_profile") or "")
+        except BadRequest as exc:
+            raise sdk.Failed(str(exc), "invalid_argument") from None
+        if isinstance(prof["params"].get("context"), int) and prof["params"]["context"] > 0:
+            return {"profile": name, "model": prof["model"], "context": prof["params"]["context"], "source": "profile"}
+        want = prof["provider"] or prof["backend"]
+        rows = [r for r in self.models(sdk) if r["backend"] == prof["backend"] and r["id"] == prof["model"]]
+        for r in sorted(rows, key=lambda r: r["provider"] != want):     # the profile's own provider first
+            try:
+                if int(r.get("context") or 0) > 0:
+                    return {"profile": name, "model": prof["model"], "context": int(r["context"]), "source": "model"}
+            except (TypeError, ValueError):
+                continue
+        return {"profile": name, "model": prof["model"], "context": 0, "source": ""}
+
     @capability("llm", label="list the model profiles")
     def profiles(self, sdk) -> dict:
         """The profiles the person has set up, and which one is the default.
@@ -218,7 +249,7 @@ class Llm(Plugin):
             provider: A preset of that backend (openai, deepseek, ollama...); "" when it has none.
             model: The model id the provider knows it by.
             base_url: A different server address; "" for the provider's own.
-            params: {temperature, max_output_tokens, reasoning_effort, top_p, stop, extra}; None for none.
+            params: {temperature, max_output_tokens, reasoning_effort, top_p, stop, context, extra}; None for none.
             replace: Overwrite a profile of the same name instead of failing.
 
         Returns:
@@ -282,13 +313,14 @@ class Llm(Plugin):
     def set_param(self, sdk, profile: str, name: str, value=None) -> dict:
         """Set one parameter of a profile, or remove it.
 
-        temperature, top_p, max_output_tokens, reasoning_effort and stop are checked and kept
-        in params; any other name goes to params.extra, which is sent to the provider as is.
+        temperature, top_p, max_output_tokens, reasoning_effort, stop and context are checked and kept
+        in params; any other name goes to params.extra, which is sent to the provider as is. context
+        is never sent: it is the most tokens the model reads, for whoever must keep under it.
 
         Args:
             profile: The profile's name; "" for the default profile.
-            name: The parameter: temperature, top_p, max_output_tokens, reasoning_effort, stop, or another
-                name the provider takes.
+            name: The parameter: temperature, top_p, max_output_tokens, reasoning_effort, stop, context, or
+                another name the provider takes.
             value: Its value; None removes the parameter.
 
         Returns:

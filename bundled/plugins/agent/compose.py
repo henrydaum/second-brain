@@ -9,8 +9,45 @@ import json
 
 RESULT_CAP = 8 * 1024                          # characters a tool result may carry inline
 PREVIEW = 1024                                 # characters of a spilled result shown to the model
-CHARS_PER_TOKEN = 4                            # the rough token estimate the compaction hook uses
-SPEAKING = ("UserSaid", "ModelSaid", "ToolAnswered", "CommandRun", "Compacted", "SubagentReturned")   # what someone said; compaction halves these
+CHARS_PER_TOKEN = 4                            # the rough token estimate compaction uses where no count is known
+SUMMARY_ROOM = 2000                            # tokens a summary is allowed for, when deciding how much to fold
+TRANSCRIPT_CAP = 4000                          # characters of one message a summary request carries
+ENDED = {"cancelled": "[Your turn was stopped here.]",       # a turn that did not complete, as the model reads it
+         "blocked": "[Your turn stopped here: it took too many steps.]",
+         "error": "[Your turn stopped here: something went wrong.]"}
+SPEAKING = ("UserSaid", "ModelSaid", "ToolAnswered", "CommandRun", "Compacted", "SubagentReturned")   # what someone said
+
+
+# --- what wants an answer ----------------------------------------------------------------------
+
+def wants_answer(node):
+    """Whether a node asks the agent for an answer: the person's words (not a hook's note), or a task's
+    report that is not quiet. The one definition the loop (words that came mid-turn) and the driver
+    (is anything left to answer?) share."""
+    body = node.get("body") or {}
+    return (node["kind"] == "UserSaid" and not body.get("hook")) or \
+        (node["kind"] == "SubagentReturned" and not body.get("quiet"))
+
+
+def unanswered(nodes):
+    """Whether something in the nodes wants an answer after the last one given. An answer is a whole
+    reply in text, or a turn that stopped short (a stopped turn waits for something new): but words that
+    came after the stop was asked for ("stopped_at": the turn may take a moment to end) still want one."""
+    stopped_at = None
+    for node in reversed(nodes):
+        body = node.get("body") or {}
+        if wants_answer(node) and (stopped_at is None or (node.get("at") or 0) > stopped_at):
+            return True
+        if node["kind"] == "ModelSaid" and not body.get("tool_calls") and not body.get("interrupted") \
+                and body.get("stop") != "max_tokens":
+            return False
+        if node["kind"] == "TurnEnded" and body.get("reason") != "completed":
+            if stopped_at is not None or not body.get("stopped_at"):
+                return False
+            stopped_at = body["stopped_at"]
+        elif node["kind"] == "TurnBegan" and stopped_at is not None:
+            return False                                # the stopped turn's own words were answered by the stop
+    return False
 
 
 # --- tools -----------------------------------------------------------------------------------
@@ -62,9 +99,11 @@ def messages(nodes):
 
     UserSaid -> user; ModelSaid -> assistant (with its tool_calls); ToolAnswered -> tool;
     CommandRun -> a user-role note when the command is shown to the model; Compacted -> a
-    system note with the summary; SubagentReturned -> a user-role note (report_note); the main agent's
-    words to a task (UserSaid "from" agent) carry their preface, or a label; ContextNoted -> a
-    user-role "<context>" note; everything else is skipped. A ModelSaid's reasoning text is never
+    user-role note with the summary (a system one would move into the system text, and the
+    provider's cache with it); a ToolAnswered's hook notes (after_tool) follow its result; SubagentReturned -> a user-role note (report_note); the main agent's
+    words to a task (UserSaid "from" agent or schedule) carry their preface, or a label; ContextNoted -> a
+    user-role "<context>" note; a TurnEnded that did not complete -> a user-role note saying the turn
+    stopped there (so a message after a stop reads as "go on"); everything else is skipped. A ModelSaid's reasoning text is never
     sent back; its "replay" (a backend's opaque data, e.g. signed thinking) rides on its message.
 
     Args:
@@ -75,9 +114,9 @@ def messages(nodes):
         kind, body = node["kind"], node["body"]
         if kind == "UserSaid":
             text = body["text"]
-            if body.get("from") == "agent":              # the main agent's words to one of its tasks
+            if body.get("from") in ("agent", "schedule"):   # the main agent's (or a schedule's) words to a task
                 text = (str(body["preface"]) + "\n\n" + text) if body.get("preface") else \
-                    "[a message from the main agent]\n" + text
+                    f"[a message from {'the main agent' if body['from'] == 'agent' else 'a schedule'}]\n" + text
             if body.get("attachments"):
                 text += "\n[attached: " + ", ".join(str(a) for a in body["attachments"]) + "]"
             out.append({"role": "user", "content": text})
@@ -90,6 +129,8 @@ def messages(nodes):
             out.append(m)
         elif kind == "ToolAnswered":
             content = body["error"] if body.get("error") else render(body["result"])
+            if body.get("notes"):
+                content += "".join("\n\n" + str(n) for n in body["notes"])
             at = next((i + 1 for i in range(len(out) - 1, -1, -1)          # straight after the assistant message that
                        if any(c.get("id") == body["call_id"] for c in out[i].get("tool_calls") or [])), len(out))
             while at < len(out) and out[at]["role"] == "tool":              # made the call (and its other answers), even
@@ -103,17 +144,23 @@ def messages(nodes):
                 note += "\n" + str(body["output"])
             out.append({"role": "user", "content": note})
         elif kind == "Compacted":
-            out.append({"role": "system", "content": "[earlier in this conversation, summarized]\n" + body["summary"]})
+            out.append({"role": "user", "content": summary_note(body["summary"])})
         elif kind == "SubagentReturned":
             out.append({"role": "user", "content": report_note(body)})
         elif kind == "ContextNoted" and body.get("text"):
             out.append({"role": "user", "content": context_note(body["text"])})
+        elif kind == "TurnEnded" and body.get("reason") in ENDED:
+            out.append({"role": "user", "content": ENDED[body["reason"]]})
     return out
 
 
 def report_note(body):
     """The user-role message a task's report becomes: framed as information, not the person's words."""
     name = " ".join(f"task {body.get('number') or ''}".split()) + f" \"{body.get('title') or ''}\""
+    if body.get("quiet"):
+        how = "finished" if body.get("final") else f"paused: {body['failed']}" if body.get("failed") else "paused"
+        return (f"[Scheduled {name} {how}, and the person was shown this report. It is for them; it needs nothing "
+                f"from you unless they ask.]\n{body['report']}")
     if body.get("final"):
         how = "finished, and this is its final report"
     elif body.get("failed"):
@@ -122,6 +169,12 @@ def report_note(body):
         how = "paused and reported; if it asked you something, answer with message_task"
     return (f"[{name} {how}. This is information for you, not the person's words; it needs no reply to the "
             f"task unless it asked for one.]\n{body['report']}")
+
+
+def summary_note(summary):
+    """The user-role message a Compacted node becomes."""
+    return ("[Earlier in this conversation, summarized: the messages it stands for are kept, but you no "
+            "longer see them.]\n" + summary)
 
 
 def context_note(text):
@@ -147,12 +200,79 @@ def tokens(msgs):
     return total // CHARS_PER_TOKEN
 
 
-def transcript(nodes):
-    """The nodes as plain text, one line each, for a summary request (context notes left out)."""
+def transcript(nodes, cap=TRANSCRIPT_CAP):
+    """The nodes as plain text for a summary request, one entry per message (context notes left out),
+    each cut to cap characters (its start and end kept)."""
     lines = []
     for m in messages([n for n in nodes if n["kind"] != "ContextNoted"]):
-        lines.append(f"{m['role']}: {m['content']}" + (f" [calls: {json.dumps(m['tool_calls'])}]" if m.get("tool_calls") else ""))
-    return "\n".join(lines)
+        text = str(m["content"] or "")
+        if m.get("tool_calls"):
+            text += " [calls: " + json.dumps(m["tool_calls"], ensure_ascii=False) + "]"
+        if len(text) > cap:
+            text = text[: cap * 3 // 4] + f"\n... [{len(text) - cap} characters left out] ...\n" + text[-cap // 4:]
+        lines.append(f"{m['role']}: {text}")
+    return lines
+
+
+# --- compaction ----------------------------------------------------------------------------------
+
+def size(nodes, msgs, tools):
+    """About how many tokens a model call with these messages and tools reads: the last model call's
+    input tokens as its provider counted them, when it was made after the last compaction, plus a
+    guess (characters / 4) for what came since; else the guess for everything.
+
+    Args:
+        nodes: The conversation's nodes, folded (what msgs were made from).
+        msgs: The messages about to be sent, the system message first.
+        tools: The tool list about to be sent.
+    """
+    compacted = max((n.get("at") or 0 for n in nodes if n["kind"] == "Compacted"), default=0)
+    for i in range(len(nodes) - 1, -1, -1):
+        node = nodes[i]
+        if node["kind"] != "ModelSaid":
+            continue
+        used = int((node["body"].get("usage") or {}).get("input_tokens") or 0)
+        if used > 0 and (node.get("at") or 0) > compacted:
+            return used + tokens(messages(nodes[i:]))
+        break
+    return tokens(msgs) + len(json.dumps(tools, ensure_ascii=False)) // CHARS_PER_TOKEN
+
+
+def fold_point(nodes, keep=None, upto=None):
+    """Where to cut the nodes for compaction: nodes[:p] are summarized, nodes[p:] kept, p at most upto
+    (so nodes[upto] is kept: the request a turn answers). None when nothing can be folded.
+
+    The cut is clean: the kept part does not start inside a tool call (every call the folded part
+    makes is answered in it), the folded part has something new (not only an earlier summary) and the
+    kept part something said. Of the clean cuts, the earliest that keeps at most 'keep' tokens (a
+    guess); the latest clean one when none does; about half when keep is None.
+    """
+    est = [tokens(messages([n])) for n in nodes]
+    if keep is None:
+        keep = sum(est) // 2
+    clean, open_calls, new = [], set(), False
+    for p in range(1, len(nodes) if upto is None else min(len(nodes), upto + 1)):
+        node = nodes[p - 1]
+        body = node.get("body") or {}
+        if node["kind"] == "ModelSaid":
+            open_calls |= {c.get("id") for c in body.get("tool_calls") or []}
+        elif node["kind"] == "ToolAnswered":
+            open_calls.discard(body.get("call_id"))
+        new = new or (node["kind"] in SPEAKING and node["kind"] != "Compacted")
+        if new and not open_calls and nodes[p]["kind"] not in ("ToolCalled", "ToolAnswered") \
+                and any(n["kind"] in SPEAKING for n in nodes[p:]):
+            clean.append(p)
+    if not clean:
+        return None
+    return next((p for p in clean if sum(est[p:]) <= keep), clean[-1])
+
+
+def covers(nodes, p):
+    """The Compacted body's "covers" [first, last] for folding nodes[:p]: node ids on the raw path (an
+    earlier summary among them stands for its own span, so its span's ends are used)."""
+    first, last = nodes[0], nodes[p - 1]
+    return [first["body"]["covers"][0] if first["kind"] == "Compacted" else first["id"],
+            last["body"]["covers"][1] if last["kind"] == "Compacted" else last["id"]]
 
 
 # --- tool results ------------------------------------------------------------------------------

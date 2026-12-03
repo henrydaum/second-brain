@@ -4,7 +4,7 @@ Each note is a plain Markdown file in <workspace>/memory/, named after its topic
 (memory/henrys-editor.md), so the person can read, edit or delete them as they like. Its first
 line says what the note is for; the rest is whatever the agent wrote down.
 
-The model sees an index of the notes in its system prompt (file name and first line, at most
+The model sees an index of the notes in its context note (file name and first line, at most
 INDEX_LINES of them). That text changes only when a note is added, removed or renamed, or its
 first line changes - appending to a note leaves it as it was - so the provider's prompt cache
 keeps hitting. The notes themselves are read on demand with recall.
@@ -18,7 +18,7 @@ from threading import Lock
 from kernel import Plugin, capability
 
 FOLDER = "memory"                 # in the workspace
-INDEX_LINES = 30                  # notes named in the system prompt; recall() lists them all
+INDEX_LINES = 30                  # notes named in the context note; recall() lists them all
 FIRST_LINE_CAP = 100              # characters of a note's first line shown in the index
 READ_CAP = 20_000                 # characters of one note that recall answers
 SEARCH_HITS = 50                  # matching lines recall answers
@@ -34,9 +34,11 @@ class Memory(Plugin):
 
     # --- the prompt ------------------------------------------------------------------------
 
-    @capability("memory", kind="prompt", where="system", label="list the agent's notes")
+    @capability("memory", kind="prompt", where="context", label="list the agent's notes")
     def index(self, sdk, conversation: str) -> str:
-        """The notes the agent has, one line each, for the system prompt; stable while they are."""
+        """The notes the agent has, one line each, for the context note: it is in the conversation, not the system
+        prompt, so a note written mid-conversation adds a new context note instead of changing the system
+        prompt (and losing every conversation's cached prefix)."""
         notes = self._notes(sdk)
         if not notes:
             return (f"Memory: you have no notes yet. remember(topic, text) keeps one in {FOLDER}/ in the "
@@ -57,7 +59,7 @@ class Memory(Plugin):
         Use it when you learn something worth knowing next time: who the person is and how
         they like to work, a decision and why it was made, where things are, what is in
         flight. One note per topic; add to it rather than starting a new one when the topic
-        exists (your notes are listed in the system prompt). Write plain lines a person can
+        exists (your notes are listed in the <context> note). Write plain lines a person can
         read, e.g. "- Henry reviews diffs himself before anything is committed."
         A new note starts with the line "# <topic>", which is how it is listed; start text
         with your own "# ..." line to say better what the note is for.

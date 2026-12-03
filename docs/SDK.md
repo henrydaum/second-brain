@@ -1254,7 +1254,7 @@ you care about happened through the SDK, an observer hears it.
 from kernel import Plugin, observe
 
 
-class Drawer(Plugin):                     # the bundled files plugin is this, grown up
+class Drawer(Plugin):                     # the bundled file_tracker plugin is this, grown up
     name = "drawer"
     description = "Remembers which files each conversation touched."
     requires = ["db"]

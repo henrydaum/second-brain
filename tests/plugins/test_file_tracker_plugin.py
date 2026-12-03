@@ -1,4 +1,4 @@
-"""The bundled files plugin (bundled/plugins/files): which files each turn changed, heard with @observe.
+"""The bundled file_tracker plugin (bundled/plugins/file_tracker): which files each turn changed, heard with @observe.
 
 Plugin tests (see tests/README.md): a write, a delete and a command inside a turn are listed under
 that turn and summed along the conversation's path, so a fork keeps only the turns it shares and an
@@ -52,7 +52,7 @@ def turn(life, c, text, *work, answer=""):
 
 def listed(life, c, count, **kw):
     for _ in range(200):                                       # observers hear after the fact, on a thread of their own
-        got = call(life, "files.list", c, **kw)
+        got = call(life, "file_tracker.list", c, **kw)
         if len(got) >= count:
             return got
         time.sleep(0.02)
@@ -64,7 +64,7 @@ def names(entries):
 
 
 def test_changes_are_listed_by_turn_and_summed_along_the_path(life):
-    assert {p["name"]: p["state"] for p in life.list()}["files"] == "active"
+    assert {p["name"]: p["state"] for p in life.list()}["file_tracker"] == "active"
     c = call(life, "conversations.create", "work")
     call(life, "fs.write", "untagged.txt", "the person's own")         # no turn: not the agent's work
     first = turn(life, c, "write a note",
@@ -78,7 +78,7 @@ def test_changes_are_listed_by_turn_and_summed_along_the_path(life):
     got = listed(life, c, 2)
     assert names(got) == {"a.txt": ("deleted", "fs"), "made.txt": ("changed", "command")}
     assert got[0]["turns"] == [first[0], second[0]] and got[0]["calls"] == ["call-0"]
-    assert names(call(life, "files.list", c, turn=first[0])) == {"a.txt": ("changed", "fs")}
+    assert names(call(life, "file_tracker.list", c, turn=first[0])) == {"a.txt": ("changed", "fs")}
 
     (paths.WORKSPACE.path / "docs").mkdir()
     (paths.WORKSPACE.path / "docs" / "plan.md").write_text("the plan")
@@ -87,17 +87,19 @@ def test_changes_are_listed_by_turn_and_summed_along_the_path(life):
     got = listed(life, c, 3)
     assert names(got) == {"a.txt": ("deleted", "fs"), "made.txt": ("changed", "command"),
                           "plan.md": ("mentioned", "")}                   # named only: a change outranks it
-    assert names(call(life, "files.list", c, turn=third[0])) == {"made.txt": ("mentioned", ""),
+    assert names(call(life, "file_tracker.list", c, turn=third[0])) == {"made.txt": ("mentioned", ""),
                                                                  "plan.md": ("mentioned", "")}   # that turn named both
 
     child = call(life, "conversations.fork", c, at=first[1])           # shares the first turn only
-    assert names(call(life, "files.list", child)) == {"a.txt": ("changed", "fs")}
+    assert names(call(life, "file_tracker.list", child)) == {"a.txt": ("changed", "fs")}
     call(life, "conversations.undo", c, first[1])                      # the later turns are undone: their files go
-    assert names(call(life, "files.list", c)) == {"a.txt": ("changed", "fs")}
+    assert names(call(life, "file_tracker.list", c)) == {"a.txt": ("changed", "fs")}
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
 def test_undo_puts_back_only_what_the_undone_turns_changed(life):
+    if {p["name"]: p["state"] for p in life.list()}.get("vcs") != "active":
+        pytest.skip("needs the vcs plugin, which puts the files back")
     ws = paths.WORKSPACE.path
     c = call(life, "conversations.create", "mine", meta={"kind": "main"})
     other = call(life, "conversations.create", "another")

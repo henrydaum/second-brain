@@ -1,7 +1,6 @@
 """The bundled timekeeper plugin (bundled/plugins/timekeeper): scheduled agent work, on the real
-bundled tree. Schedules are read from plain words; a due job runs one turn in a
-conversation of its own and moves on to its next run; a job is unattended, so what would need
-approval is refused (lockdown), never asked.
+bundled tree. Schedules are read from plain words; a due job starts a fresh task under the main
+chat (through subagents) and moves on to its next run.
 
 Plugin tests (see tests/README.md): the timekeeper's main paths end to end. The tick is called the
 way its timer calls it (Chain("plugin")), with a "now" in the future instead of a wait.
@@ -147,3 +146,17 @@ def test_unschedule_by_number_or_title(life):
         call(life, "timekeeper.schedule", "say hi", "whenever")
     call(life, "timekeeper.unschedule", "1")
     assert call(life, "timekeeper.schedules") == "Nothing is scheduled."
+
+
+def test_a_due_job_starts_a_fresh_task_under_the_main_chat(life):
+    call(life, "timekeeper.schedule", "say hi", "every 2h", "Greeter")
+    later = jobs(life)[0]["next_run"] + 1
+    assert tick(life, later) == [{"title": "Greeter", "result": "started as task 1"}]
+    main = call(life, "agent.main")
+    [task] = call(life, "subagents.tasks", main)
+    assert task["title"] == "Greeter" and task["scheduled"]
+    info = call(life, "conversations.info", task["task"])
+    assert info["forked_at"] == "" and info["meta"]["kind"] == "task"      # fresh: not a fork of the main chat
+    [job] = call(life, "timekeeper.jobs_list")
+    assert job["task"] == task["task"] and job["next_run"] > later
+    assert tick(life, later) == []                                         # not due again until its next run

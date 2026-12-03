@@ -414,31 +414,59 @@ class Tools(Plugin):
         """Keep the plan for this conversation: send the WHOLE list every time (it replaces the last).
 
         Use it for work of several steps: write the steps, mark one "doing" while you
-        work on it, and "done" when it is finished. [] clears the plan. The person sees it
-        beside the chat, as you last sent it.
+        work on it, and "done" when it is finished; add steps as you find them. [] clears the
+        plan. The person sees it beside the chat, as you last sent it.
 
         Args:
             items: The steps in order, each {"text": "...", "status": "todo" | "doing" | "done"}.
         """
-        if not isinstance(items, list):
-            raise sdk.Failed('items must be a list of {"text", "status"}', "invalid_argument")
-        plan = []
-        for i, item in enumerate(items, 1):
-            if isinstance(item, str):
-                item = {"text": item}
-            if not isinstance(item, dict) or not isinstance(item.get("text"), str) or not item["text"].strip():
-                raise sdk.Failed(f'item {i} needs a "text"', "invalid_argument")
-            status = str(item.get("status") or "todo").strip().lower()
-            if status not in STATUSES:
-                raise sdk.Failed(f'item {i}: status must be "todo", "doing" or "done", not "{status}"',
-                                 "invalid_argument")
-            plan.append({"text": " ".join(item["text"].split()), "status": status})
+        try:
+            plan = _plan_items(items)
+        except ValueError as exc:
+            raise sdk.Failed(str(exc), "invalid_argument") from None
         if not plan:
             return "The plan is empty."
         done = sum(1 for p in plan if p["status"] == "done")
         lines = [f"Plan ({done} of {len(plan)} done):"]
         lines += [f"{STATUSES[p['status']]} {p['text']}" for p in plan]
         return "\n".join(lines)
+
+    @capability("tools", label="read a conversation's plan")
+    def plan(self, sdk, conversation: str) -> list:
+        """A conversation's plan as its last todo call on its path kept it, so an undo takes it back and a
+        copy keeps it. Before any todo there: the plan it began with (its meta "plan": a task's steps). A
+        task forked from a chat does not take that chat's plan.
+
+        Args:
+            conversation: The conversation's id.
+
+        Returns:
+            [{text, status}], status todo, doing or done; [] when it has none.
+        """
+        info = sdk.conversations.info(conversation)
+        nodes = sdk.conversations.read(conversation, folded=False)     # a compaction folds nothing away here
+        start = info.get("forked_at") if info["meta"].get("kind") == "task" else None
+        ids = [n["id"] for n in nodes]
+        if start in ids:
+            nodes = nodes[ids.index(start) + 1:]
+        kept, waiting = [], {}                   # the todo calls answered without an error, oldest first
+        for node in nodes:                       # (an answer pairs with the latest call of its id: ids repeat)
+            body = node["body"]
+            if node["kind"] == "ToolCalled":
+                waiting[body.get("call_id")] = body if body.get("tool") in ("todo", "tools__todo") else None
+            elif node["kind"] == "ToolAnswered" and waiting.get(body.get("call_id")) is not None:
+                if not body.get("error"):
+                    kept.append(waiting[body.get("call_id")])
+                waiting[body.get("call_id")] = None
+        for body in reversed(kept):
+            try:
+                return _plan_items((body.get("args") or {}).get("items"))
+            except ValueError:
+                continue
+        try:
+            return _plan_items(info["meta"].get("plan") or [])
+        except ValueError:
+            return []
 
     @capability("tools", kind="tool", label="read from the database")
     def sql_query(self, sdk, sql: str, params: list | None = None) -> str:
@@ -477,3 +505,20 @@ def _cell(value) -> str:
         return "NULL"
     text = str(value).replace("\n", "\\n")
     return text if len(text) <= 200 else text[:200] + "..."
+
+
+def _plan_items(items):
+    """A todo list, checked: [{text, status}]. ValueError says what is wrong."""
+    if not isinstance(items, list):
+        raise ValueError('items must be a list of {"text", "status"}')
+    plan = []
+    for i, item in enumerate(items, 1):
+        if isinstance(item, str):
+            item = {"text": item}
+        if not isinstance(item, dict) or not isinstance(item.get("text"), str) or not item["text"].strip():
+            raise ValueError(f'item {i} needs a "text"')
+        status = str(item.get("status") or "todo").strip().lower()
+        if status not in STATUSES:
+            raise ValueError(f'item {i}: status must be "todo", "doing" or "done", not "{status}"')
+        plan.append({"text": " ".join(item["text"].split()), "status": status})
+    return plan

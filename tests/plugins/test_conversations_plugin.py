@@ -29,7 +29,7 @@ RECORDER = '''
         def on_load(self, sdk):
             self.seen = []
 
-        @capability("recorder", kind="hook", points=["UserSaid", "TurnEnded", "before_model"], order=50)
+        @capability("recorder", kind="hook", points=["UserSaid", "TurnEnded", "after_tool"], order=50)
         def on_event(self, sdk, event):
             self.seen.append({"point": event.get("point"), "kind": (event.get("node") or {}).get("kind"),
                               "scope": sdk.context.get("conversation"), "depth": (event.get("phase") or {}).get("depth")})
@@ -245,8 +245,8 @@ def test_hooks_fire_after_the_append_under_the_conversation_scope(life, logfile)
     seen = call(life, "recorder.events")
     assert [(e["point"], e["kind"], e["scope"], e["depth"]) for e in seen] == [
         ("UserSaid", "UserSaid", c, 1), ("TurnEnded", "TurnEnded", c, 3)]
-    out = call(life, "conversations.fire", "before_model", {"conversation": c, "messages": []})
-    assert [o for o in out if o is not None] == ["recorder saw before_model"]   # other hooks (the agent's) answer None
+    out = call(life, "conversations.fire", "after_tool", {"conversation": c, "result": "ok"})
+    assert [o for o in out if o is not None] == ["recorder saw after_tool"]   # other hooks (the agent's) answer None
     reader, got = watching(life, "recorder", c, "hook_failed")
     assert call(life, "conversations.fire", "before_tool", {"conversation": c}) == []    # a hook that raises breaks nothing,
     reader.join(15)                                                                       # and the followers are told

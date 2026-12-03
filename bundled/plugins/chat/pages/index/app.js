@@ -1,4 +1,4 @@
-// The chat page, at /agent: a centre column with a side panel on each side, empty for now. The buttons at the top
+// The chat page, at /chat: a centre column with a side panel on each side, empty for now. The buttons at the top
 // of the centre show and hide the side panels. On a wide screen a panel is a column, and which are shown is kept
 // (sb.keep) across reloads. Narrower than 70rem the right panel lies over the centre as a sheet; on a phone (under
 // 48rem) both do. A sheet starts closed, one is open at a time, and a tap beside it or Escape closes it.

@@ -3,8 +3,11 @@ Loads the real bundled tree on a scratch data folder, with a scripted model back
 
 Plugin tests (see tests/README.md): words said while a turn runs are answered, not dropped; a task works in
 the background and its report reaches the conversation that started it and wakes it; the agent can answer a
-task and the task can finish itself; the back and forth stops at max_rounds (tenet 8: the backend is a member
-of the kind llm_backend).
+task and the task can finish itself, but not before its plan is done; the back and forth stops at
+max_rounds; a scheduled task's report wakes no one; a stopped turn goes on at the next message; tasks run
+in lockdown when set. The loop: a transcript too long for the model is summarized, never lost; after_tool
+hooks change what the model reads of a tool's answer; a reply cut off at its length limit runs no tool
+call and goes on (tenet 8: the backend and the hook are members of kinds).
 """
 import textwrap
 import time
@@ -19,9 +22,14 @@ from kernel.security import Chain
 # A model that answers from the last message it is sent: "slow" streams for a while; "TASK", "ASK" and "PESTER"
 # start a task that reports once, asks a question and then finishes, or asks forever; tools' answers are
 # acknowledged; anything else is echoed. The context note (the date, the mode) is not what was said.
+# It reads at most READS tokens (the system text and the tools too, about 8000), counted as characters / 4,
+# and says so as Anthropic does; "LONG" messages are answered "noted"; a summary request is answered at once.
 SCRIPTED = '''
+    import json
     import time
     from kernel import Plugin, capability
+
+    READS = 14000
 
     def start(title, prompt):
         return "", [{"id": "c1", "name": "start_task", "args": {"title": title, "prompt": prompt}}]
@@ -32,13 +40,43 @@ SCRIPTED = '''
     class Scripted(Plugin):
         name = "scripted"
 
+        def on_load(self, sdk):
+            self.too_long = 0
+
+        @capability("scripted")
+        def errors(self, sdk):
+            return self.too_long
+
         @capability("scripted", kind="llm_backend", display_name="Scripted")
         def chat(self, sdk, request):
+            system = [m for m in request["messages"] if m["role"] == "system"]
+            if system and system[0]["content"].startswith("You are writing the memory"):
+                yield {"type": "done", "text": "SUMMARY of what came before", "tool_calls": [], "usage": {}}
+                return
+            read = (sum(len(str(m.get("content") or "")) + len(json.dumps(m.get("tool_calls") or []))
+                        for m in request["messages"]) + len(json.dumps(request.get("tools") or []))) // 4
+            if read > READS:
+                self.too_long += 1
+                raise sdk.Failed(f"prompt is too long: {read} tokens > {READS} maximum", "context_limit")
             last = [m for m in request["messages"] if m["role"] != "assistant"
                     and not str(m.get("content") or "").startswith("<context>")][-1]
             said = str(last.get("content") or "")
-            calls = []
-            if last["role"] == "tool":
+            calls, stop = [], "end"
+            if last["role"] == "tool" and "checked by the hook" in said:
+                text = "saw the note"
+            elif said.startswith("[Your reply was cut off"):
+                text = "carried on"
+            elif said.startswith("CUT"):
+                text, calls, stop = "half a", [{"id": "c9", "name": "todo", "args": {}}], "max_tokens"
+            elif said.startswith("LONG"):
+                text = "noted"
+            elif said.startswith("TODO"):
+                text, calls = tool("todo", items=[{"text": "one", "status": "todo"}])
+            elif last["role"] == "tool" and "not done: step one" in said:
+                text, calls = tool("todo", items=[{"text": "step one", "status": "done"}])
+            elif last["role"] == "tool" and "1 of 1 done" in said:
+                text, calls = tool("finish_task", report="planned and done")
+            elif last["role"] == "tool":
                 text = ("started it" if "Started task" in said else "stopping here" if "most allowed" in said
                         else "sent" if "Sent to task" in said else "bye" if "Finished" in said else "ok")
             elif "final report" in said:
@@ -55,6 +93,17 @@ SCRIPTED = '''
                 text, calls = start("Asker", "ask me something")
             elif said.startswith("PESTER"):
                 text, calls = start("Pest", "keep asking")
+            elif said.startswith("PLAN"):
+                text, calls = "", [{"id": "c1", "name": "start_task", "args": {"title": "Planner", "prompt": "plan work",
+                                                                               "steps": ["step one"]}}]
+            elif said == "go on" and any("was stopped here" in str(m.get("content")) for m in request["messages"]):
+                text = "going on"
+            elif said.endswith("run a command"):
+                text, calls = tool("run_command", command="echo hi")
+            elif said.startswith("RUN"):
+                text, calls = start("Runner", "run a command")
+            elif said.endswith("plan work"):
+                text, calls = tool("finish_task", report="too early")
             elif said.endswith("look for the number"):
                 text = "found 42"
             elif said.endswith("ask me something"):
@@ -69,26 +118,50 @@ SCRIPTED = '''
                 for _ in range(10):
                     time.sleep(0.1)
                     yield {"type": "text", "delta": "."}
-            yield {"type": "done", "text": text, "tool_calls": calls, "usage": {}, "model": "scripted-1"}
+            yield {"type": "done", "text": text, "tool_calls": calls, "usage": {"input_tokens": read},
+                   "model": "scripted-1", "stop": stop}
+'''
+
+# An after_tool hook: one todo call's answer is replaced, and a note added after it.
+HOOK = '''
+    from kernel import Plugin, capability
+
+    class Checker(Plugin):
+        name = "checker"
+        requires = ["conversations"]
+
+        @capability("checker", kind="hook", points=["after_tool"])
+        def check(self, sdk, event):
+            if event["tool"] == "todo" and (event["args"].get("items") or [{}])[0].get("text") == "one":
+                return {"result": "replaced", "note": "checked by the hook"}
 '''
 
 
-@pytest.fixture
-def life(tmp_path, logfile, monkeypatch):
+def boot(tmp_path, monkeypatch, **settings):
     paths.relocate(tmp_path / "data")                         # no bundled=: the real bundled plugins load
     paths.ensure_layout()
     monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
     store.write("settings", {"kernel.approval_mode": "yolo", "subagents.max_rounds": 2,
-                             "llm.profiles": {"default": {"backend": "scripted", "model": "scripted-1", "params": {}}}})
+                             "llm.profiles": {"default": {"backend": "scripted", "model": "scripted-1", "params": {}}},
+                             **settings})
     folder = paths.WORKSPACE.path / "plugins"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "scripted.py").write_text(textwrap.dedent(SCRIPTED))
-    d = Dispatcher()
+    (folder / "checker.py").write_text(textwrap.dedent(HOOK))
+    asked = []
+    d = Dispatcher(answerer=lambda dialog: asked.append(dialog.question) or "no")
     life = Lifecycle(d)
+    life.asked = asked
     life.start()
+    return life
+
+
+@pytest.fixture
+def life(tmp_path, logfile, monkeypatch):
+    life = boot(tmp_path, monkeypatch)
     yield life
     life.stop()
-    d.close()
+    life.dispatcher.close()
 
 
 def call(life, method, *args, **kwargs):
@@ -120,6 +193,18 @@ def test_words_said_while_a_turn_runs_are_answered(life):
     assert said(life, c)[0] == "re: slow" and said(life, c)[-1] == "re: and this"
 
 
+def test_a_stopped_turn_goes_on_at_the_next_message(life):
+    c = call(life, "conversations.create", "chat")
+    call(life, "agent.say", c, "slow")
+    settle(life, lambda: call(life, "agent.status", c)["running"])
+    assert call(life, "agent.stop", c)
+    settle(life, lambda: not call(life, "agent.status", c)["running"])
+    ends = [n["body"]["reason"] for n in call(life, "conversations.read", c) if n["kind"] == "TurnEnded"]
+    assert ends == ["cancelled"] and not call(life, "agent.status", c)["queued"]
+    call(life, "agent.say", c, "go on")                       # the message is the unpause; the model reads the stop
+    settle(life, lambda: "going on" in said(life, c))
+
+
 def test_a_task_reports_back_and_wakes_its_parent(life):
     c = call(life, "conversations.create", "chat")
     call(life, "agent.say", c, "TASK please")
@@ -140,7 +225,7 @@ def test_the_agent_answers_a_task_and_the_task_finishes(life):
     call(life, "agent.say", c, "ASK please")
     settle(life, lambda: "all done" in said(life, c))
     [task] = call(life, "subagents.tasks", c)
-    assert (task["state"], task["why"], task["ended_by"]) == ("ended", "finished", "task")
+    assert (task["state"], task["why"], task["stopped_by"]) == ("stopped", "finished", "task")
     back = [n["body"] for n in call(life, "conversations.read", c) if n["kind"] == "SubagentReturned"]
     assert [(b["report"], b["final"]) for b in back] == [("which folder?", False), ("done in docs", True)]
     words = [n["body"] for n in call(life, "conversations.read", task["task"]) if n["kind"] == "UserSaid"]
@@ -155,3 +240,116 @@ def test_the_back_and_forth_stops_at_max_rounds(life):
     assert len(back) == 2                                      # max_rounds is 2: the second report is not answered
     [task] = call(life, "subagents.tasks", c)
     assert task["state"] == "paused"
+
+
+def test_a_task_finishes_only_when_its_plan_is_done(life):
+    c = call(life, "conversations.create", "chat")
+    call(life, "agent.say", c, "PLAN please")
+    settle(life, lambda: "all done" in said(life, c))
+    [task] = call(life, "subagents.tasks", c)
+    assert (task["state"], task["why"], task["plan"]) == ("stopped", "finished", [{"text": "step one", "status": "done"}])
+    answers = [n["body"] for n in call(life, "conversations.read", task["task"]) if n["kind"] == "ToolAnswered"]
+    assert "not done: step one" in answers[0]["error"]           # the first finish_task, refused
+    back = [n["body"] for n in call(life, "conversations.read", c) if n["kind"] == "SubagentReturned"]
+    assert [(b["report"], b["final"]) for b in back] == [("planned and done", True)]
+
+
+def test_a_scheduled_tasks_report_wakes_no_one(life):
+    main = call(life, "agent.main")
+    made = call(life, "subagents.start", "Morning numbers", "look for the number")
+    settle(life, lambda: any(n["kind"] == "SubagentReturned" for n in call(life, "conversations.read", main)))
+    [back] = [n["body"] for n in call(life, "conversations.read", main) if n["kind"] == "SubagentReturned"]
+    assert back["quiet"] and back["report"] == "found 42" and back["child"] == made["task"]
+    time.sleep(1.5)                                            # past the relay tick that would have woken it
+    assert said(life, main) == [] and not call(life, "agent.status", main)["running"]
+    [task] = call(life, "subagents.tasks", main)
+    assert task["scheduled"] and (task["state"], task["why"]) == ("paused", "ready")
+
+
+@pytest.mark.parametrize("locked", [True, False])
+def test_tasks_run_in_lockdown_when_set(tmp_path, logfile, monkeypatch, locked):
+    life = boot(tmp_path, monkeypatch, **{"kernel.approval_mode": "ask", "subagents.lockdown": locked})
+    try:
+        c = call(life, "conversations.create", "chat")
+        call(life, "agent.say", c, "RUN please")
+        settle(life, lambda: call(life, "subagents.tasks", c) and
+               call(life, "subagents.tasks", c)[0]["state"] == "paused")
+        task = call(life, "subagents.tasks", c)[0]["task"]
+        [answer] = [n["body"] for n in call(life, "conversations.read", task) if n["kind"] == "ToolAnswered"]
+        if locked:                                             # refused without a word to the person
+            assert "lockdown" in answer["error"] and life.asked == []
+        else:                                                  # asked, as the main agent's turn would be
+            assert answer["error"] and life.asked
+    finally:
+        life.stop()
+        life.dispatcher.close()
+
+
+def test_a_transcript_too_long_is_summarized_and_nothing_is_lost(life):
+    c = call(life, "conversations.create", "chat")
+    texts = [f"LONG {i} " + "x" * 16000 for i in range(3)]          # 4000 tokens each; the model reads 14000
+    for i, text in enumerate(texts):
+        call(life, "agent.say", c, text)
+        settle(life, lambda: sum(n["kind"] == "TurnEnded" for n in call(life, "conversations.read", c, folded=False))
+               == i + 1 and not call(life, "agent.status", c)["running"])
+    # the second was too long: the model said so, the first was summarized and the call made again; the
+    # third was summarized ahead of the call, from the limit learned
+    assert call(life, "scripted.errors") == 1
+    ends = [n["body"]["reason"] for n in call(life, "conversations.read", c, folded=False) if n["kind"] == "TurnEnded"]
+    assert ends == ["completed"] * 3
+    every = call(life, "conversations.read", c, folded=False)
+    assert [n["body"]["text"] for n in every if n["kind"] == "UserSaid"] == texts     # nothing deleted
+    assert sum(n["kind"] == "Compacted" for n in every) == 2
+    folded = call(life, "conversations.read", c)
+    assert folded[0]["kind"] == "Compacted" and folded[0]["body"]["summary"] == "SUMMARY of what came before"
+    assert [n["body"]["text"] for n in folded if n["kind"] == "UserSaid"] == texts[-1:]
+
+
+def test_the_person_can_compact_a_conversation(life):
+    c = call(life, "conversations.create", "chat")
+    for text in ("one", "two"):
+        call(life, "agent.say", c, text)
+        settle(life, lambda: ("re: " + text) in said(life, c) and not call(life, "agent.status", c)["running"])
+    done = call(life, "agent.compact", c)
+    assert done == {"compacted": True, "summary": "SUMMARY of what came before"}
+    assert call(life, "conversations.read", c)[0]["kind"] == "Compacted"
+    assert [n["body"]["text"] for n in call(life, "conversations.read", c) if n["kind"] == "UserSaid"] == ["two"]
+    every = call(life, "conversations.read", c, folded=False)
+    assert [n["body"]["text"] for n in every if n["kind"] == "UserSaid"] == ["one", "two"]
+
+
+def test_after_tool_replaces_an_answer_and_adds_a_note(life):
+    c = call(life, "conversations.create", "chat")
+    call(life, "agent.say", c, "TODO please")
+    settle(life, lambda: "saw the note" in said(life, c))
+    [answer] = [n["body"] for n in call(life, "conversations.read", c) if n["kind"] == "ToolAnswered"]
+    assert answer["result"] == "replaced" and answer["notes"] == ["checked by the hook"]
+
+
+def test_a_reply_cut_off_runs_no_tool_and_goes_on(life):
+    c = call(life, "conversations.create", "chat")
+    call(life, "agent.say", c, "CUT please")
+    settle(life, lambda: "carried on" in said(life, c) and not call(life, "agent.status", c)["running"])
+    nodes = call(life, "conversations.read", c)
+    cut = next(n["body"] for n in nodes if n["kind"] == "ModelSaid")
+    assert cut["stop"] == "max_tokens" and cut["tool_calls"] == [] and cut["text"] == "half a"
+    assert not any(n["kind"] == "ToolCalled" for n in nodes)
+    assert any(n["kind"] == "UserSaid" and n["body"].get("hook") for n in nodes)
+
+
+def test_words_said_after_a_stop_still_want_an_answer():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("agent_compose", paths.ROOT_DIR / "bundled/plugins/agent/compose.py")
+    compose = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(compose)
+
+    def node(kind, at, **body):
+        return {"kind": kind, "at": at, "body": body}
+    turn = [node("UserSaid", 1, text="slow"), node("TurnBegan", 2),
+            node("ModelSaid", 5, text="..", tool_calls=[], interrupted=True)]
+    stopped = node("TurnEnded", 6, reason="cancelled", stopped_at=4)
+    assert not compose.unanswered(turn + [stopped])                             # the stop answers what it stopped
+    late = node("UserSaid", 4.5, text="and this")                               # said after Stop, before the turn ended
+    assert compose.unanswered(turn[:2] + [late] + turn[2:] + [stopped])
+    early = node("UserSaid", 3, text="and that")                                # said before Stop: Stop wins
+    assert not compose.unanswered(turn[:2] + [early] + turn[2:] + [stopped])

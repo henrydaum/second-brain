@@ -11,7 +11,7 @@ events `publish` sends (model tokens, tool progress), never stored.
 
 Kinds defined here:
   hook      `def h(self, sdk, event)` with points=[...] (action kinds, or
-            before_model, before_tool, turn_ending) and order.
+            before_tool, after_tool, turn_ending) and order.
   frontend  closed; `show(self, sdk, event)`: where a notice goes. A front end that follows a
             conversation is "showing" it (see showing()); when a turn ends in a conversation no
             front end is showing, every front end gets one {"type": "notice"} event — never the
@@ -27,7 +27,7 @@ from kernel import Plugin, capability, when_closed
 from . import dag
 from .actions import KINDS, derive, make
 
-AGENT_POINTS = ("before_model", "before_tool", "turn_ending")
+AGENT_POINTS = ("before_tool", "after_tool", "turn_ending")
 POINTS = KINDS + AGENT_POINTS
 KEEP = 1000                      # ephemeral items kept per conversation for slow followers
 NOTICE_TEXT = 500                # characters of a turn's final text a notice carries
@@ -43,9 +43,11 @@ class Conversations(Plugin):
     kinds = {
         "hook": {
             "description": "Runs when a conversation changes: def h(self, sdk, event) with points=[...] naming "
-                           "action kinds (UserSaid, TurnEnded...) or before_model, before_tool, "
+                           "action kinds (UserSaid, TurnEnded...) or before_tool, after_tool, "
                            "turn_ending; event is {point, conversation, node, phase} for an action, or what the "
-                           "agent sends. Runs in 'order', then by name; a handler that raises is logged and skipped.",
+                           "agent sends. Runs in 'order', then by name; a handler that raises is logged and skipped. "
+                           "The agent reads replies: before_tool {deny, args}, after_tool {result, note}, "
+                           "turn_ending {send_back}.",
             "params": ["event"],
             "meta": {"points": [], "order": 100},
         },
@@ -112,7 +114,8 @@ class Conversations(Plugin):
         """Keep one value in a conversation's meta, or drop it.
 
         By convention: "kind" ("main", "side" or "task"), "parent" (a task's conversation of origin),
-        "profile" (the llm profile its turns use), "archived" and "done" (true or absent).
+        "profile" (the llm profile its turns use), "archived" (true or absent), "plan" (the todo tool's
+        list); the subagents plugin keeps a task's "stopped", "held", "scheduled" and a side chat's "from".
 
         Args:
             conversation: The conversation's id.
@@ -445,14 +448,14 @@ class Conversations(Plugin):
     def fire(self, sdk, point: str, event: dict) -> list:
         """Run every hook member registered for a point, in order, then by name.
 
-        The agent fires before_model, before_tool and turn_ending; act() fires
+        The agent fires before_tool, after_tool and turn_ending; act() fires
         every action kind itself. (What goes into the prompt comes from members
         of the kind 'prompt', not from a hook.) A member naming an unknown point
         is logged once and skipped; a handler that raises is logged and skipped,
         and the conversation's followers get a "hook_failed" event.
 
         Args:
-            point: An action kind or one of before_model, before_tool, turn_ending.
+            point: An action kind or one of before_tool, after_tool, turn_ending.
             event: What the handlers get, with "point" added; its "conversation" (or the call's context)
                 scopes the calls.
 

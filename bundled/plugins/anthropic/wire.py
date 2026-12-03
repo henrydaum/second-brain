@@ -3,8 +3,9 @@
 Pure: no SDK. The router hands over OpenAI-style messages; to_anthropic turns
 them into Anthropic's (system apart, tool calls as tool_use blocks, tool
 answers as tool_result blocks in a user message, same-role neighbours merged)
-and marks two cache breakpoints: the system prompt and the last message's last
-block, so the whole prefix is reused on the next step. A Reader turns the SSE
+and marks two cache breakpoints: the system prompt (with the tools before it; kept an hour) and the
+last message's last block (five minutes), so the whole prefix is reused on the next step. The longer
+one comes first, as the API requires. A Reader turns the SSE
 stream into the shared events:
 
     {"type": "text", "delta"}, {"type": "reasoning", "delta"},
@@ -14,7 +15,9 @@ stream into the shared events:
 
 import json
 
-EPHEMERAL = {"type": "ephemeral"}
+EPHEMERAL = {"type": "ephemeral"}                    # the conversation's tail: 5 minutes, refreshed by every step
+LASTING = {"type": "ephemeral", "ttl": "1h"}         # tools + system, shared by every conversation: an hour, so a
+                                                     # chat woken after a long task still finds them (2x to write, rarely)
 THINKING_BUDGET = {"low": 2048, "medium": 8192, "high": 24576}
 STOPS = {"end_turn": "end", "stop_sequence": "end", "tool_use": "tool_calls", "max_tokens": "max_tokens"}
 ERRORS = {"authentication_error": ("auth", False), "permission_error": ("auth", False),
@@ -93,7 +96,7 @@ def build_body(request, default_max_tokens=8192):
     body = {"model": request.get("model", ""), "messages": messages, "stream": True,
             "max_tokens": int(params.get("max_output_tokens") or default_max_tokens)}
     if system:
-        body["system"] = [{"type": "text", "text": system, "cache_control": dict(EPHEMERAL)}]
+        body["system"] = [{"type": "text", "text": system, "cache_control": dict(LASTING)}]
     tools = request.get("tools") or []
     if tools:
         body["tools"] = [{"name": t["name"], "description": t.get("description", ""),
