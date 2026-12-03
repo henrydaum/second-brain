@@ -1,0 +1,22 @@
+/* The file explorer's own look, on the kit's. */
+
+/* A folder's name keeps its case, even in Blocky's capital headings. */
+.sb-header h1 { text-transform: none; overflow-wrap: anywhere; }
+.sb-subtitle .where { overflow-wrap: anywhere; }
+
+.tools { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0 0 0.5rem; }
+.tools .filter { flex: 1 1 16rem; min-width: 0; }
+.tools select { width: auto; }
+.count { margin: 0 0 0.5rem; font-size: var(--sb-text-xs); }
+
+/* A row: the icon and name, then size and date in columns that line up down the list. */
+.entries .sb-row-title { display: flex; align-items: center; gap: 0.5rem; min-width: 0; overflow-wrap: anywhere; }
+.entries .kind { flex: none; color: var(--sb-muted); }
+.entries .kind.folder { color: var(--sb-fg); }
+.entries .sb-row-meta { display: flex; gap: 1rem; font-variant-numeric: tabular-nums; }
+.entries .size { min-width: 4.5rem; text-align: right; }
+.entries .when { min-width: 5.5rem; text-align: right; }
+@media (max-width: 30rem) { .entries .when { display: none; } }
+
+.found { margin-top: 2rem; }
+.found .sb-eyebrow { margin: 0 0 0.5rem; }

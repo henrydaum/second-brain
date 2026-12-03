@@ -33,7 +33,8 @@ function App() {
 
   if (!path) {
     return html`<${Page} title="File viewer">
-      <${Empty} title="No file chosen" action=${html`<${Button} icon="file" onClick=${pick}>Choose a file<//>`}>
+      <${Empty} title="No file chosen" action=${html`<${Cluster}><${Button} icon="file" onClick=${pick}>Choose a file<//>
+          <a class="sb-btn sb-secondary" href="/explorer/browse"><${Icon} name="folder" />Browse the workspace</a><//>`}>
         A page opens a file here at /viewer/view?path=...
       <//>
     <//>`;
@@ -71,12 +72,13 @@ function Viewer({ file, pick, read }) {
   else if (file.kind === "image") body = html`<${ImageFile} file=${file} url=${url} />`;
   else if (file.kind === "audio") body = url && html`<audio controls preload="metadata" src=${url}></audio>`;
   else if (file.kind === "video") body = url && html`<video controls preload="metadata" src=${url}></video>`;
-  else if (file.kind === "folder") body = html`<${Callout} title="This is a folder">The viewer shows one file at a time.<//>`;
+  else if (file.kind === "folder") body = html`<${Callout} title="This is a folder">The viewer shows one file at a time;
+      <a href=${explorer(file.path)}>open the folder in the explorer</a>.<//>`;
   else body = html`<${Empty} title="No view for this kind of file" action=${url ? html`<a class="sb-btn sb-primary" href=${url} download=${file.name}><${Icon} name="download" />Download it</a>` : null}>
       ${file.type || "Unknown type"}, ${size(file.size)}.
     <//>`;
 
-  return html`<${Page} title=${file.name} subtitle=${html`<span class="where">${file.folder}</span> ${size(file.size)}, ${when(file.modified)}`}
+  return html`<${Page} title=${file.name} subtitle=${html`<a class="where" href=${explorer(file.folder)} title="Open the folder in the explorer">${file.folder}</a> ${size(file.size)}, ${when(file.modified)}`}
       wide=${wide} actions=${html`<${Cluster} gap="0.25rem">${actions}<//>`}>
     ${body}
   <//>`;
@@ -179,6 +181,9 @@ function joinPath(dir, rel) {
 }
 
 // --- words ---------------------------------------------------------------------------------------------------
+
+// The explorer plugin's page for a folder, by its address (docs/AGENT_GUIDE.md).
+const explorer = (folder) => `/explorer/browse?path=${encodeURIComponent(folder)}`;
 
 const baseName = (p) => p.split(/[\\/]/).filter(Boolean).pop() || p;
 

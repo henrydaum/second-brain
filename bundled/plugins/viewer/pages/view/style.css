@@ -3,7 +3,8 @@
 /* A file's name keeps its case, even in Blocky's capital headings: README.md is not README.MD. */
 .sb-header h1 { text-transform: none; overflow-wrap: anywhere; }
 .sb-header { flex-wrap: wrap; }
-.sb-subtitle .where { display: block; overflow-wrap: anywhere; }
+.sb-subtitle .where { display: block; overflow-wrap: anywhere; color: inherit; text-decoration: none; }
+.sb-subtitle a.where:hover { text-decoration: underline; }
 
 /* A text file fills the width, and scrolls sideways inside its own box rather than the page. */
 .file-text { margin: 0; font-size: var(--sb-text-sm); }

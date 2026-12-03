@@ -303,6 +303,12 @@ Things to know about this harness:
   it or open it over yours:
   `sb.panel("/viewer/view?path=" + encodeURIComponent(path))`. It reads
   the file again when it changes. Viewing never asks: reading is free.
+- The bundled `explorer` plugin browses folders: `/explorer/browse?path=<folder>`
+  (the workspace with no path). It lists a folder, filters and sorts it,
+  finds names in every folder below, and opens a file in the viewer over
+  the list. The viewer's folder line links back to it. To show a folder from
+  a page of yours, link to it or
+  `sb.panel("/explorer/browse?path=" + encodeURIComponent(folder))`.
 - The bundled `files` plugin keeps which files each of your turns changed:
   every `fs` write, move and delete, and the files a command named and
   changed (`run_command` says them on its `changed:` line), and the files your
