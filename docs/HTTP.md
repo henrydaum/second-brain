@@ -36,7 +36,7 @@ Contents:
 | **page member** | a method of the plugin marked `@capability(..., kind="page")`. It is the only thing a page can call. The `page` kind is defined by `http`, and without `http` it is an ordinary method. |
 | **frame**, **box** | the sandboxed iframe a page runs in. In `frames.js` a *box* is the shell's record of one live frame: a page or a popup. |
 | **popup**, **panel** | another page drawn over the current one with `sb.panel(...)`. It is a frame beside the page's, never inside it. |
-| **kit** | shared files pages may import (`/kit/v1/`): `dom.js`, `form.js`, `base.css` and `form.css`. Versioned so pages written months ago keep working. |
+| **kit** | shared files pages may use (`/kit/v1/`): the tokens and base sheet every page is given, Preact + HTM, the components (`ui.js`), `dom.js` and `form.js`. Versioned so pages written months ago keep working (§3, "The kit"). |
 | **device** | one browser or phone, which may have several tabs. |
 | **holder** | the one tab in a browser that holds the event stream and passes events to the others. |
 | **connection** | one open event stream, named by its `hello` event. Pages' streams are tied to a connection. |
@@ -63,18 +63,19 @@ All are under `bundled/plugins/http/`.
 | `web/shell/frame.html` | the document every frame starts as. It takes one message from the shell, the page's HTML, and becomes that page. |
 | `web/shell/sb.js` | runs inside every page. It is the page's API (§4). |
 | `web/shell/streams.js` | pages' streams on this browser: open, route items, claim them after a reconnect (and are sent what they missed), leave them when the tab closes, "interrupted". |
-| `web/shell/dialogs.js` | the kernel's dialogs, drawn from their schema, with drafts kept on the device. |
+| `web/shell/dialogs.js` | the kernel's dialogs, drawn from their schema, with drafts kept on the device. Like the path picker and a popup's frame, drawn as the bar is (square, black on white or white on black, JetBrains Mono), so what the shell asks never looks like part of a page. |
 | `web/shell/keep.js` | `localStorage` with writes collapsed to one per 500 ms, flushed when the page hides. |
 | `web/shell/bar.js` | the bar's breadcrumbs. |
-| `web/shell/notices.js` | the right end of the bar: Notifications and the list it opens, and toasts, which take its place for a moment. |
-| `web/shell/home.js` | Home: plugins and their pages, and buttons that ask sample questions. |
+| `web/shell/notices.js` | the right end of the bar: Notifications and the list it opens, and toasts, beside it after a slash for a moment (in its place on a narrow screen). |
+| `web/shell/home.js` | Home, the control panel, drawn with the kit in Blocky (the shell's document has `data-look="blocky"`): every page as a tile; light or dark, Restart and Quit; and the plugins, each turned on or off. |
+| `web/shell/scheme.js` | light or dark: the person's choice (System, Light, Dark), kept on the device, set on the shell and on every page. |
 | `web/shell/picker.js` | the path picker (`fs.list`), for dialogs and `sb.pick`. |
 | `web/shell/dom.js` | the shell's re-export of the kit's `h()`. |
 | `web/shell/shell.css` | the shell's styles. |
-| `web/kit/v1/fonts/` | JetBrains Mono, 400 and 600, Latin (SIL Open Font License, `OFL.txt`): the bar's font, and first in a page's `--sb-font-mono`. |
-| `web/kit/v1/` | `dom.js` (`h`, which puts text in as text), `form.js` (fields drawn from a schema), `base.css`, `form.css`. |
-| `pages/settings/` | `/settings`: every plugin's settings, through the members `all_settings` and `change_setting`. |
-| `pages/diagnostic/` | `/http/diagnostic`: checks each link (script, `sb.ready`, a call, a stream, a tap, `keep` across a reload, a popup, no network) and shows how the device stands. Open it first when a page misbehaves on a phone. |
+| `web/kit/v1/` | `tokens.css` (every value, by name, in cascade layers), `base.css` (the elements; imports `form.css` and `ui.css`), `preact.js` (Preact 10 + hooks + HTM, bundled once), `ui.js` (components and hooks), `ui.css`, `icons.js`, `dom.js` (`h`, which puts text in as text), `form.js` (fields drawn from a schema). |
+| `web/kit/v1/fonts/`, `licenses/` | JetBrains Mono, 400 and 600, Latin; the licences of the font (OFL), Preact (MIT), HTM (Apache-2.0) and Lucide's icons (ISC). |
+| `pages/settings/` | `/settings`, in Blocky: every plugin's settings, through the members `all_settings` and `change_setting`, with an index of the plugins (beside them, or above them on a phone) and a search. |
+| `pages/diagnostic/` | `/http/diagnostic`: checks each link (script, `sb.ready`, a call, a stream, a tap, `keep` across a reload, a popup, no network) and shows how the device stands. Open it first when a page misbehaves on a phone. Below, a question of every kind, put through the member `try_question`, to try the dialogs with. |
 
 ## 3. Writing a page
 
@@ -132,6 +133,46 @@ sb.on("changed", load);            // another tab, device, or the agent used thi
 
 Home lists a new page at once. A person viewing a page whose files change is offered a reload; it never reloads under them. An error a page's script throws is shown once as a toast and written to the log, where the agent that wrote the page can read it.
 
+### The kit
+
+The kit (`/kit/v1/`) is the baseline look and the parts a page is built from. It is three layers, each optional, each built on the one under it. `/http/kit` shows every part, in both of the kit's looks, with tokens on sliders.
+
+**1. Tokens** (`tokens.css`, given to every page). Every colour, font, size, corner and duration, as a CSS variable: `--sb-bg`, `--sb-fg`, `--sb-card`, `--sb-surface`, `--sb-muted`, `--sb-line`, `--sb-accent`, `--sb-bad`, `--sb-caution`, `--sb-notice`, `--sb-highlight` (selected text and `<mark>`), `--sb-font`, `--sb-font-mono`, `--sb-text`, `--sb-space`, the radii, control heights and motion. The values are the old UI's (V3's `theme.js`): achromatic `oklch` and only three hues, each with a meaning, plus a highlighter yellow for selected text. Each colour is `light-dark(light, dark)`: the person picks System, Light or Dark on Home, the shell sets `<html data-scheme>` on every page, and the tokens follow at once, with no reload (a page that sets `color-scheme` itself wins). A page drawing its own colours (a canvas) hears the change in `sb.on("scheme")`. Nothing else in the kit writes a raw value. A few tokens exist to be turned: `--sb-round` (scales every corner; 0 is square), `--sb-font-display` (headings' face), `--sb-heading-weight`, `--sb-heading-case`, `--sb-heading-tracking`, `--sb-hairline`, `--sb-measure` (the reading column). A page's flair (its own colours, faces and effects) is its own: the kit gives it none.
+
+**2. Base** (`base.css`, given to every page). The elements themselves: body, headings, links, `<main>` as a reading column, buttons, fields, tables, code, quotes, scrollbars and one focus ring. A page that uses no class at all still looks like Second Brain. The first kit's classes (`.sb-secondary`, `.sb-ghost`, `.sb-card`, `.sb-muted`, `.sb-problem`) still work.
+
+**3. Components** (`ui.js`, imported by pages that want them). Preact + HTM: a component is a function from data to what to draw, and HTM writes that in a plain template string, so there is no build step.
+
+```js
+import { html, mount, Page, Section, List, Row, Button, useCall, useAction } from "/kit/v1/ui.js";
+
+function App() {
+  const notes = useCall("recent", { limit: 20 });      // read, and read again whenever the plugin is used
+  const [add, adding] = useAction("add");
+  return html`<${Page} title="Notes" actions=${html`<${Button} icon="plus" busy=${adding.busy} onClick=${() => add({ text: "New" })}>Add<//>`}>
+    <${Section} title="Recent">
+      <${List}>${(notes.data || []).map((n) => html`<${Row} key=${n.id} title=${n.title} meta=${n.when} />`)}<//>
+    <//>
+  <//>`;
+}
+mount(App);                                              // waits for sb.ready(), then draws into <body>
+```
+
+- **Layout:** `Page` (title, subtitle, actions; `wide`), `Header`, `Section` (its title is a small mono label), `Stack`, `Cluster`, `Card`, `List`, `Row` (title, detail, meta, actions; `href` or `onClick` makes it a link or a button).
+- **Controls:** `Button` (`variant` primary, secondary, ghost or danger; `size="sm"`; `icon`; `busy`), `IconButton`, `Field` (label, hint, error around an input), `Select`, `Switch`, `Tabs`, `Menu`, `Collapsible`.
+- **Status:** `Pill` and `Callout` (tone bad, caution or notice), `Empty`, `Spinner` (`<span class="sb-spinner">` by hand), `Icon` (`icons.js`: a few of Lucide's; a page may add its own).
+- **Hooks:** `useCall(name, args)` gives `{data, error, loading, reload}` and reads again on `sb.on("changed")`; `useAction(name)` gives `[run, {busy, error}]`; `useKept(key, initial)` is `useState` kept on the device; `useAddress()` gives the page's query as `URLSearchParams` and `go()`; `useCrumbs(list)` sets the bar's crumbs.
+- Every component takes `class` and `style` and passes other attributes to its element. `html`, `render` and Preact's hooks are exported from `ui.js` too, so a page imports from one place.
+
+**Two looks.** Round is the default: V3's, with round corners, a sans face and a ring spinner. Blocky is for a page that writes `<html data-look="blocky">`: one mono font, square corners, hard 1px lines, no shadows, headings in capitals after a `> `, and the terminal's line spinner (`| / - \`). Blocky is a set of tokens and a few rules, in the kit's layers like the rest, so a page's own CSS still wins over it.
+
+**Where a page's own look goes.** The kit's rules are in cascade layers (`sb.tokens`, `sb.base`, `sb.components`). Whatever a page writes outside a layer wins over all of them: no `!important`, no specificity contest. The kit is the floor, never the ceiling. In order of how far a page goes:
+1. **Set tokens:** `:root { --sb-accent: hotpink; --sb-round: 0; --sb-font-display: "My Face", serif; }`. Every component follows.
+2. **Add rules:** `.sb-card { border-style: dashed; }`, a background texture, a heading's stretched letters.
+3. **Bring its own:** fonts and images in its own folder (the frame loads them), its own markup and classes, or none of the kit at all.
+
+`/http/kit/looks.css` has two worked examples: "terminal" (tokens only) and "loud" (tokens, colours, a display face, dashed lines, a texture).
+
 ## 4. `sb.js`, the page's one way out
 
 The shell puts `sb.js` first in every page, so `window.sb` exists before the page's scripts run. Messages to the shell are JSON-RPC 2.0, using MCP Apps' method names where they mean the same (`ui/initialize`, `tools/call`, `ui/open-link`).
@@ -141,7 +182,7 @@ The shell puts `sb.js` first in every page, so `window.sb` exists before the pag
 | `await sb.ready()` | the context: `{url: {path, search}, displayMode: "page" \| "popup", theme, platform, locale, timeZone, shell: {secure, installed, serviceWorker, connection, userAgent}, kept}`. |
 | `await sb.call(name, args)` | a page member of this page's own plugin, and the value it returns. A failure rejects with an `Error` carrying `.code` and `.status`. It may wait while the person answers a question. |
 | `for await (const item of sb.stream(name, args))` | a member that yields, item by item. Leaving the loop (`break`, `return`, a throw) stops it, and the generator's `finally` runs. It ends with an `Error` as a call fails. Code `"interrupted"` means the device was away while the stream went on past what the server keeps (its last 1,000 items), or ended without it: open it again. |
-| `sb.on(type, fn)` | `"changed"`: `fn({reason})` when what the page shows may have changed. The reason is `"used"`, or `"resync"` after the shell lost touch. `"address"`: `fn({search})` when back, forward or a link changes this page's address. It returns a function that stops listening. |
+| `sb.on(type, fn)` | `"changed"`: `fn({reason})` when what the page shows may have changed. The reason is `"used"`, or `"resync"` after the shell lost touch. `"address"`: `fn({search})` when back, forward or a link changes this page's address. `"scheme"`: `fn({scheme, theme})` when the person picks light, dark or the system's on Home (the kit's colours follow by themselves). It returns a function that stops listening. |
 | `sb.go(search, {replace})` | this page's own address: the query string after its path (`"?c=5"`; `""` for none). It adds a history entry, or replaces the current one, without reloading. A page that listens for `"address"` is told about back and forward. A page that doesn't is reloaded at the new address. In a popup it is only remembered. An address cannot carry a token. |
 | `sb.crumbs([label \| {label, search}])` | this page's own levels in the bar, after its title: Home > page > these. The last is where the person is. One with a `search` (`"?c=5"`) is a link to this page at that address, as `sb.go` would go. `sb.crumbs([])` for none; at most 8. They are forgotten when the page is loaded again. |
 | `sb.open(url)` | `"/plugin/page"` goes there in the shell. An `http(s)` address opens in a new tab after the person confirms (one such question at a time). Nothing under `/api`, and a token in the address is dropped. Links (`<a href="/plugin/page">`) do the same. |
@@ -158,7 +199,7 @@ The shell trusts no page. A page may be written by the agent or come from an ins
 
 **How a page loads.**
 1. The shell asks for a frame key (`POST /api/frames {plugin, page}`). It is refused with 409 if the plugin isn't running.
-2. It reads `index.html` through the key, and `prepare()` puts `<base href="/pages/<key>/<plugin>/<page>/">`, `<script src="/shell/sb.js">`, the theme's variables and `/kit/v1/base.css` at the top of the page's `<head>`.
+2. It reads `index.html` through the key, and `prepare()` puts `<base href="/pages/<key>/<plugin>/<page>/">`, `<script src="/shell/sb.js">`, `/kit/v1/tokens.css` and `/kit/v1/base.css` at the top of the page's `<head>`.
 3. It makes an iframe with `sandbox="allow-scripts allow-forms"` and `src="/shell/frame.html"`, which is served with the frame CSP. The frame posts `sb/frame`. The shell answers once with the HTML, and `frame.html` writes it in and becomes the page. It takes no second message.
 
 **What holds the line:**
@@ -284,13 +325,13 @@ A page member that yields becomes a kernel `Stream`. The http plugin reads it an
 - An answer closes the dialog on every device (`dialog_closed`), and so does the kernel's cancel.
 - With no browser connected, `ask` raises `unavailable` and the kernel asks another front end.
 - The kernel asks one question at a time.
-- `POST /api/ask` puts a sample question, so the dialogs can be tried with no other plugin.
+- `POST /api/ask` puts a sample question, so the dialogs can be tried with no other plugin (the tests use it; the diagnostic page uses the member `try_question`, which waits for the answer).
 
 **The bar.** The one thing the shell draws on every page: a thin row of its own at the top (2 rem, 2.25 on a touch screen, plus the notch), so nothing a page draws goes under it. Plain black on white, white on black in the dark, in JetBrains Mono.
 - **At the left, the breadcrumbs:** Home > the page's title > its own (`sb.crumbs`). Only places one can go are crumbs, so a plugin is not one. On a narrow screen they scroll sideways with the last in view, and "Home >" stays pinned at the left.
 - **At the right, "Notifications"**, with the unread count (a "|" before it only while the breadcrumbs scroll), opens the list of notices under the bar (the width of the screen on a phone). A tap elsewhere or Escape closes it.
-- **A toast takes the place of "Notifications" for a moment**, with a flash: 5 s (an error 8 s), or until it is answered when it asks something ("This page was updated. Reload ×"). The breadcrumbs keep at least "Home >". The shell's toasts: a page or the web app was updated, a page's first error, a failed shell call, and each notice as it comes (a tap opens the list).
-- **The connection** shows before "Notifications" only when it is not online ("offline ·").
+- **A toast shows by "Notifications" for a moment**, a slash between them (in its place on a screen under 40rem wide), with a flash: 5 s (an error 8 s), or until it is answered when it asks something ("This page was updated (reload, dismiss)"). The breadcrumbs keep at least "Home >". The shell's toasts: a page or the web app was updated, a page's first error, a failed shell call, and each notice as it comes (a tap opens the list).
+- **The connection** shows before "Notifications" only when it is not online ("offline /").
 - Dialogs and popups are drawn over the bar.
 
 **Notices.** The `show` member (kind `frontend`) sends a `notice` event. The shell shows it as a toast and keeps the last 50 in the Notifications list on the device. A notice's text may link with markdown, `[label](address)`: `"Setting updated: [agent.api_key](/settings?key=agent.api_key)"` shows the label, linked. Only a page here (`/plugin/page?...`, never under `/api`) or an `http(s)` site, which opens in a new tab, becomes a link; any other is left as written. A toast shows the labels only, and a tap on it opens the list, where the links are. `url` still links the whole text of a notice without links of its own.
@@ -384,7 +425,7 @@ Run them with:
 ## 13. Not done yet
 
 See `docs/WEB_PLAN.md`, "Steps" and "Plugin gaps found in review", for the full list. The main ones:
-- **The look:** theme tokens, the theme choice, the rest of the kit.
+- **The look:** choosing Second Brain's own look (the kit has two: Round, V3's, the default, and Blocky), and the larger components (`Markdown`, `Code`, a chat transcript).
 - **Page calls that wait** should answer 202 at once, with the result on the stream. A call held open by an approval keeps one of the browser's six connections on `localhost`.
 - **Binary data:** `sb.url` for bytes a plugin makes, and uploads over 4 MiB sent in pieces.
 - **What a frame may use on the device:** clipboard, downloads, microphone and camera (declared permissions).

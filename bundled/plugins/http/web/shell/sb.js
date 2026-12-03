@@ -34,6 +34,9 @@
 //                                a reload of the plugin); "resync": the shell lost touch for a while and caught up.
 //                                A page's own calls are not told back, except what they wrote. Returns a function
 //                                that stops it.
+//   sb.on("scheme", fn)          fn({scheme, theme}) when the person picks light, dark or the system's on Home (scheme:
+//                                "system", "light" or "dark"; theme: the one in use, "light" or "dark"). The kit's
+//                                colours follow by themselves; a page that draws its own (a canvas) listens.
 //
 // An error the page's script throws (and does not catch) is reported to the shell, which says so and writes it to
 // Second Brain's log, where the agent that wrote the page can read it.
@@ -55,6 +58,14 @@
   var reported = 0;
   var flows = {};                     // a stream's name -> {items, waiter, done, error}
   var streamed = 0;
+
+  // Light or dark, as the person chose on Home: <html data-scheme>, which the kit's tokens follow ("system" sets
+  // none). Given with this script, then told whenever it changes (below).
+  function setScheme(choice) {
+    if (choice === "light" || choice === "dark") document.documentElement.dataset.scheme = choice;
+    else delete document.documentElement.dataset.scheme;
+  }
+  if (document.currentScript) setScheme(document.currentScript.dataset.scheme);
 
   function failure(e) {
     var error = new Error((e && e.message) || "the call failed");
@@ -141,6 +152,7 @@
       wake(flow);
       return;
     }
+    if (msg.method === "sb/event" && msg.params && msg.params.type === "scheme") setScheme(msg.params.scheme);
     if (msg.method === "sb/event" && msg.params && listeners[msg.params.type]) {
       listeners[msg.params.type].slice().forEach(function (fn) {
         try {

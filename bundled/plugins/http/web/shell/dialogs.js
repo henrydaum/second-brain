@@ -57,7 +57,7 @@ function draw() {
 
 function build(dialog) {
   const schema = dialog.schema || { type: "string" };
-  const problem = h("p", { class: "problem", role: "alert" });
+  const problem = h("p", { class: "sb-problem", role: "alert" });
   let busy = false;
   const send = async (body) => {
     if (busy) return;
@@ -88,7 +88,7 @@ function build(dialog) {
   } else if (schema.type === "boolean" && !schema.enum && !schema.oneOf) {
     content = h("div", { class: "actions" },
       h("button", { type: "button", onclick: () => send({ answer: true }) }, "Yes"),
-      h("button", { type: "button", class: "secondary", onclick: () => send({ answer: false }) }, "No"));
+      h("button", { type: "button", class: "sb-secondary", onclick: () => send({ answer: false }) }, "No"));
   } else {
     const secret = schema.writeOnly === true;
     const draft = secret ? undefined : keep.get(draftKey(dialog));
@@ -97,13 +97,13 @@ function build(dialog) {
       if (!secret && f) keep.set(draftKey(dialog), f.get());
     });
     content = h("form", { class: "answer", novalidate: true, onsubmit: (event) => { event.preventDefault(); send({ answer: f.get() ?? null }); } },
-      schema.description ? h("p", { class: "hint" }, schema.description) : null,
+      schema.description ? h("p", { class: "sb-hint" }, schema.description) : null,
       f.el,
       h("div", { class: "actions" }, h("button", { type: "submit" }, "Send")));
   }
 
   const box = h("div", { class: "dialog", role: "dialog", "aria-modal": "true", "aria-labelledby": `title-${dialog.id}` },
-    h("button", { type: "button", class: "ghost x", "aria-label": "Close", title: "Close", onclick: () => send({ dismiss: true }) }, "×"),
+    h("button", { type: "button", class: "sb-ghost x", "aria-label": "Close", title: "Close", onclick: () => send({ dismiss: true }) }, "×"),
     h("h2", { id: `title-${dialog.id}` }, dialog.title),
     dialog.body ? h("p", { class: "body" }, dialog.body) : null,
     content,

@@ -1,0 +1,253 @@
+/* The classes ui.js's components draw with, all in tokens. base.css imports this into the layer sb.components, so a
+   page's own CSS wins over it. A page that draws without Preact may use the same classes by hand. */
+
+/* Layout */
+.sb-page { max-width: var(--sb-measure); margin: 0 auto; padding: 1.5rem calc(1rem + env(safe-area-inset-right)) calc(3rem + env(safe-area-inset-bottom)) calc(1rem + env(safe-area-inset-left)); }
+.sb-page.sb-wide { max-width: none; }
+.sb-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; margin: 0 0 1.5rem; }
+.sb-header h1 { margin: 0; }
+.sb-subtitle { margin: 0.25rem 0 0; color: var(--sb-muted); }
+.sb-actions { display: flex; align-items: center; gap: 0.375rem; flex: none; }
+.sb-section { margin: 0 0 2rem; }
+.sb-section-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; min-height: var(--sb-control-sm); margin: 0 0 0.5rem; }
+/* The eyebrow: a section's title as a small label in the mono font. The one place the kit shows its voice. */
+.sb-eyebrow {
+  margin: 0;
+  font-family: var(--sb-font-mono);
+  font-size: var(--sb-text-xs);
+  font-weight: 400;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--sb-muted);
+}
+.sb-stack { display: flex; flex-direction: column; gap: 0.75rem; }
+.sb-cluster { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+
+.sb-card {
+  padding: var(--sb-space);
+  border: var(--sb-hairline) solid var(--sb-line);
+  border-radius: var(--sb-radius-surface);
+  background: var(--sb-card);
+  box-shadow: var(--sb-shadow-subtle);
+}
+.sb-card-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin: 0 0 0.5rem; }
+.sb-card-head h3 { margin: 0; }
+
+/* Lists and rows */
+.sb-list {
+  margin: 0;
+  padding: 0.25rem;
+  list-style: none;
+  border: var(--sb-hairline) solid var(--sb-line);
+  border-radius: var(--sb-radius-surface);
+  background: var(--sb-card);
+}
+.sb-row { display: flex; align-items: center; gap: 0.5rem; border-radius: var(--sb-radius-row); transition: background var(--sb-motion-control) var(--sb-ease); }
+.sb-row + .sb-row { margin-top: 1px; }
+.sb-row:has(> a.sb-row-main, > button.sb-row-main):hover, .sb-row.sb-selected { background: var(--sb-surface); }
+.sb-row > .sb-actions { padding-right: 0.375rem; }
+.sb-row-main {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: var(--sb-control-md);
+  padding: 0.5rem 0.75rem;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+}
+button.sb-row-main { justify-content: flex-start; font-weight: inherit; font-size: inherit; }
+button.sb-row-main:active:not(:disabled) { scale: none; }
+.sb-row-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.sb-row-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sb-row-detail { color: var(--sb-muted); font-size: var(--sb-text-sm); }
+.sb-row-meta { flex: none; font-family: var(--sb-font-mono); font-size: var(--sb-text-xs); color: var(--sb-muted); }
+
+/* Buttons: the same as a bare <button> (base.css), for anything drawn as one (a summary, a link). */
+.sb-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: var(--sb-control-md);
+  padding: 0 0.875rem;
+  border: var(--sb-hairline) solid transparent;
+  border-radius: var(--sb-radius-control);
+  background: var(--sb-accent);
+  color: var(--sb-accent-fg);
+  font: inherit;
+  font-size: var(--sb-text-sm);
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+  user-select: none;
+}
+.sb-secondary { background: var(--sb-surface); color: var(--sb-fg); border-color: var(--sb-line); }
+.sb-secondary:hover:not(:disabled) { background: var(--sb-selection); }
+.sb-ghost { background: transparent; color: var(--sb-muted); border-color: transparent; }
+.sb-ghost:hover:not(:disabled) { background: var(--sb-surface); color: var(--sb-fg); }
+.sb-danger { background: var(--sb-bad); color: oklch(0.985 0 0); }
+.sb-danger-text { color: var(--sb-bad); }
+.sb-btn.sb-sm { min-height: var(--sb-control-sm); padding: 0 0.625rem; font-size: var(--sb-text-xs); }
+.sb-icon-btn { width: var(--sb-control-md); padding: 0; }
+.sb-icon { width: 1rem; height: 1rem; flex: none; }
+
+/* Fields: form.css has .sb-field, .sb-label and .sb-hint; a Field's error goes under it. */
+.sb-field > .sb-problem { font-size: var(--sb-text-sm); }
+
+.sb-switch { display: inline-flex; align-items: center; gap: 0.5rem; cursor: pointer; font-size: var(--sb-text-sm); }
+.sb-switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.sb-switch-track {
+  position: relative;
+  width: 2.25rem;
+  height: 1.25rem;
+  flex: none;
+  border-radius: var(--sb-radius-pill);
+  background: color-mix(in srgb, var(--sb-fg) 18%, transparent);
+  transition: background var(--sb-motion-control) var(--sb-ease);
+}
+.sb-switch-track::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: calc(1.25rem - 4px);
+  height: calc(1.25rem - 4px);
+  border-radius: var(--sb-radius-pill);
+  background: var(--sb-bg);
+  box-shadow: var(--sb-shadow-subtle);
+  transition: translate var(--sb-motion-control) var(--sb-ease);
+}
+.sb-switch input:checked + .sb-switch-track { background: var(--sb-accent); }
+.sb-switch input:checked + .sb-switch-track::after { translate: 1rem 0; }
+.sb-switch input:focus-visible + .sb-switch-track { outline: 2px solid var(--sb-ring); outline-offset: 2px; }
+.sb-switch input:disabled + .sb-switch-track { opacity: 0.5; }
+
+/* Tabs: a row of quiet buttons; the chosen one is filled. */
+.sb-tabs { display: flex; gap: 0.25rem; overflow-x: auto; padding: 0.1875rem; border-radius: var(--sb-radius-control); background: var(--sb-surface); scrollbar-width: none; }
+.sb-tabs > button {
+  min-height: var(--sb-control-sm);
+  padding: 0 0.75rem;
+  border: 0;
+  border-radius: calc(var(--sb-radius-control) - 0.1875rem);
+  background: transparent;
+  color: var(--sb-muted);
+  white-space: nowrap;
+}
+.sb-tabs > button:hover { color: var(--sb-fg); }
+.sb-tabs > button[aria-selected="true"] { background: var(--sb-bg); color: var(--sb-fg); box-shadow: var(--sb-shadow-subtle); }
+
+/* A menu: a details element, its items floating under the button. */
+.sb-menu { position: relative; display: inline-block; }
+.sb-menu > summary { list-style: none; }
+.sb-menu > summary::-webkit-details-marker { display: none; }
+.sb-menu-items {
+  position: absolute;
+  right: 0;
+  z-index: 20;
+  min-width: 11rem;
+  margin-top: 0.25rem;
+  padding: 0.25rem;
+  border: var(--sb-hairline) solid var(--sb-line);
+  border-radius: var(--sb-radius-surface);
+  background: var(--sb-card);
+  box-shadow: var(--sb-shadow);
+}
+.sb-menu-items > button {
+  width: 100%;
+  justify-content: flex-start;
+  border: 0;
+  border-radius: var(--sb-radius-row);
+  background: transparent;
+  color: var(--sb-fg);
+  font-weight: 400;
+}
+.sb-menu-items > button:hover { background: var(--sb-surface); }
+.sb-menu-items > button.sb-danger-text { color: var(--sb-bad); }
+
+.sb-collapsible > summary { display: flex; align-items: center; gap: 0.375rem; min-height: var(--sb-control-sm); list-style: none; cursor: pointer; font-weight: 500; }
+.sb-collapsible > summary::-webkit-details-marker { display: none; }
+.sb-chevron { color: var(--sb-muted); transition: rotate var(--sb-motion-control) var(--sb-ease); }
+.sb-collapsible[open] > summary .sb-chevron { rotate: 90deg; }
+.sb-collapsible-body { padding: 0.25rem 0 0.5rem 1.375rem; }
+
+/* Status. Only what went wrong is filled with its colour; a warning or a note is outlined in it, so they never read alike. */
+.sb-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.0625rem 0.5rem;
+  border-radius: var(--sb-radius-pill);
+  background: var(--sb-surface);
+  color: var(--sb-muted);
+  font-family: var(--sb-font-mono);
+  font-size: var(--sb-text-xs);
+  white-space: nowrap;
+}
+.sb-pill.sb-bad { color: var(--sb-bad); background: color-mix(in oklch, var(--sb-bad) 12%, transparent); }
+.sb-pill.sb-caution { color: var(--sb-caution); background: color-mix(in oklch, var(--sb-caution) 12%, transparent); }
+.sb-pill.sb-notice { color: var(--sb-notice); background: color-mix(in oklch, var(--sb-notice) 14%, transparent); }
+
+.sb-callout {
+  display: flex;
+  gap: 0.625rem;
+  padding: 0.75rem 0.875rem;
+  border: var(--sb-hairline) solid var(--sb-line);
+  border-radius: var(--sb-radius-surface);
+  background: var(--sb-surface);
+  font-size: var(--sb-text-sm);
+}
+.sb-callout > .sb-icon { margin-top: 0.15rem; color: var(--sb-muted); }
+.sb-callout strong { display: block; }
+.sb-callout.sb-bad { border-color: color-mix(in oklch, var(--sb-bad) 35%, transparent); background: color-mix(in oklch, var(--sb-bad) 7%, var(--sb-bg)); }
+.sb-callout.sb-bad > .sb-icon { color: var(--sb-bad); }
+.sb-callout.sb-caution { border-color: color-mix(in oklch, var(--sb-caution) 45%, transparent); }
+.sb-callout.sb-caution > .sb-icon { color: var(--sb-caution); }
+.sb-callout.sb-notice { border-color: color-mix(in oklch, var(--sb-notice) 50%, transparent); }
+.sb-callout.sb-notice > .sb-icon { color: var(--sb-notice); }
+
+.sb-empty { padding: 2.5rem 1rem; text-align: center; color: var(--sb-muted); }
+.sb-empty-title { margin: 0 0 0.25rem; color: var(--sb-fg); font-weight: 500; }
+.sb-empty > div { margin-top: 1rem; }
+
+.sb-spinner {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  flex: none;
+  border: 2px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: sb-spin 700ms linear infinite;
+}
+@keyframes sb-spin { to { rotate: 360deg; } }
+@media (prefers-reduced-motion: reduce) { .sb-spinner { animation-duration: 2s; } }
+
+/* Blocky's spinner (tokens.css): the line of old terminals, | / - \. The four in a column, behind a window one
+   character high that steps down them, so no browser has to animate text. */
+:root[data-look="blocky"] .sb-spinner {
+  width: 1ch;
+  height: 1em;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  font-family: var(--sb-font-mono);
+  line-height: 1;
+  text-align: center;
+  vertical-align: -0.125em;
+  animation: none;
+}
+:root[data-look="blocky"] .sb-spinner::before {
+  content: "|\A/\A-\A\\";
+  display: block;
+  white-space: pre;
+  animation: sb-line 440ms steps(4) infinite;
+}
+@keyframes sb-line { to { translate: 0 -4em; } }
+@media (prefers-reduced-motion: reduce) { :root[data-look="blocky"] .sb-spinner::before { animation-duration: 1.6s; } }

@@ -256,9 +256,20 @@ Things to know about this harness:
   shows Home > the page's title; `sb.crumbs(["Trip planning"])` adds
   the page's own levels after it (`{label, search: "?c=5"}` for one
   that links back to an address).
-  Put results in with `textContent`, never `innerHTML`. The kit has
-  `h()` (`/kit/v1/dom.js`) and fields drawn from a settings schema
-  (`/kit/v1/form.js`). The http plugin's own Settings page
+  Put results in with `textContent`, never `innerHTML`. Every page
+  is given the kit's look (plain HTML already looks right). For more,
+  `/kit/v1/ui.js` has Preact + HTM components and hooks: `mount(App)`,
+  `Page`, `Section`, `List`, `Row`, `Button`, `Field`, `useCall(name,
+  args)` (reads, and reads again when the plugin is used),
+  `useAction`, `useKept`, `useAddress`. `/http/kit` shows them all, and
+  docs/HTTP.md section 3 lists them. A page restyles anything by
+  setting the kit's tokens (`:root { --sb-accent: ...; --sb-round: 0 }`)
+  or writing its own CSS, which always wins over the kit's; its
+  colours follow the person's light or dark choice by themselves.
+  `<html data-look="blocky">` gives a page the kit's other look: all
+  mono, square, hard lines (the default, Round, is softer). The kit
+  also has `h()` (`/kit/v1/dom.js`) and fields drawn from a settings
+  schema (`/kit/v1/form.js`). The http plugin's own Settings page
   (`bundled/plugins/http/pages/settings/`) is one to read. Home lists a
   new page at once, and a person viewing a page you edit is offered a
   reload. A page that shows data reads it again in

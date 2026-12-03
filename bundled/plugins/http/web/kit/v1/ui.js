@@ -1,0 +1,283 @@
+// The kit's components, in Preact + HTM: small functions that draw with the tokens (tokens.css) and the classes of
+// ui.css, so every page that uses them looks alike, and a page that sets its own tokens restyles them all.
+//
+//   import { html, mount, Page, Button, useCall } from "/kit/v1/ui.js";
+//   function App() {
+//     const notes = useCall("list_notes");             // read, and read again when the plugin is used
+//     return html`<${Page} title="Notes">${notes.data?.map((n) => html`<p>${n.text}</p>`)}<//>`;
+//   }
+//   mount(App);
+//
+// Every component takes `class` and `style`, and passes other attributes on to its element, so a page can restyle
+// one of them or hand it an id. Children go where the component puts content. docs/HTTP.md, "The kit".
+
+import { html, render, useState, useEffect, useRef, useCallback } from "./preact.js";
+import { icons } from "./icons.js";
+
+export { html, render, useState, useEffect, useRef, useCallback };
+export { h, Fragment, createContext, useContext, useMemo, useReducer, useLayoutEffect, useId } from "./preact.js";
+export { icons };
+
+let context = null;                   // what sb.ready() said, once mount has waited for it
+
+// Wait for the shell, then draw the page's component into <body> (or 'into'). Use it rather than render: hooks that
+// read the address or kept values need sb.ready() first.
+export async function mount(App, into = document.body) {
+  context = await sb.ready();
+  render(html`<${App} />`, into);
+}
+
+// "a b" from "a", a page's class and a condition: the class names that are set.
+const cls = (...names) => names.filter(Boolean).join(" ");
+
+// --- layout --------------------------------------------------------------------------------------------
+
+// The recommended page: a reading column with a header. wide: the whole width.
+export function Page({ title, subtitle, actions, wide, class: c, children, ...rest }) {
+  return html`<main class=${cls("sb-page", wide && "sb-wide", c)} ...${rest}>
+    ${title ? html`<${Header} title=${title} subtitle=${subtitle} actions=${actions} />` : null}
+    ${children}
+  </main>`;
+}
+
+export function Header({ title, subtitle, actions, class: c, ...rest }) {
+  return html`<header class=${cls("sb-header", c)} ...${rest}>
+    <div class="sb-header-text"><h1>${title}</h1>${subtitle ? html`<p class="sb-subtitle">${subtitle}</p>` : null}</div>
+    ${actions ? html`<div class="sb-actions">${actions}</div>` : null}
+  </header>`;
+}
+
+// A titled part of a page; its title is a small label (an eyebrow), so the content leads.
+export function Section({ title, actions, class: c, children, ...rest }) {
+  return html`<section class=${cls("sb-section", c)} ...${rest}>
+    ${title || actions ? html`<div class="sb-section-head"><h2 class="sb-eyebrow">${title}</h2>${actions}</div>` : null}
+    ${children}
+  </section>`;
+}
+
+// Children one under another (Stack) or side by side, wrapping (Cluster), 'gap' apart (a CSS length).
+export function Stack({ gap, class: c, style, children, ...rest }) {
+  return html`<div class=${cls("sb-stack", c)} style=${{ gap, ...style }} ...${rest}>${children}</div>`;
+}
+
+export function Cluster({ gap, class: c, style, children, ...rest }) {
+  return html`<div class=${cls("sb-cluster", c)} style=${{ gap, ...style }} ...${rest}>${children}</div>`;
+}
+
+export function Card({ title, actions, class: c, children, ...rest }) {
+  return html`<div class=${cls("sb-card", c)} ...${rest}>
+    ${title || actions ? html`<div class="sb-card-head"><h3>${title}</h3>${actions}</div>` : null}
+    ${children}
+  </div>`;
+}
+
+// A list of rows: html`<${List}>${items.map((i) => html`<${Row} key=${i.id} title=${i.name} />`)}<//>`.
+export function List({ class: c, children, ...rest }) {
+  return html`<ul class=${cls("sb-list", c)} ...${rest}>${children}</ul>`;
+}
+
+// One row: a title, a line under it (detail), a little to its right (meta: a time, a count), and actions. With href
+// or onClick the row is a link or a button.
+export function Row({ title, detail, meta, actions, href, onClick, selected, class: c, children, ...rest }) {
+  const body = html`
+    <span class="sb-row-text"><span class="sb-row-title">${title}</span>${detail ? html`<span class="sb-row-detail">${detail}</span>` : null}${children}</span>
+    ${meta != null ? html`<span class="sb-row-meta">${meta}</span>` : null}`;
+  return html`<li class=${cls("sb-row", selected && "sb-selected", c)} ...${rest}>
+    ${href ? html`<a class="sb-row-main" href=${href}>${body}</a>`
+      : onClick ? html`<button type="button" class="sb-row-main" onClick=${onClick}>${body}</button>`
+      : html`<div class="sb-row-main">${body}</div>`}
+    ${actions ? html`<span class="sb-actions">${actions}</span>` : null}
+  </li>`;
+}
+
+// --- controls ------------------------------------------------------------------------------------------
+
+// variant: "primary" (the default: one per screen, the thing to do), "secondary", "ghost" (quiet), "danger".
+// busy: disabled, with a spinner. icon: an icon's name, before the label.
+export function Button({ variant = "primary", size, icon, busy, disabled, class: c, children, ...rest }) {
+  return html`<button type="button" class=${cls("sb-btn", `sb-${variant}`, size === "sm" && "sb-sm", c)}
+    disabled=${disabled || busy} aria-busy=${busy ? "true" : null} ...${rest}>
+    ${busy ? html`<${Spinner} />` : icon ? html`<${Icon} name=${icon} />` : null}${children}
+  </button>`;
+}
+
+// A button that is only an icon; 'label' is what it says to a screen reader, and its tooltip.
+export function IconButton({ icon, label, variant = "ghost", class: c, ...rest }) {
+  return html`<button type="button" class=${cls("sb-btn", `sb-${variant}`, "sb-icon-btn", c)} aria-label=${label} title=${label} ...${rest}>
+    <${Icon} name=${icon} />
+  </button>`;
+}
+
+// A labelled field around an input: html`<${Field} label="Name" hint="As it shows."><input value=${v} /><//>`.
+export function Field({ label, hint, error, class: c, children, ...rest }) {
+  return html`<label class=${cls("sb-field", c)} ...${rest}>
+    <span class="sb-label">${label}</span>
+    ${children}
+    ${hint ? html`<span class="sb-hint">${hint}</span>` : null}
+    ${error ? html`<span class="sb-problem" role="alert">${error}</span>` : null}
+  </label>`;
+}
+
+// options: ["a", "b"] or [{value, label}].
+export function Select({ options = [], class: c, ...rest }) {
+  return html`<select class=${c} ...${rest}>
+    ${options.map((o) => (typeof o === "object" ? html`<option value=${o.value}>${o.label ?? o.value}</option>` : html`<option>${o}</option>`))}
+  </select>`;
+}
+
+// On or off: onChange(checked).
+export function Switch({ checked, onChange, label, disabled, class: c, ...rest }) {
+  return html`<label class=${cls("sb-switch", c)} ...${rest}>
+    <input type="checkbox" role="switch" checked=${checked} disabled=${disabled} onChange=${(e) => onChange && onChange(e.currentTarget.checked)} />
+    <span class="sb-switch-track" aria-hidden="true"></span>${label ? html`<span>${label}</span>` : null}
+  </label>`;
+}
+
+// tabs: [{id, label}] or ["a", "b"]; value: the id shown; onChange(id).
+export function Tabs({ tabs = [], value, onChange, class: c, ...rest }) {
+  return html`<div class=${cls("sb-tabs", c)} role="tablist" ...${rest}>
+    ${tabs.map((t) => {
+      const id = typeof t === "object" ? t.id : t;
+      return html`<button type="button" role="tab" aria-selected=${id === value ? "true" : "false"} onClick=${() => onChange && onChange(id)}>
+        ${typeof t === "object" ? t.label : t}
+      </button>`;
+    })}
+  </div>`;
+}
+
+// A menu behind a button: items [{label, onClick, icon, danger}]. Closes on a choice, Escape or a tap elsewhere.
+export function Menu({ label = "More", icon = "more", items = [], class: c, ...rest }) {
+  const box = useRef(null);
+  useEffect(() => {
+    const away = (e) => { if (box.current && box.current.open && !box.current.contains(e.target)) box.current.open = false; };
+    const key = (e) => { if (e.key === "Escape" && box.current) box.current.open = false; };
+    document.addEventListener("click", away);
+    document.addEventListener("keydown", key);
+    return () => { document.removeEventListener("click", away); document.removeEventListener("keydown", key); };
+  }, []);
+  return html`<details class=${cls("sb-menu", c)} ref=${box} ...${rest}>
+    <summary class="sb-btn sb-ghost sb-icon-btn" aria-label=${label} title=${label}><${Icon} name=${icon} /></summary>
+    <div class="sb-menu-items" role="menu">
+      ${items.map((it) => html`<button type="button" role="menuitem" class=${cls(it.danger && "sb-danger-text")}
+        onClick=${() => { box.current.open = false; it.onClick && it.onClick(); }}>
+        ${it.icon ? html`<${Icon} name=${it.icon} />` : null}${it.label}
+      </button>`)}
+    </div>
+  </details>`;
+}
+
+// Content that folds away under its title.
+export function Collapsible({ title, open, class: c, children, ...rest }) {
+  return html`<details class=${cls("sb-collapsible", c)} open=${open} ...${rest}>
+    <summary><${Icon} name="chevron-right" class="sb-chevron" />${title}</summary>
+    <div class="sb-collapsible-body">${children}</div>
+  </details>`;
+}
+
+// --- status --------------------------------------------------------------------------------------------
+
+// tone: "bad", "caution", "notice", or none (quiet). The three hues are the whole palette, and each means something.
+export function Pill({ tone, class: c, children, ...rest }) {
+  return html`<span class=${cls("sb-pill", tone && `sb-${tone}`, c)} ...${rest}>${children}</span>`;
+}
+
+// A message in the page: what went wrong (tone "bad"), a warning, or a note.
+export function Callout({ tone, title, class: c, children, ...rest }) {
+  return html`<div class=${cls("sb-callout", tone && `sb-${tone}`, c)} role=${tone === "bad" ? "alert" : null} ...${rest}>
+    <${Icon} name=${tone === "bad" || tone === "caution" ? "alert" : "info"} />
+    <div>${title ? html`<strong>${title}</strong>` : null}${children}</div>
+  </div>`;
+}
+
+// Nothing here yet: what would be, and maybe what to do about it.
+export function Empty({ title, action, class: c, children, ...rest }) {
+  return html`<div class=${cls("sb-empty", c)} ...${rest}>
+    ${title ? html`<p class="sb-empty-title">${title}</p>` : null}${children}${action ? html`<div>${action}</div>` : null}
+  </div>`;
+}
+
+export function Spinner({ label = "Loading", class: c, ...rest }) {
+  return html`<span class=${cls("sb-spinner", c)} role="status" aria-label=${label} ...${rest}></span>`;
+}
+
+export function Icon({ name, size, class: c, ...rest }) {
+  const parts = icons[name] || [];
+  return html`<svg class=${cls("sb-icon", c)} viewBox="0 0 24 24" width=${size} height=${size} aria-hidden="true" fill="none"
+    stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ...${rest}>
+    ${parts.map((p) => (Array.isArray(p) ? html`<circle cx=${p[1]} cy=${p[2]} r=${p[3]} />` : html`<path d=${p} />`))}
+  </svg>`;
+}
+
+// --- hooks: the page's plugin, its address and what it keeps ---------------------------------------------
+
+// Call one of the page's plugin's methods and keep its answer: {data, error, loading, reload}. Read again when the
+// arguments change, and when the shell says what the page shows may have changed (another device, the agent).
+export function useCall(name, args = {}) {
+  const [state, set] = useState({ data: undefined, error: null, loading: true });
+  const key = JSON.stringify(args);
+  const run = useCallback(() => {
+    let live = true;
+    set((s) => ({ ...s, loading: true }));
+    sb.call(name, JSON.parse(key)).then(
+      (data) => live && set({ data, error: null, loading: false }),
+      (error) => live && set((s) => ({ data: s.data, error, loading: false })));
+    return () => { live = false; };
+  }, [name, key]);
+  useEffect(() => {
+    let stop = run();
+    const off = sb.on("changed", () => { stop(); stop = run(); });
+    return () => { stop(); off(); };
+  }, [run]);
+  return { ...state, reload: run };
+}
+
+// A call that changes something: [run, {busy, error}]. run(args) returns what the method returned, or throws.
+export function useAction(name) {
+  const [state, set] = useState({ busy: false, error: null });
+  const run = useCallback(async (args = {}) => {
+    set({ busy: true, error: null });
+    try {
+      const out = await sb.call(name, args);
+      set({ busy: false, error: null });
+      return out;
+    } catch (error) {
+      set({ busy: false, error });
+      throw error;
+    }
+  }, [name]);
+  return [run, state];
+}
+
+// Like useState, kept on this device (sb.keep), so a reload or a tab killed by the phone loses nothing: a draft.
+export function useKept(key, initial) {
+  const [value, set] = useState(() => {
+    const kept = sb.keep(key);
+    return kept === undefined ? initial : kept;
+  });
+  const keep = useCallback((next) => set((now) => {
+    const v = typeof next === "function" ? next(now) : next;
+    sb.keep(key, v === initial ? undefined : v);
+    return v;
+  }), [key]);
+  return [value, keep];
+}
+
+// The page's own address (its query string), as a URLSearchParams, and go(params | "?a=1", {replace}) to change it.
+// Back and forward change it too. Read with mount() so the address the page opened at is known.
+export function useAddress() {
+  const [search, set] = useState(() => (context ? context.url.search : ""));
+  useEffect(() => sb.on("address", (e) => set(e.search)), []);
+  const go = useCallback((next, options) => {
+    const s = typeof next === "string" ? next : `?${new URLSearchParams(next)}`;
+    const to = s === "?" ? "" : s;
+    set(to);
+    sb.go(to, options);
+  }, []);
+  return [new URLSearchParams(search), go];
+}
+
+// The page's own breadcrumbs in the bar, after its title: useCrumbs([note.title]).
+export function useCrumbs(list) {
+  const key = JSON.stringify(list || []);
+  useEffect(() => { sb.crumbs(JSON.parse(key)); }, [key]);
+}

@@ -1,73 +1,18 @@
-/* The shell's styles. The bar is the one thing drawn on every page: plain black on white (white on black in the dark),
-   in JetBrains Mono (kit/v1/fonts, SIL Open Font License). */
-
-@font-face { font-family: "JetBrains Mono"; src: url("/kit/v1/fonts/jetbrains-mono-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
-@font-face { font-family: "JetBrains Mono"; src: url("/kit/v1/fonts/jetbrains-mono-600.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+/* The shell's styles. The shell's document has the kit's tokens and base sheet as every page has (/kit/v1), so Home
+   and the dialogs are drawn as the pages are; this adds only what is the shell's own. The bar is the exception: plain
+   black on white (white on black in the dark), in JetBrains Mono. */
 
 :root {
   --bar: calc(1.5rem + env(safe-area-inset-top));   /* the bar's height, with the notch above it */
-  --bar-bg: #ffffff;
-  --bar-fg: #000000;
-  --bar-muted: #767676;
-  color-scheme: light dark;
-  --bg: #ffffff;
-  --card: #f5f5f5;
-  --fg: #161616;
-  --muted: #6b6b6b;
-  --line: rgba(0, 0, 0, 0.12);
-  --accent: #161616;
-  --accent-fg: #ffffff;
-  --bad: #c62828;
-  --radius: 10px;
-  --touch: 44px;
-  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  /* The kit's names for the same, for /kit/v1/form.css */
-  --sb-bg: var(--bg);
-  --sb-fg: var(--fg);
-  --sb-muted: var(--muted);
-  --sb-line: var(--line);
-  --sb-accent: var(--accent);
-  --sb-accent-fg: var(--accent-fg);
-  --sb-bad: var(--bad);
-  --sb-radius: var(--radius);
+  --bar-bg: light-dark(#ffffff, #000000);
+  --bar-fg: light-dark(#000000, #ffffff);
+  --bar-muted: light-dark(#767676, #8f8f8f);
+  --bar-edge: light-dark(#000000, #4d4d4d);          /* a dialog's edge: black on white, but no glare in the dark */
 }
 
 @media (pointer: coarse) {
   :root { --bar: calc(1.75rem + env(safe-area-inset-top)); }
 }
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bar-bg: #000000;
-    --bar-fg: #ffffff;
-    --bar-muted: #8f8f8f;
-    --bg: #161616;
-    --card: #222222;
-    --fg: #ededed;
-    --muted: #9a9a9a;
-    --line: rgba(255, 255, 255, 0.14);
-    --accent: #ededed;
-    --accent-fg: #161616;
-    --bad: #ef5350;
-  }
-}
-
-* { box-sizing: border-box; }
-
-body {
-  margin: 0;
-  background: var(--bg);
-  color: var(--fg);
-  font: 15px/1.6 var(--font);
-  -webkit-text-size-adjust: 100%;
-}
-
-h1 { font-size: 1.5rem; margin: 0 0 1rem; }
-h2 { font-size: 1.05rem; margin: 0 0 0.5rem; }
-a { color: inherit; }
-code { font-family: var(--mono); font-size: 0.9em; }
-section { margin: 0 0 2rem; }
 
 /* The bar: where the person is (the breadcrumbs, which scroll sideways but always show "Home >"), and at the right
    "Notifications", or a toast in its place for a moment. Its own row: nothing a page draws goes under it. */
@@ -83,7 +28,7 @@ section { margin: 0 0 2rem; }
   background: var(--bar-bg);
   color: var(--bar-fg);
   border-bottom: 1px solid color-mix(in srgb, var(--bar-fg) 14%, transparent);
-  font: 400 0.8125rem/1 var(--mono);
+  font: 400 0.8125rem/1 var(--sb-font-mono);
   white-space: nowrap;
 }
 .crumbs {
@@ -112,21 +57,28 @@ section { margin: 0 0 2rem; }
   background: none;
   color: inherit;
   cursor: pointer;
+  scale: none;
 }
 .bar-text:hover { text-decoration: underline; text-underline-offset: 3px; }
-.bell { color: var(--bar-muted); }
+.bell { flex: none; color: var(--bar-muted); }
+/* A toast sits beside "Notifications", a slash between them; on a narrow screen it takes its place for a moment. */
+.bar-toast:not([hidden]) + .bell::before { content: "/"; display: inline-block; padding-right: 1ch; color: var(--bar-muted); font-weight: 400; }
+@media (max-width: 40rem) {
+  .bar-toast:not([hidden]) + .bell { display: none; }
+}
 .bell.unread, .bell[aria-expanded="true"] { color: var(--bar-fg); font-weight: 600; }
 .connection { align-self: center; padding-right: 1ch; color: var(--bar-muted); }
 .connection:empty, .connection[data-state="online"] { display: none; }
-.connection[data-state="offline"] { color: var(--bad); }
-.connection::after { content: " \00b7"; color: var(--bar-muted); }
-.bar-toast { display: flex; align-items: stretch; gap: 1.5ch; min-width: 0; }
+.connection[data-state="offline"] { color: var(--sb-bad); }
+.connection::after { content: "/"; padding-left: 1ch; color: var(--bar-muted); }
+.bar-toast { display: flex; align-items: stretch; gap: 1ch; min-width: 0; padding-right: 1ch; }
 .bar-toast[hidden] { display: none; }
-.bar-toast.error { color: var(--bad); }
+.bar-toast.error { color: var(--sb-bad); }
 .toast-text { display: flex; align-items: center; min-width: 0; }
 .toast-text > span { overflow: hidden; text-overflow: ellipsis; }
-.toast-action { font-weight: 600; text-decoration: underline; text-underline-offset: 3px; flex: none; }
-.toast-x { flex: none; padding: 0 0.25ch; font-size: 1rem; color: var(--bar-muted); }
+/* What it offers, after it in brackets, "(reload, dismiss)": never cut short; the message is cut first. */
+.toast-actions { display: flex; align-items: center; flex: none; white-space: pre; color: var(--bar-muted); }
+.toast-action { color: var(--bar-fg); text-decoration: underline; text-underline-offset: 3px; text-transform: lowercase; }
 .bar-toast.fresh { animation: flash 900ms ease-out; }
 @keyframes flash { from { background: var(--bar-fg); color: var(--bar-bg); } }
 .bar :focus-visible { outline: 2px solid var(--bar-fg); outline-offset: -2px; }
@@ -145,7 +97,7 @@ section { margin: 0 0 2rem; }
   color: var(--bar-fg);
   border: solid color-mix(in srgb, var(--bar-fg) 14%, transparent);
   border-width: 0 0 1px 1px;
-  font: 400 0.8125rem/1.5 var(--mono);
+  font: 400 0.8125rem/1.5 var(--sb-font-mono);
 }
 .notices[hidden] { display: none; }
 .notices ul { list-style: none; margin: 0; padding: 0; }
@@ -155,56 +107,64 @@ section { margin: 0 0 2rem; }
 .notice-none { margin: 0.5rem 0 0; color: var(--bar-muted); }
 .notice-clear { height: auto; margin-top: 0.5rem; color: var(--bar-muted); }
 
+/* What is under the bar scrolls by itself, not the document: its scrollbar starts under the bar, which keeps the
+   whole width. The reading column is kept in the middle by the padding. */
+html, body { height: 100%; overflow: hidden; }
 main {
-  max-width: 44rem;
-  margin: 0 auto;
-  padding: calc(var(--bar) + 1.5rem) calc(1rem + env(safe-area-inset-right))
-    calc(2rem + env(safe-area-inset-bottom)) calc(1rem + env(safe-area-inset-left));
+  position: fixed;
+  inset: var(--bar) 0 0 0;
+  max-width: none;
+  margin: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 1.5rem max(calc(1rem + env(safe-area-inset-right)), calc((100% - var(--sb-measure)) / 2))
+    calc(2rem + env(safe-area-inset-bottom)) max(calc(1rem + env(safe-area-inset-left)), calc((100% - var(--sb-measure)) / 2));
 }
 
-/* Controls */
-button {
-  font: inherit;
-  min-height: var(--touch);
-  padding: 0 1rem;
-  border: 1px solid var(--accent);
-  border-radius: var(--radius);
-  background: var(--accent);
-  color: var(--accent-fg);
-  cursor: pointer;
+/* The shell's own surfaces (a dialog, the path picker, a popup's frame) are drawn as the bar is: square, black on
+   white (white on black in the dark), in JetBrains Mono, so what the shell asks never looks like part of a page. The
+   kit's tokens are set again on them, so the buttons and fields inside (the kit's) follow; the derived ones (radii,
+   the focus line, the divider) too, since those are worked out once, on the page's root. */
+.dialog, .picker, .popup {
+  --sb-font: var(--sb-font-mono);
+  --sb-font-display: var(--sb-font-mono);
+  --sb-heading-case: none;                            /* as the bar: not the look of the page under them */
+  --sb-heading-tracking: 0;
+  --sb-heading-weight: 600;
+  --sb-text: 0.8125rem;
+  --sb-text-sm: 0.8125rem;
+  --sb-bg: var(--bar-bg);
+  --sb-card: var(--bar-bg);
+  --sb-fg: var(--bar-fg);
+  --sb-surface: color-mix(in srgb, var(--bar-fg) 7%, var(--bar-bg));
+  --sb-selection: color-mix(in srgb, var(--bar-fg) 14%, var(--bar-bg));
+  --sb-muted: var(--bar-muted);
+  --sb-line: color-mix(in srgb, var(--bar-fg) 35%, transparent);
+  --sb-divider: color-mix(in srgb, var(--bar-fg) 14%, transparent);
+  --sb-accent: var(--bar-fg);
+  --sb-accent-fg: var(--bar-bg);
+  --sb-ring: var(--bar-fg);
+  --sb-focus-line: var(--bar-fg);
+  --sb-focus-halo: transparent;
+  --sb-round: 0;
+  --sb-radius-control: 0;
+  --sb-radius-row: 0;
+  --sb-radius-surface: 0;
+  --sb-radius-dialog: 0;
+  --sb-radius-pill: 0;
+  --sb-radius: 0;
+  --sb-hairline: 1px;
+  --sb-shadow: none;
+  --sb-shadow-subtle: none;
+  border: 1px solid var(--bar-edge);
+  border-radius: 0;
+  background: var(--bar-bg);
+  color: var(--bar-fg);
+  box-shadow: none;
+  font-family: var(--sb-font-mono);
+  font-size: 0.8125rem;
 }
-button.secondary, button.sb-secondary { background: transparent; color: var(--fg); border-color: var(--line); }
-button.ghost, button.sb-ghost { background: transparent; color: var(--fg); border-color: transparent; }
-button[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
-button:disabled, .busy button { opacity: 0.5; pointer-events: none; }
-
-input, select, textarea {
-  font: inherit;
-  width: 100%;
-  min-height: var(--touch);
-  padding: 0.4rem 0.75rem;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--bg);
-  color: var(--fg);
-}
-textarea { font-family: var(--mono); font-size: 0.9em; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-
-.muted, .hint { color: var(--muted); }
-.hint { display: block; font-size: 0.85rem; }
-.problem { color: var(--bad); margin: 0.5rem 0 0; }
-.problem:empty { display: none; }
-
-/* Lists */
-.list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); }
-.list > li { display: flex; flex-direction: column; padding: 0.6rem 0.9rem; border-top: 1px solid var(--line); }
-.list > li:first-child { border-top: 0; }
-.plugin-head { display: flex; align-items: center; gap: 0.5rem; }
-.pill { font-size: 0.75rem; padding: 0 0.5rem; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
-.pill.failed { color: var(--bad); }
-.tries { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-.time { font-size: 0.8rem; }
+.dialog h2, .picker h2 { font-size: 0.9375rem; font-weight: 600; }
 
 /* Dialogs: drawn only by the shell, over everything */
 .layer {
@@ -223,14 +183,10 @@ textarea { font-family: var(--mono); font-size: 0.9em; }
   position: relative;
   width: min(32rem, 100%);
   padding: 1.25rem;
-  border-radius: calc(var(--radius) * 1.5);
-  background: var(--bg);
-  border: 1px solid var(--line);
-  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.3);
 }
 .dialog h2 { padding-right: 2.5rem; }
 .dialog .body { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 1rem; }
-.dialog .x { position: absolute; top: 0.5rem; right: 0.5rem; width: var(--touch); padding: 0; font-size: 1.4rem; }
+.dialog .x { position: absolute; top: 0.5rem; right: 0.5rem; width: var(--sb-touch); padding: 0; font-size: 1.25rem; color: var(--bar-fg); }
 .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 1rem; }
 
 /* The path picker, over the dialog */
@@ -244,16 +200,12 @@ textarea { font-family: var(--mono); font-size: 0.9em; }
   display: flex;
   flex-direction: column;
   padding: 1.25rem;
-  border-radius: calc(var(--radius) * 1.5);
-  background: var(--bg);
-  border: 1px solid var(--line);
-  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.35);
 }
 .picker .where { display: flex; gap: 0.5rem; }
 .picker .where input { flex: 1; min-width: 0; }
-.entries { list-style: none; margin: 0.75rem 0 0; padding: 0; overflow-y: auto; flex: 1; border: 1px solid var(--line); border-radius: var(--radius); }
-.entry { width: 100%; text-align: left; border-radius: 0; overflow-wrap: anywhere; }
-.entries .muted { padding: 0.6rem 0.9rem; }
+.entries { list-style: none; margin: 0.75rem 0 0; padding: 0; overflow-y: auto; flex: 1; border: 1px solid var(--sb-line); border-radius: var(--sb-radius-control); }
+.entry { width: 100%; justify-content: flex-start; text-align: left; border-radius: 0; overflow-wrap: anywhere; }
+.entries .sb-muted { padding: 0.6rem 0.9rem; }
 
 /* The token form */
 .token { display: flex; flex-direction: column; gap: 0.75rem; max-width: 24rem; }
@@ -263,7 +215,7 @@ textarea { font-family: var(--mono); font-size: 0.9em; }
 }
 
 /* A plugin's page: its frame fills the window under the bar. */
-body.framed main { max-width: none; padding: calc(var(--bar) + 1rem) 1rem 0; }
+body.framed main { padding: 1rem; }
 .page-frame {
   position: fixed;
   top: var(--bar);
@@ -271,13 +223,8 @@ body.framed main { max-width: none; padding: calc(var(--bar) + 1rem) 1rem 0; }
   width: 100%;
   height: calc(100dvh - var(--bar));
   border: 0;
-  background: var(--bg);
+  background: var(--sb-bg);
 }
-
-/* A plugin's pages, under it on Home. */
-.pages { list-style: none; margin: 0.35rem 0 0; padding: 0 0 0 0.9rem; border-left: 2px solid var(--line); }
-.pages > li { padding: 0.1rem 0; }
-.plugin-head button.small { margin-left: auto; min-height: 2rem; padding: 0 0.75rem; font-size: 0.85rem; }
 
 /* A popup: another page over this one (sb.panel). Its frames are kept after closing, hidden but on screen. */
 .popup-layer {
@@ -299,20 +246,16 @@ body.framed main { max-width: none; padding: calc(var(--bar) + 1rem) 1rem 0; }
   flex-direction: column;
   width: min(40rem, 100%);
   height: min(44rem, 100%);
-  border-radius: calc(var(--radius) * 1.5);
-  background: var(--bg);
-  border: 1px solid var(--line);
-  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.3);
   overflow: hidden;
   transform: translateY(8px);
   transition: transform 120ms ease-out;
 }
 .popup-layer.open .popup { transform: none; }
-.popup-head { display: flex; align-items: center; gap: 0.5rem; padding: 0.25rem 0.25rem 0.25rem 1rem; border-bottom: 1px solid var(--line); }
-.popup-title { flex: 1; margin: 0; font-size: 1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.popup-x { width: var(--touch); padding: 0; font-size: 1.4rem; }
+.popup-head { display: flex; align-items: center; gap: 0.5rem; padding: 0 0 0 0.75rem; border-bottom: 1px solid var(--bar-edge); }
+.popup-title { flex: 1; margin: 0; font-size: 0.8125rem; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.popup-x { width: var(--sb-touch); padding: 0; font-size: 1.25rem; color: var(--bar-fg); }
 .popup-body { position: relative; flex: 1; }
-.popup-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: var(--bg); opacity: 0; pointer-events: none; }
+.popup-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: var(--sb-bg); opacity: 0; pointer-events: none; }
 .popup-frame.shown { opacity: 1; pointer-events: auto; z-index: 1; }
 
 /* A note over a page that did not start, or whose plugin stopped: in the frame's place. */
@@ -322,10 +265,34 @@ body.framed main { max-width: none; padding: calc(var(--bar) + 1rem) 1rem 0; }
   justify-content: center;
   gap: 0.25rem;
   padding: 1.5rem max(1.5rem, calc((100% - 34rem) / 2));
-  background: var(--bg);
+  background: var(--sb-bg);
 }
 .frame-cover.page { position: fixed; top: var(--bar); left: 0; right: 0; bottom: 0; }
 .frame-cover.panel { position: absolute; inset: 0; z-index: 2; }
 .frame-cover h2 { margin: 0; }
-.frame-cover p { color: var(--muted); }
+.frame-cover p { color: var(--sb-muted); }
 .frame-cover-actions { display: flex; gap: 0.5rem; }
+
+/* Home: the pages as tiles, then the controls and the plugins (the kit's rows). */
+.home-pages { display: grid; grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr)); gap: 0.5rem; }
+.home-page {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-width: 0;
+  padding: 0.75rem 0.875rem;
+  color: inherit;
+  text-decoration: none;
+  box-shadow: none;
+  transition: border-color var(--sb-motion-control) var(--sb-ease), background var(--sb-motion-control) var(--sb-ease);
+}
+.home-page > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+a.home-page:hover { border-color: color-mix(in srgb, var(--sb-fg) 35%, transparent); background: var(--sb-surface); }
+.home-page-plugin { font-family: var(--sb-font-mono); font-size: var(--sb-text-xs); color: var(--sb-muted); }
+.home-page.off { opacity: 0.55; }
+.home-controls .sb-row-main { cursor: default; }
+@media (max-width: 30rem) {
+  .home-controls .sb-row { flex-wrap: wrap; }
+  .home-controls .sb-row-main { flex-basis: 100%; }                /* the text above, the buttons under it */
+  .home-controls .sb-row > .sb-actions { padding: 0 0.75rem 0.625rem; }
+}

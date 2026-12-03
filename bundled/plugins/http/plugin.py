@@ -1017,6 +1017,16 @@ class Http(Plugin):
             yield {"n": i, "time": time.strftime("%H:%M:%S")}
 
     @capability("http", kind="page")
+    def try_question(self, sdk, title: str, body: str = "", schema=None, approve: bool = False) -> dict:
+        """For the diagnostic page: put a sample question to the person, so every kind of dialog can be tried, and
+        wait for the answer: {answer}, None if it was dismissed, and a secret's only as "(a secret)"."""
+        if not isinstance(title, str) or not title.strip() or (schema is not None and not isinstance(schema, dict)):
+            raise sdk.Failed("give a title, and maybe a body and a schema", "invalid_argument")
+        answer = sdk.dialog.approve(title) if approve is True else sdk.dialog.ask(title, str(body or ""), schema)
+        secret = (schema or {}).get("writeOnly") is True and answer is not None
+        return {"answer": "(a secret)" if secret else answer}
+
+    @capability("http", kind="page")
     def all_settings(self, sdk) -> list:
         """Every plugin's settings, in the order declared: [{plugin, description, running, settings: [{name, schema,
         value, set}]}]. A secret's value is never sent: 'set' says whether it has one."""

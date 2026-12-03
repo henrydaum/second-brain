@@ -1,4 +1,5 @@
-// The diagnostic page: each link from this device to Second Brain, checked in order, for trying a deploy on a phone.
+// The diagnostic page: each link from this device to Second Brain, checked in order, for trying a deploy on a phone;
+// and a question of every kind, to try the shell's dialogs with.
 
 import { h } from "/kit/v1/dom.js";
 
@@ -13,6 +14,29 @@ function mark(name, state, detail, button) {
   li.querySelector(".detail")?.remove();
   li.append(h("span", { class: "detail" }, detail || "", detail && button ? h("br") : null, button || null));
 }
+
+const TRIES = [
+  { label: "A text question", question: { title: "What should this test be called?", body: "Type a little, then reload the page: it is still there.", schema: { type: "string" } } },
+  { label: "A number", question: { title: "How many?", schema: { type: "integer", minimum: 1, maximum: 10, description: "From 1 to 10." } } },
+  { label: "Yes or no", question: { title: "Is this working?", schema: { type: "boolean" } } },
+  {
+    label: "A form", question: {
+      title: "Describe a test", body: "Every kind of field a question can have.", schema: {
+        type: "object", required: ["name"], properties: {
+          name: { type: "string", title: "Name" },
+          size: { type: "string", title: "Size", enum: ["small", "medium", "large"] },
+          urgent: { type: "boolean", title: "Urgent" },
+          count: { type: "number", title: "Count" },
+          tags: { type: "array", title: "Tags", items: { type: "string" } },
+        },
+      },
+    },
+  },
+  { label: "A folder", question: { title: "Which folder?", schema: { type: "string", format: "folder" } } },
+  { label: "A file", question: { title: "Which file?", schema: { type: "string", format: "file" } } },
+  { label: "A secret", question: { title: "A pretend API key", body: "Hidden as it is typed, and never kept as a draft.", schema: { type: "string", writeOnly: true } } },
+  { label: "An approval", question: { title: "Let the test go ahead", approve: true } },
+];
 
 function within(ms, promise) {
   return Promise.race([promise, new Promise((_, no) => setTimeout(() => no(new Error(`no answer in ${ms / 1000} s`)), ms))]);
@@ -90,6 +114,20 @@ if (context) {
   } catch {
     mark("sealed", "passed", "a fetch of /api/health was refused, as it should be");
   }
+
+  // Every kind of question a dialog can ask, each put to the person through the http plugin (try_question).
+  const tried = document.getElementById("tried");
+  document.getElementById("tries").replaceChildren(...TRIES.map((t) => h("button", {
+    type: "button", class: "sb-btn sb-secondary sb-sm", onclick: async () => {
+      tried.textContent = `${t.label}: asked, waiting for the answer`;
+      try {
+        const { answer } = await sb.call("try_question", t.question);
+        tried.textContent = `${t.label}: ${answer === null ? "dismissed" : JSON.stringify(answer)}`;
+      } catch (error) {
+        tried.textContent = `${t.label}: ${error.message}`;
+      }
+    },
+  }, t.label)));
 
   const s = context.shell || {};
   const yes = (v) => (v ? "yes" : "no");

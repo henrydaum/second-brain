@@ -4,12 +4,35 @@
 // A setting changed elsewhere (another tab or device, the console, a plugin) is drawn again when the shell says so
 // (sb.on("changed")); an edit not yet saved stays, as a draft.
 // /settings?key=plugin.setting opens at that setting: in view, marked, named in the bar (a notice links there).
+// The index (at the left, or at the top on a phone) goes to a plugin's settings; the search shows only the settings
+// whose plugin, name, title or description has every word typed.
 
 import { h } from "/kit/v1/dom.js";
 import { field, labelled } from "/kit/v1/form.js";
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const box = document.getElementById("plugins");
+const index = document.getElementById("index");
+const search = document.getElementById("search");
+const none = document.getElementById("none");
+const sections = new Map();           // plugin -> its section, as last drawn
+
+search.addEventListener("input", filter);
+search.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && search.value) {
+    search.value = "";
+    filter();
+  }
+});
+
+// The index marks the plugin whose settings are at the top of the page now.
+const seen = new IntersectionObserver((entries) => {
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue;
+    for (const b of index.children) b.toggleAttribute("aria-current", b.dataset.plugin === entry.target.dataset.plugin);
+  }
+}, { rootMargin: "0px 0px -70% 0px" });
+
 const rows = new Map();               // "plugin.setting" -> {row, s}: each drawn setting, as last drawn
 let drawn = "";                       // which plugins and settings are drawn: when it changes, all is drawn again
 
@@ -25,7 +48,13 @@ async function load() {
   if (now !== drawn) {
     drawn = now;
     rows.clear();
+    sections.clear();
     box.replaceChildren(...(plugins.length ? plugins.map(plugin) : [h("p", { class: "sb-muted" }, "No plugin has settings.")]));
+    index.replaceChildren(...plugins.map((p) => h("button", {
+      type: "button", "data-plugin": p.plugin, onclick: () => sections.get(p.plugin)?.scrollIntoView({ block: "start" }),
+    }, p.plugin)));
+    for (const section of sections.values()) seen.observe(section);
+    filter();
     return;
   }
   for (const p of plugins) {
@@ -43,23 +72,46 @@ sb.on("changed", load);
 sb.on("address", ({ search }) => aim(search));
 
 // The setting ?key= names: scrolled to and marked, its field focused where there is a keyboard to type with.
-function aim(search) {
-  const key = new URLSearchParams(search).get("key") || "";
+function aim(address) {
+  const key = new URLSearchParams(address).get("key") || "";
   for (const el of box.querySelectorAll(".setting.aimed")) el.classList.remove("aimed");
   const known = rows.get(key);
   sb.crumbs(known ? [key] : []);
   if (!known) return;
+  if (known.row.hidden) {                         // the search hides it: show everything
+    search.value = "";
+    filter();
+  }
   known.row.classList.add("aimed");
   known.row.scrollIntoView({ block: "center" });
   const input = known.row.querySelector("input, select, textarea");
   if (input && matchMedia("(pointer: fine)").matches) input.focus({ preventScroll: true });
 }
 
+// Show only what matches the search: a setting whose plugin, name, title or description has every word typed.
+function filter() {
+  const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+  let shown = 0;
+  for (const [key, { row, s }] of rows) {
+    const text = `${key} ${s.schema.title || ""} ${s.schema.description || ""}`.toLowerCase();
+    row.hidden = !words.every((w) => text.includes(w));
+    if (!row.hidden) shown++;
+  }
+  for (const [name, section] of sections) {
+    section.hidden = ![...section.querySelectorAll(".setting")].some((row) => !row.hidden);
+    const entry = index.querySelector(`[data-plugin="${CSS.escape(name)}"]`);
+    if (entry) entry.hidden = section.hidden;
+  }
+  none.hidden = shown > 0 || rows.size === 0;
+}
 function plugin(p) {
-  return h("section", { class: "plugin" },
-    h("div", { class: "plugin-head" }, h("h2", {}, p.plugin), p.running ? null : h("span", { class: "pill" }, "not running")),
+  const section = h("section", { class: "plugin sb-section", "data-plugin": p.plugin },
+    h("div", { class: "sb-section-head" }, h("h2", { class: "sb-eyebrow" }, p.plugin),
+      p.running ? null : h("span", { class: "sb-pill sb-caution" }, "not running")),
     p.description ? h("p", { class: "sb-muted" }, p.description) : null,
     h("div", { class: "settings" }, p.settings.map((s) => setting(p.plugin, s))));
+  sections.set(p.plugin, section);
+  return section;
 }
 
 // One setting: its field, Save once it is changed, and Reset while it is not the default.
@@ -99,9 +151,9 @@ function draw(row, owner, s) {
       button.disabled = false;
     }
   };
-  const save = h("button", { type: "button", disabled: true, onclick: () => store(f.get() ?? null, save) }, "Save");
+  const save = h("button", { type: "button", class: "sb-btn sb-sm", disabled: true, onclick: () => store(f.get() ?? null, save) }, "Save");
   const reset = s.set && "default" in s.schema
-    ? h("button", { type: "button", class: "sb-secondary", onclick: () => store(s.schema.default, reset) }, secret ? "Clear" : "Reset to default")
+    ? h("button", { type: "button", class: "sb-btn sb-sm sb-ghost", onclick: () => store(s.schema.default, reset) }, secret ? "Clear" : "Reset to default")
     : null;
   row.replaceChildren(
     labelled(s.schema.title || s.name, s.schema.description, false, f),

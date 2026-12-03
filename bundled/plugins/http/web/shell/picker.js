@@ -9,7 +9,7 @@ export function pick(kind, start) {
     let here = "";
     const where = h("input", { type: "text", spellcheck: "false", "aria-label": "Folder" });
     const entries = h("ul", { class: "entries" });
-    const problem = h("p", { class: "problem", role: "alert" });
+    const problem = h("p", { class: "sb-problem", role: "alert" });
     const finish = (value) => {
       sheet.remove();
       resolve(value);
@@ -24,10 +24,10 @@ export function pick(kind, start) {
           .filter((e) => e.is_dir || kind === "file")
           .sort((a, b) => (b.is_dir - a.is_dir) || a.name.localeCompare(b.name));
         entries.replaceChildren(...shown.map((e) => h("li", {},
-          h("button", { type: "button", class: "ghost entry", onclick: () => (e.is_dir ? open(e.path) : finish(e.path)) },
+          h("button", { type: "button", class: "sb-ghost entry", onclick: () => (e.is_dir ? open(e.path) : finish(e.path)) },
             e.is_dir ? `${e.name}/` : e.name))));
-        if (!shown.length) entries.replaceChildren(h("li", { class: "muted" }, kind === "file" ? "Nothing here" : "No folders here"));
-        if (listing.truncated) entries.append(h("li", { class: "muted" }, "Only the first 2,000 are shown"));
+        if (!shown.length) entries.replaceChildren(h("li", { class: "sb-muted" }, kind === "file" ? "Nothing here" : "No folders here"));
+        if (listing.truncated) entries.append(h("li", { class: "sb-muted" }, "Only the first 2,000 are shown"));
       } catch (error) {
         problem.textContent = error.message;
       }
@@ -35,13 +35,13 @@ export function pick(kind, start) {
     const sheet = h("div", { class: "picker", role: "dialog", "aria-modal": "true", "aria-label": `Choose a ${kind}` },
       h("h2", {}, `Choose a ${kind}`),
       h("form", { class: "where", onsubmit: (e) => { e.preventDefault(); open(where.value); } },
-        h("button", { type: "button", class: "secondary", onclick: () => open(parent(here)) }, "Up"),
+        h("button", { type: "button", class: "sb-secondary", onclick: () => open(parent(here)) }, "Up"),
         where,
-        h("button", { type: "submit", class: "secondary" }, "Go")),
+        h("button", { type: "submit", class: "sb-secondary" }, "Go")),
       problem,
       entries,
       h("div", { class: "actions" },
-        h("button", { type: "button", class: "secondary", onclick: () => finish(null) }, "Cancel"),
+        h("button", { type: "button", class: "sb-secondary", onclick: () => finish(null) }, "Cancel"),
         kind === "folder" ? h("button", { type: "button", onclick: () => finish(here) }, "Choose this folder") : null));
     document.body.append(sheet);
     (async () => {

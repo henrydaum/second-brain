@@ -1,0 +1,113 @@
+/* The kit's tokens: every colour, font, size, corner and duration the kit uses, by name. Nothing else in the kit
+   writes a raw value, so changing a token here (or in a page) changes everything drawn with it.
+
+   The values are the old Second Brain UI's (V3, frame_ui/src/theme.js), copied rather than re-chosen: oklch with no
+   chroma, so every colour is a lightness, and only three hues, each with a meaning (bad, caution, notice).
+
+   The kit's styles are in three cascade layers, declared here in order. Whatever a page writes outside a layer comes
+   after all three, so a page's own CSS always wins over the kit's, with no !important and no specificity contest:
+   the kit is the floor, never the ceiling. To restyle, a page sets tokens (:root { --sb-accent: hotpink; }) or
+   writes its own rules. docs/HTTP.md, "The kit". */
+
+@layer sb.tokens, sb.base, sb.components;
+
+/* JetBrains Mono (SIL Open Font License: licenses/jetbrains-mono.txt): the shell's bar, and --sb-font-mono. */
+@font-face { font-family: "JetBrains Mono"; src: url("fonts/jetbrains-mono-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url("fonts/jetbrains-mono-600.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+
+@layer sb.tokens {
+  :root {
+    color-scheme: light dark;
+
+    /* Type. --sb-font-display is for headings: give it a font with character and the page has a voice. */
+    --sb-font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --sb-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --sb-font-display: var(--sb-font);
+    --sb-text: 0.875rem;
+    --sb-text-sm: 0.8125rem;
+    --sb-text-xs: 0.75rem;
+    --sb-leading: 1.6;
+    --sb-heading-weight: 600;
+    --sb-heading-tracking: -0.01em;
+    --sb-heading-case: none;              /* uppercase, for one */
+
+    /* Shape. A corner is picked by what a thing is, never by eye. --sb-round scales them all: 0 is square. */
+    --sb-round: 1;
+    --sb-radius-control: calc(0.625rem * var(--sb-round));
+    --sb-radius-row: calc(0.75rem * var(--sb-round));
+    --sb-radius-surface: calc(0.875rem * var(--sb-round));
+    --sb-radius-dialog: calc(1rem * var(--sb-round));
+    --sb-radius-pill: calc(999px * var(--sb-round));
+    --sb-radius: var(--sb-radius-control);          /* the first kit's one radius, kept for pages that use it */
+    --sb-hairline: 0.5px;
+
+    /* Size and space. */
+    --sb-control-sm: 2rem;
+    --sb-control-md: 2.25rem;
+    --sb-touch: 2.75rem;
+    --sb-space: 1rem;
+    --sb-measure: 46rem;                  /* a reading column's width: <main>, and Page */
+
+    /* Motion. */
+    --sb-ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --sb-motion-press: 70ms;
+    --sb-motion-fast: 120ms;
+    --sb-motion-control: 140ms;
+    --sb-motion-enter: 180ms;
+
+    /* Colour. Each is light-dark(light, dark): the scheme the person chose on Home (System, Light, Dark), which the
+       shell sets on every page as <html data-scheme> (below), with no reload. --sb-bg is the page, --sb-card a
+       surface raised off it, --sb-surface the quiet fill of a hover or a selected row. */
+    --sb-bg: light-dark(oklch(1 0 0), oklch(0.145 0 0));
+    --sb-fg: light-dark(oklch(0.145 0 0), oklch(0.985 0 0));
+    --sb-card: light-dark(oklch(1 0 0), oklch(0.205 0 0));
+    --sb-surface: light-dark(oklch(0.97 0 0), oklch(0.269 0 0));
+    --sb-muted: light-dark(oklch(0.556 0 0), oklch(0.708 0 0));
+    --sb-line: light-dark(oklch(0.922 0 0), oklch(1 0 0 / 10%));
+    --sb-ring: light-dark(oklch(0.708 0 0), oklch(0.556 0 0));
+    --sb-accent: light-dark(oklch(0.205 0 0), oklch(0.922 0 0));
+    --sb-accent-fg: light-dark(oklch(0.985 0 0), oklch(0.205 0 0));
+    --sb-bad: light-dark(oklch(0.577 0.245 27.325), oklch(0.704 0.191 22.216));
+    --sb-caution: light-dark(oklch(0.632 0.194 44), oklch(0.783 0.163 48));
+    --sb-notice: light-dark(oklch(0.641 0.152 74), oklch(0.859 0.187 88));
+    --sb-selection: light-dark(oklch(0.94 0 0), oklch(0.3 0 0));
+    /* The highlighter: selected text and <mark>, in both looks. Black on it in either scheme, as on paper. */
+    --sb-highlight: light-dark(#fff04d, #f2d600);
+    --sb-highlight-fg: #000000;
+    --sb-tint: light-dark(oklch(0.59 0 0), oklch(0.76 0 0));
+    --sb-shadow: 0 8px 28px light-dark(rgb(0 0 0 / 7%), rgb(0 0 0 / 24%)), 0 2px 6px light-dark(rgb(0 0 0 / 3%), rgb(0 0 0 / 12%));
+    --sb-shadow-subtle: 0 2px 8px light-dark(rgb(0 0 0 / 4%), rgb(0 0 0 / 12%));
+    --sb-focus-line: light-dark(color-mix(in srgb, var(--sb-tint) 65%, var(--sb-line)), color-mix(in srgb, var(--sb-tint) 40%, var(--sb-line)));
+    --sb-focus-halo: light-dark(color-mix(in srgb, var(--sb-tint) 12%, transparent), color-mix(in srgb, var(--sb-tint) 5%, transparent));
+    --sb-divider: color-mix(in srgb, var(--sb-fg) 10%, transparent);   /* a hairline is a fraction of the text */
+
+  }
+
+  /* Blocky, the kit's other look, for a page that puts <html data-look="blocky">: one mono font, square corners,
+     hard lines, no shadows, headings in capitals, and the line spinner (ui.css). Round, the default, is the above. */
+  :root[data-look="blocky"] {
+    --sb-font: var(--sb-font-mono);
+    --sb-text: 0.8125rem;
+    --sb-round: 0;
+    --sb-hairline: 1px;
+    --sb-line: color-mix(in srgb, var(--sb-fg) 28%, transparent);
+    --sb-shadow: none;
+    --sb-shadow-subtle: none;
+    --sb-heading-case: uppercase;
+    --sb-heading-tracking: 0.04em;
+    --sb-heading-weight: 400;
+  }
+
+  /* The person's choice, set by the shell; without it, the system's. A page that sets color-scheme itself wins. */
+  :root[data-scheme="light"] { color-scheme: light; }
+  :root[data-scheme="dark"] { color-scheme: dark; }
+
+  /* Pointer: a finger needs a bigger target than a mouse. */
+  @media (pointer: coarse) {
+    :root { --sb-control-md: var(--sb-touch); --sb-control-sm: 2.5rem; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :root { --sb-motion-press: 0ms; --sb-motion-fast: 0ms; --sb-motion-control: 0ms; --sb-motion-enter: 0ms; }
+  }
+}

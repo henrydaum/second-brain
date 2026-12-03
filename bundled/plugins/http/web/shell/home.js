@@ -1,101 +1,116 @@
-// Home, for now: the plugins, each with its pages, and a few questions to try the dialogs with. Step 3 adds enable
-// and disable. It is read again when the server says a plugin or a page changed (the event "pages").
+// Home: Second Brain's control panel, drawn with the kit (/kit/v1/ui.js) as a page is. Every page, by plugin; light
+// or dark, and restarting or quitting Second Brain; and the plugins, each turned on or off here. (The sample
+// questions, to try the dialogs with, are on the diagnostic page.) Read again when the server says a plugin or a page changed (the event "pages": refresh).
 
-import { ask, call, pages } from "./api.js";
+import { html, render, useState, useEffect, Header, Section, List, Row, Button, Pill, Tabs, Callout, Spinner }
+  from "/kit/v1/ui.js";
+import { call, pages } from "./api.js";
 import { h } from "./dom.js";
 import { toast } from "./notices.js";
+import * as scheme from "./scheme.js";
 
-const TRIES = [
-  { label: "A text question", question: { title: "What should this test be called?", body: "Type a little, then reload the page: it is still there.", schema: { type: "string" } } },
-  { label: "A number", question: { title: "How many?", schema: { type: "integer", minimum: 1, maximum: 10, description: "From 1 to 10." } } },
-  { label: "Yes or no", question: { title: "Is this working?", schema: { type: "boolean" } } },
-  {
-    label: "A form", question: {
-      title: "Describe a test", body: "Every kind of field a question can have.", schema: {
-        type: "object", required: ["name"], properties: {
-          name: { type: "string", title: "Name" },
-          size: { type: "string", title: "Size", enum: ["small", "medium", "large"] },
-          urgent: { type: "boolean", title: "Urgent" },
-          count: { type: "number", title: "Count" },
-          tags: { type: "array", title: "Tags", items: { type: "string" } },
-        },
-      },
-    },
-  },
-  { label: "A folder", question: { title: "Which folder?", schema: { type: "string", format: "folder" } } },
-  { label: "A file", question: { title: "Which file?", schema: { type: "string", format: "file" } } },
-  { label: "A secret", question: { title: "A pretend API key", body: "Hidden as it is typed, and never kept as a draft.", schema: { type: "string", writeOnly: true } } },
-  { label: "An approval", question: { title: "Let the test go ahead", approve: true } },
-];
+const SCHEMES = [{ id: "system", label: "System" }, { id: "light", label: "Light" }, { id: "dark", label: "Dark" }];
 
-let list = null;                      // Home's list of plugins, while Home is on screen
+let root = null;                      // Home's element, while Home is drawn
+let reread = null;                    // reads the plugins and pages again, while Home is on screen
 
 export function home(app) {
-  list = h("ul", { class: "list" }, h("li", { class: "muted" }, "Loading..."));
-  app.replaceChildren(
-    h("h1", {}, "Second Brain"),
-    h("section", {}, h("h2", {}, "Plugins"), list),
-    h("section", {},
-      h("h2", {}, "Try a question"),
-      h("p", { class: "muted" }, "Each one asks through the kernel, so it shows on every device that has this open."),
-      h("div", { class: "tries" }, TRIES.map((t) => h("button", {
-        type: "button", class: "secondary", onclick: async () => {
-          try {
-            await ask(t.question);
-          } catch (error) {
-            toast(error.message, "error");
-          }
-        },
-      }, t.label)))));
-  refresh();
+  if (root) render(null, root);       // the last Home's effects end
+  root = h("div", { class: "home" });
+  app.replaceChildren(root);
+  render(html`<${Home} />`, root);
 }
 
-// Read the plugins and their pages again, if Home is on screen: a plugin or a page came, went or changed.
-export async function refresh() {
-  const shown = list;
-  if (!shown || !shown.isConnected) return;
-  let plugins, found;
-  try {
-    [plugins, found] = await Promise.all([call("plugins", "list"), pages()]);
-  } catch (error) {
-    if (shown.isConnected) shown.replaceChildren(h("li", { class: "problem" }, error.message));
-    return;
-  }
-  if (!shown.isConnected) return;
-  shown.replaceChildren(...plugins.map((p) => {
-    const own = found.filter((page) => page.plugin === p.name);
-    return h("li", { class: "plugin" },
-      h("div", { class: "plugin-head" }, h("strong", {}, p.name), h("span", { class: `pill ${p.state}` }, p.enabled === false ? "off" : p.state),
-        toggle(p)),
-      p.description ? h("span", { class: "muted" }, p.description) : null,
-      p.error ? h("span", { class: "problem" }, p.error) : null,
-      own.length ? h("ul", { class: "pages" }, own.map((page) => h("li", {},
-        page.running ? h("a", { href: page.path }, page.title) : h("span", { class: "muted" }, page.title),
-        h("span", { class: "muted" }, ` ${page.path}`)))) : null);
-  }));
+// A plugin or a page came, went or changed: read them again, if Home is on screen.
+export function refresh() {
+  if (reread && root && root.isConnected) reread();
+}
+
+function Home() {
+  const [state, setState] = useState({ plugins: null, pages: null, error: null });
+  useEffect(() => {
+    let live = true;
+    const read = () => Promise.all([call("plugins", "list"), pages()]).then(
+      ([plugins, found]) => live && setState({ plugins, pages: found, error: null }),
+      (error) => live && setState((s) => ({ ...s, error })));
+    reread = read;
+    read();
+    return () => { live = false; if (reread === read) reread = null; };
+  }, []);
+  const { plugins, pages: found, error } = state;
+  const running = plugins ? plugins.filter((p) => p.state === "active").length : 0;
+  return html`
+    <${Header} title="Second Brain" subtitle=${plugins ? `${running} of ${plugins.length} plugins running` : "Reading what is running"} />
+    ${error ? html`<${Callout} tone="bad" title="Could not read the plugins">${error.message}<//>` : null}
+    <${Section} title="Pages">${found ? html`<${PageGrid} pages=${found} />` : html`<${Spinner} />`}<//>
+    <${Section} title="Controls"><${Controls} /><//>
+    <${Section} title="Plugins">${plugins ? html`<${Plugins} plugins=${plugins} reread=${() => reread && reread()} />` : html`<${Spinner} />`}<//>`;
+}
+
+// Every page, as a tile: its title, and its plugin under it. A stopped plugin's page is shown, dimmed, not linked.
+function PageGrid({ pages: list }) {
+  if (!list.length) return html`<p class="sb-muted">No plugin has a page yet.</p>`;
+  return html`<div class="home-pages">
+    ${list.map((p) => (p.running
+      ? html`<a class="home-page sb-card" href=${p.path} key=${p.path}><span>${p.title}</span><span class="home-page-plugin">${p.plugin}</span></a>`
+      : html`<div class="home-page sb-card off" key=${p.path} title="Its plugin is not running"><span>${p.title}</span><span class="home-page-plugin">${p.plugin}, stopped</span></div>`))}
+  </div>`;
+}
+
+function Controls() {
+  const [choice, setChoice] = useState(scheme.choice());
+  useEffect(() => scheme.onChange(() => setChoice(scheme.choice())), []);
+  const [busy, setBusy] = useState("");
+  const stop = async (how) => {
+    setBusy(how);
+    try {
+      toast(await call("app", how), "info");      // the kernel asks the person first; "Restarting." when they agree
+    } catch (error) {
+      if (error.code !== "refused") toast(error.message, "error");      // the person said no: nothing to say
+    }
+    setBusy("");
+  };
+  return html`<${List} class="home-controls">
+    <${Row} title="Appearance" detail="Light or dark, on this device. Every page follows it."
+      actions=${html`<${Tabs} tabs=${SCHEMES} value=${choice} onChange=${scheme.choose} aria-label="Appearance" />`} />
+    <${Row} title="Restart" detail="Unload every plugin and start Second Brain again."
+      actions=${html`<${Button} variant="secondary" size="sm" icon="refresh" busy=${busy === "restart"} onClick=${() => stop("restart")}>Restart<//>`} />
+    <${Row} title="Quit" detail="Stop Second Brain. Start it again on its computer."
+      actions=${html`<${Button} variant="secondary" size="sm" icon="power" class="sb-danger-text" busy=${busy === "shutdown"} onClick=${() => stop("shutdown")}>Quit<//>`} />
+  <//>`;
+}
+
+function Plugins({ plugins, reread }) {
+  return html`<${List}>
+    ${plugins.map((p) => html`<${Row} key=${p.name} title=${p.name}
+      detail=${p.error ? html`<span class="sb-problem">${p.error}</span>` : p.description}
+      meta=${html`<${Pill} tone=${p.state === "failed" ? "bad" : null}>${p.enabled === false ? "off" : p.state}<//>`}
+      actions=${html`<${Toggle} plugin=${p} reread=${reread} />`} />`)}
+  <//>`;
 }
 
 // Turn a plugin off (it stays off through restarts and edits) or on again. Turning another plugin off asks the
 // person first, through the kernel; turning this one (http) off takes the site away, so the shell asks too.
-function toggle(p) {
+function Toggle({ plugin: p, reread }) {
   const on = p.enabled !== false;
-  const button = h("button", {
-    type: "button", class: "secondary small", onclick: async () => {
-      if (on && p.name === "http" && !confirm("This turns off the web front end, this page included. Turn it on again from the terminal: /plugins enable http")) return;
-      button.disabled = true;
-      try {
-        await call("plugins", on ? "disable" : "enable", { name: p.name });
-      } catch (error) {
-        toast(error.message, "error");
-      }
-      button.disabled = false;
-      refresh();
-    },
-  }, on ? "Disable" : "Enable");
-  return button;
+  const [busy, setBusy] = useState(false);
+  const flip = async () => {
+    if (on && p.name === "http" && !confirm("This turns off the web front end, this page included. Turn it on again from the terminal: /plugins enable http")) return;
+    setBusy(true);
+    try {
+      await call("plugins", on ? "disable" : "enable", { name: p.name });
+    } catch (error) {
+      toast(error.message, "error");
+    }
+    setBusy(false);
+    reread();
+  };
+  return html`<${Button} variant=${on ? "ghost" : "secondary"} size="sm" busy=${busy} onClick=${flip}>${on ? "Disable" : "Enable"}<//>`;
 }
 
 export function notFound(app, path) {
+  if (root) render(null, root);
+  root = null;
   app.replaceChildren(
     h("h1", {}, "No page here"),
     h("p", {}, "Nothing offers ", h("code", {}, path), ". A plugin's page is at /<plugin>/<page>; Home lists them."),

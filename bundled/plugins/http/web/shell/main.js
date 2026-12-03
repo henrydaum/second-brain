@@ -99,7 +99,7 @@ function askToken(message) {
     return;
   }
   const input = h("input", { type: "password", autocomplete: "current-password", "aria-label": "Token" });
-  const problem = h("p", { class: "problem", role: "alert" }, message);
+  const problem = h("p", { class: "sb-problem", role: "alert" }, message);
   asking = { problem };
   app.replaceChildren(h("form", {
     class: "token", onsubmit: async (event) => {

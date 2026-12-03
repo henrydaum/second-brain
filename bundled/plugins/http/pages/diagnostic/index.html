@@ -19,6 +19,8 @@
   dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.3rem 1rem; font-size: 0.9rem; }
   dt { color: var(--sb-muted); }
   dd { margin: 0; overflow-wrap: anywhere; }
+  .tries { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  .tried { margin-top: 0.75rem; font-family: var(--sb-font-mono); font-size: var(--sb-text-sm); color: var(--sb-muted); overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
@@ -37,6 +39,11 @@
     <li data-check="changed"><span class="state">waiting</span><span class="what">A change made elsewhere arrives</span></li>
     <li data-check="sealed"><span class="state">waiting</span><span class="what">The page has no network of its own</span></li>
   </ol>
+  <h2>Try a question</h2>
+  <p class="sb-muted">Each one asks you through the kernel, so it shows on every device that has Second Brain open,
+    and its answer comes back here.</p>
+  <div id="tries" class="tries"></div>
+  <p id="tried" class="tried" role="status"></p>
   <h2>This device</h2>
   <dl id="device"><dt>Loading</dt><dd>...</dd></dl>
 </main>

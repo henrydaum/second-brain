@@ -21,6 +21,7 @@ import * as keep from "./keep.js";
 import { toast } from "./notices.js";
 import { pick } from "./picker.js";
 import { go, mark } from "./router.js";
+import * as scheme from "./scheme.js";
 import * as streams from "./streams.js";
 
 const MAX_PENDING = 64;               // calls one frame may have waiting at once
@@ -47,15 +48,6 @@ const panels = new Map();             // path -> a popup's box, the most recentl
 let shown = null;                     // the popup on screen
 let layer, sheet, heading, body;      // the popup's place, made once
 
-// The kit's tokens come with the look (step 3); until then, a page gets these few, under the names it will keep,
-// then the kit's base sheet, before its own styles.
-const THEME = `:root{color-scheme:light dark;--sb-bg:#fff;--sb-card:#f5f5f5;--sb-fg:#161616;--sb-muted:#6b6b6b;
---sb-line:rgba(0,0,0,.12);--sb-accent:#161616;--sb-accent-fg:#fff;--sb-bad:#c62828;--sb-radius:10px;
---sb-font:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--sb-font-mono:"JetBrains Mono",ui-monospace,"SF Mono",Menlo,Consolas,monospace}
-@media (prefers-color-scheme:dark){:root{--sb-bg:#161616;--sb-card:#222;--sb-fg:#ededed;--sb-muted:#9a9a9a;
---sb-line:rgba(255,255,255,.14);--sb-accent:#ededed;--sb-accent-fg:#161616;--sb-bad:#ef5350}}
-body{margin:0;background:var(--sb-bg);color:var(--sb-fg);font:15px/1.6 var(--sb-font)}`;
-
 export function start() {
   addEventListener("message", heard);
   events.on("page_changed", (event) => {
@@ -81,7 +73,7 @@ export function start() {
   body = h("div", { class: "popup-body" });
   sheet = h("div", { class: "popup", role: "dialog", "aria-modal": "true" },
     h("div", { class: "popup-head" }, heading,
-      h("button", { type: "button", class: "ghost popup-x", "aria-label": "Close", title: "Close", onclick: closePanel }, "×")),
+      h("button", { type: "button", class: "sb-ghost popup-x", "aria-label": "Close", title: "Close", onclick: closePanel }, "×")),
     body);
   layer = h("div", { class: "popup-layer", onclick: (event) => { if (event.target === layer) closePanel(); } }, sheet);
   document.body.append(layer);
@@ -147,15 +139,29 @@ function reload(b) {
   if (open) openPanel(path, waiters).catch(() => {});
 }
 
-// sb.js and the page's folder first in its <head>, then the theme, so the page's own styles come after it.
+// sb.js and the page's folder first in its <head>, then the kit's tokens and base sheet, so the page's own styles
+// come after them (and win: the kit's are in cascade layers, docs/HTTP.md "The kit"). The scheme is filled in as the
+// page is sent (sent()).
 function prepare(html, base) {
-  const head = `<base href="${base}"><script src="/shell/sb.js"></script><style id="sb-theme">${THEME}</style>`
-    + `<link rel="stylesheet" href="/kit/v1/base.css">`;
+  const head = `<base href="${base}"><script src="/shell/sb.js" data-scheme="${SCHEME_MARK}"></script>`
+    + `<link rel="stylesheet" href="/kit/v1/tokens.css"><link rel="stylesheet" href="/kit/v1/base.css">`;
   const open = /<head(\s[^>]*)?>/i.exec(html);
   if (open) return html.slice(0, open.index + open[0].length) + head + html.slice(open.index + open[0].length);
   const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
   return doctype ? doctype[0] + head + html.slice(doctype[0].length) : "<!DOCTYPE html>" + head + html;
 }
+
+const SCHEME_MARK = "sb-scheme-here";
+
+// The page as it is sent to its frame: with the scheme chosen now, which may have changed since it was read.
+function sent(b) {
+  return b.html.replace(SCHEME_MARK, scheme.choice());
+}
+
+// Every started page is told when the scheme in use changes (sb.js sets it; sb.on("scheme") hears it).
+scheme.onChange(() => {
+  for (const b of boxes) if (b.started) post(b, "sb/event", { type: "scheme", scheme: scheme.choice(), theme: scheme.resolved() });
+});
 
 // --- the page --------------------------------------------------------------------------------------
 
@@ -174,7 +180,7 @@ export async function show(app, plugin, page, search) {
   current = mine;
   where(mine);
   document.body.classList.add("framed");
-  const holder = h("div", { class: "page-holder" }, h("p", { class: "muted" }, "Loading..."));
+  const holder = h("div", { class: "page-holder" }, h("p", { class: "sb-muted" }, "Loading..."));
   app.replaceChildren(holder);
   try {
     await fill(mine);
@@ -183,7 +189,7 @@ export async function show(app, plugin, page, search) {
     close();
     app.replaceChildren(
       h("h1", {}, error.status === 404 ? "No page here" : "This page is not available"),
-      h("p", { class: "problem" }, error.message),
+      h("p", { class: "sb-problem" }, error.message),
       h("p", {}, h("a", { href: "/" }, "Home")));
     return;
   }
@@ -376,8 +382,8 @@ function cover(b, title, text, why) {
   b.covered = why;
   const actions = [h("button", { type: "button", onclick: () => reload(b) }, "Reload")];
   actions.push(b.where === "page"
-    ? h("button", { type: "button", class: "secondary", onclick: () => go("/") }, "Home")
-    : h("button", { type: "button", class: "secondary", onclick: closePanel }, "Close"));
+    ? h("button", { type: "button", class: "sb-secondary", onclick: () => go("/") }, "Home")
+    : h("button", { type: "button", class: "sb-secondary", onclick: closePanel }, "Close"));
   b.cover = h("div", { class: `frame-cover ${b.where}`, role: "alert" },
     h("h2", {}, title), h("p", {}, text), h("div", { class: "frame-cover-actions" }, actions));
   b.frame.after(b.cover);
@@ -399,7 +405,7 @@ async function heard(event) {
   if (msg && msg.type === "sb/frame") {                 // frame.html is ready for its page: once, never again
     if (!b.sent) {
       b.sent = true;
-      event.source.postMessage({ type: "sb/page", html: b.html }, "*");
+      event.source.postMessage({ type: "sb/page", html: sent(b) }, "*");
     }
     return;
   }
@@ -427,7 +433,7 @@ async function handle(b, method, params) {
       return {
         url: { path: `/${b.plugin}/${b.page}`, search: b.search },
         displayMode: b.where === "panel" ? "popup" : "page",
-        theme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
+        theme: scheme.resolved(),
         platform: matchMedia("(pointer: coarse)").matches ? "mobile" : "web",
         locale: navigator.language,
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,

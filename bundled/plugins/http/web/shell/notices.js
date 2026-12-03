@@ -1,4 +1,5 @@
-// The right end of the bar: "Notifications", which opens the list of notices, and in its place for a moment, a toast.
+// The right end of the bar: "Notifications", which opens the list of notices, and for a moment a toast: beside it on a
+// wide screen, in its place on a narrow one (shell.css).
 // Notices are kept on this device, so a reload keeps them.
 
 import * as events from "./events.js";
@@ -13,8 +14,9 @@ const bell = document.getElementById("bell");
 const slot = document.getElementById("toast");
 const up = [];                        // the toasts not yet gone, oldest first; the newest is shown
 
-// A message in the bar, where "Notifications" is, for a few seconds; a tap closes it (or does 'open', if given).
-// With actions ([{label, run}]) it stays until one is chosen or it is closed (x): for a question about what is on
+// A message in the bar, by "Notifications", for a few seconds; a tap closes it (or does 'open', if given).
+// With actions ([{label, run}]) it stays until one is chosen or it is dismissed, both after it in brackets ("This page
+// was updated (reload, dismiss)"): for a question about what is on
 // screen ("This page was updated"), not a record of what happened, which is a notice. Returns a handle:
 // .remove() takes it away, .isConnected says whether it is still up.
 export function toast(text, kind = "info", actions = [], open = null) {
@@ -35,10 +37,9 @@ export function toast(text, kind = "info", actions = [], open = null) {
   return t;
 }
 
-// The newest toast in the slot, or none: then "Notifications" is back.
+// The newest toast in the slot, or none.
 function draw(fresh = false) {
   const t = up[up.length - 1];
-  bell.hidden = Boolean(t);
   slot.hidden = !t;
   if (!t) return slot.replaceChildren();
   const tap = () => {
@@ -48,10 +49,12 @@ function draw(fresh = false) {
   slot.className = `bar-toast ${t.kind}${fresh ? " fresh" : ""}`;
   slot.setAttribute("role", t.kind === "error" ? "alert" : "status");
   slot.replaceChildren(
-    t.actions.length ? h("span", { class: "toast-text", title: t.text }, h("span", {}, t.text))
+    t.actions.length ? h("span", { class: "toast-text", title: t.text }, h("span", {}, t.text.replace(/\.$/, "")))
       : h("button", { type: "button", class: "bar-text toast-text", title: t.text, onclick: tap }, h("span", {}, t.text)),
-    ...t.actions.map((a) => h("button", { type: "button", class: "bar-text toast-action", onclick: () => { t.remove(); a.run(); } }, a.label)),
-    ...(t.actions.length ? [h("button", { type: "button", class: "bar-text toast-x", "aria-label": "Close", title: "Close", onclick: () => t.remove() }, "×")] : []));
+    ...(t.actions.length ? [h("span", { class: "toast-actions" }, "(",
+      ...[...t.actions, { label: "dismiss", run: () => {} }].flatMap((a, i) => [i ? ", " : "",
+        h("button", { type: "button", class: "bar-text toast-action", onclick: () => { t.remove(); a.run(); } }, a.label)]),
+      ")")] : []));
   if (fresh) {
     void slot.offsetWidth;             // start the flash again for a toast that replaced another
     slot.classList.add("fresh");

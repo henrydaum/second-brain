@@ -1,47 +1,171 @@
-/* The base sheet every page is given, after the theme's tokens and before its own styles: the elements themselves
-   (a page that uses no class still looks right), plus a few classes. Plain for now; the old UI's look comes with
-   step 3 (docs/WEB_PLAN.md, "The look"). Nothing is !important, so a page overrides any of it on purpose. */
-@import url("form.css");
+/* The base sheet every page is given, after the tokens and before its own styles: the elements themselves, so a page
+   that uses no class at all (an agent's, written in a hurry) still looks like Second Brain. Then the kit's classes:
+   the fields of form.js, and the components of ui.js (ui.css). All in the layers tokens.css declares, so a page's
+   own CSS always wins. */
 
-/* JetBrains Mono (fonts/, SIL Open Font License: fonts/OFL.txt), first in --sb-font-mono: the bar's font. */
-@font-face { font-family: "JetBrains Mono"; src: url("fonts/jetbrains-mono-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
-@font-face { font-family: "JetBrains Mono"; src: url("fonts/jetbrains-mono-600.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+@layer sb.tokens, sb.base, sb.components;
+@import url("form.css") layer(sb.components);
+@import url("ui.css") layer(sb.components);
 
-* { box-sizing: border-box; }
-h1 { font-size: 1.5rem; margin: 0 0 1rem; }
-h2 { font-size: 1.05rem; margin: 0 0 0.5rem; }
-a { color: inherit; }
-code, pre { font-family: var(--sb-font-mono); font-size: 0.9em; }
+@layer sb.base {
+  *, *::before, *::after { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
 
-button {
-  font: inherit;
-  min-height: 44px;
-  padding: 0 1rem;
-  border: 1px solid var(--sb-accent);
-  border-radius: var(--sb-radius);
-  background: var(--sb-accent);
-  color: var(--sb-accent-fg);
-  cursor: pointer;
+  body {
+    margin: 0;
+    background: var(--sb-bg);
+    color: var(--sb-fg);
+    font-family: var(--sb-font);
+    font-size: var(--sb-text);
+    line-height: var(--sb-leading);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* A page's <main> is a reading column; a page that wants the whole width writes its own layout instead. */
+  main {
+    max-width: var(--sb-measure);
+    margin: 0 auto;
+    padding: 1.5rem calc(1rem + env(safe-area-inset-right)) calc(3rem + env(safe-area-inset-bottom)) calc(1rem + env(safe-area-inset-left));
+  }
+
+  ::selection { background: var(--sb-highlight); color: var(--sb-highlight-fg); }
+  mark { padding: 0 0.1em; background: var(--sb-highlight); color: var(--sb-highlight-fg); }
+
+  h1, h2, h3, h4 {
+    margin: 0 0 0.5rem;
+    font-family: var(--sb-font-display);
+    font-weight: var(--sb-heading-weight);
+    letter-spacing: var(--sb-heading-tracking);
+    text-transform: var(--sb-heading-case);
+    line-height: 1.3;
+  }
+  h1 { font-size: 1.375rem; }
+  h2 { font-size: 1.0625rem; }
+  h3 { font-size: 0.9375rem; }
+  h4 { font-size: var(--sb-text); color: var(--sb-muted); }
+  p { margin: 0 0 0.75rem; }
+  small { color: var(--sb-muted); font-size: var(--sb-text-sm); }
+
+  a { color: var(--sb-fg); text-decoration-color: color-mix(in srgb, var(--sb-fg) 30%, transparent); text-underline-offset: 2px; }
+  a:hover { text-decoration-color: currentColor; }
+
+  hr { height: 0; margin: var(--sb-space) 0; border: 0; border-top: var(--sb-hairline) solid var(--sb-divider); }
+
+  /* One focus ring, on everything: a ring drawn two ways reads as two apps. Pointer users never see it. */
+  :focus-visible { outline: 2px solid var(--sb-ring); outline-offset: 2px; }
+
+  button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-height: var(--sb-control-md);
+    padding: 0 0.875rem;
+    border: var(--sb-hairline) solid transparent;
+    border-radius: var(--sb-radius-control);
+    background: var(--sb-accent);
+    color: var(--sb-accent-fg);
+    font: inherit;
+    font-size: var(--sb-text-sm);
+    font-weight: 500;
+    cursor: pointer;
+    transition: background var(--sb-motion-control) var(--sb-ease), border-color var(--sb-motion-control) var(--sb-ease),
+      color var(--sb-motion-control) var(--sb-ease), scale var(--sb-motion-press) var(--sb-ease);
+  }
+  button:active:not(:disabled) { scale: 0.98; }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  button[aria-pressed="true"] { background: var(--sb-accent); color: var(--sb-accent-fg); border-color: var(--sb-accent); }
+
+  input, textarea, select {
+    width: 100%;
+    min-height: var(--sb-control-md);
+    padding: 0.375rem 0.625rem;
+    border: var(--sb-hairline) solid color-mix(in srgb, var(--sb-fg) 18%, transparent);
+    border-radius: var(--sb-radius-control);
+    background: var(--sb-bg);
+    color: var(--sb-fg);
+    font: inherit;
+    font-size: var(--sb-text-sm);
+    transition: border-color var(--sb-motion-control) var(--sb-ease), box-shadow var(--sb-motion-control) var(--sb-ease);
+  }
+  textarea { font-family: var(--sb-font-mono); line-height: 1.5; resize: vertical; }
+  input:focus, textarea:focus, select:focus {
+    outline: none;
+    border-color: var(--sb-focus-line);
+    box-shadow: 0 0 0 2px var(--sb-focus-halo);
+  }
+  @media (pointer: coarse) { input, textarea, select { font-size: 16px; } }     /* under 16px, iOS zooms in on a field */
+  input[type="checkbox"], input[type="radio"] { width: auto; min-height: 0; accent-color: var(--sb-accent); }
+  /* A slider: a hairline track, and a thumb that is a circle at --sb-round 1 and a square at 0. */
+  input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    min-height: var(--sb-control-sm);
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    cursor: pointer;
+  }
+  input[type="range"]:focus { box-shadow: none; }
+  input[type="range"]::-webkit-slider-runnable-track { height: 2px; background: color-mix(in srgb, var(--sb-fg) 22%, transparent); }
+  input[type="range"]::-moz-range-track { height: 2px; background: color-mix(in srgb, var(--sb-fg) 22%, transparent); }
+  input[type="range"]::-moz-range-progress { height: 2px; background: var(--sb-accent); }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 0.875rem;
+    height: 0.875rem;
+    margin-top: calc(1px - 0.4375rem);
+    border: 0;
+    border-radius: calc(50% * var(--sb-round));
+    background: var(--sb-accent);
+    transition: scale var(--sb-motion-press) var(--sb-ease);
+  }
+  input[type="range"]::-moz-range-thumb { width: 0.875rem; height: 0.875rem; border: 0; border-radius: calc(50% * var(--sb-round)); background: var(--sb-accent); }
+  input[type="range"]:active::-webkit-slider-thumb { scale: 1.15; }
+  input[type="range"]:focus-visible { outline: none; }
+  input[type="range"]:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--sb-ring); outline-offset: 2px; }
+  input[type="range"]:focus-visible::-moz-range-thumb { outline: 2px solid var(--sb-ring); outline-offset: 2px; }
+  ::placeholder { color: var(--sb-muted); opacity: 1; }
+
+  table { width: 100%; border-collapse: collapse; font-size: var(--sb-text-sm); }
+  th, td { padding: 0.5rem 0.625rem; text-align: left; border-bottom: var(--sb-hairline) solid var(--sb-divider); }
+  th { font-family: var(--sb-font-mono); font-size: var(--sb-text-xs); font-weight: 400; color: var(--sb-muted); }
+  tbody tr:last-child td { border-bottom: 0; }
+
+  code, kbd, samp, pre { font-family: var(--sb-font-mono); font-size: 0.92em; }
+  code { padding: 0.0625rem 0.3125rem; border-radius: calc(0.375rem * var(--sb-round)); background: var(--sb-surface); }
+  pre {
+    margin: 0 0 0.75rem;
+    padding: 0.75rem;
+    overflow: auto;
+    border: var(--sb-hairline) solid var(--sb-line);
+    border-radius: var(--sb-radius-control);
+    background: var(--sb-surface);
+    line-height: 1.5;
+  }
+  pre code { padding: 0; background: none; }
+  kbd { padding: 0 0.3rem; border: var(--sb-hairline) solid var(--sb-line); border-bottom-width: 2px; border-radius: calc(0.3rem * var(--sb-round)); }
+
+  blockquote { margin: 0 0 0.75rem; padding-left: 0.75rem; border-left: 2px solid var(--sb-line); color: var(--sb-muted); }
+  ul, ol { margin: 0 0 0.75rem; padding-left: 1.25rem; }
+  img, video, svg { max-width: 100%; }
+
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-thumb {
+    border: 3px solid transparent;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--sb-fg) 18%, transparent);
+    background-clip: content-box;
+  }
+  ::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--sb-fg) 30%, transparent); }
+  ::-webkit-scrollbar-track { background: transparent; }
+
+  /* Blocky (tokens.css): a page's title is a prompt. */
+  :root[data-look="blocky"] h1::before { content: "> "; color: var(--sb-muted); }
+
+  /* The first kit's few classes, kept for the pages that use them (sb.* only grows). */
+  .sb-muted { color: var(--sb-muted); }
+  .sb-problem { color: var(--sb-bad); }
+  .sb-problem:empty { display: none; }
 }
-button.sb-secondary { background: transparent; color: var(--sb-fg); border-color: var(--sb-line); }
-button.sb-ghost { background: transparent; color: var(--sb-fg); border-color: transparent; }
-button[aria-pressed="true"] { background: var(--sb-accent); color: var(--sb-accent-fg); border-color: var(--sb-accent); }
-button:disabled { opacity: 0.5; cursor: default; }
-
-input, select, textarea {
-  font: inherit;
-  width: 100%;
-  min-height: 44px;
-  padding: 0.4rem 0.75rem;
-  border: 1px solid var(--sb-line);
-  border-radius: var(--sb-radius);
-  background: var(--sb-bg);
-  color: var(--sb-fg);
-}
-textarea { font-family: var(--sb-font-mono); font-size: 0.9em; }
-:focus-visible { outline: 2px solid var(--sb-accent); outline-offset: 2px; }
-
-.sb-muted { color: var(--sb-muted); }
-.sb-problem { color: var(--sb-bad); }
-.sb-problem:empty { display: none; }
-.sb-card { border: 1px solid var(--sb-line); border-radius: var(--sb-radius); padding: 1rem; }

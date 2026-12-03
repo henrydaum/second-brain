@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-look="blocky">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -9,10 +9,18 @@
 </head>
 <body>
 <main>
-  <h1>Settings</h1>
-  <p class="sb-muted">Every plugin's settings. Changing another plugin's setting asks you first, as it does in the
-    terminal.</p>
-  <div id="plugins"><p class="sb-muted">Loading...</p></div>
+  <header class="sb-header">
+    <div><h1>Settings</h1><p class="sb-subtitle">Every plugin's settings. Changing another plugin's setting asks you
+      first, as it does in the terminal.</p></div>
+  </header>
+  <div class="layout">
+    <nav id="index" class="index" aria-label="Plugins"></nav>
+    <div>
+      <input id="search" class="search" type="search" placeholder="Search settings" aria-label="Search settings" autocomplete="off">
+      <div id="plugins"><p class="sb-muted">Loading...</p></div>
+      <p id="none" class="sb-muted" hidden>No setting matches.</p>
+    </div>
+  </div>
 </main>
 </body>
 </html>
