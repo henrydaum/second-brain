@@ -41,7 +41,9 @@
 // An error the page's script throws (and does not catch) is reported to the shell, which says so and writes it to
 // Second Brain's log, where the agent that wrote the page can read it.
 //
-// Links: <a href="/plugin/page"> goes there in the shell, like sb.open.
+// Links: <a href="/plugin/page"> goes there in the shell, like sb.open; "#part" scrolls to it in the page, "?c=5" is
+// this page at that address (sb.go), and a relative one ("../other") is another page of this plugin. None of them
+// takes the frame off the page (its <base> is its folder of files, not its address).
 (function () {
   "use strict";
   // WebRTC reaches servers no Content-Security-Policy names: taken away, so a careless page has no way out but sb.
@@ -210,9 +212,25 @@
     var link = event.target.closest && event.target.closest("a[href]");
     if (!link) return;
     var href = link.getAttribute("href") || "";
+    if ((link.target && link.target !== "_self") || link.hasAttribute("download")) return;
     if (/^\/(?!\/)/.test(href) || /^https?:\/\//i.test(href)) {
       event.preventDefault();
       request("ui/open-link", { url: href });
+    } else if (href.charAt(0) === "#") {
+      event.preventDefault();
+      var id = decodeURIComponent(href.slice(1));
+      var to = id && (document.getElementById(id) || document.getElementsByName(id)[0]);
+      if (to) to.scrollIntoView();
+      else if (!id || id.toLowerCase() === "top") scrollTo(0, 0);
+    } else if (href.charAt(0) === "?") {
+      event.preventDefault();
+      request("sb/go", { search: href.split("#")[0], replace: false });
+    } else if (!/^[a-z][a-z0-9+.-]*:/i.test(href)) {
+      event.preventDefault();
+      ready.then(function (context) {
+        var url = new URL(href, "https://page.invalid" + context.url.path + "/");
+        request("ui/open-link", { url: url.pathname + url.search + url.hash });
+      });
     }
   });
 

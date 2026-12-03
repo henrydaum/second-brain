@@ -57,11 +57,17 @@ export function Section({ title, actions, class: c, children, ...rest }) {
 
 // Children one under another (Stack) or side by side, wrapping (Cluster), 'gap' apart (a CSS length).
 export function Stack({ gap, class: c, style, children, ...rest }) {
-  return html`<div class=${cls("sb-stack", c)} style=${{ gap, ...style }} ...${rest}>${children}</div>`;
+  return html`<div class=${cls("sb-stack", c)} style=${gapped(gap, style)} ...${rest}>${children}</div>`;
 }
 
 export function Cluster({ gap, class: c, style, children, ...rest }) {
-  return html`<div class=${cls("sb-cluster", c)} style=${{ gap, ...style }} ...${rest}>${children}</div>`;
+  return html`<div class=${cls("sb-cluster", c)} style=${gapped(gap, style)} ...${rest}>${children}</div>`;
+}
+
+// A style with the gap in it, given as an object or as a string ("margin-top: 1rem").
+function gapped(gap, style) {
+  if (typeof style === "string") return gap ? `gap: ${gap}; ${style}` : style;
+  return gap ? { gap, ...style } : style;
 }
 
 export function Card({ title, actions, class: c, children, ...rest }) {
@@ -150,7 +156,12 @@ export function Menu({ label = "More", icon = "more", items = [], class: c, ...r
   const box = useRef(null);
   useEffect(() => {
     const away = (e) => { if (box.current && box.current.open && !box.current.contains(e.target)) box.current.open = false; };
-    const key = (e) => { if (e.key === "Escape" && box.current) box.current.open = false; };
+    const key = (e) => {
+      if (e.key !== "Escape" || !box.current || !box.current.open || e.defaultPrevented) return;
+      e.preventDefault();                   // used: a popup the menu is in stays open
+      box.current.open = false;
+      box.current.querySelector("summary").focus();
+    };
     document.addEventListener("click", away);
     document.addEventListener("keydown", key);
     return () => { document.removeEventListener("click", away); document.removeEventListener("keydown", key); };

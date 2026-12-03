@@ -1,4 +1,4 @@
-// The kit's gallery: every part of /kit/v1 on one page, in either of its looks (Round, Blocky), with tokens on sliders.
+// The kit's gallery: every part of /kit/v1 on one page, in either of its looks (Blocky, the default, and Round), with tokens on sliders.
 // It is also the kit's test: a look that breaks a component means the component is wrong. Built only with the kit.
 
 import {
@@ -6,7 +6,7 @@ import {
   Switch, Tabs, Menu, Collapsible, Pill, Callout, Empty, Spinner, Icon, useCall, useKept, useAddress,
 } from "/kit/v1/ui.js";
 
-const LOOKS = [{ id: "round", label: "Round" }, { id: "blocky", label: "Blocky" }];
+const LOOKS = [{ id: "blocky", label: "Blocky" }, { id: "round", label: "Round" }];
 const COLOURS = ["bg", "card", "surface", "fg", "muted", "line", "accent", "accent-fg", "bad", "caution", "notice"];
 const KNOBS = [
   { token: "--sb-round", label: "Corners", min: 0, max: 2, step: 0.1, unit: "", initial: 1 },
@@ -16,7 +16,7 @@ const KNOBS = [
 
 function App() {
   const [params, go] = useAddress();
-  const look = params.get("look") === "blocky" ? "blocky" : "round";
+  const look = params.get("look") === "round" ? "round" : "blocky";
   const [knobs, setKnobs] = useKept("knobs", {});
   const [shown, setShown] = useState({});         // each knob's token as the look sets it, for a slider not moved
   useEffect(() => {
@@ -35,7 +35,7 @@ function App() {
       subtitle="Every part of /kit/v1, in the look picked below. A page's own CSS changes any of it."
       actions=${html`<${Menu} items=${[{ label: "Reset the sliders", icon: "refresh", onClick: () => setKnobs({}) }]} />`}>
     <${Section} title="Look">
-      <${Tabs} tabs=${LOOKS} value=${look} onChange=${(id) => go(id === "round" ? "" : { look: id }, { replace: true })} />
+      <${Tabs} tabs=${LOOKS} value=${look} onChange=${(id) => go(id === "blocky" ? "" : { look: id }, { replace: true })} />
       <div class="knobs">
         ${KNOBS.map((k) => html`<${Field} label=${k.label}>
           <input type="range" min=${k.min} max=${k.max} step=${k.step} value=${knobs[k.token] ?? shown[k.token] ?? k.initial}

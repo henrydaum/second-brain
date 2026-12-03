@@ -199,7 +199,7 @@ class Http(Plugin):
         },
     }
     settings = {
-        "port": {"type": "integer", "minimum": 0, "maximum": 65535, "default": 8765, "description": "The port on 127.0.0.1 to listen on; 0 is off. A new port is listened on at once; the old one is freed at the next reload or restart."},
+        "port": {"type": "integer", "minimum": 0, "maximum": 65535, "default": 8765, "description": "The port on 127.0.0.1 to listen on; 0 is off. A new port is listened on at once (asking you first); the old one answers until then, and is freed at the next reload or restart."},
         "allowed_origins": {"type": "string", "default": "", "description": "Web origins besides localhost whose pages may call it, comma-separated (https://app.example.com)."},
         "public_url": {"type": "string", "default": "", "description": "The address a proxy in front answers at (https://mini.tailnet.ts.net): its host and origin are let in, with the token."},
         "secret_token": {"type": "string", "writeOnly": True, "default": "", "description": "Required on every /api request that came through a proxy; if set, on local ones too: 'Authorization: Bearer <token>' or ?token=<token>."},
@@ -233,15 +233,25 @@ class Http(Plugin):
 
     @observe("settings")
     def heard(self, sdk, event):
-        """A new port is listened on now, which is when the kernel asks the person; an old one refuses requests (_check)."""
-        name, value = event["setting"], event["value"]
-        if name == "port" and value and value not in self._ports:
-            try:
-                self._listen(sdk, value)
-            except (sdk.Failed, sdk.Denied) as exc:
-                sdk.log.warning(f"http: could not listen on port {value}: {exc}")
-        elif name == "port":
-            sdk.log.info(f"http: port {'off' if not value else value}; a port no longer used is freed at the next reload or restart")
+        """Another plugin changed one of http's settings (the terminal's /config). Its own writes (Settings, the
+        bridge) are not told here: _heard hears those."""
+        if event["setting"] == "port":
+            self._port_moved(sdk)
+
+    def _port_moved(self, sdk):
+        """http.port changed: listen on the new port, on a thread of ours, since the kernel may ask the person first.
+        The old port answers until the new one is listened on (_check), so a browser on it can give that answer."""
+        port = self.settings.get("port")
+        if port and port not in self._ports:
+            sdk.threading.start("_move_to", {"port": port})
+        else:
+            sdk.log.info(f"http: port {'off' if not port else port}; a port no longer used is freed at the next reload or restart")
+
+    def _move_to(self, sdk, port):
+        try:
+            self._listen(sdk, port)
+        except (sdk.Failed, sdk.Denied) as exc:
+            sdk.log.warning(f"http: could not listen on port {port}: {exc}")
 
     def _listen(self, sdk, port):
         sdk.net.listen(port, "_request")
@@ -346,7 +356,8 @@ class Http(Plugin):
         if not local and host.lower() != public.lower():
             raise Refused(403, "call Second Brain as 127.0.0.1 or localhost, or as the address in the setting http.public_url")
         now = self.settings.get("port")
-        if local and port.isdigit() and int(port) != now:  # a port it used to listen on, kept until a reload frees it
+        # A port it used to listen on, kept until a reload frees it: refused once the new one is listened on.
+        if local and port.isdigit() and int(port) != now and (not now or now in self._ports):
             raise Refused(503, f"Second Brain's HTTP front end is on port {now} now" if now else
                           "Second Brain's HTTP front end is turned off (the setting http.port is 0)", "unavailable")
         token = self.settings.get("secret_token") or ""
@@ -506,6 +517,8 @@ class Http(Plugin):
             return
         if call == "config.write":
             key = str(args.get("key") or "")
+            if caller == self.name and key == f"{self.name}.port":     # its own write: the observer above is not told
+                self._port_moved(sdk)
             self._used(sdk, {caller, key.partition(".")[0] if "." in key else caller})
             return
         if call == "proc.run":
@@ -871,7 +884,8 @@ class Http(Plugin):
         elif port in self._ports:
             where = f"http://localhost:{port}"
         else:
-            where = f"not listening on port {port}: it was not allowed (/plugins enable http asks again)"
+            where = (f"not on port {port} yet: it waits for your yes, or you said no (/restart asks again); "
+                     "the old port answers until then")
         lines = ["The web front end:", f"  on this computer   {where}",
                  f"  proxy address      {public}" if public else
                  "  proxy address      not set up: put the address a proxy (tailscale serve) answers at in http.public_url"]

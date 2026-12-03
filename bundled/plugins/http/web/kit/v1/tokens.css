@@ -83,9 +83,10 @@
 
   }
 
-  /* Blocky, the kit's other look, for a page that puts <html data-look="blocky">: one mono font, square corners,
-     hard lines, no shadows, headings in capitals, and the line spinner (ui.css). Round, the default, is the above. */
-  :root[data-look="blocky"] {
+  /* Blocky, the kit's default look: one mono font, square corners, hard lines, no shadows, headings in capitals, and
+     the line spinner (ui.css). The values above are Round's, the other look (V3's), for a page that puts
+     <html data-look="round">: Blocky's are set over them unless it does. */
+  :root:not([data-look="round"]) {
     --sb-font: var(--sb-font-mono);
     --sb-text: 0.8125rem;
     --sb-round: 0;

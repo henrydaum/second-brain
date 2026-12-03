@@ -20,6 +20,7 @@ const sections = new Map();           // plugin -> its section, as last drawn
 search.addEventListener("input", filter);
 search.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && search.value) {
+    event.preventDefault();                 // used: in a popup, Escape clears the search and leaves the popup open
     search.value = "";
     filter();
   }

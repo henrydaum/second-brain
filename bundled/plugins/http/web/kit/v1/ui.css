@@ -229,9 +229,9 @@ button.sb-row-main:active:not(:disabled) { scale: none; }
 @keyframes sb-spin { to { rotate: 360deg; } }
 @media (prefers-reduced-motion: reduce) { .sb-spinner { animation-duration: 2s; } }
 
-/* Blocky's spinner (tokens.css): the line of old terminals, | / - \. The four in a column, behind a window one
+/* Blocky's spinner (tokens.css; the default: Round, data-look="round", keeps the ring above): the line of old terminals, | / - \. The four in a column, behind a window one
    character high that steps down them, so no browser has to animate text. */
-:root[data-look="blocky"] .sb-spinner {
+:root:not([data-look="round"]) .sb-spinner {
   width: 1ch;
   height: 1em;
   overflow: hidden;
@@ -243,11 +243,11 @@ button.sb-row-main:active:not(:disabled) { scale: none; }
   vertical-align: -0.125em;
   animation: none;
 }
-:root[data-look="blocky"] .sb-spinner::before {
+:root:not([data-look="round"]) .sb-spinner::before {
   content: "|\A/\A-\A\\";
   display: block;
   white-space: pre;
   animation: sb-line 440ms steps(4) infinite;
 }
 @keyframes sb-line { to { translate: 0 -4em; } }
-@media (prefers-reduced-motion: reduce) { :root[data-look="blocky"] .sb-spinner::before { animation-duration: 1.6s; } }
+@media (prefers-reduced-motion: reduce) { :root:not([data-look="round"]) .sb-spinner::before { animation-duration: 1.6s; } }

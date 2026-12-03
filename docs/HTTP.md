@@ -67,7 +67,7 @@ All are under `bundled/plugins/http/`.
 | `web/shell/keep.js` | `localStorage` with writes collapsed to one per 500 ms, flushed when the page hides. |
 | `web/shell/bar.js` | the bar's breadcrumbs. |
 | `web/shell/notices.js` | the right end of the bar: Notifications and the list it opens, and toasts, beside it after a slash for a moment (in its place on a narrow screen). |
-| `web/shell/home.js` | Home, the control panel, drawn with the kit in Blocky (the shell's document has `data-look="blocky"`): the command bar; every page as a tile; light or dark, Restart and Quit; and the plugins, each turned on or off. |
+| `web/shell/home.js` | Home, the control panel, drawn with the kit (in Blocky, its default look): the command bar; every page as a tile; light or dark, Restart and Quit; and the plugins, each turned on or off. |
 | `web/shell/commands.js` | the command bar: on Home, and over any page with Ctrl+K (Cmd+K on a Mac). Runs commands (the kind `command`), opens pages, picks light or dark. |
 | `web/shell/scheme.js` | light or dark: the person's choice (System, Light, Dark), kept on the device, set on the shell and on every page. |
 | `web/shell/picker.js` | the path picker (`fs.list`), for dialogs and `sb.pick`. |
@@ -75,7 +75,7 @@ All are under `bundled/plugins/http/`.
 | `web/shell/shell.css` | the shell's styles. |
 | `web/kit/v1/` | `tokens.css` (every value, by name, in cascade layers), `base.css` (the elements; imports `form.css` and `ui.css`), `preact.js` (Preact 10 + hooks + HTM, bundled once), `ui.js` (components and hooks), `ui.css`, `icons.js`, `dom.js` (`h`, which puts text in as text), `form.js` (fields drawn from a schema). |
 | `web/kit/v1/fonts/`, `licenses/` | JetBrains Mono, 400 and 600, Latin; the licences of the font (OFL), Preact (MIT), HTM (Apache-2.0) and Lucide's icons (ISC). |
-| `pages/settings/` | `/settings`, in Blocky: every plugin's settings, through the members `all_settings` and `change_setting`, with an index of the plugins (beside them, or above them on a phone) and a search. |
+| `pages/settings/` | `/settings`: every plugin's settings, through the members `all_settings` and `change_setting`, with an index of the plugins (beside them, or above them on a phone) and a search. |
 | `pages/diagnostic/` | `/http/diagnostic`: checks each link (script, `sb.ready`, a call, a stream, a tap, `keep` across a reload, a popup, no network) and shows how the device stands. Open it first when a page misbehaves on a phone. Below, a question of every kind, put through the member `try_question`, to try the dialogs with. |
 
 ## 3. Writing a page
@@ -165,14 +165,14 @@ mount(App);                                              // waits for sb.ready()
 - **Hooks:** `useCall(name, args)` gives `{data, error, loading, reload}` and reads again on `sb.on("changed")`; `useAction(name)` gives `[run, {busy, error}]`; `useKept(key, initial)` is `useState` kept on the device; `useAddress()` gives the page's query as `URLSearchParams` and `go()`; `useCrumbs(list)` sets the bar's crumbs.
 - Every component takes `class` and `style` and passes other attributes to its element. `html`, `render` and Preact's hooks are exported from `ui.js` too, so a page imports from one place.
 
-**Two looks.** Round is the default: V3's, with round corners, a sans face and a ring spinner. Blocky is for a page that writes `<html data-look="blocky">`: one mono font, square corners, hard 1px lines, no shadows, headings in capitals after a `> `, and the terminal's line spinner (`| / - \`). Blocky is a set of tokens and a few rules, in the kit's layers like the rest, so a page's own CSS still wins over it.
+**Two looks.** Blocky is the default (Henry, 2026-12-02): one mono font, square corners, hard 1px lines, no shadows, headings in capitals after a `> `, and the terminal's line spinner (`| / - \`). Round is for a page that writes `<html data-look="round">`: V3's, with round corners, a sans face and a ring spinner (a chat with bubbles, say, for variety). Blocky is a set of tokens and a few rules over Round's (`:root:not([data-look="round"])`), in the kit's layers like the rest, so a page's own CSS still wins over it.
 
 **Where a page's own look goes.** The kit's rules are in cascade layers (`sb.tokens`, `sb.base`, `sb.components`). Whatever a page writes outside a layer wins over all of them: no `!important`, no specificity contest. The kit is the floor, never the ceiling. In order of how far a page goes:
 1. **Set tokens:** `:root { --sb-accent: hotpink; --sb-round: 0; --sb-font-display: "My Face", serif; }`. Every component follows.
 2. **Add rules:** `.sb-card { border-style: dashed; }`, a background texture, a heading's stretched letters.
 3. **Bring its own:** fonts and images in its own folder (the frame loads them), its own markup and classes, or none of the kit at all.
 
-`/http/kit/looks.css` has two worked examples: "terminal" (tokens only) and "loud" (tokens, colours, a display face, dashed lines, a texture).
+The kit's own Blocky look (`tokens.css`, set over Round's values) is a worked example of the first two.
 
 ## 4. `sb.js`, the page's one way out
 
@@ -186,13 +186,13 @@ The shell puts `sb.js` first in every page, so `window.sb` exists before the pag
 | `sb.on(type, fn)` | `"changed"`: `fn({reason})` when what the page shows may have changed. The reason is `"used"`, or `"resync"` after the shell lost touch. `"address"`: `fn({search})` when back, forward or a link changes this page's address. `"scheme"`: `fn({scheme, theme})` when the person picks light, dark or the system's on Home (the kit's colours follow by themselves). It returns a function that stops listening. |
 | `sb.go(search, {replace})` | this page's own address: the query string after its path (`"?c=5"`; `""` for none). It adds a history entry, or replaces the current one, without reloading. A page that listens for `"address"` is told about back and forward. A page that doesn't is reloaded at the new address. In a popup it is only remembered. An address cannot carry a token. |
 | `sb.crumbs([label \| {label, search}])` | this page's own levels in the bar, after its title: Home > page > these. The last is where the person is. One with a `search` (`"?c=5"`) is a link to this page at that address, as `sb.go` would go. `sb.crumbs([])` for none; at most 8. They are forgotten when the page is loaded again. |
-| `sb.open(url)` | `"/plugin/page"` goes there in the shell. An `http(s)` address opens in a new tab after the person confirms (one such question at a time). Nothing under `/api`, and a token in the address is dropped. Links (`<a href="/plugin/page">`) do the same. |
+| `sb.open(url)` | `"/plugin/page"` goes there in the shell. An `http(s)` address opens in a new tab after the person confirms (one such question at a time). Nothing under `/api`, and a token in the address is dropped. Links (`<a href="/plugin/page">`) do the same. A link `#part` scrolls to it in the page, `?c=5` is this page at that address (as `sb.go`), and a relative one (`../other`) is another page of this plugin: none takes the frame off its page. |
 | `await sb.panel("/plugin/page")` | that page as a popup over this one. It may be any plugin's page, and it calls its own plugin. It resolves when the popup closes, with `{ready}`: ms to its `sb.ready`, or `null` if its frame was kept from before. |
 | `sb.close()` | in a popup: close it. |
 | `await sb.pick("file" \| "folder", start)` | the shell's path picker; a path, or `null`. One at a time. |
 | `sb.keep(key, value)` / `sb.keep(key)` | a small value kept for this page on this device (a draft, a choice), back after a reload. `sb.keep(key, undefined)` forgets it. Read it after `sb.ready()`. At most 256 K characters per page, keys and values; past that a value is not kept, and the log says so once. |
 
-**Keys the shell keeps:** Escape (it closes a popup) and Ctrl+K, Cmd+K on a Mac (the command bar) are passed to the shell from a page's frame, unless the page took them first (`event.preventDefault()` in a handler of its own).
+**Keys the shell keeps:** Escape (it closes a popup, unless something is drawn over it: a dialog, the picker, the command bar) and Ctrl+K (not while a dialog is open), Cmd+K on a Mac (the command bar) are passed to the shell from a page's frame, unless the page took them first (`event.preventDefault()` in a handler of its own).
 
 **`sb.*` only grows.** Pages the agent wrote are not rewritten when the shell changes, so a change to `sb.js` adds and never breaks.
 
@@ -339,8 +339,8 @@ A page member that yields becomes a kernel `Stream`. The http plugin reads it an
 
 **The command bar** (`commands.js`). Always on Home, under its title; on a desktop, Ctrl+K (Cmd+K on a Mac) brings it over any page, and on Home puts the cursor in it. A phone uses Home's. "Type / for commands, or a page to open":
 - **`/` lists the commands**, the members of the kind `command`: the ones the terminal runs, from any plugin that offers one (the console defines the kind; without it there are none). One per name, a bundled plugin's first. The rest of the best match shows as ghost text; Tab or the right arrow takes it. Once a command's name is whole, its usage (`meta.usage`) shows the same way, and isn't taken.
-- **Enter runs it** through the bridge (`commands.run`), as the person's own work: what it asks comes up as a dialog, over the bar. Its answer shows under the bar, after `> /the line`; a "no" to its question shows "Not done: you said no." As on the terminal, the `/` may be left out: a line that finds nothing else and starts with a command's name runs it.
-- **Plain words find** pages (Home included, and a stopped plugin's, which opens on the offer to turn it on), the Light, Dark and System appearances, and commands by name. Every word typed must match.
+- **Enter runs it** through the bridge (`commands.run`), as the person's own work: what it asks comes up as a dialog, over the bar. Its answer shows under the bar, after `> /the line`; a refusal shows the kernel's words for it. A × closes the answer. As on the terminal, the `/` may be left out: a line that finds nothing else and starts with a command's name runs it.
+- **Plain words find** pages (Home included, and a stopped plugin's, which opens on why it isn't running, with "Turn it on": the page comes up by itself once it runs), the Light, Dark and System appearances, and commands by name. Every word typed must match.
 - **`/web`**, the http plugin's own command (on the terminal too), says where the web front end is: its address on this computer, the phone's (`http.public_url`, or how to set it up), whether a token is set (never the token), and the browsers connected now, each named from its User-Agent ("Edge on Windows, on this computer, for 12 min"). The tabs of one browser share a stream, so they count once; a tab just closed still counts until the keep-alive finds it gone (about 30 s).
 - The arrows go through what is listed. With nothing listed, they go through the lines run before on this device (the last 50, in `localStorage`). Escape closes the bar over a page; on Home it clears the line, then the answer.
 
@@ -437,7 +437,7 @@ Run them with:
 
 See `docs/WEB_PLAN.md`, "Steps" and "Plugin gaps found in review", for the full list. The main ones:
 - **The command bar** offers no conversations yet (they come with chat), and completes only a command's name, not its arguments (`/plugins enable <name>` could list the plugins).
-- **The look:** choosing Second Brain's own look (the kit has two: Round, V3's, the default, and Blocky), and the larger components (`Markdown`, `Code`, a chat transcript).
+- **The look:** choosing Second Brain's own look (the kit has two: Blocky, the default, and Round, V3's), and the larger components (`Markdown`, `Code`, a chat transcript).
 - **Page calls that wait** should answer 202 at once, with the result on the stream. A call held open by an approval keeps one of the browser's six connections on `localhost`.
 - **Binary data:** `sb.url` for bytes a plugin makes, and uploads over 4 MiB sent in pieces.
 - **What a frame may use on the device:** clipboard, downloads, microphone and camera (declared permissions).

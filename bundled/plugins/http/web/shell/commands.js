@@ -42,6 +42,7 @@ export function start() {
 
 // The shortcut, pressed here or in a page: Home's bar takes the focus; elsewhere the bar opens over the page, or shuts.
 export function toggle() {
+  if (!document.getElementById("dialog-layer").hidden || document.querySelector(".picker")) return;   // a question first
   if (inline && inline.isConnected()) return inline.focus();
   if (layer) return close();
   before = document.activeElement;
@@ -202,7 +203,7 @@ function Bar({ over }) {
       const output = await call("commands", "run", { name: c.name, args });
       setResult({ line, output: output == null ? "" : String(output) });
     } catch (error) {
-      setResult({ line, error: error.code === "refused" ? "Not done: you said no." : error.message });
+      setResult({ line, error: error.message });
     }
     read();                                            // a command may have turned a plugin on or off
   };
@@ -284,6 +285,8 @@ function Bar({ over }) {
     </ul>` : null}
     </div>
     ${result ? html`<div class="cmd-result" aria-live="polite">
+      ${result.busy ? null : html`<button type="button" class="sb-ghost cmd-x" aria-label="Close the answer" title="Close"
+        onClick=${() => { setResult(null); input.current.focus(); }}>×</button>`}
       <div class="cmd-line">${result.line}${result.busy ? html` <${Spinner} label="Running" />` : null}</div>
       ${result.error ? html`<p class="sb-problem">${result.error}</p>`
         : result.output ? html`<pre class="cmd-output">${result.output}</pre>` : null}

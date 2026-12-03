@@ -161,8 +161,8 @@
   ::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--sb-fg) 30%, transparent); }
   ::-webkit-scrollbar-track { background: transparent; }
 
-  /* Blocky (tokens.css): a page's title is a prompt. */
-  :root[data-look="blocky"] h1::before { content: "> "; color: var(--sb-muted); }
+  /* Blocky, the default (tokens.css): a page's title is a prompt. */
+  :root:not([data-look="round"]) h1::before { content: "> "; color: var(--sb-muted); }
 
   /* The first kit's few classes, kept for the pages that use them (sb.* only grows). */
   .sb-muted { color: var(--sb-muted); }

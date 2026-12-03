@@ -80,7 +80,10 @@ export function start() {
     if (event.target.closest && event.target.closest("a")) openList(false);
   });
   addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !panel.hidden) openList(false);
+    if (event.key === "Escape" && !panel.hidden && !event.defaultPrevented) {
+      event.preventDefault();                              // used: not a popup's Escape too
+      openList(false);
+    }
   });
   document.addEventListener("click", (event) => {         // a tap anywhere else closes it (the path: a toast tapped
     const path = event.composedPath();                     // is gone from the page by now)

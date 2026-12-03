@@ -267,8 +267,9 @@ Things to know about this harness:
   setting the kit's tokens (`:root { --sb-accent: ...; --sb-round: 0 }`)
   or writing its own CSS, which always wins over the kit's; its
   colours follow the person's light or dark choice by themselves.
-  `<html data-look="blocky">` gives a page the kit's other look: all
-  mono, square, hard lines (the default, Round, is softer). The kit
+  The kit's look is Blocky: all mono, square, hard lines.
+  `<html data-look="round">` gives a page the other, softer one (round
+  corners, a sans face), for variety (a chat's bubbles). The kit
   also has `h()` (`/kit/v1/dom.js`) and fields drawn from a settings
   schema (`/kit/v1/form.js`). The http plugin's own Settings page
   (`bundled/plugins/http/pages/settings/`) is one to read. Home lists a

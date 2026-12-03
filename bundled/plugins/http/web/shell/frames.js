@@ -13,7 +13,7 @@
 // (sb.on("changed")), at most once a second. A page that never starts, or whose plugin stops, is covered with a
 // note saying so; the page comes back by itself when its plugin runs again.
 
-import { frameKey, pageCall, pageError, pageStamp, pages, CallError } from "./api.js";
+import { call, frameKey, pageCall, pageError, pageStamp, pages, CallError } from "./api.js";
 import { crumbs } from "./bar.js";
 import { h } from "./dom.js";
 import * as events from "./events.js";
@@ -48,6 +48,10 @@ let current = null;                   // the page's box
 const panels = new Map();             // path -> a popup's box, the most recently used last
 let shown = null;                     // the popup on screen
 let layer, sheet, heading, body;      // the popup's place, made once
+let waiting = null;                   // the page asked for while its plugin is not running: {app, plugin, page, search}
+
+// Something the shell draws over a popup (a dialog, the picker, the command bar): Escape is its, not the popup's.
+const covered = () => !document.getElementById("dialog-layer").hidden || Boolean(document.querySelector(".picker, .cmd-layer"));
 
 export function start() {
   addEventListener("message", heard);
@@ -77,9 +81,10 @@ export function start() {
       h("button", { type: "button", class: "sb-ghost popup-x", "aria-label": "Close", title: "Close", onclick: closePanel }, "×")),
     body);
   layer = h("div", { class: "popup-layer", onclick: (event) => { if (event.target === layer) closePanel(); } }, sheet);
+  layer.inert = true;                  // shut: nothing in it takes the keyboard (a kept frame stays drawn, unseen)
   document.body.append(layer);
-  addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && shown) closePanel();
+  addEventListener("keydown", (event) => {      // not when the key was used already (a page's field, the command bar)
+    if (event.key === "Escape" && shown && !event.defaultPrevented && !covered()) closePanel();
   });
 }
 
@@ -168,6 +173,11 @@ scheme.onChange(() => {
 
 export async function show(app, plugin, page, search) {
   const b = current;
+  waiting = null;
+  if (b && b.plugin === plugin && b.page === page && b.search === search && b.started && !b.covered) {
+    closePanel();                        // already here (its own breadcrumb): nothing is reloaded, nothing typed lost
+    return;
+  }
   if (b && b.plugin === plugin && b.page === page && b.search !== search && b.addressed && b.started && !b.covered) {
     closePanel();                        // the page follows its own address (sb.on("address")): told, not reloaded
     b.search = search;
@@ -188,6 +198,7 @@ export async function show(app, plugin, page, search) {
   } catch (error) {
     if (current !== mine) return;
     close();
+    if (error.code === "not_running") return notRunning(app, plugin, page, search, error);
     app.replaceChildren(
       h("h1", {}, error.status === 404 ? "No page here" : "This page is not available"),
       h("p", { class: "sb-problem" }, error.message),
@@ -223,11 +234,37 @@ function query(search) {
 
 // The shell draws something else: no page is on screen.
 export function close() {
+  waiting = null;
   closePanel();
   drop(current);
   current = null;
   document.body.classList.remove("framed");
   document.title = "Second Brain";
+}
+
+// A page whose plugin is not running: why, a way to turn it on (the kernel asks the person), and the page itself
+// as soon as the plugin runs (running(), on the "pages" event).
+function notRunning(app, plugin, page, search, error) {
+  waiting = { app, plugin, page, search };
+  const why = error.message.replace(/^the plugin '[^']*' is not running: /, "").replace(/;\s*plugins\.enable turns it on\.?$/, "").replace(/\.$/, "");
+  const problem = h("p", { class: "sb-problem", role: "alert" });
+  const on = h("button", {
+    type: "button", onclick: async () => {
+      on.disabled = true;
+      problem.textContent = "";
+      try {
+        await call("plugins", "enable", { name: plugin });
+      } catch (failure) {
+        problem.textContent = failure.message;
+      }
+      on.disabled = false;
+    },
+  }, "Turn it on");
+  app.replaceChildren(
+    h("h1", {}, `${plugin} is not running`),
+    h("p", {}, `${why.charAt(0).toUpperCase()}${why.slice(1)}. The page opens here when it runs.`),
+    h("div", { class: "frame-cover-actions" }, on, h("button", { type: "button", class: "sb-secondary", onclick: () => go("/") }, "Home")),
+    problem);
 }
 
 // --- popups ----------------------------------------------------------------------------------------
@@ -267,9 +304,13 @@ async function openPanel(path, waiters = []) {
   if (shown && shown !== b) closePanel();
   shown = b;
   b.waiters = [...(b.waiters || []), ...waiters];
-  for (const o of panels.values()) o.frame.classList.toggle("shown", o === b);
+  for (const o of panels.values()) {
+    o.frame.classList.toggle("shown", o === b);
+    o.frame.inert = o !== b;             // a kept popup that is not open takes no keys
+  }
   heading.textContent = b.title;
   sheet.setAttribute("aria-label", b.title);
+  layer.inert = false;
   layer.classList.add("open");
   b.frame.focus();
   return new Promise((resolve) => b.waiters.push(resolve));
@@ -279,8 +320,15 @@ function closePanel() {
   const b = shown;
   if (!b) return;
   shown = null;
+  const had = layer.contains(document.activeElement);
   layer.classList.remove("open");
+  layer.inert = true;
   b.frame.classList.remove("shown");
+  b.frame.inert = true;
+  if (had) {                             // the keys go back to the page under it, not into the popup, now unseen
+    if (current && current.frame) current.frame.focus();
+    else document.activeElement.blur();
+  }
   if (b.updated) b.updated.remove();
   const waiters = b.waiters || [];
   b.waiters = [];
@@ -354,13 +402,15 @@ function post(b, method, params) {
 // After plugins changed: cover a page whose plugin stopped (or whose page is gone), and bring one back that runs
 // again. A kept popup that is not open is simply let go.
 async function running() {
-  if (!boxes.size) return;
+  if (!boxes.size && !waiting) return;
   let listed;
   try {
     listed = await pages();
   } catch {
     return;
   }
+  const w = waiting;
+  if (w && listed.some((p) => p.plugin === w.plugin && p.page === w.page && p.running)) show(w.app, w.plugin, w.page, w.search);
   for (const b of [...boxes]) {
     if (!boxes.has(b)) continue;
     const entry = listed.find((p) => p.plugin === b.plugin && p.page === b.page);
@@ -477,7 +527,7 @@ async function handle(b, method, params) {
       if (b === shown) closePanel();
       return {};
     case "sb/key":
-      if (params.key === "Escape" && b === shown) closePanel();
+      if (params.key === "Escape" && b === shown && !covered()) closePanel();
       if (params.key === "command-bar") toggle();
       return {};
     case "sb/focus":
