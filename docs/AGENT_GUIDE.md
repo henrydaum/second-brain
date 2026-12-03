@@ -515,7 +515,10 @@ still kept in settings.json, but every plugin can read it and nothing hides it.
   for. Whoever cares about tools lists them with `sdk.kinds.list("tool")`
   and calls one with `sdk.kinds.call("tool", name, args)`. A member is an
   ordinary method; a kind is defined by a plugin in its `kinds` attribute
-  (or by the kernel: `approval_mode`, `dialog`, `repl`). A worked example:
+  (or by the kernel: `approval_mode`, `dialog`, `repl`). A member of the
+  console's kind `command` (`def name(self, sdk, args)`, returning the text
+  to show) runs as `/name args` on the terminal and in the web's command
+  bar (on Home, or Ctrl+K). A worked example:
 
   ```python
   import datetime

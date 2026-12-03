@@ -67,6 +67,8 @@ It offers exactly these (the code names each, so the kernel grants them; anythin
     approvals   mode, modes, set_mode {name}
     plugins     list, describe {name}, enable {name}, disable {name}
     kinds       defined, list {kind}
+    commands    run {name, args}   (a member of the kind "command", by its full name, given the text after
+                its name: what the command bar runs, as the terminal runs "/name args"; the text it answers)
     info        list, describe {name}
     fs          list {path, ...} (the path picker)
     paths       get {name}
@@ -830,6 +832,7 @@ class Http(Plugin):
             "plugins.disable": lambda **kw: sdk.plugins.disable(**kw),
             "kinds.defined": lambda **kw: sdk.kinds.defined(**kw),
             "kinds.list": lambda **kw: sdk.kinds.list(**kw),
+            "commands.run": lambda name, args="": sdk.kinds.call("command", name, {"args": str(args)}),
             "info.list": lambda **kw: sdk.info.list(**kw),
             "info.describe": lambda **kw: sdk.info.describe(**kw),
             "fs.list": lambda **kw: sdk.fs.list(**kw),

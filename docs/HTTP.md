@@ -67,7 +67,8 @@ All are under `bundled/plugins/http/`.
 | `web/shell/keep.js` | `localStorage` with writes collapsed to one per 500 ms, flushed when the page hides. |
 | `web/shell/bar.js` | the bar's breadcrumbs. |
 | `web/shell/notices.js` | the right end of the bar: Notifications and the list it opens, and toasts, beside it after a slash for a moment (in its place on a narrow screen). |
-| `web/shell/home.js` | Home, the control panel, drawn with the kit in Blocky (the shell's document has `data-look="blocky"`): every page as a tile; light or dark, Restart and Quit; and the plugins, each turned on or off. |
+| `web/shell/home.js` | Home, the control panel, drawn with the kit in Blocky (the shell's document has `data-look="blocky"`): the command bar; every page as a tile; light or dark, Restart and Quit; and the plugins, each turned on or off. |
+| `web/shell/commands.js` | the command bar: on Home, and over any page with Ctrl+K (Cmd+K on a Mac). Runs commands (the kind `command`), opens pages, picks light or dark. |
 | `web/shell/scheme.js` | light or dark: the person's choice (System, Light, Dark), kept on the device, set on the shell and on every page. |
 | `web/shell/picker.js` | the path picker (`fs.list`), for dialogs and `sb.pick`. |
 | `web/shell/dom.js` | the shell's re-export of the kit's `h()`. |
@@ -190,6 +191,8 @@ The shell puts `sb.js` first in every page, so `window.sb` exists before the pag
 | `sb.close()` | in a popup: close it. |
 | `await sb.pick("file" \| "folder", start)` | the shell's path picker; a path, or `null`. One at a time. |
 | `sb.keep(key, value)` / `sb.keep(key)` | a small value kept for this page on this device (a draft, a choice), back after a reload. `sb.keep(key, undefined)` forgets it. Read it after `sb.ready()`. At most 256 K characters per page, keys and values; past that a value is not kept, and the log says so once. |
+
+**Keys the shell keeps:** Escape (it closes a popup) and Ctrl+K, Cmd+K on a Mac (the command bar) are passed to the shell from a page's frame, unless the page took them first (`event.preventDefault()` in a handler of its own).
 
 **`sb.*` only grows.** Pages the agent wrote are not rewritten when the shell changes, so a change to `sb.js` adds and never breaks.
 
@@ -334,6 +337,12 @@ A page member that yields becomes a kernel `Stream`. The http plugin reads it an
 - **The connection** shows before "Notifications" only when it is not online ("offline /").
 - Dialogs and popups are drawn over the bar.
 
+**The command bar** (`commands.js`). Always on Home, under its title; on a desktop, Ctrl+K (Cmd+K on a Mac) brings it over any page, and on Home puts the cursor in it. A phone uses Home's. "Type / for commands, or a page to open":
+- **`/` lists the commands**, the members of the kind `command`: the ones the terminal runs, from any plugin that offers one (the console defines the kind; without it there are none). One per name, a bundled plugin's first. The rest of the best match shows as ghost text; Tab or the right arrow takes it. Once a command's name is whole, its usage (`meta.usage`) shows the same way, and isn't taken.
+- **Enter runs it** through the bridge (`commands.run`), as the person's own work: what it asks comes up as a dialog, over the bar. Its answer shows under the bar, after `> /the line`; a "no" to its question shows "Not done: you said no." As on the terminal, the `/` may be left out: a line that finds nothing else and starts with a command's name runs it.
+- **Plain words find** pages (Home included, and a stopped plugin's, which opens on the offer to turn it on), the Light, Dark and System appearances, and commands by name. Every word typed must match.
+- The arrows go through what is listed. With nothing listed, they go through the lines run before on this device (the last 50, in `localStorage`). Escape closes the bar over a page; on Home it clears the line, then the answer.
+
 **Notices.** The `show` member (kind `frontend`) sends a `notice` event. The shell shows it as a toast and keeps the last 50 in the Notifications list on the device. A notice's text may link with markdown, `[label](address)`: `"Setting updated: [agent.api_key](/settings?key=agent.api_key)"` shows the label, linked. Only a page here (`/plugin/page?...`, never under `/api`) or an `http(s)` site, which opens in a new tab, becomes a link; any other is left as written. A toast shows the labels only, and a tap on it opens the list, where the links are. `url` still links the whole text of a notice without links of its own.
 
 **Settings opens at one setting** with `/settings?key=<plugin>.<setting>`: scrolled to, marked, its field focused where there is a mouse, and named in the bar (Home > Settings > agent.api_key).
@@ -343,6 +352,7 @@ A page member that yields becomes a kernel `Stream`. The http plugin reads it an
 - `approvals` mode, modes and `set_mode`;
 - `plugins` list, describe, enable and disable;
 - `kinds` defined and list;
+- `commands.run {name, args}`: a member of the kind `command`, by full name, given the text after its name (the command bar);
 - `info` list and describe;
 - `fs.list` (the picker);
 - `paths.get`;
@@ -425,6 +435,7 @@ Run them with:
 ## 13. Not done yet
 
 See `docs/WEB_PLAN.md`, "Steps" and "Plugin gaps found in review", for the full list. The main ones:
+- **The command bar** offers no conversations yet (they come with chat), and completes only a command's name, not its arguments (`/plugins enable <name>` could list the plugins).
 - **The look:** choosing Second Brain's own look (the kit has two: Round, V3's, the default, and Blocky), and the larger components (`Markdown`, `Code`, a chat transcript).
 - **Page calls that wait** should answer 202 at once, with the result on the stream. A call held open by an approval keeps one of the browser's six connections on `localhost`.
 - **Binary data:** `sb.url` for bytes a plugin makes, and uploads over 4 MiB sent in pieces.

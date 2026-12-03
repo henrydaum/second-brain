@@ -14,6 +14,7 @@ import { toast } from "./notices.js";
 const layer = document.getElementById("dialog-layer");
 const open = new Map();               // id -> dialog, in the order they came
 let shown = null;                     // the dialog on screen
+let before = null;                    // what had the focus before the first dialog came: it has it back after the last
 
 const draftKey = (dialog) => `dialog:${dialog.id}:${dialog.title}`;   // the kernel's ids start again at each restart
 
@@ -46,8 +47,11 @@ function draw() {
   if (!shown) {
     layer.hidden = true;
     layer.replaceChildren();
+    if (before && before.isConnected && before.focus) before.focus({ preventScroll: true });
+    before = null;
     return;
   }
+  if (layer.hidden) before = document.activeElement;
   const box = build(shown);
   layer.replaceChildren(box);
   layer.hidden = false;
@@ -83,7 +87,7 @@ function build(dialog) {
   let content;
   if (dialog.kind === "approval") {
     content = h("div", { class: "actions" }, (schema.oneOf || []).map((option, i) =>
-      h("button", { type: "button", class: i ? "secondary" : "", onclick: () => send({ answer: option.const }) },
+      h("button", { type: "button", class: i ? "sb-secondary" : "", onclick: () => send({ answer: option.const }) },
         option.title || String(option.const))));
   } else if (schema.type === "boolean" && !schema.enum && !schema.oneOf) {
     content = h("div", { class: "actions" },

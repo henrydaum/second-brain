@@ -21,6 +21,7 @@ import * as keep from "./keep.js";
 import { toast } from "./notices.js";
 import { pick } from "./picker.js";
 import { go, mark } from "./router.js";
+import { toggle } from "./commands.js";
 import * as scheme from "./scheme.js";
 import * as streams from "./streams.js";
 
@@ -477,6 +478,7 @@ async function handle(b, method, params) {
       return {};
     case "sb/key":
       if (params.key === "Escape" && b === shown) closePanel();
+      if (params.key === "command-bar") toggle();
       return {};
     case "sb/focus":
       recheck(b);

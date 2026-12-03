@@ -177,9 +177,16 @@
   addEventListener("focus", function () {
     tell("sb/focus", {});
   });
-  // Escape closes a popup, as it would if the shell had the keyboard.
+  // Escape closes a popup, and Ctrl+K (Cmd+K on a Mac) opens the command bar, as they would if the shell had the
+  // keyboard. A page that takes either key for itself (preventDefault) keeps it.
+  var mac = /Mac|iPhone|iPad/.test(navigator.platform);
   addEventListener("keydown", function (event) {
-    if (event.key === "Escape" && !event.defaultPrevented) tell("sb/key", { key: "Escape" });
+    if (event.defaultPrevented) return;
+    if (event.key === "Escape") tell("sb/key", { key: "Escape" });
+    if (event.key && event.key.toLowerCase() === "k" && (mac ? event.metaKey : event.ctrlKey) && !event.altKey && !event.shiftKey) {
+      event.preventDefault();
+      tell("sb/key", { key: "command-bar" });
+    }
   });
   // The page's own errors, the first few.
   function report(message) {

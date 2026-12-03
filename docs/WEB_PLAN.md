@@ -105,7 +105,7 @@ The http plugin serves one app at `/`. It owns everything that has to be the sam
   - They come from `/api/events`. Answering on one device closes the dialog on all of them (`dialog_closed`); that part works today.
 - **The notifications panel and toasts,** and the connection state (online, catching up, offline).
 - **The one event stream per device.** Browsers allow only about six HTTP/1.1 connections per host, so pages never open their own. The shell forwards the events each page asked for.
-- **The command bar** (Ctrl-K) over pages, conversations and actions, later on.
+- **The command bar** (Ctrl-K) over pages, conversations and actions. Built 2026-12-02 (Henry: always on Home, since a phone has no Ctrl+K; Ctrl+K over any page on a desktop; "/" completes commands, the kind the terminal runs, with ghost text; no dialogs, which the shell already draws). Conversations come with chat. docs/HTTP.md §10.
 
 ### Pages
 
@@ -657,7 +657,7 @@ Each step ends with something to try on a phone and on a desktop.
    - Then the page-making skill.
    - **Done when** a second, minimal agent loop plugin with its own chat page runs beside the first, and mentions and notices reach the right one.
 6. **The rest.**
-   - Workspace, History, Store, Usage, panels inside chat, the command bar, the tree graphic, the convergence test across all of it.
+   - Workspace, History, Store, Usage, panels inside chat, conversations in the command bar, the tree graphic, the convergence test across all of it.
 7. **Push notifications**, last and on their own.
    - First, settle which observed calls mean "a dialog is waiting" and "a turn ended unseen" (see "Push notifications").
    - The `push` plugin, `push.js` and `push-sw.js`, and the push page.

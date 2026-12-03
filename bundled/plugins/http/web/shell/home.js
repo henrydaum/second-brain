@@ -1,4 +1,5 @@
-// Home: Second Brain's control panel, drawn with the kit (/kit/v1/ui.js) as a page is. Every page, by plugin; light
+// Home: Second Brain's control panel, drawn with the kit (/kit/v1/ui.js) as a page is. The command bar first (always
+// here: a phone has no Ctrl+K), then every page, by plugin; light
 // or dark, and restarting or quitting Second Brain; and the plugins, each turned on or off here. (The sample
 // questions, to try the dialogs with, are on the diagnostic page.) Read again when the server says a plugin or a page changed (the event "pages": refresh).
 
@@ -7,6 +8,7 @@ import { html, render, useState, useEffect, Header, Section, List, Row, Button, 
 import { call, pages } from "./api.js";
 import { h } from "./dom.js";
 import { toast } from "./notices.js";
+import { HomeBar } from "./commands.js";
 import * as scheme from "./scheme.js";
 
 const SCHEMES = [{ id: "system", label: "System" }, { id: "light", label: "Light" }, { id: "dark", label: "Dark" }];
@@ -41,6 +43,7 @@ function Home() {
   const running = plugins ? plugins.filter((p) => p.state === "active").length : 0;
   return html`
     <${Header} title="Second Brain" subtitle=${plugins ? `${running} of ${plugins.length} plugins running` : "Reading what is running"} />
+    <${HomeBar} />
     ${error ? html`<${Callout} tone="bad" title="Could not read the plugins">${error.message}<//>` : null}
     <${Section} title="Pages">${found ? html`<${PageGrid} pages=${found} />` : html`<${Spinner} />`}<//>
     <${Section} title="Controls"><${Controls} /><//>

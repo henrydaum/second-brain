@@ -2,6 +2,7 @@
 // address names. docs/WEB_PLAN.md, "The shell".
 
 import * as api from "./api.js";
+import * as commands from "./commands.js";
 import { crumbs } from "./bar.js";
 import * as dialogs from "./dialogs.js";
 import * as events from "./events.js";
@@ -127,6 +128,7 @@ events.onState((state) => {
   badge.dataset.state = state;
 });
 dialogs.start();
+commands.start();
 notices.start();
 frames.start();
 streams.start();
