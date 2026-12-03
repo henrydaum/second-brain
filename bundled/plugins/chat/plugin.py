@@ -1,26 +1,31 @@
 """Chat: the agent's conversations in the web front end, at /chat.
 
 /chat is the main chat and /chat?c=<id> any chat. The page (pages/index) reads and acts through this plugin's
-members of the kind "page", which pass on to the agent (say, stop, undo, compact...), the conversations, and,
-when they run, subagents (tasks), file_tracker, llm (the model picker) and timekeeper (schedules). What a chat shows is
-worked out from its nodes in view.py.
+members of the kind "page", which pass on to the agent (say, stop), the conversations, and, when they run,
+subagents (tasks), file_tracker (the files a chat touched), llm (the model picker), approvals (the mode picker)
+and timekeeper (scheduled jobs). What a chat shows is worked out from its nodes in view.py.
 
 It is a front end too: it follows conversations for its page, so a chat open there raises no notice when its
-turn ends. The notices themselves are shown by the other front ends.
+turn ends. The notices themselves are shown by the other front ends. It hears every change to a conversation
+(@observe), so the page's lists of chats, tasks and jobs follow them through one stream (watch).
 """
 
 import base64
 import secrets
 import time
-from threading import Lock
+from threading import Condition, Event, Lock
 
-from kernel import Plugin, capability
+from kernel import Plugin, capability, observe, when_closed
 
 from . import view
 
 PART = 2 * 1024 * 1024                         # bytes of an attachment in one call (as base64 it fits a request)
 UPLOAD_LIFE = 3600                             # seconds an unfinished attachment's scratch file is kept
 UPLOADS = "uploads"                            # the workspace folder attachments land in
+EDITED = ("changed", "deleted")                # what a turn did to a file for its answer to show it
+QUIET = 0.5                                    # seconds watch waits after a change, so a burst is one event
+WAIT = 60                                      # seconds a watch waits before looking whether it should still
+LISTED = ("UserSaid", "TurnBegan", "TurnEnded", "SubagentSpawned", "SubagentReturned")   # nodes the lists show
 
 
 class Chat(Plugin):
@@ -31,19 +36,64 @@ class Chat(Plugin):
     def on_load(self, sdk):
         self._lock = Lock()
         self._uploads = {}                       # token -> {"temp", "name", "at"}: attachments still arriving
+        self._heard = Condition()
+        self._count = 0                          # changes heard so far; a watcher waits for this to move
+        self._closing = False
+
+    def on_unload(self, sdk):
+        with self._heard:
+            self._closing = True
+            self._heard.notify_all()
 
     @capability("chat", kind="frontend")
     def show(self, sdk, event: dict) -> None:
         """A chat followed on this plugin's page counts as shown; notices are for the other front ends."""
         return None
 
+    @observe("conversations.create", "conversations.act", "conversations.set", "conversations.title",
+             "conversations.delete", "conversations.fork", "conversations.undo", "conversations.redo", "timekeeper.*")
+    def heard(self, sdk, event):
+        """Something changed a conversation or a scheduled job: wake the pages watching. Of the nodes, only those
+        that change what the lists show (a turn begins or ends, words are said, a task starts or reports)."""
+        args = event.get("args") or {}
+        if event["observed"] == "conversations.act" and args.get("kind") not in LISTED:
+            return
+        if event["ok"]:
+            with self._heard:
+                self._count += 1
+                self._heard.notify_all()
+
     # --- what the page reads ----------------------------------------------------------------------
+
+    @capability("chat", kind="page", shared=True)
+    def watch(self, sdk):
+        """Yields {"type": "changed"} when any conversation or scheduled job changes (at most every half second),
+        until the page goes: the page reads its lists of chats, tasks and jobs again."""
+        gone = Event()
+
+        def close():
+            gone.set()
+            with self._heard:
+                self._heard.notify_all()
+
+        when_closed(close)
+        with self._heard:
+            seen = self._count
+        while not gone.is_set():
+            with self._heard:
+                self._heard.wait_for(lambda: self._count != seen or gone.is_set() or self._closing, WAIT)
+                if self._closing:
+                    return
+                moved, seen = self._count != seen, self._count
+            if moved and not gone.is_set():
+                yield {"type": "changed"}
+                gone.wait(QUIET)
 
     @capability("chat", kind="page")
     def chats(self, sdk) -> dict:
-        """The chats for the left panel: {main, chats}: main is the main chat, chats the side chats (archived ones
-        too), each {conversation, title, created, updated, archived, running}. Tasks are not here: they belong to
-        the chat that started them (until one is made a side chat)."""
+        """The chats for the left panel: {main, chats}: main is the main chat, chats the side chats, newest first,
+        each {conversation, title, created, updated, running}. Tasks are not here: they belong to the chat that
+        started them (until one is made a side chat)."""
         main, busy = sdk.agent.main(), set(sdk.agent.active())
         out = {"main": None, "chats": []}
         for c in sdk.conversations.list():
@@ -57,78 +107,80 @@ class Chat(Plugin):
         if out["main"] is None:                          # older than the newest 500
             info = sdk.conversations.info(main)
             out["main"] = _entry({**info, "updated": info["created"]}, busy)
+        out["chats"].sort(key=lambda c: c["updated"], reverse=True)
         return out
 
     @capability("chat", kind="page")
     def transcript(self, sdk, conversation: str = "", before: str = "", count: int = 150) -> dict:
-        """A chat as the page shows it, read from its end: {conversation, title, kind, main, profile, archived,
-        running, tasks_running, items, more, before}. items are view.items'; before is what to give for the page
-        before them (more says there is one). conversation "" is the main chat."""
+        """A chat as the page shows it, read from its end: {conversation, title, kind, main, profile, running,
+        items, more, before, files, task}.
+
+        items are view.items', each turn's last item with the files that turn changed or deleted (files: paths),
+        and a running turn's calling as the tools' labels ("read a file");
+        before is what to give for the page before them (more says there is one); files are the chat's files
+        (file_tracker.list, with name, folder and where: the folder inside the workspace, "" for its top, or the
+        whole folder outside it; [] without it); task is, for a task, {number, state, why,
+        plan, stopped_by, scheduled, parent} (subagents.tasks), else None. conversation "" is the main chat."""
         conversation = conversation or sdk.agent.main()
         info = sdk.conversations.info(conversation)
         got = _own(sdk.conversations.tail(conversation, max(10, min(int(count), 400)), before), info)
         nodes = view.whole_turns(got["nodes"], got["more"])
         more = got["more"] or len(nodes) < len(got["nodes"])
         kind = info["meta"].get("kind") or "side"
-        try:
-            running_tasks = sum(t["state"] == "running" for t in sdk.subagents.tasks(conversation)) if kind != "task" else 0
-        except sdk.Failed:                               # no subagents plugin: no tasks
-            running_tasks = 0
+        files = self._files(sdk, conversation)
+        items = view.items(nodes)
+        by_turn = {}
+        for f in files:
+            if f["change"] in EDITED:
+                for turn in f["turns"]:
+                    by_turn.setdefault(turn, []).append(f["path"])
+        last = {}
+        for item in items:
+            if item["type"] == "turn":
+                item["files"] = []
+                last[item["turn"]] = item
+        for turn, item in last.items():
+            item["files"] = by_turn.get(turn, [])
+            if item["calling"]:
+                labels = _labels(sdk)
+                item["calling"] = [_label(labels, name) for name in item["calling"]]
+        task = None
+        if kind == "task":
+            parent = info["meta"].get("parent") or ""
+            found = next((t for t in self._tasks(sdk, parent) if t["task"] == conversation), {})
+            task = {k: found.get(k) for k in ("number", "state", "why", "plan", "stopped_by", "scheduled")}
+            task["parent"] = parent
         return {"conversation": conversation, "title": info["title"], "kind": kind, "main": kind == "main",
-                "parent": info["meta"].get("parent") or "", "profile": str(info["meta"].get("profile") or ""),
-                "archived": bool(info["meta"].get("archived")), "running": conversation in sdk.agent.active(),
-                "tasks_running": running_tasks, "items": view.items(nodes), "more": more,
-                "before": nodes[0]["id"] if nodes and more else ""}
+                "profile": str(info["meta"].get("profile") or ""), "running": conversation in sdk.agent.active(),
+                "items": items, "more": more, "before": nodes[0]["id"] if nodes and more else "",
+                "files": files, "task": task}
 
     @capability("chat", kind="page", shared=True)
     def follow(self, sdk, conversation: str):
         """What happens in a chat as it happens, for its page: {type: "ready"} first; then "changed" (a node landed,
         or the chat moved back or forward: read again), "text" and "reasoning" {delta} as the model writes,
-        "tool" {label} when a tool starts, "done" when a turn ends."""
+        "tool" {label} when a tool starts (the transcript's calling says which still run), "done" when a turn
+        ends."""
         yield {"type": "ready"}
         labels = None
         for item in sdk.conversations.follow(conversation):
             kind = item.get("type")
-            if "kind" in item or kind in ("undo", "redo"):
+            if item.get("kind") == "ToolCalled":                  # appended as the tool starts, whatever the backend
+                name = str((item.get("body") or {}).get("tool") or "")
+                labels = labels if labels is not None and name in labels else _labels(sdk)
+                yield {"type": "tool", "label": _label(labels, name)}
+            if "kind" in item or kind in ("undo", "redo", "deleted"):
                 yield {"type": "changed", "kind": item.get("kind") or kind}
             elif kind in ("text", "reasoning"):
                 yield {"type": kind, "delta": str(item.get("delta") or "")}
-            elif kind == "tool_call":
-                name = str(item.get("name") or "")
-                labels = labels if labels is not None and name in labels else _labels(sdk)
-                yield {"type": "tool", "label": labels.get(name) or name.replace("__", " ")}
             elif kind == "done":
                 yield {"type": "done", "reason": item.get("reason")}
 
     @capability("chat", kind="page")
-    def detail(self, sdk, conversation: str, turn: str = "") -> dict:
-        """What the right panel shows of a chat: {plan, tasks, turn, steps, files}.
-
-        plan is the chat's todo list ([{text, status}]); tasks the chat's tasks (subagents.tasks); steps
-        the tool calls of 'turn' (the latest when ""), each with the files it touched; files the chat's files
-        ([{path, name, folder, change, via, mentioned, shown, turns, calls}]), [] without the file_tracker plugin."""
-        info = sdk.conversations.info(conversation)
-        nodes = _own(sdk.conversations.tail(conversation, 400), info)["nodes"]
-        turn = turn or view.latest_turn(nodes)
-        steps = view.steps(nodes, turn) if turn else []
-        try:
-            files = [{**f, "name": view.base_name(f["path"]), "folder": view.folder_of(f["path"])}
-                     for f in sdk.file_tracker.list(conversation)]
-        except sdk.Failed:                               # no file_tracker plugin: no files
-            files = []
-        labels = _labels(sdk)
-        for step in steps:
-            step["label"] = labels.get(step["tool"]) or step["tool"].replace("__", " ")
-            step["files"] = [f for f in files if step["id"] in f["calls"]]
-        try:
-            tasks = sdk.subagents.tasks(conversation)
-        except sdk.Failed:                               # no subagents plugin: no tasks
-            tasks = []
-        try:
-            plan = sdk.tools.plan(conversation)
-        except sdk.Failed:                               # no tools plugin: no plan
-            plan = []
-        return {"plan": plan, "tasks": tasks, "turn": turn, "steps": steps, "files": files}
+    def tasks(self, sdk, conversation: str) -> list:
+        """The tasks a chat started (subagents.tasks), less a schedule's runs, which the jobs list; [] without the
+        subagents plugin."""
+        return [t for t in self._tasks(sdk, conversation) if not t["scheduled"]]
 
     @capability("chat", kind="page")
     def models(self, sdk, conversation: str = "") -> dict:
@@ -145,12 +197,12 @@ class Chat(Plugin):
         return sdk.approvals.modes()
 
     @capability("chat", kind="page")
-    def schedules(self, sdk) -> list:
-        """The scheduled jobs (timekeeper.jobs_list); [] without the timekeeper plugin."""
+    def schedules(self, sdk) -> dict:
+        """The scheduled jobs (timekeeper.jobs_list): {on, jobs}; on is False without the timekeeper plugin."""
         try:
-            return sdk.timekeeper.jobs_list()
+            return {"on": True, "jobs": sdk.timekeeper.jobs_list()}
         except sdk.Failed:
-            return []
+            return {"on": False, "jobs": []}
 
     # --- what the page does -----------------------------------------------------------------------
 
@@ -214,21 +266,6 @@ class Chat(Plugin):
         return sdk.agent.stop(conversation)
 
     @capability("chat", kind="page")
-    def undo(self, sdk, conversation: str, to: str) -> dict:
-        """Take a chat back to an earlier node (agent.undo: in the main chat the files go back too)."""
-        return sdk.agent.undo(conversation, to)
-
-    @capability("chat", kind="page")
-    def redo(self, sdk, conversation: str) -> dict:
-        """Bring back what the newest undo took back (agent.redo)."""
-        return sdk.agent.redo(conversation)
-
-    @capability("chat", kind="page")
-    def compact(self, sdk, conversation: str) -> dict:
-        """Summarize the older half of a chat for the model now (agent.compact); the person still sees all of it."""
-        return sdk.agent.compact(conversation)
-
-    @capability("chat", kind="page")
     def new_chat(self, sdk) -> str:
         """Start a side chat; its id."""
         return sdk.conversations.create("", meta={"kind": "side"})
@@ -241,27 +278,21 @@ class Chat(Plugin):
         sdk.conversations.title(conversation, title)
 
     @capability("chat", kind="page")
-    def archive(self, sdk, conversation: str, archived: bool = True) -> None:
-        """Put a side chat away (or bring it back); the main chat stays."""
-        if sdk.conversations.info(conversation)["meta"].get("kind") == "main":
-            raise sdk.Failed("the main chat stays; only side chats are archived", "illegal")
-        sdk.conversations.set(conversation, "archived", True if archived else None)
-
-    @capability("chat", kind="page")
-    def copy(self, sdk, conversation: str) -> str:
-        """A side chat that starts as this chat is now (a fork); its id. Not while a turn runs there."""
-        info = sdk.conversations.info(conversation)
-        try:
-            child = sdk.conversations.fork(conversation)
-        except sdk.Failed as exc:
-            if exc.code == "illegal":
-                raise sdk.Failed("wait for the answer to finish, then copy the chat", "busy") from None
-            raise
-        sdk.conversations.set(child, "kind", "side")
-        if info["meta"].get("profile"):
-            sdk.conversations.set(child, "profile", info["meta"]["profile"])
-        sdk.conversations.title(child, f"{info['title']} (copy)")
-        return child
+    def delete(self, sdk, conversation: str) -> None:
+        """Delete a side chat for good, with its tasks. The main chat stays; a chat with a turn running (its own
+        or a task's) is refused until it stops."""
+        kind = sdk.conversations.info(conversation)["meta"].get("kind")
+        if kind == "main":
+            raise sdk.Failed("the main chat stays; only side chats are deleted", "illegal")
+        if kind == "task":
+            raise sdk.Failed("a task goes with the chat that started it", "illegal")
+        tasks = [c["conversation"] for c in sdk.conversations.list(kind="task", parent=conversation)]
+        busy = set(sdk.agent.active())
+        if busy & {conversation, *tasks}:
+            raise sdk.Failed("something is still running in that chat; stop it first", "busy")
+        for task in tasks:
+            sdk.conversations.delete(task)
+        sdk.conversations.delete(conversation)
 
     @capability("chat", kind="page")
     def choose_model(self, sdk, conversation: str, profile: str = "") -> None:
@@ -278,13 +309,18 @@ class Chat(Plugin):
     # --- tasks and schedules (the subagents and timekeeper plugins) -----------------------------------
 
     @capability("chat", kind="page")
+    def resume_task(self, sdk, task: str) -> None:
+        """Set a paused task going again where it left off (subagents.resume)."""
+        sdk.subagents.resume(task)
+
+    @capability("chat", kind="page")
     def end_task(self, sdk, task: str, reason: str = "") -> None:
         """The person stops a task for good (subagents.end), until something is said to it."""
         sdk.subagents.end(task, reason)
 
     @capability("chat", kind="page")
     def reopen_task(self, sdk, task: str) -> None:
-        """Open an ended task again (subagents.reopen)."""
+        """Open a stopped task again (subagents.reopen)."""
         sdk.subagents.reopen(task)
 
     @capability("chat", kind="page")
@@ -299,24 +335,60 @@ class Chat(Plugin):
 
     @capability("chat", kind="page")
     def add_schedule(self, sdk, prompt: str, when: str, title: str = "") -> str:
-        """Schedule a task (timekeeper.schedule): what it says it scheduled."""
+        """Schedule a job (timekeeper.schedule): what it says it scheduled."""
         return sdk.timekeeper.schedule(prompt, when, title)
 
     @capability("chat", kind="page")
-    def remove_schedule(self, sdk, job: str) -> str:
-        """Remove a scheduled job, by its number or title (timekeeper.unschedule)."""
-        return sdk.timekeeper.unschedule(job)
+    def edit_schedule(self, sdk, job: int, title: str = "", prompt: str = "", when: str = "") -> dict:
+        """Change a job's title, brief or schedule (timekeeper.edit)."""
+        return sdk.timekeeper.edit(job, title, prompt, when)
+
+    @capability("chat", kind="page")
+    def pause_schedule(self, sdk, job: int, paused: bool = True) -> None:
+        """Pause or resume a job (timekeeper.pause)."""
+        sdk.timekeeper.pause(job, paused)
+
+    @capability("chat", kind="page")
+    def run_schedule(self, sdk, job: int) -> dict:
+        """Run a job now, once (timekeeper.run_now): the task it started."""
+        return sdk.timekeeper.run_now(job)
+
+    @capability("chat", kind="page")
+    def remove_schedule(self, sdk, job: int) -> None:
+        """Remove a job (timekeeper.remove); the tasks it started stay."""
+        sdk.timekeeper.remove(job)
+
+    # --- helpers ------------------------------------------------------------------------------------
+
+    def _files(self, sdk, conversation):
+        try:
+            found = sdk.file_tracker.list(conversation)
+        except sdk.Failed:                               # no file_tracker plugin: no files
+            return []
+        root = str(sdk.paths.get("workspace")).replace("\\", "/").rstrip("/").lower() + "/"
+        out = []
+        for f in found:
+            folder = view.folder_of(f["path"])
+            plain = folder.replace("\\", "/")
+            where = plain[len(root):] if plain.lower().startswith(root) else folder
+            out.append({**f, "name": view.base_name(f["path"]), "folder": folder, "where": where})
+        return out
+
+    def _tasks(self, sdk, conversation):
+        try:
+            return sdk.subagents.tasks(conversation) if conversation else []
+        except sdk.Failed:                               # no subagents plugin: no tasks
+            return []
 
 
 def _entry(c, busy):
     return {"conversation": c["conversation"], "title": c["title"], "created": c["created"],
-            "updated": c.get("updated") or c["created"], "archived": bool(c["meta"].get("archived")),
-            "running": c["conversation"] in busy}
+            "updated": c.get("updated") or c["created"], "running": c["conversation"] in busy}
 
 
 def _own(got, info):
     """What tail gave, less what a task shares with the chat that started it: a task forked from that chat
-    shows (and plans) from the fork on."""
+    shows from the fork on."""
     start = info["forked_at"] if info["meta"].get("kind") == "task" else ""
     ids = [n["id"] for n in got["nodes"]]
     if start and start in ids:
@@ -337,6 +409,11 @@ def _labels(sdk):
         labels.setdefault(method, label or method)               # the short name the model sees, mostly
         labels[m["name"].replace(".", "__")] = label or method   # and the long one, when two tools share it
     return labels
+
+
+def _label(labels, name):
+    """A tool's label, from _labels, by the name the model called it ("read a file")."""
+    return labels.get(name) or name.replace("__", " ")
 
 
 def _clean(name):

@@ -1,0 +1,527 @@
+// A conversation as the page draws it: its transcript read and followed live (useConversation), its messages
+// (Messages) and the box the person writes in (Composer). The centre column and a task in the right panel both
+// use these. The person's words are rounded bubbles; the agent's are plain text on the page; the rest (a task
+// started, a report, a summary line) is one quiet line of mono text. While the agent works, one line at the foot of
+// its answer says what it is doing (Activity): thinking, writing, working (with the tools it runs) or waiting.
+
+import { html, useState, useEffect, useRef, useLayoutEffect, useCallback, Icon, icons } from "/kit/v1/ui.js";
+import { Markdown } from "/kit/v1/markdown.js";
+
+icons.mic = ["M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z", "M19 10v2a7 7 0 0 1-14 0v-2", "M12 19v3"];
+icons.shield = ["M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z", "m9 12 2 2 4-4"];
+icons.stop = ["M7 7h10v10H7z"];
+
+const PAGE = 150;                        // nodes read from a chat's end at first, and more each time
+const MOST = 500;                        // nodes one read gives at most; older ones come a page at a time
+const PART = 2 * 1024 * 1024;            // bytes of an attachment sent in one call
+const LINGER = 1200;                     // ms a tool stays named after it starts, so a quick one is seen too
+const ELAPSED = 3;                       // seconds before the activity line says how long it has been
+
+// --- small helpers --------------------------------------------------------------------------------------
+
+// Read a page member that yields, item by item, until the returned function is called. onEnd(error) when it ends
+// by itself (null for a clean end).
+export function listen(name, args, onItem, onEnd) {
+  const it = sb.stream(name, args);
+  let open = true;
+  (async () => {
+    try {
+      for (;;) {
+        const r = await it.next();
+        if (r.done || !open) break;
+        onItem(r.value);
+      }
+      if (open && onEnd) onEnd(null);
+    } catch (e) {
+      if (open && onEnd) onEnd(e);
+    }
+  })();
+  return () => { open = false; it.return(); };
+}
+
+export const viewFile = (path) => sb.panel("/viewer/view?path=" + encodeURIComponent(path));
+export const openFolder = (folder) => sb.panel("/explorer/browse?path=" + encodeURIComponent(folder));
+
+const pad = (n) => String(n).padStart(2, "0");
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+// 14:02 today; 3 Dec 14:02 another day; 3 Dec 2025 14:02 another year.
+export function clock(ts) {
+  const d = new Date(ts * 1000), now = new Date();
+  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  if (d.toDateString() === now.toDateString()) return time;
+  return `${d.getDate()} ${MONTHS[d.getMonth()]}${d.getFullYear() === now.getFullYear() ? "" : " " + d.getFullYear()} ${time}`;
+}
+
+// now, 5m, 3h, 2d, 3 Dec: how long ago.
+export function ago(ts) {
+  const s = Date.now() / 1000 - ts;
+  if (s < 60) return "now";
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h`;
+  if (s < 7 * 86400) return `${Math.floor(s / 86400)}d`;
+  const d = new Date(ts * 1000);
+  return `${d.getDate()} ${MONTHS[d.getMonth()]}`;
+}
+
+// The full path of a file the chat knows that 'written' names (a path as the agent wrote it, or its end), or "".
+function known(files, written) {
+  const want = String(written || "").trim().replace(/\\/g, "/").replace(/^\.\//, "").toLowerCase();
+  if (!want || want.length > 300 || /[\n\r\t]/.test(want)) return "";
+  for (const f of files || []) {
+    const p = f.path.replace(/\\/g, "/").toLowerCase();
+    if (p === want || p.endsWith("/" + want)) return f.path;
+  }
+  return "";
+}
+
+// A link's target as a file's path when it names one (relative, C:\..., file:///...), else null: a web address,
+// an anchor or a page's address ("/explorer"), unless that is a file the chat knows.
+function linkedPath(href, files) {
+  let path = String(href || "");
+  try { path = decodeURI(path); } catch { /* left as written */ }
+  if (/^file:\/\//i.test(path)) return path.replace(/^file:\/\/(localhost)?/i, "").replace(/^\/(?=[a-z]:)/i, "");
+  if (/^[a-z]:[\\/]/i.test(path)) return path;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(path) || path.startsWith("#")) return null;
+  if (path.startsWith("/")) return known(files, path) ? path : null;
+  return path;
+}
+
+// --- reading a conversation -------------------------------------------------------------------------------
+
+// A chat's transcript, read again whenever something lands in it, and what the model does now.
+// {data, items, more, live, writing, recent, error, sent, setSent, loadEarlier, reload, count}: live is the words
+// it is writing (shown until a read has them), writing whether words are coming now, recent the tool it last
+// started ({label, at}), sent that the person's words went and no turn has picked them up yet.
+export function useConversation(id, { onGone } = {}) {
+  const [data, setData] = useState(null);
+  const [older, setOlder] = useState({ items: [], before: "" });   // pages read past the newest MOST nodes
+  const [count, setCount] = useState(PAGE);
+  const [live, setLive] = useState("");
+  const [writing, setWriting] = useState(false);
+  const [recent, setRecent] = useState(null);
+  const [error, setError] = useState(null);
+  const [sent, setSent] = useState(false);
+  const seq = useRef(0), heldFrom = useRef(0), words = useRef(""), held = useRef(""), soon = useRef(0);
+  const countRef = useRef(PAGE);
+  const gone = useRef(onGone);
+  gone.current = onGone;
+
+  const load = useCallback(() => {
+    const mine = ++seq.current;
+    return sb.call("transcript", { conversation: id, count: countRef.current }).then((d) => {
+      if (mine !== seq.current) return;                          // a newer read is coming
+      setData(d);
+      setError(null);
+      if (mine >= heldFrom.current && held.current) {
+        held.current = "";
+        setLive(words.current);
+      }
+      if (d.running) setSent(false);
+    }, (e) => {
+      if (mine !== seq.current) return;
+      if (e.code === "not_found" && gone.current) gone.current();
+      else setError(e);
+    });
+  }, [id]);
+
+  useEffect(() => {
+    setData(null); setOlder({ items: [], before: "" }); setLive(""); setError(null); setSent(false);
+    setWriting(false); setRecent(null);
+    words.current = ""; held.current = ""; countRef.current = PAGE; setCount(PAGE);
+    load();
+    let alive = true, stop = null;
+    const later = () => { clearTimeout(soon.current); soon.current = setTimeout(load, 60); };
+    const onItem = (item) => {
+      if (item.type === "ready") load();
+      else if (item.type === "changed") {
+        if (item.kind === "deleted") { if (gone.current) gone.current(); return; }
+        if (item.kind === "ModelSaid") {                         // the words landed: shown until the read that has them
+          setWriting(false);
+          held.current += words.current;
+          words.current = "";
+          heldFrom.current = seq.current + 1;
+          setLive(held.current);
+          load();
+        } else later();
+      } else if (item.type === "text") {
+        words.current += item.delta;
+        setWriting(true);
+        setRecent(null);                                         // the tools it ran are done: it writes again
+        setLive(held.current + words.current);
+      } else if (item.type === "tool") {
+        setWriting(false);
+        setRecent({ label: item.label, at: Date.now() });
+      } else if (item.type === "done") {
+        words.current = "";
+        setWriting(false);
+        setRecent(null);
+        load();
+      }
+    };
+    const open = () => {
+      stop = listen("follow", { conversation: id }, onItem, () => {
+        if (alive) setTimeout(() => { if (alive) { open(); load(); } }, 1000);
+      });
+    };
+    open();
+    return () => { alive = false; if (stop) stop(); clearTimeout(soon.current); };
+  }, [id, load]);
+
+  const loadEarlier = useCallback(async () => {
+    if (countRef.current < MOST) {
+      countRef.current = Math.min(MOST, countRef.current + PAGE);
+      setCount(countRef.current);
+      return load();
+    }
+    const before = older.before || (data && data.before);
+    if (!before) return undefined;
+    const page = await sb.call("transcript", { conversation: id, before, count: MOST });
+    setOlder((o) => ({ items: [...page.items, ...o.items], before: page.more ? page.before : "" }));
+    return undefined;
+  }, [id, load, older, data]);
+
+  const items = data ? [...older.items.filter((i) => !data.items.some((j) => j.id === i.id)), ...data.items] : [];
+  const more = data ? (older.items.length ? Boolean(older.before) : data.more) : false;
+  return { data, items, more, live, writing, recent, error, sent, setSent, loadEarlier, reload: load, count };
+}
+
+// --- the messages ----------------------------------------------------------------------------------------
+
+// A chat's items, drawn. tasks: the chat's tasks, for their state beside "Task 3 started" (and, once its turn is
+// over, the tasks the chat waits on); onTask(id) opens one; onFiles(turnItem, how): how is "peek" (hovered),
+// "leave" or "pin" (clicked); without it a turn's files open under it.
+export function Messages({ conv, tasks = [], onTask, onFiles, scroller }) {
+  const { data, items, more, live, sent } = conv;
+  const box = useRef(null);
+  const anchor = useRef(null);
+  const files = data ? data.files : [];
+
+  useLayoutEffect(() => {                                        // older items above: keep the reader's place
+    const el = scroller && scroller.current;
+    if (!el || !anchor.current) return;
+    el.scrollTop = anchor.current.top + (el.scrollHeight - anchor.current.height);
+    anchor.current = null;
+  }, [items.length]);
+
+  useEffect(() => {                                              // a file named in `code` opens in the viewer
+    if (!box.current) return;
+    for (const code of box.current.querySelectorAll(".agent code:not(pre code)")) {
+      const path = known(files, code.textContent);
+      code.classList.toggle("file-ref", Boolean(path));
+      if (path) code.dataset.path = path;
+    }
+  });
+
+  const click = (e) => {
+    const ref = e.target.closest("code.file-ref");
+    if (ref) { e.preventDefault(); viewFile(ref.dataset.path); return; }
+    const a = e.target.closest("a[href]");
+    if (a && a.getAttribute("href").startsWith("/viewer/view?")) { e.preventDefault(); sb.panel(a.getAttribute("href")); }
+  };
+  const link = (href) => {
+    const path = linkedPath(href, files);
+    return path === null ? href : "/viewer/view?path=" + encodeURIComponent(known(files, path) || path);
+  };
+  const earlier = async () => {
+    const el = scroller && scroller.current;
+    if (el) anchor.current = { height: el.scrollHeight, top: el.scrollTop };
+    await conv.loadEarlier();
+  };
+
+  const running = data && data.running;
+  const lastTurn = [...items].reverse().find((i) => i.type === "turn");
+  const runningTurn = lastTurn && lastTurn.running ? lastTurn : null;
+  const busyTasks = tasks.filter((t) => t.state === "running").length;
+  const alone = runningTurn ? null                               // the line under no answer of its own:
+    : running || sent ? { calling: [] }                          // a turn about to begin (or begun, not yet read)
+      : busyTasks ? { tasks: busyTasks } : null;                 // over, with tasks to come back
+  const taskOf = (id) => tasks.find((t) => t.task === id);
+
+  return html`<div class="messages" ref=${box} onClick=${click}>
+    ${more ? html`<button type="button" class="earlier" onClick=${earlier}>[ earlier messages ]</button>` : null}
+    ${items.map((item) => {
+      switch (item.type) {
+        case "user": return html`<${UserSaid} key=${item.id} item=${item} />`;
+        case "turn": return html`<${Turn} key=${item.id} item=${item} last=${item === lastTurn} conv=${conv}
+          live=${item === runningTurn ? live : ""} link=${link} onFiles=${onFiles} />`;
+        case "task": {
+          const t = taskOf(item.task);
+          return html`<button type="button" key=${item.id} class="line task-line" onClick=${() => onTask && onTask(item.task)}>
+            <span class="glyph">${"->"}</span> task ${item.number || (t && t.number) || ""} started: <b>${item.title}</b>
+            ${t ? html`<span class="state">${stateWord(t)}</span>` : null}
+          </button>`;
+        }
+        case "report": return html`<${Report} key=${item.id} item=${item} onTask=${onTask} link=${link} />`;
+        case "task_end": return html`<div key=${item.id} class="line"><span class="glyph">x</span> the agent stopped task ${item.which}${item.reason ? `: ${item.reason}` : ""}</div>`;
+        case "compacted": return html`<div key=${item.id} class="line compacted" title="What came before was summarized for the model. You still see all of it.">~~~ summarized for the model ~~~</div>`;
+        default: return null;
+      }
+    })}
+    ${alone ? html`<div class="msg agent"><${Activity} calling=${alone.calling || []} tasks=${alone.tasks} conv=${conv} /></div>` : null}
+  </div>`;
+}
+
+// Markdown's marks taken out of a line of it: **42** and `x` and [text](link) read as 42, x and text.
+export const plain = (text) => String(text || "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_`~]+/g, "");
+
+export function stateWord(t) {
+  if (t.state === "running") return "working";
+  if (t.state === "stopped") return t.why === "finished" ? "finished" : "stopped";
+  return { ready: "ready", "paused by you": "paused" }[t.why] || t.why || "paused";
+}
+
+// 45s, 1m 23s: how long, as the activity line says it.
+const lasted = (s) => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`);
+
+// What the agent is doing, at the foot of its answer until the turn is over: writing (words are coming), working
+// (a tool runs: which, as calling or the one just started says), thinking (the rest: the model is working out what
+// to do), or waiting (the turn is over, and tasks it started are still at work: their reports wake it). How long
+// it has been doing that shows after a few seconds, but not for writing, which shows itself.
+function Activity({ calling, tasks, conv }) {
+  const [now, setNow] = useState(Date.now);
+  const since = useRef({ key: "", at: 0 });
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(t);
+  }, []);
+  const { writing, recent } = conv;
+  let phase = "thinking", what = "";
+  if (tasks) { phase = "waiting"; what = `on ${tasks} ${tasks === 1 ? "task" : "tasks"}`; }
+  else if (calling.length) { phase = "working"; what = calling.length > 2 ? `${calling.slice(0, 2).join(", ")} +${calling.length - 2}` : calling.join(", "); }
+  else if (writing) phase = "writing";
+  else if (recent && now - recent.at < LINGER) { phase = "working"; what = recent.label; }
+  const key = `${phase}:${what}`;
+  if (since.current.key !== key) since.current = { key, at: Date.now() };
+  const seconds = Math.max(0, Math.floor((now - since.current.at) / 1000));
+  const said = phase === "waiting" ? `waiting ${what}` : what ? `${phase} · ${what}` : phase;
+  return html`<div class=${`activity ${phase}`} role="status" aria-label=${said}>
+    <span class="sb-spinner" aria-hidden="true"></span>
+    <span class="doing" aria-hidden="true">${said}</span>
+    ${phase !== "writing" && seconds >= ELAPSED ? html`<span class="lasted" aria-hidden="true">${lasted(seconds)}</span>` : null}
+  </div>`;
+}
+
+function UserSaid({ item }) {
+  if (item.from !== "person") {
+    return html`<details class="brief" open=${item.text.length < 400}>
+      <summary>${item.from === "schedule" ? "from the schedule" : "from the agent"}</summary>
+      <div class="brief-text">${item.text}</div>
+    </details>`;
+  }
+  return html`<div class="msg user">
+    ${item.attachments.length ? html`<div class="attached">${item.attachments.map((p) => html`<button type="button" class="chip" onClick=${() => viewFile(p)} title=${p}>${p.replace(/^.*[\\/]/, "")}</button>`)}</div>` : null}
+    ${item.text ? html`<div class="bubble">${item.text}</div>` : null}
+  </div>`;
+}
+
+function Turn({ item, last, live, conv, link, onFiles }) {
+  const n = item.files.length;
+  const [listed, setListed] = useState(false);                   // its files, open under it (no onFiles)
+  const files = onFiles
+    ? { onMouseEnter: () => onFiles(item, "peek"), onMouseLeave: () => onFiles(item, "leave"),
+        onFocus: () => onFiles(item, "peek"), onBlur: () => onFiles(item, "leave"), onClick: () => onFiles(item, "pin") }
+    : { onClick: () => setListed(!listed), "aria-expanded": listed };
+  return html`<div class=${`msg agent${last ? " last" : ""}`}>
+    ${item.parts.map((p) => html`<${Markdown} key=${p.id} text=${p.text} link=${link} />`)}
+    ${live ? html`<${Markdown} class="streaming" text=${live} link=${link} />` : null}
+    ${item.running ? html`<${Activity} calling=${item.calling} conv=${conv} />` : null}
+    ${item.end ? html`<p class="end">-- ${item.end.reason === "cancelled" ? "stopped" : item.end.label + (item.end.detail ? `: ${item.end.detail}` : "")}</p>` : null}
+    ${item.running ? null : html`<div class="foot">
+      <time title=${new Date(item.at * 1000).toLocaleString()}>${clock(item.at)}</time>
+      ${n ? html`<button type="button" class="files-btn" title=${item.files.join("\n")} ...${files}>
+        <${Icon} name="file" /> ${n} ${n === 1 ? "file" : "files"}</button>` : null}
+    </div>`}
+    ${listed && n ? html`<ul class="turn-files">${item.files.map((p) => html`<li key=${p}>
+      <button type="button" class="file-name" onClick=${() => viewFile(p)} title=${p}>${p.replace(/^.*[\\/]/, "")}</button>
+    </li>`)}</ul>` : null}
+  </div>`;
+}
+
+function Report({ item, onTask, link }) {
+  const open = () => onTask && onTask(item.task);
+  if (item.quiet) {
+    return html`<div class="scheduled">
+      <button type="button" class="scheduled-head" onClick=${open}>
+        <span>scheduled: <b>${item.title}</b></span><span class="state">${item.failed ? "stopped" : clock(item.at)} [open]</span>
+      </button>
+      ${item.failed ? html`<p class="end">-- ${item.failed}</p>` : null}
+      <${Markdown} text=${item.text} link=${link} />
+    </div>`;
+  }
+  const what = item.failed ? `stopped (${item.failed})` : item.final ? "finished" : "sent back";
+  return html`<button type="button" class="line task-line" onClick=${open} title=${item.text.slice(0, 600)}>
+    <span class="glyph">${"<-"}</span> task ${item.number || ""} ${what}: <b>${item.title}</b>
+  </button>`;
+}
+
+// --- the composer ------------------------------------------------------------------------------------------
+
+// The rounded box the person writes in: text above; attach, voice, approval mode, model and send below.
+// small: a task's (text and send only). running: Send is Stop while the box is empty.
+export function Composer({ conversation, running, small, onSent, autofocus }) {
+  const key = `draft:${conversation}`;
+  const [text, setText] = useState(() => sb.keep(key) || "");
+  const [files, setFiles] = useState([]);                        // [{name, path, busy, error}]
+  const [problem, setProblem] = useState("");
+  const area = useRef(null), picker = useRef(null);
+
+  useEffect(() => { setText(sb.keep(key) || ""); setFiles([]); setProblem(""); }, [key]);
+  useLayoutEffect(() => {                                        // grow with the text
+    const el = area.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
+  }, [text]);
+  useEffect(() => { if (autofocus && area.current && matchMedia("(pointer: fine)").matches) area.current.focus(); }, [conversation]);
+
+  const change = (v) => { setText(v); sb.keep(key, v || undefined); };
+  const ready = files.filter((f) => f.path);
+  const empty = !text.trim() && !ready.length;
+  const busy = files.some((f) => f.busy);
+
+  const send = async () => {
+    if (empty || busy) return;
+    const said = text, paths = ready.map((f) => f.path);
+    change("");
+    setFiles([]);
+    setProblem("");
+    try {
+      await sb.call("send", { conversation, text: said, attachments: paths });
+      if (onSent) onSent();
+    } catch (e) {
+      change(said);
+      setProblem(e.message);
+    }
+  };
+  const stop = () => sb.call("halt", { conversation }).catch((e) => setProblem(e.message));
+  const key_ = (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && matchMedia("(pointer: fine)").matches) {
+      e.preventDefault();
+      send();
+    }
+  };
+  const attach = async (list) => {
+    for (const file of list) {
+      const entry = { id: Math.random(), name: file.name, path: "", busy: true, error: "" };
+      setFiles((f) => [...f, entry]);
+      const done = (patch) => setFiles((f) => f.map((x) => (x.id === entry.id ? { ...x, ...patch } : x)));
+      try {
+        let token = "", at = 0, got = null;
+        do {
+          const part = file.slice(at, at + PART);
+          const data = await base64(part);
+          at += PART;
+          got = await sb.call("attach", { name: file.name, data, token, last: at >= file.size });
+          token = got.token || "";
+        } while (at < file.size);
+        done({ path: got.path, busy: false });
+      } catch (e) {
+        done({ busy: false, error: e.message });
+      }
+    }
+  };
+  const drop = (e) => { if (e.dataTransfer && e.dataTransfer.files.length) { e.preventDefault(); attach([...e.dataTransfer.files]); } };
+  const paste = (e) => { const f = [...(e.clipboardData ? e.clipboardData.files : [])]; if (f.length) { e.preventDefault(); attach(f); } };
+
+  const action = running && empty
+    ? html`<button type="button" class="send stop" aria-label="Stop" title="Stop" onClick=${stop}><${Icon} name="stop" /></button>`
+    : html`<button type="button" class="send" aria-label=${running ? "Send (it joins the answer being worked on)" : "Send"}
+        title=${running ? "Send: the answer being worked on takes it in" : "Send"} disabled=${empty || busy} onClick=${send}><${Icon} name="arrow-up" /></button>`;
+
+  return html`<div class=${`composer${small ? " small" : ""}`} onDragOver=${(e) => e.preventDefault()} onDrop=${drop}>
+    ${files.length ? html`<div class="attached">${files.map((f) => html`<span class=${`chip${f.error ? " bad" : ""}`} title=${f.error || f.path || f.name}>
+      ${f.busy ? html`<span class="sb-spinner" aria-hidden="true"></span>` : null}${f.name}
+      <button type="button" aria-label=${`Remove ${f.name}`} onClick=${() => setFiles((all) => all.filter((x) => x !== f))}>x</button>
+    </span>`)}</div>` : null}
+    <textarea ref=${area} rows="1" value=${text} placeholder=${small ? "Message this task" : "Message Second Brain"}
+      onInput=${(e) => change(e.currentTarget.value)} onKeyDown=${key_} onPaste=${paste}></textarea>
+    ${problem ? html`<p class="problem" role="alert">${problem}</p>` : null}
+    <div class="tools">
+      ${small ? null : html`
+        <button type="button" class="tool" aria-label="Attach files" title="Attach files" onClick=${() => picker.current.click()}><${Icon} name="plus" /></button>
+        <input ref=${picker} type="file" multiple hidden onChange=${(e) => { attach([...e.currentTarget.files]); e.currentTarget.value = ""; }} />
+        <button type="button" class="tool" aria-label="Voice note (not yet)" title="Voice notes: not yet" disabled><${Icon} name="mic" /></button>
+        <${ModePicker} />`}
+      <span class="gap"></span>
+      ${small ? null : html`<${ModelPicker} conversation=${conversation} />`}
+      ${action}
+    </div>
+  </div>`;
+}
+
+function base64(blob) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).replace(/^data:[^,]*,/, ""));
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(blob);
+  });
+}
+
+// A button that opens a menu above it (square, mono), closed by a choice, Escape or a click elsewhere.
+function Popover({ label, title, children, class: c, onOpen }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const away = (e) => { if (box.current && !box.current.contains(e.target)) setOpen(false); };
+    const esc = (e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); setOpen(false); } };
+    document.addEventListener("pointerdown", away);
+    document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("pointerdown", away); document.removeEventListener("keydown", esc); };
+  }, [open]);
+  return html`<div class=${`pop${c ? " " + c : ""}`} ref=${box}>
+    <button type="button" class="tool pick" aria-expanded=${open} title=${title} onClick=${() => { if (!open && onOpen) onOpen(); setOpen(!open); }}>${label}</button>
+    ${open ? html`<div class="pop-menu" role="menu">${children(() => setOpen(false))}</div>` : null}
+  </div>`;
+}
+
+const capital = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+
+function ModePicker() {
+  const [modes, setModes] = useState([]);
+  const load = () => sb.call("modes").then(setModes, () => {});
+  useEffect(() => {
+    load();
+    const back = () => { if (!document.hidden) load(); };
+    document.addEventListener("visibilitychange", back);
+    return () => document.removeEventListener("visibilitychange", back);
+  }, []);
+  const current = modes.find((m) => m.current);
+  const choose = (name) => sb.call("choose_mode", { name }).then(load, load);
+  return html`<${Popover} class="modes" onOpen=${load} title="Approval mode: what may happen without asking you"
+    label=${html`<${Icon} name="shield" /><span>${current ? capital(current.name) : "Mode"}</span><${Icon} name="chevron-down" class="chev" />`}>
+    ${(close) => modes.map((m) => html`<button type="button" role="menuitemradio" aria-checked=${m.current}
+      onClick=${() => { close(); choose(m.name); }}>
+      <span class="pick-name">${m.current ? "* " : "  "}${capital(m.name)}${m.provider && m.provider !== "kernel" ? html` <span class="muted">(${m.provider})</span>` : null}</span>
+      ${m.description ? html`<span class="pick-detail">${m.description}</span>` : null}
+    </button>`)}
+  <//>`;
+}
+
+function ModelPicker({ conversation }) {
+  const [got, setGot] = useState(null);
+  const load = () => sb.call("models", { conversation }).then(setGot, () => {});
+  useEffect(() => { load(); }, [conversation]);
+  const manage = async () => { await sb.panel("/llm/models"); load(); };
+  if (!got) return null;
+  if (!got.profiles.length) return html`<button type="button" class="tool pick" onClick=${manage}>Add a model</button>`;
+  const fallback = got.profiles.find((p) => p.default) || got.profiles[0];
+  const shown = got.chosen || (fallback ? fallback.name : "");
+  const choose = (profile) => sb.call("choose_model", { conversation, profile }).then(load, load);
+  return html`<${Popover} class="models" onOpen=${load} title="The model this chat uses"
+    label=${html`<span>${shown}</span><${Icon} name="chevron-down" class="chev" />`}>
+    ${(close) => [
+      ...got.profiles.map((p) => {
+        const on = got.chosen ? got.chosen === p.name : p.default;
+        return html`<button type="button" role="menuitemradio" aria-checked=${on}
+          onClick=${() => { close(); choose(p.default ? "" : p.name); }}>
+          <span class="pick-name">${on ? "* " : "  "}${p.name}${p.default ? html` <span class="muted">(default)</span>` : null}</span>
+          <span class="pick-detail">${p.model}</span>
+        </button>`;
+      }),
+      html`<button type="button" class="pick-more" onClick=${() => { close(); manage(); }}>Manage models...</button>`,
+    ]}
+  <//>`;
+}

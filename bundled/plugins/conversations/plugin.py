@@ -114,8 +114,9 @@ class Conversations(Plugin):
         """Keep one value in a conversation's meta, or drop it.
 
         By convention: "kind" ("main", "side" or "task"), "parent" (a task's conversation of origin),
-        "profile" (the llm profile its turns use), "archived" (true or absent), "plan" (the todo tool's
-        list); the subagents plugin keeps a task's "stopped", "held", "scheduled" and a side chat's "from".
+        "profile" (the llm profile its turns use), "plan" (a task's starting steps); the subagents
+        plugin keeps a task's "stopped", "held", "scheduled", "number" and a side chat's "from"; the
+        timekeeper a scheduled run's "job".
 
         Args:
             conversation: The conversation's id.
@@ -297,6 +298,19 @@ class Conversations(Plugin):
             when its last node was appended; an untitled conversation's title is "New conversation".
         """
         return [{**r, "title": _shown(r.get("title"))} for r in dag.list_heads(sdk, str(kind), str(parent))]
+
+    @capability("conversations", label="delete a conversation")
+    def delete(self, sdk, conversation: str) -> None:
+        """Delete a conversation for good: it is no longer listed or read. Its nodes stay where another
+        conversation still runs through them (a fork of it). Its followers are sent {"type": "deleted"}.
+
+        Args:
+            conversation: The conversation's id.
+        """
+        with self._lock:
+            self._head_row(sdk, conversation)
+            dag.delete(sdk, conversation)
+        self._deliver(conversation, {"type": "deleted", "conversation": conversation})
 
     @capability("conversations", label="read the end of a conversation")
     def tail(self, sdk, conversation: str, count: int = 100, before: str = "") -> dict:

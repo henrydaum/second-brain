@@ -126,6 +126,19 @@ def clear_redo(sdk, conversation):
     sdk.db.write("DELETE FROM conversations_redo WHERE conversation = ?", params=[conversation])
 
 
+def delete(sdk, conversation):
+    """Forget a conversation: its head and redo rows, and the nodes it appended unless another conversation's
+    path still runs through them (a fork of it, or a node appended after one of them)."""
+    sdk.db.write("DELETE FROM conversations_redo WHERE conversation = ?", params=[conversation])
+    sdk.db.write("DELETE FROM conversations_heads WHERE conversation = ?", params=[conversation])
+    used = sdk.db.query("SELECT 1 FROM conversations_nodes c JOIN conversations_nodes p ON c.parent = p.id "
+                        "WHERE p.conversation = ? AND c.conversation != ? LIMIT 1", params=[conversation, conversation],
+                        max_rows=1) or         sdk.db.query("SELECT 1 FROM conversations_heads h JOIN conversations_nodes n ON n.id = h.head "
+                     "WHERE n.conversation = ? LIMIT 1", params=[conversation], max_rows=1)
+    if not used:
+        sdk.db.write("DELETE FROM conversations_nodes WHERE conversation = ?", params=[conversation])
+
+
 def set_title(sdk, conversation, title):
     sdk.db.write("UPDATE conversations_heads SET title = ? WHERE conversation = ?", params=[title, conversation])
 

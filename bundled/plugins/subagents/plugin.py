@@ -47,6 +47,7 @@ MAX_RUNNING = 6                     # tasks one conversation may have running at
 FIRST_WORDS = 30                    # characters of the prompt that name an untitled task
 RELAY = 1                           # seconds between relay ticks, which wake the conversations reports came back to
 DOING = 140                         # characters of a task's last words list_tasks shows
+GO_ON = "Go on where you left off."  # what the person's resume says to a paused task
 
 BRIEF = ("[You are a task: a helper {who} started to work on the brief below in the background. Work until it is "
          "done, then call finish_task with your report (what you did, what you found, what is left); that stops "
@@ -277,6 +278,18 @@ class Subagents(Plugin):
         sdk.conversations.set(task, "held", True)
         sdk.agent.stop(task)
 
+    @capability("subagents", label="resume a paused task")
+    def resume(self, sdk, task: str) -> None:
+        """The person sets a paused task going again: it is told, in their words, to go on where it left off
+        (agent.say), which opens a stopped one again as any message does. A running task is left as it is.
+
+        Args:
+            task: The task's conversation id.
+        """
+        self._task_meta(sdk, task)
+        if task not in sdk.agent.active():
+            sdk.agent.say(task, GO_ON)
+
     @capability("subagents", label="open a stopped task again")
     def reopen(self, sdk, task: str) -> None:
         """Open a stopped task again: it is paused, waiting for a message.
@@ -367,7 +380,7 @@ class Subagents(Plugin):
         else:
             child = sdk.conversations.create(name, meta=meta)
         sdk.conversations.act(parent, "SubagentSpawned", {"child": child, "prompt": prompt, "title": name,
-                                                          "fork": bool(fork), "steps": [s["text"] for s in plan],
+                                                          "number": number, "fork": bool(fork), "steps": [s["text"] for s in plan],
                                                           "by": by})
         preface = BRIEF.format(who="the main agent" if by == "agent" else "a schedule",
                                whom="the main agent" if by == "agent" else "the person",

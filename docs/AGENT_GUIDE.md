@@ -345,9 +345,15 @@ Things to know about this harness:
   figure, or what an "out of context" error said): the oldest part becomes
   a Compacted node you read as a summary. Nothing is deleted:
   `conversations.read(c, folded=False)` still has every node, and
-  `agent.compact(c)` does it on request (the chat page's button). The
-  person chats at `/chat` (the main chat) and `/chat?c=<id>` (any chat;
-  the `chat` plugin's page); the page is being rebuilt. Files they attach
+  `agent.compact(c)` does it on request. The person chats at `/chat` (the
+  main chat) and `/chat?c=<id>` (a side chat; the `chat` plugin's page). It
+  shows them your words, not your tool calls (while your turn runs, one line
+  under your answer says whether you are thinking, writing, or working and
+  with which tools), and the files a turn changed under your answer. Its right
+  panel lists the chat's tasks, the scheduled jobs and the chat's files,
+  and there they can open a task, message it, pause, resume, stop or send it
+  back. A file you name in `code` or as a link (a workspace path or a full
+  one) opens in the viewer. Files they attach
   land in the workspace's `uploads` folder and come with their message as
   paths. The person sets up models and their API keys at `/llm/models` (the
   Models page); each chat picks one, and new chats start on the default.
@@ -370,7 +376,8 @@ Things to know about this harness:
   last. Tasks have your permissions; the setting `subagents.lockdown` runs
   them in lockdown instead (anything that would ask is refused). The person
   can open a task and message it (those answers stay in the task unless they
-  send them back), pause it (nothing comes back to you), stop it, or make it
+  send them back), pause it (nothing comes back to you), resume it (it is
+  told, in their words, "Go on where you left off."), stop it, or make it
   a side chat of its own. The setting `subagents.max_rounds` caps how many
   times one task may report back before you must ask the person (0, the
   default, for no cap).
@@ -379,11 +386,13 @@ Things to know about this harness:
   at 08:00"); `schedules()` lists the jobs and `unschedule(title_or_number)`
   removes one. A scheduled task runs in lockdown, and its report is shown to
   the person in the main chat without waking you: you see it at your next
-  turn there.
+  turn there. The person can also add, change, pause, run and delete jobs
+  on the chat page (`timekeeper.edit`, `pause`, `run_now`, `remove`, by the
+  job's id from `jobs_list`).
 - **Your plan.** The plan is your last `todo` call in the conversation
-  (`tools.plan(conversation)` reads it); it is the plan the person sees
-  beside the chat. An undo takes it back with the turns, and a copy of the
-  chat keeps it. A task starts with its `steps` as its plan.
+  (`tools.plan(conversation)` reads it); a task's is shown to the person
+  when they open the task. An undo takes it back with the turns, and a fork
+  of the chat keeps it. A task starts with its `steps` as its plan.
 - `python main.py` runs Second Brain with its terminal front end, where
   questions are answered by typing; `python main.py --no-repl` runs it
   headless, logging to the terminal, with nobody to answer questions, so

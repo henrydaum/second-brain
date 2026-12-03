@@ -1,13 +1,18 @@
-// The chat page, at /chat: a centre column with a side panel on each side, empty for now. The buttons at the top
-// of the centre show and hide the side panels. On a wide screen a panel is a column, and which are shown is kept
-// (sb.keep) across reloads. Narrower than 70rem the right panel lies over the centre as a sheet; on a phone (under
-// 48rem) both do. A sheet starts closed, one is open at a time, and a tap beside it or Escape closes it.
-// The side panels are in the kit's default (Blocky) look; the centre is in its Round look (data-look="round").
+// The chat page, at /chat (the main chat) and /chat?c=<id> (a side chat); &t=<id> opens a task in the right panel.
+//
+// Three zones. The centre is the open chat and nothing else: no header, the messages, and the box to write in, which
+// sits in the middle under the logo while the chat is empty. The left panel lists the chats; the right one holds the
+// chat's tasks, the scheduled jobs and the chat's files. On a wide screen the panels are columns, each folded away
+// with the button in its header (and back with the one at the centre's corner), kept with sb.keep. Narrower than
+// 70rem the right panel is a sheet over the centre; on a phone both are. Bubbles and the composer are rounded (the
+// kit's Round look, data-look="round"); everything else is Blocky.
+//
+// What changes elsewhere (a chat's turn, a task, a job) comes through the plugin's watch stream; the open chat's own
+// words come through its follow stream (chat.js).
 
-import { html, mount, useState, useEffect, IconButton, useKept, icons } from "/kit/v1/ui.js";
-
-icons["panel-left"] = ["M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z", "M9 3v18"];
-icons["panel-right"] = ["M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z", "M15 3v18"];
+import { html, mount, useState, useEffect, useRef, useKept, useAddress, useCrumbs } from "/kit/v1/ui.js";
+import { useConversation, Messages, Composer, listen } from "./chat.js";
+import { LeftPanel, RightPanel } from "./panels.js";
 
 const PHONE = matchMedia("(max-width: 47.99rem)");        // both panels are sheets
 const NARROW = matchMedia("(max-width: 69.99rem)");       // the right panel is a sheet
@@ -23,15 +28,41 @@ function useMedia(query) {
 }
 
 function App() {
+  const [params, go] = useAddress();
+  const chosen = params.get("c") || "";                   // "" is the main chat
+  const task = params.get("t") || "";
   const phone = useMedia(PHONE);
   const narrow = useMedia(NARROW);
   const [left, setLeft] = useKept("left", true);           // the columns, on a wide screen
   const [right, setRight] = useKept("right", true);
   const [sheet, setSheet] = useState("");                  // "left" or "right": the sheet open over the centre
+  const [tab, setTab] = useKept("tab", "tasks");
+  const [peek, setPeek] = useState(null);                  // the answer whose files are hovered
+  const [pinned, setPinned] = useState(null);              // the answer whose files were clicked
+  const [tick, setTick] = useState(0);                     // something changed somewhere: read the lists again
+  const [chats, setChats] = useState(null);
+  const [tasks, setTasks] = useState([]);
+  const [files, setFiles] = useState([]);                  // the open chat's, as its transcript last gave them
+
+  useEffect(() => {                                        // one stream for every change to the chats and jobs
+    let alive = true, stop = null;
+    const open = () => { stop = listen("watch", {}, () => setTick((t) => t + 1), () => { if (alive) setTimeout(open, 2000); }); };
+    open();
+    return () => { alive = false; if (stop) stop(); };
+  }, []);
+  useEffect(() => { sb.call("chats").then(setChats, () => {}); }, [tick]);
+
+  const mainId = chats && chats.main ? chats.main.conversation : "";
+  const id = chosen || mainId;
+  useEffect(() => {
+    if (!id) return;
+    sb.call("tasks", { conversation: id }).then(setTasks, () => setTasks([]));
+  }, [id, tick]);
+  useEffect(() => { setPinned(null); setPeek(null); setFiles([]); }, [id]);
 
   const leftSheet = phone;
   const rightSheet = narrow;
-  useEffect(() => { setSheet(""); }, [phone, narrow]);     // a change of size closes a sheet
+  useEffect(() => { setSheet(""); }, [phone, narrow]);
   useEffect(() => {
     if (!sheet) return undefined;
     const key = (e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); setSheet(""); } };
@@ -41,27 +72,81 @@ function App() {
 
   const leftShown = leftSheet ? sheet === "left" : left;
   const rightShown = rightSheet ? sheet === "right" : right;
-  const toggleLeft = () => (leftSheet ? setSheet(sheet === "left" ? "" : "left") : setLeft(!left));
-  const toggleRight = () => (rightSheet ? setSheet(sheet === "right" ? "" : "right") : setRight(!right));
-  const panel = (side, isSheet, shown) => html`<aside class=${`side ${side}${isSheet ? " sheet" : ""}${shown ? " open" : ""}`}
-      aria-label=${side === "left" ? "Left panel" : "Right panel"} hidden=${!isSheet && !shown} inert=${isSheet && !shown}>
-    ${isSheet ? html`<div class="sheet-head"><${IconButton} icon="x" label="Close" onClick=${() => setSheet("")} /></div>` : null}
+  const showLeft = (on) => (leftSheet ? setSheet(on ? "left" : "") : setLeft(on));
+  const showRight = (on) => (rightSheet ? setSheet(on ? "right" : "") : setRight(on));
+
+  const address = (c, t) => {
+    const next = {};
+    if (c) next.c = c;
+    if (t) next.t = t;
+    return next;
+  };
+  const goChat = (c) => { go(address(c === mainId ? "" : c, "")); if (leftSheet) setSheet(""); };
+  const openTask = (t) => { go(address(chosen, t)); showRight(true); };
+  const closeTask = () => go(address(chosen, ""), { replace: true });
+  const onFiles = (item, how) => {
+    if (how === "peek") setPeek(item);
+    else if (how === "leave") setPeek(null);
+    else { setPeek(null); setPinned(item); setTab("files"); if (task) closeTask(); showRight(true); }
+  };
+
+  const shut = (side, isSheet) => html`<button type="button" class="text-btn shut"
+    aria-label=${`Hide the ${side} panel`} title=${`Hide the ${side} panel`}
+    onClick=${() => (side === "left" ? showLeft(false) : showRight(false))}>${isSheet ? "x" : side === "left" ? "<<" : ">>"}</button>`;
+
+  const panel = (side, isSheet, shown, body) => html`<aside class=${`side ${side}${isSheet ? " sheet" : ""}${shown ? " open" : ""}`}
+      aria-label=${side === "left" ? "Chats" : "Tasks, schedules and files"} hidden=${!isSheet && !shown} inert=${isSheet && !shown}>
+    ${body}
   </aside>`;
 
   return html`<div class=${`chat-app${leftSheet || !left ? " left-shut" : ""}${rightSheet || !right ? " right-shut" : ""}`}>
-    ${panel("left", leftSheet, leftShown)}
-    <section class="centre" data-look="round" aria-label="Centre">
-      <header class="centre-head">
-        <${IconButton} icon="panel-left" label=${leftShown ? "Hide the left panel" : "Show the left panel"}
-          aria-pressed=${leftShown} onClick=${toggleLeft} />
-        <span class="gap"></span>
-        <${IconButton} icon="panel-right" label=${rightShown ? "Hide the right panel" : "Show the right panel"}
-          aria-pressed=${rightShown} onClick=${toggleRight} />
-      </header>
-    </section>
-    ${panel("right", rightSheet, rightShown)}
+    ${panel("left", leftSheet, leftShown, html`<${LeftPanel} chats=${chats} current=${id} go=${goChat} shut=${shut("left", leftSheet)} />`)}
+    ${id ? html`<${Centre} key=${id} id=${id} main=${id === mainId} tasks=${tasks} onTask=${openTask} onFiles=${onFiles}
+        gone=${() => goChat("")} setFiles=${setFiles} leftShown=${leftShown} rightShown=${rightShown} showLeft=${showLeft} showRight=${showRight}
+        working=${tasks.filter((t) => t.state === "running").length} />`
+      : html`<section class="centre"></section>`}
+    ${panel("right", rightSheet, rightShown, id ? html`<${RightPanel} tab=${tab} setTab=${(t) => { setTab(t); setPinned(null); }}
+        task=${task} openTask=${openTask} closeTask=${closeTask} tasks=${tasks} files=${files}
+        peek=${peek} pinned=${pinned} unpin=${() => setPinned(null)} shut=${shut("right", rightSheet)} tick=${tick}
+        isMain=${id === mainId} />` : null)}
     ${sheet ? html`<div class="scrim" onClick=${() => setSheet("")}></div>` : null}
   </div>`;
+}
+
+function Centre({ id, main, tasks, onTask, onFiles, gone, setFiles, leftShown, rightShown, showLeft, showRight, working }) {
+  const conv = useConversation(id, { onGone: gone });
+  const scroller = useRef(null);
+  const atEnd = useRef(true);
+  const { data } = conv;
+  useCrumbs(data ? [main ? "Main chat" : data.title] : []);
+  useEffect(() => {
+    if (data) setFiles(data.files);
+  }, [data]);
+  useEffect(() => { atEnd.current = true; }, [id]);
+  useEffect(() => {                                        // keep to the end while the person is there
+    const el = scroller.current;
+    if (el && atEnd.current) el.scrollTop = el.scrollHeight;
+  }, [conv.items.length, conv.live, conv.sent, data && data.running]);
+  const scrolled = () => {
+    const el = scroller.current;
+    atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  };
+  const empty = data && !conv.items.length && !data.running && !conv.sent;
+
+  return html`<section class="centre" aria-label=${main ? "Main chat" : data ? data.title : "Chat"}>
+    ${leftShown ? null : html`<button type="button" class="corner left" onClick=${() => showLeft(true)} title="Show the chats">[ chats ]</button>`}
+    ${rightShown ? null : html`<button type="button" class="corner right" onClick=${() => showRight(true)} title="Show tasks, schedules and files">[ tasks${working ? ` ${working}` : ""} ]</button>`}
+    <div class=${`scroll${empty ? " empty" : ""}`} ref=${scroller} onScroll=${scrolled} data-look="round">
+      ${conv.error ? html`<p class="problem pad">${conv.error.message}</p>` : null}
+      ${!data ? html`<div class="loading"><span class="sb-spinner" aria-label="Loading"></span></div>`
+        : empty ? html`<div class="hello"><div class="logotype" role="img" aria-label="Second Brain"></div></div>`
+        : html`<${Messages} conv=${conv} tasks=${tasks} onTask=${onTask} onFiles=${onFiles} scroller=${scroller} />`}
+      <div class="dock">
+        <${Composer} conversation=${id} running=${data && data.running} autofocus
+          onSent=${() => { atEnd.current = true; conv.setSent(true); }} />
+      </div>
+    </div>
+  </section>`;
 }
 
 mount(App);

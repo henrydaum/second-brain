@@ -288,6 +288,20 @@ def test_fork_shares_the_prefix_and_undo_keeps_the_tail(life):
     assert [n["id"] for n in call(life, "conversations.read", back)] == [first]
 
 
+def test_delete_forgets_a_conversation_and_never_breaks_a_fork_of_it(life):
+    c = call(life, "conversations.create", title="parent")
+    open_turn(life, c)
+    call(life, "conversations.act", c, "TurnEnded", {"reason": "completed"})
+    child = call(life, "conversations.fork", c)
+    kept = call(life, "conversations.read", child)
+    call(life, "conversations.delete", c)
+    assert c not in {r["conversation"] for r in call(life, "conversations.list")}
+    assert illegal(life, "conversations.read", c).code == "not_found"
+    assert call(life, "conversations.read", child) == kept                              # its nodes are still there
+    call(life, "conversations.delete", child)
+    assert illegal(life, "conversations.delete", child).code == "not_found"
+
+
 def test_redo_undoes_each_undo_newest_first_until_the_person_speaks(life):
     c = call(life, "conversations.create")
     ends = []

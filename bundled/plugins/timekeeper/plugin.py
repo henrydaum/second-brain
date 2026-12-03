@@ -8,8 +8,9 @@ report lands in the main chat for the person, quietly: it wakes no one, the main
 Nobody is there while a job's task runs, so this plugin declares lockdown = True: it is in the chain of the
 task's first turn, and whatever that would need approval for is refused, never asked (what the person has
 always allowed still runs). Jobs live in the table timekeeper_jobs (created on install, dropped on
-uninstall); a job's conversation is its latest run's task. Times are the computer's local time; when.py
-reads schedules.
+uninstall); a job's conversation is its latest run's task, and every run's task carries the job's id as
+meta "job". A job can be changed, paused and run at once (edit, pause, run_now: for pages). Times are the
+computer's local time; when.py reads schedules.
 
 A job's next run is worked out and stored before its task starts, so a start that fails is not retried
 every tick. Runs missed while Second Brain was closed are not replayed: a job that fell due runs once,
@@ -28,6 +29,7 @@ from .when import ScheduleError, describe, first_run, next_run, parse
 TICK = 30                                        # seconds between checks for due jobs
 SHOWN_CHARS = 100                                # how much of a brief, or of a run's last words, schedules() shows
 TITLE_CHARS = 40                                 # an automatic title: the prompt's first words, at most this long
+RUNS = 10                                        # a job's latest runs jobs_list gives
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS timekeeper_jobs (
@@ -156,29 +158,114 @@ class Timekeeper(Plugin):
         """The scheduled jobs, oldest first.
 
         Returns:
-            [{number, title, prompt, schedule, next_run, next_text, last_run, last_text, task, state, why,
-            said}]: next_text and last_text are local times in words ("" for none: a one-time job that has
-            run; not run yet); task is the last run's task ("" for none), with its state and why
-            (subagents.tasks) and said, its last words.
+            [{id, number, title, prompt, schedule, paused, next_run, next_text, last_run, last_text, task, state,
+            why, said, runs}]: id names the job for edit, pause, run_now and remove; next_text and last_text are
+            local times in words ("" for none: paused, or a one-time job that has run; not run yet); task is the
+            last run's task ("" for none), with its state and why (subagents.tasks) and said, its last words;
+            runs its latest runs' tasks, newest first: [{task, at, at_text, state, why}].
         """
         jobs, now = self._jobs(sdk), time.time()
-        tasks = {}
+        tasks, made = {}, {}
         if any(j["conversation"] for j in jobs):
             try:
-                tasks = {t["task"]: t for t in sdk.subagents.tasks(sdk.agent.main())}
+                main = sdk.agent.main()
+                tasks = {t["task"]: t for t in sdk.subagents.tasks(main)}
+                for c in sdk.conversations.list(kind="task", parent=main):
+                    if c["meta"].get("job") is not None:
+                        made.setdefault(c["meta"]["job"], []).append(c)
             except sdk.Failed:
-                tasks = {}
+                tasks, made = {}, {}
         out = []
         for i, job in enumerate(jobs, 1):
             task = tasks.get(job["conversation"] or "") or {}
             running = job["enabled"] and job["next_run"] is not None
-            out.append({"number": i, "title": job["title"], "prompt": job["prompt"], "schedule": job["schedule"],
+            runs = [{"task": c["conversation"], "at": c["created"], "at_text": local(c["created"], now),
+                     "state": (tasks.get(c["conversation"]) or {}).get("state") or "",
+                     "why": (tasks.get(c["conversation"]) or {}).get("why") or ""}
+                    for c in reversed(made.get(job["id"], [])[-RUNS:])]
+            out.append({"id": job["id"], "number": i, "title": job["title"], "prompt": job["prompt"],
+                        "schedule": job["schedule"], "paused": not job["enabled"] and job["next_run"] is not None,
                         "next_run": job["next_run"] if running else None,
                         "next_text": local(job["next_run"], now) if running else "",
                         "last_run": job["last_run"], "last_text": local(job["last_run"], now) if job["last_run"] else "",
                         "task": task.get("task") or "", "state": task.get("state") or ("gone" if job["last_run"] else ""),
-                        "why": task.get("why") or "", "said": task.get("doing") or ""})
+                        "why": task.get("why") or "", "said": task.get("doing") or "", "runs": runs})
         return out
+
+    @capability("timekeeper", label="change a scheduled job")
+    def edit(self, sdk, job: int, title: str = "", prompt: str = "", when: str = "") -> dict:
+        """Change a job's title, brief or schedule; what is "" stays as it is. A new schedule starts from now.
+
+        Args:
+            job: The job's id (jobs_list).
+            title: Its new name; unique.
+            prompt: Its new brief.
+            when: Its new schedule, as schedule() takes it.
+
+        Returns:
+            {title, schedule, next_text}.
+        """
+        row, now = self._by_id(sdk, job), time.time()
+        title = " ".join(str(title or "").split()) or row["title"]
+        prompt = str(prompt or "").strip() or row["prompt"]
+        rule, schedule, upcoming, enabled = json.loads(row["rule"]), row["schedule"], row["next_run"], row["enabled"]
+        if str(when or "").strip():
+            try:
+                rule = parse(when, datetime.datetime.fromtimestamp(now))
+            except ScheduleError as exc:
+                raise sdk.Failed(str(exc), "invalid_argument") from None
+            schedule, upcoming = describe(rule), first_run(rule, now)
+            enabled = 1 if row["enabled"] or row["next_run"] is None else 0     # a done one-time job runs again
+        with self._lock:
+            taken = sdk.db.query("SELECT id FROM timekeeper_jobs WHERE lower(title) = lower(?) AND id != ?",
+                                 params=[title, row["id"]], max_rows=1)
+            if taken:
+                raise sdk.Failed(f"a job called {title!r} already exists; give this one another title", "invalid_argument")
+            sdk.db.write("UPDATE timekeeper_jobs SET title = ?, prompt = ?, schedule = ?, rule = ?, next_run = ?, "
+                         "enabled = ? WHERE id = ?",
+                         params=[title, prompt, schedule, json.dumps(rule), upcoming, enabled, row["id"]])
+        return {"title": title, "schedule": schedule, "next_text": local(upcoming, now) if upcoming and enabled else ""}
+
+    @capability("timekeeper", label="pause or resume a scheduled job")
+    def pause(self, sdk, job: int, paused: bool = True) -> None:
+        """Pause a job (it does not run until resumed) or resume it, from its next time after now.
+
+        Args:
+            job: The job's id (jobs_list).
+            paused: True to pause, False to resume.
+        """
+        row, now = self._by_id(sdk, job), time.time()
+        if row["next_run"] is None:
+            raise sdk.Failed("that one-time job has run; give it a new time to run it again", "illegal")
+        upcoming = row["next_run"] if row["next_run"] > now else next_run(json.loads(row["rule"]), row["next_run"], now)
+        if upcoming is None:
+            upcoming = now + TICK                                # a one-time job missed while paused: soon
+        sdk.db.write("UPDATE timekeeper_jobs SET enabled = ?, next_run = ? WHERE id = ?",
+                     params=[0 if paused else 1, row["next_run"] if paused else upcoming, row["id"]])
+
+    @capability("timekeeper", label="run a scheduled job now")
+    def run_now(self, sdk, job: int) -> dict:
+        """Start a job's task now, once, besides its schedule (which stays as it is).
+
+        Args:
+            job: The job's id (jobs_list).
+
+        Returns:
+            {task, number, title}: the task it started.
+        """
+        row = self._by_id(sdk, job)
+        made = self._start(sdk, row)
+        sdk.db.write("UPDATE timekeeper_jobs SET last_run = ? WHERE id = ?", params=[time.time(), row["id"]])
+        return made
+
+    @capability("timekeeper", label="remove a scheduled job, by its id")
+    def remove(self, sdk, job: int) -> None:
+        """Remove a job so it never runs again; the tasks it started stay.
+
+        Args:
+            job: The job's id (jobs_list).
+        """
+        sdk.db.write("DELETE FROM timekeeper_jobs WHERE id = ?", params=[self._by_id(sdk, job)["id"]])
 
     @capability("timekeeper", kind="command")
     def jobs(self, sdk, args):
@@ -214,7 +301,7 @@ class Timekeeper(Plugin):
         sdk.db.write("UPDATE timekeeper_jobs SET next_run = ?, enabled = ?, last_run = ? WHERE id = ?",
                      params=[later, 1 if later is not None else 0, now, job["id"]])
         try:
-            made = sdk.subagents.start(job["title"], job["prompt"])
+            made = self._start(sdk, job)
         except sdk.Failed as exc:
             if exc.code == "busy" or exc.retryable:
                 sdk.db.write("UPDATE timekeeper_jobs SET next_run = ?, enabled = 1, last_run = ? WHERE id = ?",
@@ -223,11 +310,26 @@ class Timekeeper(Plugin):
                 return f"waiting ({exc.code}): {exc}"
             sdk.log.warning(f"timekeeper: {job['title']!r} did not start: {exc}")
             return f"failed ({exc.code}): {exc}"
-        sdk.db.write("UPDATE timekeeper_jobs SET conversation = ? WHERE id = ?", params=[made["task"], job["id"]])
         sdk.log.info(f"timekeeper: started {job['title']!r} as task {made['number']}")
         return f"started as task {made['number']}"
 
+    def _start(self, sdk, job):
+        """Start a job's task, and mark it as the job's run (meta "job") and its latest."""
+        made = sdk.subagents.start(job["title"], job["prompt"])
+        sdk.conversations.set(made["task"], "job", job["id"])
+        sdk.db.write("UPDATE timekeeper_jobs SET conversation = ? WHERE id = ?", params=[made["task"], job["id"]])
+        return made
+
     # --- the table ---------------------------------------------------------------------------------
+
+    def _by_id(self, sdk, job):
+        try:
+            rows = sdk.db.query(f"SELECT {COLUMNS} FROM timekeeper_jobs WHERE id = ?", params=[int(job)], max_rows=1)
+        except (TypeError, ValueError):
+            rows = []
+        if not rows:
+            raise sdk.Failed("that job is gone", "not_found")
+        return rows[0]
 
     def _jobs(self, sdk):
         return sdk.db.query(f"SELECT {COLUMNS} FROM timekeeper_jobs ORDER BY id")

@@ -1,11 +1,7 @@
 """What the chat page shows, read from a conversation's nodes: plain functions, no SDK."""
 
-import json
-
-SHOWN = 2000                                   # characters of a tool's arguments or result the steps show
-NAMED_BY = ("path", "command", "query", "prompt", "url", "title", "name", "pattern", "text", "code")
-STATUSES = ("todo", "doing", "done")
 ENDINGS = {"cancelled": "Stopped", "error": "Something went wrong", "blocked": "Stopped: too many steps"}
+STOPS_TASKS = ("end_task", "subagents__end_task")    # the agent's tool that stops a task, by both its names
 
 
 def items(nodes):
@@ -13,14 +9,17 @@ def items(nodes):
 
     {type: "user", id, text, attachments, from, at}: the person's words, or ("from": "agent" or "schedule") the main
         agent's or a schedule's to a task (a hook's send-backs are left out).
-    {type: "turn", id, turn, parts: [{id, text, interrupted}], steps, end, running, at}: the agent's answers in one
-        turn, its tool calls counted (steps) but not shown; end is None or {reason, label, detail} for a turn that
-        did not complete. A turn something else broke into (the person's words, a task) goes on in a new item.
-    {type: "task", id, task, title, at}: a task was started.  {type: "report", id, task, title, text, failed, final, quiet, at}: quiet is
-        a report for the person (a scheduled task's), which wakes no one.
+    {type: "turn", id, turn, parts: [{id, text}], end, running, calling, at}: the agent's answers in one turn
+        (its tool calls are not shown); end is None or {reason, label, detail} for a turn that did not complete;
+        calling names the tools a running turn has started and not heard back from (the tool as the model called
+        it), [] for the rest. A turn something else broke into (the person's words, a task) goes on in a new item.
+    {type: "task", id, task, title, number, at}: the agent started a task (a schedule's runs are not shown here).
+    {type: "report", id, task, title, number, text, failed, final, quiet, at}: a task sent its answer back; quiet is
+        a scheduled run's, for the person, which wakes no one.
+    {type: "task_end", id, which, reason, at}: the agent stopped a task ('which' as it named it: a number or title).
     {type: "compacted", id, at}: what came before was summarized for the model (the person still sees it all).
     """
-    out, current, ended = [], None, set()
+    out, current, ended, stopping, calls = [], None, set(), {}, {}     # calls: turn -> {call_id: tool}, not answered
     for node in nodes:
         kind, body, turn = node["kind"], node.get("body") or {}, node.get("turn")
         if kind == "UserSaid":
@@ -30,24 +29,36 @@ def items(nodes):
                                      "from": body.get("from") if body.get("from") in ("agent", "schedule") else "person",
                                      "at": node["at"]})
         elif kind == "SubagentSpawned":
-            current = _put(out, {"type": "task", "id": node["id"], "task": body.get("child"),
-                                 "title": str(body.get("title") or body.get("prompt") or "")[:200], "at": node["at"]})
+            if body.get("by") != "schedule":
+                current = _put(out, {"type": "task", "id": node["id"], "task": body.get("child"),
+                                     "title": str(body.get("title") or body.get("prompt") or "")[:200],
+                                     "number": body.get("number"), "at": node["at"]})
         elif kind == "SubagentReturned":
             current = _put(out, {"type": "report", "id": node["id"], "task": body.get("child"),
-                                 "title": str(body.get("title") or ""), "text": str(body.get("report") or ""),
-                                 "failed": str(body.get("failed") or ""), "final": bool(body.get("final")),
-                                 "quiet": bool(body.get("quiet")), "at": node["at"]})
+                                 "title": str(body.get("title") or ""), "number": body.get("number"),
+                                 "text": str(body.get("report") or ""), "failed": str(body.get("failed") or ""),
+                                 "final": bool(body.get("final")), "quiet": bool(body.get("quiet")), "at": node["at"]})
         elif kind == "Compacted":
             current = _put(out, {"type": "compacted", "id": node["id"], "at": node["at"]})
+        elif kind == "ToolAnswered":
+            for waiting in calls.values():
+                waiting.pop(body.get("call_id"), None)
+            if body.get("call_id") not in stopping or body.get("error"):
+                continue
+            args = stopping.pop(body["call_id"])
+            current = _put(out, {"type": "task_end", "id": node["id"], "which": str(args.get("task") or ""),
+                                 "reason": str(args.get("reason") or ""), "at": node["at"]})
         elif turn and kind in ("TurnBegan", "ModelSaid", "ToolCalled", "TurnEnded"):
+            if kind == "ToolCalled":
+                calls.setdefault(turn, {})[body.get("call_id")] = str(body.get("tool") or "")
+                if body.get("tool") in STOPS_TASKS and isinstance(body.get("args"), dict):
+                    stopping[body.get("call_id")] = body["args"]
             if current is None or current["type"] != "turn" or current["turn"] != turn:
-                current = _put(out, {"type": "turn", "id": node["id"], "turn": turn, "parts": [], "steps": 0,
-                                     "end": None, "running": False, "at": node["at"]})
+                current = _put(out, {"type": "turn", "id": node["id"], "turn": turn, "parts": [], "end": None,
+                                     "running": False, "calling": [], "at": node["at"]})
             current["at"] = node["at"]
             if kind == "ModelSaid" and str(body.get("text") or "").strip():
-                current["parts"].append({"id": node["id"], "text": body["text"], "interrupted": bool(body.get("interrupted"))})
-            elif kind == "ToolCalled":
-                current["steps"] += 1
+                current["parts"].append({"id": node["id"], "text": body["text"]})
             elif kind == "TurnEnded":
                 ended.add(turn)
                 reason = body.get("reason") or "completed"
@@ -60,70 +71,14 @@ def items(nodes):
             last[item["turn"]] = item
     for turn, item in last.items():
         item["running"] = turn not in ended                  # only a turn's last part runs on
-    carried = {}                                             # steps of a turn's wordless part, counted on its next
-    for item in out:
-        if item["type"] == "turn":
-            item["steps"] += carried.pop(item["turn"], 0)
-            if not (item["parts"] or item["end"] or item["running"]) and last[item["turn"]] is not item:
-                carried[item["turn"]] = item["steps"]
-                item["steps"] = 0
-    return [i for i in out if i["type"] != "turn" or i["parts"] or i["end"] or i["running"] or i["steps"]]
+        if item["running"]:
+            item["calling"] = list(calls.get(turn, {}).values())
+    return [i for i in out if i["type"] != "turn" or i["parts"] or i["end"] or i["running"]]
 
 
 def _put(out, item):
     out.append(item)
     return item
-
-
-def latest_turn(nodes):
-    """The id of the last turn among the nodes (its TurnBegan's), or ""."""
-    for node in reversed(nodes):
-        if node.get("turn"):
-            return node["turn"]
-    return ""
-
-
-def steps(nodes, turn):
-    """One turn's tool calls, in order: [{id, tool, summary, args, state, result, error, at}]: id is the ToolCalled
-    node's, state running, done or failed, summary a short line of what it was given (a path, a command)."""
-    calls, out = {}, []
-    for node in nodes:
-        if node.get("turn") != turn:
-            continue
-        body = node.get("body") or {}
-        if node["kind"] == "ToolCalled":
-            step = {"id": node["id"], "tool": str(body.get("tool") or ""), "summary": summary(body.get("args")),
-                    "args": shown(body.get("args")), "state": "running", "result": "", "error": "", "at": node["at"]}
-            calls[body.get("call_id")] = step
-            out.append(step)
-        elif node["kind"] == "ToolAnswered" and body.get("call_id") in calls:
-            step = calls.pop(body["call_id"])
-            if body.get("error"):
-                step["state"], step["error"] = "failed", str(body["error"])[:SHOWN]
-            else:
-                step["state"], step["result"] = "done", shown(body.get("result"))
-    return out
-
-
-def summary(args):
-    """What a tool was given, in one short line: the first of its path, command, query... or its first value."""
-    if not isinstance(args, dict) or not args:
-        return ""
-    value = next((args[k] for k in NAMED_BY if isinstance(args.get(k), str) and args[k].strip()),
-                 next(iter(args.values())))
-    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
-    line = " ".join(text.split())
-    return line if len(line) <= 80 else line[:77] + "..."
-
-
-def shown(value):
-    """A tool's arguments or result as text for the person, cut at SHOWN characters."""
-    if value is None:
-        return ""
-    if isinstance(value, dict) and isinstance(value.get("text"), str) and set(value) <= {"text", "attachments"}:
-        value = value["text"]
-    text = value if isinstance(value, str) else json.dumps(value, indent=1, ensure_ascii=False, default=str)
-    return text if len(text) <= SHOWN else text[:SHOWN] + f"\n... ({len(text) - SHOWN} more characters)"
 
 
 def whole_turns(nodes, more):
