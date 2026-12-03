@@ -4,10 +4,14 @@ html, body { height: 100%; }
 body { margin: 0; overflow: hidden; }
 
 .chat-app {
+  --l: 17rem;                          /* the left panel */
+  --r: 24rem;                          /* the right panel */
   display: grid;
-  grid-template-columns: 17rem minmax(0, 1fr) 24rem;
+  grid-template-columns: var(--l) minmax(0, 1fr) var(--r);
   height: 100dvh;
 }
+.chat-app.left-shut { --l: 0rem; }
+.chat-app.right-shut { --r: 0rem; }
 
 .side {
   min-width: 0;
@@ -17,9 +21,32 @@ body { margin: 0; overflow: hidden; }
 .side.left { border-right: var(--sb-hairline) solid var(--sb-line); }
 .side.right { border-left: var(--sb-hairline) solid var(--sb-line); }
 
+.side.left { grid-column: 1; }
+.centre { grid-column: 2; }
+.side.right { grid-column: 3; }
+.side[hidden] { display: none; }
+
+/* A side panel as a sheet over the centre (narrow screens, phones): it slides in from its side. */
+.side.sheet {
+  position: fixed; z-index: 3; top: 0; bottom: 0;
+  visibility: hidden;
+  box-shadow: var(--sb-shadow);
+  transition: transform var(--sb-motion-enter) var(--sb-ease), visibility 0s linear var(--sb-motion-enter);
+}
+.side.left.sheet { left: 0; width: min(20rem, 85vw); transform: translateX(-100%); }
+.side.right.sheet { right: 0; width: min(26rem, 92vw); transform: translateX(100%); }
+.side.sheet.open { visibility: visible; transform: none; transition: transform var(--sb-motion-enter) var(--sb-ease); }
+.sheet-head { display: flex; justify-content: flex-end; padding: 0.5rem; }
+.scrim { position: fixed; z-index: 2; inset: 0; background: rgb(0 0 0 / 40%); }
+@media (prefers-reduced-motion: reduce) { .side.sheet, .side.sheet.open { transition: none; } }
+
 .centre {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
   background: var(--sb-bg);
 }
+.centre-head { display: flex; align-items: center; padding: 0.5rem 0.75rem; }
+.centre-head .gap { flex: 1; }
