@@ -211,7 +211,8 @@ class Http(Plugin):
         self._streams = Lock()               # guards _subs, _seq and _ring, and keeps the events in order on every stream
         self._dialogs = {}                   # dialog id -> {"dialog", "done", "answer"}: asked here, not yet answered
         self._subs = {}                      # the replies left open as event streams: id -> {"q": frames waiting
-                                             # to be sent, "busy": a thread is sending to it}
+                                             # to be sent, "busy": a thread is sending to it, "since", "agent",
+                                             # "host": when, by which browser and at which address (for /web)}
         self._series = secrets.token_hex(4)  # a new series each load: a device holding an id from another takes a snapshot
         self._seq = 0
         self._ring = deque(maxlen=RING)      # (n, frame) of the last events
@@ -859,6 +860,39 @@ class Http(Plugin):
             raise Refused(400, "the body must be a JSON object, like {\"answer\": \"yes\"}", "invalid_argument")
         return body
 
+    # --- the command /web ------------------------------------------------------------------------------
+
+    @capability("http", kind="command")
+    def web(self, sdk, args):
+        """Where the web front end is, and the browsers connected to it now."""
+        port, public = self.settings.get("port"), str(self.settings.get("public_url") or "").strip().rstrip("/")
+        if not port:
+            where = "off (the setting http.port is 0)"
+        elif port in self._ports:
+            where = f"http://localhost:{port}"
+        else:
+            where = f"not listening on port {port}: it was not allowed (/plugins enable http asks again)"
+        lines = ["The web front end:", f"  on this computer   {where}",
+                 f"  proxy address      {public}" if public else
+                 "  proxy address      not set up: put the address a proxy (tailscale serve) answers at in http.public_url"]
+        if self.settings.get("secret_token"):
+            lines.append("  a token is set: a new device asks for it once (the setting http.secret_token)")
+        with self._streams:
+            browsers = [dict(sub) for sub in self._subs.values()]
+        now = time.monotonic()
+        lines.append(f"  pages open      {len(browsers) or 'none'}")
+        public_host = urlsplit(public).netloc.lower() if public else ""
+        for b in sorted(browsers, key=lambda b: b["since"]):
+            host = b["host"].lower()
+            if public_host and host == public_host:
+                through = "through the proxy"
+            elif (urlsplit("//" + host).hostname or "") in ("localhost", "127.0.0.1", "::1"):
+                through = "on this computer"
+            else:
+                through = f"at {host}"
+            lines.append(f"    {_browser(b['agent'])}, {through}, {_since(now - b['since'])}")
+        return "\n".join(lines)
+
     # --- trying the dialogs ----------------------------------------------------------------------------
 
     def _try(self, sdk, body):
@@ -893,7 +927,9 @@ class Http(Plugin):
         after = request["headers"].get("last-event-id", "") or parse_qs(request["query"]).get("after", [""])[0]
         series, _, n = after.partition(".")
         with self._streams:
-            self._subs[request["id"]] = {"q": [], "busy": False}
+            self._subs[request["id"]] = {"q": [], "busy": False, "since": time.monotonic(),
+                                         "agent": request["headers"].get("user-agent", ""),
+                                         "host": request["headers"].get("host", "")}
             oldest = self._ring[0][0] if self._ring else self._seq + 1
             if series == self._series and n.isdigit() and oldest - 1 <= int(n) <= self._seq:
                 first = [frame for seq, frame in self._ring if seq > int(n)]
@@ -1073,6 +1109,27 @@ class Http(Plugin):
         Its text may link with markdown, "[agent.api_key](/settings?key=agent.api_key)" (docs/HTTP.md section 10)."""
         self._emit(sdk, {**(event if isinstance(event, dict) else {"text": str(event)}), "type": "notice"})
         return None
+
+
+def _browser(agent):
+    """A browser named for a person from its User-Agent: "Safari on iPhone", "Edge on Windows"."""
+    system = next((name for mark, name in (("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android"),
+                                           ("Windows", "Windows"), ("Macintosh", "a Mac"), ("Linux", "Linux"))
+                   if mark in agent), "")
+    browser = next((name for mark, name in (("Edg", "Edge"), ("Firefox", "Firefox"), ("FxiOS", "Firefox"),
+                                            ("CriOS", "Chrome"), ("Chrome", "Chrome"), ("Safari", "Safari"))
+                    if mark in agent), "A browser")
+    return f"{browser} on {system}" if system else browser
+
+
+def _since(seconds):
+    """How long ago, for a person: "for 12 min"."""
+    minutes = int(seconds // 60)
+    if minutes < 1:
+        return "just now"
+    if minutes < 60:
+        return f"for {minutes} min"
+    return f"for {minutes // 60} h {minutes % 60} min" if minutes < 1440 else f"for {minutes // 1440} days"
 
 
 def _frame(id, item):

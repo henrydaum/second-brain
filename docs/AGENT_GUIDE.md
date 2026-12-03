@@ -228,7 +228,8 @@ Things to know about this harness:
   SDK call does.
 - The body ends with who started the work and which plugins it passed
   through ("started by you, through todo").
-- The bundled `http` plugin is the web front end, at http://localhost:8765:
+- The bundled `http` plugin is the web front end, at http://localhost:8765
+  (the command `/web` says where it is, and which browsers are connected):
   a shell page at `/` that shows the kernel's questions and approvals on every
   connected device, one event stream (`/api/events`), and a bridge,
   `POST /api/<capability>/<method>` with the arguments as a JSON object,
