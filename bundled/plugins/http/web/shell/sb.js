@@ -20,6 +20,12 @@
 //   sb.crumbs([label | {label, search}])   this page's own levels in the bar's breadcrumbs, after its title (Home >
 //                                page > ...); the last is where the person is. One with a search ("?c=5")
 //                                is a link to this page at that address, as sb.go. sb.crumbs([]) for none
+//   await sb.url(name, args)     an address for the bytes a method of this page's plugin (kind="page") returns, for
+//                                <img>, <video>, <audio>, <iframe> or a download link: the method is called when the
+//                                browser reads it. It returns bytes, or {data: bytes, type: "image/png", size}; one
+//                                that also takes offset and length is asked for a window at a time (video seeking, a
+//                                big file). The same name and args give the same address while it lasts (an hour
+//                                since it was last read); a file changed since is read again when the page asks again
 //   sb.open(url)                 "/plugin/page" goes there in the shell; an outside address opens in a new tab
 //   await sb.panel("/plugin/page")   that page as a popup over this one (any plugin's: it calls its own plugin);
 //                                resolves when the person closes it, with {ready}: the ms until its page was ready,
@@ -242,6 +248,9 @@
       return request("sb/go", { search: search == null ? "" : String(search), replace: Boolean(options && options.replace) });
     },
     crumbs: function (list) { return request("sb/crumbs", { crumbs: list || [] }); },
+    url: function (name, args) {
+      return request("sb/url", { name: String(name), arguments: args || {} }).then(function (r) { return r.url; });
+    },
     open: function (url) { return request("ui/open-link", { url: String(url) }); },
     panel: function (path) { return request("sb/panel", { path: String(path) }); },
     close: function () { return request("sb/close", {}); },

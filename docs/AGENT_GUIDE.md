@@ -243,6 +243,11 @@ Things to know about this harness:
   `await sb.call("name", {args})`, which reaches only the plugin's methods
   marked `@capability(..., kind="page")`; `sb.keep(key, value)` keeps a
   draft on the device, and a link to `/<plugin>/<page>` goes there.
+  `await sb.url("name", {args})` is an address for the bytes such a
+  method returns (an image, a video, a PDF), to put in `src`: the method
+  returns bytes or `{"data": bytes, "type": "image/png", "size": n}`, and
+  if it also takes `offset` and `length` it is asked for a window at a
+  time (`sdk.fs.read_bytes(path, offset, length)`), so a video can seek.
   `await sb.panel("/<plugin>/<page>")` opens another page as a popup
   over it; it resolves when the person closes it. A page method that
   yields is read with `for await (const item of sb.stream("name",

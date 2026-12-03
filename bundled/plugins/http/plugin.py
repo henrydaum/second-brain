@@ -22,6 +22,8 @@ out: sb.call reaches the plugin's methods marked kind="page" and nothing else. A
 for a key instead (POST /api/frames), good for that one page's files only:
 
     GET  /pages/<key>/<plugin>/<page>/<file>    a file of the page's folder (index.html, its scripts, styles, images)
+    GET  /pages/<key>/<plugin>/<page>/~url/<id>   the bytes a page member gives, at an address sb.url made (below);
+                                                a Range header asks for part of them (video, a big file)
 
 The API, JSON in and JSON out:
 
@@ -40,6 +42,11 @@ The API, JSON in and JSON out:
                                                 changed (the shell asks when it comes back into view)
     POST /api/frames  {plugin, page}            a key for one page's files: {key, base, stamp}; 409 if its plugin is
                                                 not running
+    POST /api/urls    {plugin, page, method, args}   an address for the bytes a method of the plugin's marked
+                                                kind="page" returns (sb.url): {url}. The member returns bytes, or
+                                                {data: bytes, type, size}; one that also takes offset and length is
+                                                asked for a window at a time. The same member and arguments get the
+                                                same address, which lasts an hour since it was last read
     POST /api/call    {plugin, method, args}    call a plugin's method marked kind="page": {"value": ...}. The shell
                                                 names the plugin of the page that asked, so a page reaches its own only
     POST /api/pages/<plugin>/<page>/error  {message}   an error in the page's script, to the log
@@ -136,6 +143,7 @@ refuses every request until a reload or restart frees it.
 import hashlib
 import hmac
 import json
+import mimetypes
 import posixpath
 import re
 import secrets
@@ -176,6 +184,11 @@ MAX_FLOWS = 16                   # pages' streams open at once: each is read on 
 LOST_GRACE = 30                  # seconds a stream waits for a device that lost its connection to claim it again
 FLOW_RING = 1000                 # a stream's last items kept, for a device whose connection changed to be sent again
 MAX_KEYS = 64                    # frame keys kept at once; the oldest goes first
+MAX_URLS = 256                   # sb.url addresses kept at once; the one read longest ago goes first
+WINDOW = 4 * 1024 * 1024         # bytes asked of a member that reads in windows, for one range of a request
+MAX_WHOLE = 64 * 1024 * 1024     # bytes sent for a request with no range (a player always asks for ranges)
+RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")
+SCRIPTED = ("text/html", "application/xhtml+xml", "image/svg+xml", "text/xml", "application/xml")   # sandboxed when served
 TITLE = re.compile(r"<title[^>]*>([^<]*)</title>", re.IGNORECASE)
 
 
@@ -208,6 +221,7 @@ class Http(Plugin):
     def on_load(self, sdk):
         self._lock = Lock()                  # guards _dialogs and _keys
         self._keys = {}                      # frame key -> {"plugin", "page", "folder", "until"}: one page's files
+        self._urls = {}                      # sb.url id -> {"same", "plugin", "page", "name", "args", "windowed", "until"}
         self._streams = Lock()               # guards _subs, _seq and _ring, and keeps the events in order on every stream
         self._dialogs = {}                   # dialog id -> {"dialog", "done", "answer"}: asked here, not yet answered
         self._subs = {}                      # the replies left open as event streams: id -> {"q": frames waiting
@@ -399,6 +413,8 @@ class Http(Plugin):
             return 200, self._page_error(sdk, parts[1], parts[2], self._body(request))
         if parts == ["frames"] and not get:
             return 200, self._frame_key(sdk, self._body(request))
+        if parts == ["urls"] and not get:
+            return 200, self._url_open(sdk, self._body(request))
         if parts == ["call"] and not get:
             return 200, {"value": self._call(sdk, self._body(request))}
         if parts == ["streams"] and not get:
@@ -428,6 +444,8 @@ class Http(Plugin):
         web = f"{sdk.paths.get('self')}/web"
         if parts[0] == "pages" and len(parts) > 4:            # a page's own file, by the key its frame was given
             folder, rest = self._keyed(parts[1], parts[2], parts[3]), parts[4:]
+            if len(rest) == 2 and rest[0] == "~url":           # "~" is in no file's name (SEGMENT): no page file is hidden
+                return self._url_bytes(sdk, request, parts[2], parts[3], rest[1])
             extra = {"Content-Security-Policy": FRAME_CSP, "Access-Control-Allow-Origin": "*"}
         elif parts[0] == "shell" and len(parts) > 1:
             folder, rest = f"{web}/shell", parts[1:]
@@ -653,6 +671,85 @@ class Http(Plugin):
         if member.get("stream"):
             raise Refused(400, f"{member['name']} yields: read it with sb.stream", "invalid_argument")
         return self._plain(member["name"], sdk.kinds.call("page", member["name"], args))
+
+    # --- bytes for a page (sb.url) ---------------------------------------------------------------------
+
+    def _url_open(self, sdk, body):
+        """A page's sb.url: an address, under the page's key, for the bytes a member of its own plugin marked
+        kind="page" returns (the shell names the plugin and the page). The member reads them, with its own rights:
+        http only passes them on. The same member and arguments keep one address, so a browser's cache serves a
+        repeat."""
+        member, args = self._member(sdk, body)
+        if member.get("stream"):
+            raise Refused(400, f"{member['name']} yields; sb.url takes a member that returns bytes", "invalid_argument")
+        base = self._frame_key(sdk, body)["base"]
+        windowed = {"offset", "length"} <= {p.get("name") for p in member.get("params") or []}
+        same = json.dumps([body["plugin"], body["page"], member["name"], args], sort_keys=True, default=str)
+        now = time.monotonic()
+        with self._lock:
+            for old in [k for k, v in self._urls.items() if v["until"] < now]:
+                del self._urls[old]
+            uid = next((k for k, v in self._urls.items() if v["same"] == same), "")
+            while not uid and len(self._urls) >= MAX_URLS:
+                del self._urls[min(self._urls, key=lambda k: self._urls[k]["until"])]
+            uid = uid or secrets.token_urlsafe(12)
+            self._urls[uid] = {"same": same, "plugin": body["plugin"], "page": body["page"], "name": member["name"],
+                               "args": args, "windowed": windowed, "until": now + KEY_LIFE}
+        return {"url": f"{base}~url/{uid}"}
+
+    def _url_bytes(self, sdk, request, plugin, page, uid):
+        """The bytes at an sb.url address: the member called now (a file read now is the file as it is now), all of
+        them or the range asked for. A member that takes offset and length is asked for one window at a time."""
+        now = time.monotonic()
+        with self._lock:
+            entry = self._urls.get(uid)
+            if not entry or entry["until"] < now or (entry["plugin"], entry["page"]) != (plugin, page):
+                raise Refused(404, "this address is not known (any more): ask sb.url again", "not_found")
+            entry["until"] = now + KEY_LIFE
+
+        def take(**window):
+            return _bytes_of(entry["name"], sdk.kinds.call("page", entry["name"], {**entry["args"], **window}), entry["args"])
+
+        match = RANGE.match(request["headers"].get("range", "").strip())
+        if match and not match.group(1) and not match.group(2):
+            match = None
+        if entry["windowed"]:
+            if match and not match.group(1):                  # the last n bytes: the size first
+                size = take(offset=0, length=1)[2]
+                start = max(0, (size or 0) - int(match.group(2)))
+            else:
+                start = int(match.group(1)) if match else 0
+            end = int(match.group(2)) if match and match.group(1) and match.group(2) else None
+            data, kind, size = take(offset=start, length=WINDOW if end is None else max(1, min(end - start + 1, WINDOW)))
+            if not match:                                     # all of it, window by window
+                if size is not None and size > MAX_WHOLE:
+                    raise Refused(413, f"{size} bytes is too many for one request; ask for a range", "too_many")
+                chunks, at = [data], len(data)
+                while data and (size is None or at < size) and at < MAX_WHOLE:
+                    data = take(offset=at, length=WINDOW)[0]
+                    chunks.append(data)
+                    at += len(data)
+                data = b"".join(chunks)
+        else:
+            data, kind, _ = take()
+            size = len(data)
+            if match:
+                if match.group(1):
+                    start = int(match.group(1))
+                    end = min(int(match.group(2)), size - 1) if match.group(2) else size - 1
+                else:
+                    start, end = max(0, size - int(match.group(2))), size - 1
+                data = data[start:end + 1]
+        headers = {"Content-Type": kind, "Accept-Ranges": "bytes", "Cache-Control": "private, max-age=60",
+                   "X-Content-Type-Options": "nosniff", "Access-Control-Allow-Origin": "*"}
+        if kind.split(";")[0].strip().lower() in SCRIPTED:    # opened on its own, it would run as the shell's origin
+            headers["Content-Security-Policy"] = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
+        if not match:
+            return {"status": 200, "headers": headers, "body": data}
+        if not data and size is not None and start >= size:
+            return {"status": 416, "headers": {**headers, "Content-Range": f"bytes */{size}"}, "body": b""}
+        headers["Content-Range"] = f"bytes {start}-{start + max(len(data), 1) - 1}/{size if size is not None else '*'}"
+        return {"status": 206, "headers": headers, "body": data}
 
     @staticmethod
     def _member(sdk, body):
@@ -1063,6 +1160,12 @@ class Http(Plugin):
 
 
     @capability("http", kind="page")
+    def picture(self, sdk, offset: int = 0, length: int = 0) -> dict:
+        """For the diagnostic page: the logo's bytes, a window at a time, so a page sees sb.url bring an image."""
+        path = f"{sdk.paths.get('self')}/web/icon.png"
+        return {"type": "image/png", "size": sdk.fs.stat(path)["size"], "data": sdk.fs.read_bytes(path, offset, length)}
+
+    @capability("http", kind="page")
     def count(self, sdk, to: int = 5):
         """For the diagnostic page: 1 to 'to' (at most 20), one every 0.3 s, so a page sees a stream arrive in pieces."""
         for i in range(1, min(int(to), 20) + 1):
@@ -1123,6 +1226,24 @@ class Http(Plugin):
         Its text may link with markdown, "[agent.api_key](/settings?key=agent.api_key)" (docs/HTTP.md section 10)."""
         self._emit(sdk, {**(event if isinstance(event, dict) else {"text": str(event)}), "type": "notice"})
         return None
+
+
+def _bytes_of(name, got, args):
+    """(bytes, content type, total size or None) from what a member gave sb.url: bytes, text, or {data, type, size}.
+    With no type, one is guessed from an argument "name" or "path"."""
+    kind, size = "", None
+    if isinstance(got, dict):
+        kind, size, got = str(got.get("type") or ""), got.get("size"), got.get("data")
+    if isinstance(got, str):
+        got, kind = got.encode("utf-8"), kind or "text/plain; charset=utf-8"
+    if not isinstance(got, (bytes, bytearray)):
+        raise Refused(400, f"{name} should return bytes, or {{'data': bytes, 'type': ..., 'size': ...}}, for sb.url",
+                      "invalid_argument")
+    named = str(args.get("name") or args.get("path") or "")
+    kind = kind or mimetypes.guess_type(named)[0] or "application/octet-stream"
+    if not isinstance(size, int) or isinstance(size, bool) or size < 0:
+        size = None
+    return bytes(got), kind, size
 
 
 def _browser(agent):

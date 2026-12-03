@@ -6,8 +6,8 @@ event stream and closes on all of them when one answers (tenet 11), and a device
 missed. The bridge offers only the kernel calls the plugin's code shows. A page from another site is refused, and an
 /api request through a proxy needs the token; the shell's files are public, and no path reaches outside them. A
 plugin's page is read only with the key the shell was given for it, and reaches only its own plugin's kind="page"
-methods; a change to its files is heard, and every device told, and one made outside Second Brain changes its
-stamp. The settings page never receives a secret.
+methods, for calls and for the bytes sb.url serves (whole, or a range); a change to its files is heard, and
+every device told, and one made outside Second Brain changes its stamp. The settings page never receives a secret.
 Keeping devices in step (docs/WEB_PLAN.md, "Speed, sync and reliability"): a plugin's write tells every device its
 pages should read again ("used"), and a page's reads never do (they would echo for ever); a call sent again with the
 same id is done once; and devices that drop and reconnect at random all end with the server's open questions.
@@ -78,6 +78,12 @@ class Pagey(Plugin):
     def closes(self, sdk) -> int:
         \"\"\"How many times news was closed.\"\"\"
         return getattr(self, "closed", 0)
+
+    @capability("pagey", kind="page")
+    def blob(self, sdk, offset: int = 0, length: int = 0) -> dict:
+        \"\"\"Bytes, a window at a time (sb.url).\"\"\"
+        data = bytes(range(256)) * 40
+        return {"size": len(data), "data": data[offset:offset + length] if length else data[offset:]}
 
     @capability("pagey")
     def hidden(self, sdk) -> str:
@@ -269,6 +275,25 @@ def test_a_page_is_read_with_its_key_and_reaches_only_its_own_plugins_page_metho
     (page := paths.WORKSPACE.path / "plugins" / "pagey" / "pages" / "one" / "style.css").write_text("p{}")  # an editor
     assert status == 200 and ask(f"{base}/api/pages/pagey/one")[1]["stamp"] != before["stamp"]
     assert fetch(f"{base}/kit/v1/form.js", headers={"Origin": "null"})[0] == 200               # a page imports the kit
+
+
+def test_a_pages_bytes_come_by_address_whole_or_in_ranges_and_only_from_its_own_plugins_page_methods(base):
+    blob = bytes(range(256)) * 40
+    status, made, _ = ask(f"{base}/api/urls", {"plugin": "pagey", "page": "one", "method": "blob", "args": {}})
+    assert status == 200 and "/~url/" in made["url"]
+    assert ask(f"{base}/api/urls", {"plugin": "pagey", "page": "one", "method": "blob", "args": {}})[1] == made
+    status, body, headers = fetch(f"{base}{made['url']}", headers={"Origin": "null"})       # an <img> in the frame
+    assert status == 200 and body == blob and headers["Content-Type"] == "application/octet-stream"
+    status, body, headers = fetch(f"{base}{made['url']}", headers={"Range": "bytes=10-19"})   # a <video> seeking
+    assert status == 206 and body == blob[10:20] and headers["Content-Range"] == f"bytes 10-19/{len(blob)}"
+    status, text, _ = ask(f"{base}/api/urls", {"plugin": "pagey", "page": "one", "method": "hello", "args": {"name": "Ann"}})
+    status, body, headers = fetch(f"{base}{text['url']}")
+    assert status == 200 and body == b"hello Ann" and headers["Content-Type"].startswith("text/plain")
+    for method in ("hidden", "nowhere"):
+        assert ask(f"{base}/api/urls", {"plugin": "pagey", "page": "one", "method": method, "args": {}})[0] == 404, method
+    key = made["url"].split("/")[2]
+    assert fetch(f"{base}{made['url'].replace(key, 'wrongkey')}")[0] == 404
+    assert fetch(f"{base}{made['url'].replace('/one/', '/two/')}")[0] == 404                   # the address is the page's
 
 
 def test_the_settings_page_shows_every_setting_and_never_a_secret(base):

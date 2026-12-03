@@ -104,6 +104,9 @@ export const claimStreams = (connection, members) => request("/api/streams/claim
 export const pageError = (plugin, page, message) =>
   request(`/api/pages/${encodeURIComponent(plugin)}/${encodeURIComponent(page)}/error`, { message });
 
+// A page's sb.url: an address for the bytes a method of its own plugin (kind="page") returns. {url}
+export const pageUrl = (plugin, page, method, args) => request("/api/urls", { plugin, page, method, args });
+
 // A page's sb.call: a method of its own plugin marked kind="page".
 export async function pageCall(plugin, method, args) {
   return (await request("/api/call", { plugin, method, args })).value;

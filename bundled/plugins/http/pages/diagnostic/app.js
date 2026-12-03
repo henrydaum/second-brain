@@ -76,6 +76,18 @@ if (context) {
     }
   })();
 
+  (async () => {
+    try {
+      const url = await sb.url("picture");
+      const img = h("img", { src: url, alt: "The logo, by sb.url", width: 32, height: 32, style: "display: block; margin-top: 0.4rem" });
+      img.onload = () => mark("bytes", "passed", `a ${img.naturalWidth}x${img.naturalHeight} image, read a window at a time`, img);
+      img.onerror = () => mark("bytes", "failed", `the image at ${url} did not load`);
+      mark("bytes", "waiting", "loading the image", img);
+    } catch (error) {
+      mark("bytes", "failed", `${error.message}${error.code ? ` (${error.code})` : ""}`);
+    }
+  })();
+
   mark("tap", "waiting", "", h("button", {
     type: "button", onclick: (event) => mark("tap", "passed", `a ${event.pointerType || "click"} arrived`),
   }, "Tap here"));

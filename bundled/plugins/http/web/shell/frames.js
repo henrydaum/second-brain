@@ -13,7 +13,7 @@
 // (sb.on("changed")), at most once a second. A page that never starts, or whose plugin stops, is covered with a
 // note saying so; the page comes back by itself when its plugin runs again.
 
-import { call, frameKey, pageCall, pageError, pageStamp, pages, CallError } from "./api.js";
+import { call, frameKey, pageCall, pageError, pageStamp, pageUrl, pages, CallError } from "./api.js";
 import { crumbs } from "./bar.js";
 import { h } from "./dom.js";
 import * as events from "./events.js";
@@ -507,6 +507,8 @@ async function handle(b, method, params) {
         b.pending--;
       }
     }
+    case "sb/url":
+      return { url: (await pageUrl(b.plugin, b.page, String(params.name), params.arguments || {})).url };
     case "ui/open-link": {
       const url = String(params.url || "");
       if (/^\/(?!\/)/.test(url) && !/^\/api(\/|\?|#|$)/.test(url)) {
