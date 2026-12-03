@@ -539,9 +539,9 @@ Because a page is plain files in a fixed shape, a weak model can write one. Beca
 
   Sync is tier 3. Its backend is the `agent` plugin's `kind="page"` methods, and its live replies come through `sb.stream`. Files open in the file viewer panel.
 - **Settings** (the http plugin's): grouped rows, with sub-pages for complex settings such as models and providers. The old settings dialog becomes a page.
-- **File viewer** (the `files` plugin's): any modality: text, code, markdown with preview, image, audio, video, PDF. Also works as a panel. The old `file-view.tsx` is the reference for each type.
-
-  - **Later: watching the agent work.** An open file viewer updates live while the agent edits that file. The http plugin already observes `fs.*` and `proc.run` for hot reload, and passes along changes to any file an open viewer is showing.
+- **File viewer** (its own plugin, `viewer`): any modality: text, code, markdown with preview, image, audio, video, PDF. Also works as a panel. The old `file-view.tsx` is the reference for each type.
+  - **Built (2026-12-03)**, as the bundled `viewer` plugin at `/viewer/view?path=...`: text and code (coloured, numbered, wrap on a switch; the first 2 MiB of a longer file, said so), Markdown (drawn or as source; links to other files open in the viewer, pictures beside it load through `sb.url`), images (fitted or at their own size), audio and video (seeking through `sb.url`'s ranges), and a download for the rest. Text is UTF-8, UTF-16 with a mark, or cp1252. Code and Markdown went into the kit (`code.js`, `markdown.js`) for the chat to share; the frame sandbox gained `allow-downloads`. **Watching the agent work** is built too: the viewer observes `fs.*` and `proc.run` itself and a page follows its file through a shared stream (`follow`), and an edit made outside Second Brain shows when the tab comes back into view.
+  - **Not yet:** PDF (frames allow no `<object>` or nested frame, so it needs a renderer of its own, such as pdf.js loaded only for a PDF), CSV as a table, JSON as a tree, and HTML shown drawn (it shows as code).
 - **Workspace** (the `files` plugin's): browse the agent's workspace with an address bar, open files, and "mention in chat" (`sb.say`, which goes to the right chat page). Also works as a panel inside any chat page.
 - **History** (the `vcs` plugin): checkpoints matched to agent messages, diffs over time, restore.
 - **Store:** discover and install plugins.

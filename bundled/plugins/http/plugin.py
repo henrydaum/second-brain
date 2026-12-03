@@ -170,7 +170,7 @@ SHELL_CSP = ("default-src 'self'; img-src 'self' data: blob:; frame-src 'self'; 
              "form-action 'none'; frame-ancestors 'self'")
 # A page's frame (and a page file opened on its own): an opaque origin, its own folder and the shell's sb.js to load
 # from, and no network at all: everything goes through sb.js, to the shell, to the kernel.
-FRAME_CSP = ("sandbox allow-scripts allow-forms; default-src 'none'; script-src 'self' 'unsafe-inline'; "
+FRAME_CSP = ("sandbox allow-scripts allow-forms allow-downloads; default-src 'none'; script-src 'self' 'unsafe-inline'; "
              "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; "
              "font-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'; "
              "frame-ancestors 'self'")

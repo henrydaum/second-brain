@@ -3,14 +3,14 @@
 // so are the kit's, until v1 is settled (then they never change, and the cache alone answers them: KIT_SETTLED);
 // /api and pages' own files are never touched,
 // and neither is a page's frame (an opaque origin this worker does not serve).
-const VERSION = "sb-shell-12";
+const VERSION = "sb-shell-13";
 const KIT_SETTLED = false;
 const SHELL = [
   "/", "/manifest.webmanifest", "/favicon.ico", "/icon.png", "/kit/v1/fonts/jetbrains-mono-400.woff2",
   "/kit/v1/fonts/jetbrains-mono-600.woff2", "/shell/shell.css", "/shell/main.js", "/shell/bar.js", "/shell/dom.js", "/shell/api.js", "/shell/events.js", "/shell/router.js", "/shell/keep.js",
   "/shell/dialogs.js", "/shell/picker.js", "/shell/notices.js", "/shell/home.js", "/shell/scheme.js", "/shell/commands.js",
   "/kit/v1/dom.js", "/kit/v1/form.js", "/kit/v1/form.css", "/kit/v1/base.css", "/kit/v1/tokens.css",
-  "/kit/v1/ui.css", "/kit/v1/ui.js", "/kit/v1/icons.js", "/kit/v1/preact.js",
+  "/kit/v1/ui.css", "/kit/v1/ui.js", "/kit/v1/icons.js", "/kit/v1/preact.js", "/kit/v1/code.js", "/kit/v1/markdown.js",
   "/shell/frames.js", "/shell/frame.html", "/shell/sb.js", "/shell/streams.js",
 ];
 

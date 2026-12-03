@@ -229,8 +229,16 @@
       if (to) to.scrollIntoView();
       else if (!id || id.toLowerCase() === "top") scrollTo(0, 0);
     } else if (href.charAt(0) === "?") {
+      // This page at another address. In the shell's view it goes as a crumb does, so a page that listens is told
+      // (sb.on("address")) and one that doesn't is loaded there; a popup has no address, so its page is only told.
       event.preventDefault();
-      request("sb/go", { search: href.split("#")[0], replace: false });
+      var search = href.split("#")[0];
+      ready.then(function (context) {
+        if (context.displayMode !== "popup") return request("ui/open-link", { url: context.url.path + search });
+        return request("sb/go", { search: search, replace: false }).then(function () {
+          (listeners.address || []).slice().forEach(function (fn) { fn({ type: "address", search: search }); });
+        });
+      });
     } else if (!/^[a-z][a-z0-9+.-]*:/i.test(href)) {
       event.preventDefault();
       ready.then(function (context) {

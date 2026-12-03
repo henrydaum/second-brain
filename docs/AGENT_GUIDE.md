@@ -275,8 +275,13 @@ Things to know about this harness:
   The kit's look is Blocky: all mono, square, hard lines.
   `<html data-look="round">` gives a page the other, softer one (round
   corners, a sans face), for variety (a chat's bubbles). The kit
-  also has `h()` (`/kit/v1/dom.js`) and fields drawn from a settings
-  schema (`/kit/v1/form.js`). The http plugin's own Settings page
+  also has `h()` (`/kit/v1/dom.js`), fields drawn from a settings
+  schema (`/kit/v1/form.js`), and two modules for pages that show
+  writing: `Code` in `/kit/v1/code.js` (`<${Code} text=${source}
+  lang=${languageOf("a.py")} />` in an html template: coloured, with line
+  numbers) and `Markdown` in `/kit/v1/markdown.js` (`<${Markdown}
+  text=${reply} />`: drawn as elements, so what a model wrote can
+  never run). The http plugin's own Settings page
   (`bundled/plugins/http/pages/settings/`) is one to read. Home lists a
   new page at once, and a person viewing a page you edit is offered a
   reload. A page that shows data reads it again in
@@ -290,6 +295,14 @@ Things to know about this harness:
   it stops using refuses requests until a reload or restart frees it. To reach it from another device, the person puts a proxy in
   front (`tailscale serve`) and sets `http.public_url` and
   `http.secret_token`: a request through the proxy must carry the token.
+- The bundled `viewer` plugin shows one file in the web front end, as
+  what it is: text and code coloured, Markdown drawn (its links to other
+  files open in the viewer), images, audio and video, and a download for
+  anything else. Its page is `/viewer/view?path=<path>` (relative paths
+  are in the workspace), so to show a file from a page of yours, link to
+  it or open it over yours:
+  `sb.panel("/viewer/view?path=" + encodeURIComponent(path))`. It reads
+  the file again when it changes. Viewing never asks: reading is free.
 - The bundled `files` plugin keeps which files each of your turns changed:
   every `fs` write, move and delete, and the files a command named and
   changed (`run_command` says them on its `changed:` line), and the files your

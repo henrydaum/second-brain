@@ -5,6 +5,8 @@ import {
   html, mount, useState, useEffect, Page, Section, Stack, Cluster, Card, List, Row, Button, IconButton, Field, Select,
   Switch, Tabs, Menu, Collapsible, Pill, Callout, Empty, Spinner, Icon, useCall, useKept, useAddress,
 } from "/kit/v1/ui.js";
+import { Code } from "/kit/v1/code.js";
+import { Markdown } from "/kit/v1/markdown.js";
 
 const LOOKS = [{ id: "blocky", label: "Blocky" }, { id: "round", label: "Round" }];
 const COLOURS = ["bg", "card", "surface", "fg", "muted", "line", "accent", "accent-fg", "bad", "caution", "notice"];
@@ -50,6 +52,7 @@ function App() {
     <${Fields} />
     <${Lists} />
     <${Status} />
+    <${Writing} />
     <${Live} />
   <//>`;
 }
@@ -154,6 +157,45 @@ function Status() {
       <${Callout} tone="caution" title="Careful">This one warns.<//>
       <${Callout} tone="bad" title="That failed">The kernel's words for what went wrong go here.<//>
       <${Empty} title="Nothing here yet" action=${html`<${Button} icon="plus" variant="secondary">Add one<//>`}>An empty list says what would be in it.<//>
+    <//>
+  <//>`;
+}
+
+// Code and Markdown: modules of their own (code.js, markdown.js), loaded only by the pages that import them.
+const SAMPLE_CODE = `from kernel import Plugin, capability
+
+class Notes(Plugin):
+    """Notes, kept in a file."""
+    name = "notes"
+
+    @capability("notes", kind="page")
+    def recent(self, sdk, limit: int = 20) -> list:
+        return sdk.fs.read("notes.md").splitlines()[-limit:]   # the newest last
+`;
+const SAMPLE_MARKDOWN = `Markdown is **drawn**, never run: <b>this</b> stays text. A list:
+
+1. a step with \`code\`
+2. a [link to Settings](/settings), and a [task list](#):
+   - [x] done
+   - [ ] to do
+
+> A quote.
+
+| Look | Corners |
+|:-----|--------:|
+| Blocky | 0 |
+| Round | 1 |
+
+\`\`\`js
+sb.panel("/viewer/view?path=notes.md");
+\`\`\``;
+
+function Writing() {
+  const [wrap, setWrap] = useState(false);
+  return html`<${Section} title="Code and Markdown" actions=${html`<${Switch} checked=${wrap} onChange=${setWrap} label="Wrap" />`}>
+    <${Stack} gap="1rem">
+      <${Code} text=${SAMPLE_CODE} lang="python" wrap=${wrap} />
+      <${Card}><${Markdown} text=${SAMPLE_MARKDOWN} /><//>
     <//>
   <//>`;
 }

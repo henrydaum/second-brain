@@ -107,7 +107,7 @@ async function fill(b) {
   b.title = (title && title[1].trim()) || b.page;
   b.html = prepare(html, key.base);
   b.frame = h("iframe", { class: b.where === "page" ? "page-frame" : "popup-frame", src: "/shell/frame.html",
-    sandbox: "allow-scripts allow-forms", title: b.title });
+    sandbox: "allow-scripts allow-forms allow-downloads", title: b.title });
   boxes.add(b);
   b.startTimer = setTimeout(() => {
     if (!b.started && boxes.has(b)) {

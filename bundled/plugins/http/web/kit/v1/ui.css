@@ -251,3 +251,47 @@ button.sb-row-main:active:not(:disabled) { scale: none; }
 }
 @keyframes sb-line { to { translate: 0 -4em; } }
 @media (prefers-reduced-motion: reduce) { :root:not([data-look="round"]) .sb-spinner::before { animation-duration: 1.6s; } }
+
+/* Code (code.js): numbers in a gutter drawn by CSS (so copying takes none), which stays put as a long line scrolls. */
+.sb-code { tab-size: 4; }
+.sb-code.sb-wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+.sb-code.sb-numbered { padding-left: 0; }
+.sb-code .sb-line { display: block; min-height: 1lh; padding-left: calc(var(--sb-gutter) + 1.25ch); }
+.sb-code .sb-line::before {
+  counter-increment: sb-line;
+  content: counter(sb-line);
+  position: sticky;
+  left: 0;
+  display: inline-block;
+  width: var(--sb-gutter);
+  margin-left: calc(-1 * (var(--sb-gutter) + 1.25ch));
+  margin-right: 1.25ch;
+  padding-right: 0.5ch;
+  text-align: right;
+  color: var(--sb-muted);
+  background: var(--sb-surface);
+  user-select: none;
+}
+.sb-tok-comment { color: var(--sb-code-comment); font-style: italic; }
+.sb-tok-keyword { color: var(--sb-code-keyword); font-weight: 600; }
+.sb-tok-string { color: var(--sb-code-string); }
+.sb-tok-number, .sb-tok-literal { color: var(--sb-code-number); }
+.sb-tok-function { color: var(--sb-code-function); }
+.sb-tok-type { color: var(--sb-code-type); }
+.sb-tok-property { color: var(--sb-code-property); }
+.sb-tok-meta { color: var(--sb-code-meta); }
+.sb-tok-added { color: var(--sb-code-added); }
+.sb-tok-removed { color: var(--sb-code-removed); }
+
+/* Markdown (markdown.js): the base sheet draws the elements; this is only what Markdown adds. */
+.sb-markdown > :first-child { margin-top: 0; }
+.sb-markdown > :last-child { margin-bottom: 0; }
+.sb-markdown h1, .sb-markdown h2, .sb-markdown h3, .sb-markdown h4 { margin: 1.5em 0 0.5em; scroll-margin-top: 1rem; }
+.sb-markdown h5, .sb-markdown h6 { margin: 1.25em 0 0.5em; font-size: var(--sb-text); }
+.sb-markdown li > ul, .sb-markdown li > ol { margin-bottom: 0; }
+.sb-markdown li.sb-task { list-style: none; }
+.sb-markdown li.sb-task > input { margin: 0 0.4em 0 -1.25rem; vertical-align: -0.1em; }
+.sb-markdown hr { margin: 1.5rem 0; border: 0; border-top: var(--sb-hairline) solid var(--sb-line); }
+.sb-markdown img { height: auto; }
+.sb-md-table { margin: 0 0 0.75rem; overflow-x: auto; }
+.sb-md-image-wait { color: var(--sb-muted); }

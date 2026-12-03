@@ -81,6 +81,19 @@
     --sb-focus-halo: light-dark(color-mix(in srgb, var(--sb-tint) 12%, transparent), color-mix(in srgb, var(--sb-tint) 5%, transparent));
     --sb-divider: color-mix(in srgb, var(--sb-fg) 10%, transparent);   /* a hairline is a fraction of the text */
 
+    /* Code (code.js): mostly the text's own colour, with two of the three hues for strings and numbers, so code
+       reads as the rest of the kit does. Darkened toward the text, to read on --sb-surface. */
+    --sb-code-comment: var(--sb-muted);
+    --sb-code-keyword: var(--sb-fg);
+    --sb-code-string: color-mix(in oklch, var(--sb-notice) 70%, var(--sb-fg));
+    --sb-code-number: color-mix(in oklch, var(--sb-caution) 80%, var(--sb-fg));
+    --sb-code-function: var(--sb-fg);
+    --sb-code-type: color-mix(in oklch, var(--sb-fg) 75%, var(--sb-muted));
+    --sb-code-property: color-mix(in oklch, var(--sb-fg) 70%, var(--sb-muted));
+    --sb-code-meta: var(--sb-muted);
+    --sb-code-added: light-dark(oklch(0.52 0.14 150), oklch(0.78 0.15 150));
+    --sb-code-removed: var(--sb-bad);
+
   }
 
   /* Blocky, the kit's default look: one mono font, square corners, hard lines, no shadows, headings in capitals, and
