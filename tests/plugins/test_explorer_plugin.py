@@ -2,7 +2,8 @@
 
 Plugin tests (see tests/README.md): a folder lists folders first, says its parent up to the top of the drive, and
 says when a path is a file; a search finds names in every folder below; and a page following a folder is told at
-once when Second Brain makes a file in it, and not about another folder.
+once when Second Brain makes a file in it, and not about another folder. The page's file operations never replace
+anything unasked, an upload lands whole, and a batch stops at the first "no".
 """
 import socket
 import threading
@@ -71,6 +72,9 @@ def test_a_folder_lists_folders_first_and_knows_its_parent(life):
     while call(life, "explorer.folder", top)["parent"]:                                     # up to the top of the drive
         top = call(life, "explorer.folder", top)["parent"]
     assert call(life, "explorer.folder", top)["parent"] == ""
+    places = call(life, "explorer.drives")                                                   # the workspace, then drives
+    assert places[0] == {"name": "Workspace", "path": workspace["path"]} and top in [p["path"] for p in places[1:]]
+    assert call(life, "explorer.folder", top)["name"] in ("/", top.rstrip("\\"))            # C:\ is "C:"
     assert call(life, "explorer.folder", "work/b.txt")["file"] is True
     with pytest.raises(Exception) as missing:
         call(life, "explorer.folder", "no/such/folder")
@@ -100,3 +104,66 @@ def test_follow_hears_a_new_file_in_the_folder_at_once(life):
     t.join(5)
     assert got["batch"]["items"] == [{"changed": True}] and time.monotonic() - started < 2
     call(life, "stream.close", handle)
+
+
+def names(life, folder):
+    return [e["name"] for e in call(life, "explorer.folder", folder)["entries"]]
+
+
+def test_the_page_makes_renames_moves_copies_and_deletes_and_never_replaces_unasked(life):
+    call(life, "fs.write", "box/a.txt", "a")
+    call(life, "fs.write", "box/b.txt", "b")
+    call(life, "fs.write", "box/sub/b.txt", "the one already there")
+    box = call(life, "explorer.folder", "box")["path"]
+    made = call(life, "explorer.make_folder", box, "new one")
+    assert names(life, "box") == ["new one", "sub", "a.txt", "b.txt"]
+    with pytest.raises(Exception) as twice:
+        call(life, "explorer.make_folder", box, "new one")
+    assert getattr(twice.value, "code", "") == "exists"
+    for bad in ("", "..", "a/b", "what?", "dot."):
+        with pytest.raises(Exception) as refused:
+            call(life, "explorer.make_folder", box, bad)
+        assert getattr(refused.value, "code", "") == "invalid_argument", bad
+
+    renamed = call(life, "explorer.rename", made["path"], "News")
+    assert call(life, "explorer.rename", renamed["path"], "news")["path"].endswith("news")      # case alone
+    with pytest.raises(Exception) as taken:
+        call(life, "explorer.rename", f"{box}/a.txt", "b.txt")
+    assert getattr(taken.value, "code", "") == "exists"
+
+    sub = call(life, "explorer.folder", "box/sub")["path"]
+    copied = call(life, "explorer.move", [f"{box}/a.txt", f"{box}/b.txt"], sub, copy=True)
+    assert len(copied["done"]) == 1 and copied["skipped"] == [{"name": "b.txt", "why": "something of that name is there already"}]
+    assert call(life, "fs.read", "box/sub/b.txt") == "the one already there"                    # never replaced
+    moved = call(life, "explorer.move", [f"{box}/b.txt"], f"{box}/news")
+    assert len(moved["done"]) == 1 and not moved["stopped"]
+    gone = call(life, "explorer.delete", [f"{box}/news", f"{box}/a.txt"])
+    assert len(gone["done"]) == 2 and names(life, "box") == ["sub"]
+
+
+def test_an_upload_arrives_in_parts_and_replaces_only_when_told(life):
+    folder = call(life, "explorer.folder")["path"]
+    first = call(life, "explorer.upload", folder, "photo.bin", "AAEC", last=False)                # bytes 0 1 2
+    assert not call(life, "fs.exists", "photo.bin")                                               # not until whole
+    done = call(life, "explorer.upload", folder, "photo.bin", "AwQF", token=first["token"])     # bytes 3 4 5
+    assert call(life, "fs.read_bytes", done["path"]) == bytes(range(6))
+    with pytest.raises(Exception) as there:
+        call(life, "explorer.upload", folder, "photo.bin", "Bw==")
+    assert getattr(there.value, "code", "") == "exists"
+    call(life, "explorer.upload", folder, "photo.bin", "Bw==", replace=True)
+    assert call(life, "fs.read_bytes", "photo.bin") == b"\x07"
+    with pytest.raises(Exception) as over:
+        call(life, "explorer.upload", folder, "x.bin", "AA==", token="no-such-upload")
+    assert getattr(over.value, "code", "") == "not_found"
+
+
+def test_a_batch_stops_at_the_first_no(life, tmp_path):
+    outside = tmp_path / "outside"                                     # writing here asks; lockdown says no
+    outside.mkdir()
+    for name in ("one.txt", "two.txt"):
+        (outside / name).write_text("kept", encoding="utf-8")
+    store.write("settings", {**store.read("settings"), "kernel.approval_mode": "lockdown"})
+    got = call(life, "explorer.delete", [str(outside / "one.txt"), str(outside / "two.txt")])
+    assert got["stopped"] and got["done"] == [] and got["skipped"][1] == {"name": "two.txt", "why": "not tried"}
+    assert "lockdown" in got["skipped"][0]["why"]
+    assert sorted(p.name for p in outside.iterdir()) == ["one.txt", "two.txt"]

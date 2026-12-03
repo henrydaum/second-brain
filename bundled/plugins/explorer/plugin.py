@@ -10,16 +10,29 @@ Any page may open a folder here, with sb.open or as a popup with sb.panel:
 
 The page follows the folder: it reads it again when Second Brain changes something in it (heard after the fact,
 with @observe), and when the tab comes back into view. Listing is free, so browsing never asks.
+
+It also changes them: a new folder, a rename, moving or copying to another folder, deleting, and files uploaded from
+the person's device. Each is the person's own act, so it is free in the workspace and asks elsewhere, as any write
+does; a batch stops at the first "no" rather than asking again for every item. Nothing is ever replaced without
+being asked for: a move or copy onto a name already there is skipped, and an upload onto one is refused unless the
+page says to replace it. An upload arrives in parts into a scratch file, then is moved in place once whole, so it
+asks at most once however big it is.
 """
 
-from threading import Condition, Event
+import base64
+import secrets
+import time
+from threading import Condition, Event, Lock
 
-from kernel import Plugin, capability, observe, when_closed
+from kernel import Denied, Failed, Plugin, capability, observe, when_closed
 
 SHOWN = 5000                     # entries of one folder listed at most
 FOUND = 200                      # files a search below a folder gives at most
 HEARD = 256                      # changed paths remembered, for the pages following a folder
 WAIT = 30                        # seconds a follower waits before it looks whether it was closed
+PART = 2 * 1024 * 1024           # bytes of an upload in one call (as base64 it must fit a request's 4 MiB)
+UPLOAD_LIFE = 3600               # seconds an unfinished upload's scratch file is kept since its last part
+NOT_IN_NAMES = set('/\\<>:"|?*') # characters a file's name can't hold (on Windows; a slash nowhere)
 
 
 class Explorer(Plugin):
@@ -31,11 +44,15 @@ class Explorer(Plugin):
         self._count = 0                       # changes heard so far; a follower waits for this to move
         self._changed = []                    # [(count, folded folder the change was in)], the last HEARD
         self._closing = False
+        self._lock = Lock()
+        self._uploads = {}                    # token -> {"temp", "path", "at"}: uploads still arriving
 
     def on_unload(self, sdk):
         with self._heard:
             self._closing = True
             self._heard.notify_all()
+        for upload in self._uploads.values():
+            _quietly(sdk.fs.delete, upload["temp"])
 
     # --- what the page calls --------------------------------------------------------------------------------
 
@@ -46,12 +63,29 @@ class Explorer(Plugin):
         is the agent's workspace. A path that is a file gives {path, name, parent, file: true}. Raises not_found."""
         info = sdk.fs.stat(path or ".")
         here = info["path"]
-        top = {"path": here, "name": info["name"] or here, "parent": _parent(here)}
+        top = {"path": here, "name": info["name"] or here.rstrip("\\/") or here, "parent": _parent(here)}   # Z:\ is "Z:"
         if not info["is_dir"]:
             return {**top, "file": True}
         got = sdk.fs.list(here, details=True, limit=SHOWN)
         entries = sorted((_entry(e) for e in got["entries"]), key=lambda e: (not e["folder"], e["name"].casefold()))
         return {**top, "entries": entries, "more": got["truncated"]}
+
+    @capability("explorer", kind="page")
+    def drives(self, sdk) -> list:
+        """The places to start from: the workspace, then each drive ([{name, path}]). On Windows, every drive letter
+        that answers (C:\\, Z:\\); elsewhere /, and what is under /Volumes (a Mac's disks)."""
+        workspace = sdk.fs.stat(".")["path"]
+        places = [{"name": "Workspace", "path": workspace}]
+        if len(workspace) > 1 and workspace[1] == ":":
+            for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+                if sdk.fs.exists(f"{letter}:\\"):
+                    places.append({"name": f"{letter}:", "path": f"{letter}:\\"})
+            return places
+        places.append({"name": "/", "path": "/"})
+        if sdk.fs.exists("/Volumes"):
+            places += [{"name": e["name"], "path": e["path"]}
+                       for e in sdk.fs.list("/Volumes", details=True)["entries"] if e["is_dir"]]
+        return places
 
     @capability("explorer", kind="page")
     def find(self, sdk, path: str, name: str) -> dict:
@@ -97,6 +131,115 @@ class Explorer(Plugin):
             if want in news:
                 yield {"changed": True}
 
+    # --- what the page changes -------------------------------------------------------------------------------
+
+    @capability("explorer", kind="page")
+    def make_folder(self, sdk, folder: str, name: str) -> dict:
+        """A new, empty folder 'name' in 'folder': {path}. Refused (exists) if something has that name already."""
+        path = _join(sdk.fs.stat(folder)["path"], _name(name))
+        sdk.fs.mkdir(path, exist_ok=False)
+        return {"path": path}
+
+    @capability("explorer", kind="page")
+    def rename(self, sdk, path: str, name: str) -> dict:
+        """Give a file or folder a new name in the same folder: {path}. Refused (exists) if something else there
+        has that name already. A change of case alone works too (README.md to readme.md)."""
+        here = sdk.fs.stat(path)["path"]
+        new = _join(_parent(here), _name(name))
+        if new == here:
+            return {"path": here}
+        if _fold(new) == _fold(here):            # case alone: the disk calls them one file, so by way of another name
+            step = f"{new}.renaming-{secrets.token_hex(4)}"
+            sdk.fs.move(here, step)
+            sdk.fs.move(step, new)
+            return {"path": new}
+        if sdk.fs.exists(new):
+            raise Failed(f"there is already something called {_base(new)} here", "exists")
+        sdk.fs.move(here, new)
+        return {"path": new}
+
+    @capability("explorer", kind="page")
+    def move(self, sdk, paths: list, folder: str, copy: bool = False) -> dict:
+        """Move (or copy) files and folders into 'folder', each keeping its name: {done: [new paths], skipped:
+        [{name, why}], stopped}. One whose name is in the folder already is skipped, never replaced. stopped is
+        true when the person said no, and the rest were not tried."""
+        target = sdk.fs.stat(folder)
+        if not target["is_dir"]:
+            raise Failed(f"{target['name']} is a file, not a folder", "invalid_argument")
+        return self._each(sdk, paths, lambda p: self._move_one(sdk, p, target["path"], copy))
+
+    @capability("explorer", kind="page")
+    def delete(self, sdk, paths: list) -> dict:
+        """Delete files and folders (a folder with everything in it), for good: {done, skipped, stopped}, as move."""
+        return self._each(sdk, paths, lambda p: sdk.fs.delete(p)["path"])
+
+    @capability("explorer", kind="page")
+    def upload(self, sdk, folder: str, name: str, data: str, token: str = "", last: bool = True,
+               replace: bool = False) -> dict:
+        """One part of a file from the person's device, as base64 (2 MiB of the file at most). The first part
+        (no token) names the folder and the file, and is refused (exists) if something has that name there, unless
+        replace; it is answered {token}, which the other parts carry. The last part (last=True) puts the file in
+        place: {path}. A file of one part is both."""
+        try:
+            chunk = base64.b64decode(data, validate=True)
+        except ValueError:
+            raise Failed("an upload's data is base64", "invalid_argument") from None
+        if len(chunk) > PART:
+            raise Failed(f"an upload comes {PART} bytes at a time at most", "too_large")
+        with self._lock:
+            for old, upload in list(self._uploads.items()):          # ones a page gave up on: their scratch goes
+                if time.time() - upload["at"] > UPLOAD_LIFE:
+                    del self._uploads[old]
+                    _quietly(sdk.fs.delete, upload["temp"])
+            upload = self._uploads.get(token) if token else None
+        if token and upload is None:
+            raise Failed("that upload is over or was given up; start it again", "not_found")
+        if upload is None:
+            path = _join(sdk.fs.stat(folder)["path"], _name(name))
+            if sdk.fs.exists(path) and (not replace or sdk.fs.stat(path)["is_dir"]):
+                raise Failed(f"there is already something called {_base(path)} here", "exists")
+            upload = {"temp": sdk.fs.temp(), "path": path, "at": time.time()}
+            token = secrets.token_hex(8)
+            sdk.fs.write_bytes(upload["temp"], chunk)
+        else:
+            sdk.fs.write_bytes(upload["temp"], chunk, mode="append")
+        upload["at"] = time.time()
+        if not last:
+            with self._lock:
+                self._uploads[token] = upload
+            return {"token": token}
+        with self._lock:
+            self._uploads.pop(token, None)
+        try:
+            sdk.fs.move(upload["temp"], upload["path"])
+        except Failed:
+            _quietly(sdk.fs.delete, upload["temp"])
+            raise
+        return {"path": upload["path"]}
+
+    def _move_one(self, sdk, path, folder, copy):
+        new = _join(folder, _base(path))
+        if _fold(new) == _fold(path):
+            raise Failed("it is in that folder already", "exists")
+        if sdk.fs.exists(new):
+            raise Failed("something of that name is there already", "exists")
+        return sdk.fs.move(path, new, copy=copy)["dst"]
+
+    def _each(self, sdk, paths, act):
+        """act(path) for each path, gathering what was done and why the others weren't; the first refusal by the
+        person stops the rest, so a batch asks once, not once per item."""
+        done, skipped = [], []
+        for i, path in enumerate(paths):
+            try:
+                done.append(act(str(path)))
+            except Denied as e:
+                skipped.append({"name": _base(str(path)), "why": _said(e)})
+                skipped += [{"name": _base(str(p)), "why": "not tried"} for p in paths[i + 1:]]
+                return {"done": done, "skipped": skipped, "stopped": True}
+            except Failed as e:
+                skipped.append({"name": _base(str(path)), "why": _said(e)})
+        return {"done": done, "skipped": skipped, "stopped": False}
+
     # --- hearing ---------------------------------------------------------------------------------------------
 
     @observe("fs.write", "fs.write_bytes", "fs.move", "fs.delete", "fs.mkdir", "proc.run")
@@ -136,6 +279,43 @@ def _parent(path):
         return ""
     head = trimmed[:cut]
     return trimmed[:cut + 1] if not head or head.endswith(":") else head
+
+
+def _name(name):
+    """A new name for a file or folder, as typed, or refused (invalid_argument) with why."""
+    name = str(name).strip()
+    if not name or name in (".", ".."):
+        raise Failed("give it a name", "invalid_argument")
+    bad = sorted(NOT_IN_NAMES & set(name)) + (["a control character"] if any(ord(c) < 32 for c in name) else [])
+    if bad:
+        raise Failed(f"a name can't hold {' '.join(bad)}", "invalid_argument")
+    if name.endswith("."):
+        raise Failed("a name can't end in a dot", "invalid_argument")
+    return name
+
+
+def _join(folder, name):
+    """'name' in 'folder', with the folder's own kind of slash."""
+    slash = "\\" if "\\" in folder else "/"
+    return folder.rstrip("\\/") + slash + name
+
+
+def _base(path):
+    """The last part of a path: its file's or folder's name."""
+    return str(path).rstrip("\\/").replace("\\", "/").rsplit("/", 1)[-1]
+
+
+def _said(error):
+    """What a failure said, for a person."""
+    return getattr(error, "error", "") or str(error)
+
+
+def _quietly(act, *args):
+    """Do something that may fail without it mattering (tidying a scratch file)."""
+    try:
+        act(*args)
+    except Failed:
+        pass
 
 
 def _fold(path):

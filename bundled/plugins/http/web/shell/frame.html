@@ -2,7 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
 <title></title>
+<script>
+// Drawn in the shell's scheme (#light or #dark, from the shell) until the page arrives: a frame whose scheme differs
+// from the shell's is painted with an opaque canvas, a flash of white over the dark shell.
+if (/^#(light|dark)$/.test(location.hash)) document.documentElement.style.colorScheme = location.hash.slice(1);
+</script>
 </head>
 <body>
 <script>

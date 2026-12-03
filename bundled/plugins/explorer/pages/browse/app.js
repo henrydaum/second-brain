@@ -1,15 +1,20 @@
 // The file explorer: one folder, at ?path= (the agent's workspace with none). A folder opens here; a file opens in
 // the viewer plugin's page, over the list. It reads the folder again when Second Brain changes something in it (the
 // plugin's follow stream) and when the tab comes back into view.
+//
+// It changes them too: a new folder, rename, move and copy (to a folder the shell's picker gives), delete (asked
+// here first), and upload (a button, or files dropped on the page), a part at a time with its progress shown.
 
 import {
-  html, mount, useState, useEffect, Page, List, Row, Button, IconButton, Select, Switch, Callout, Empty, Spinner,
-  Icon, Cluster, useAddress, useKept, useCrumbs,
+  html, mount, useState, useEffect, useRef, Page, List, Button, IconButton, Select, Switch, Callout, Empty, Spinner,
+  Icon, Menu, Cluster, useAddress, useKept, useCrumbs,
 } from "/kit/v1/ui.js";
 
 const VIEWER = "/viewer/view?path=";
 const SORTS = [{ value: "name", label: "By name" }, { value: "newest", label: "Newest first" }, { value: "largest", label: "Largest first" }];
+const PART = 2 * 1024 * 1024;                      // bytes of an upload per call (the plugin's PART)
 const viewer = (path) => VIEWER + encodeURIComponent(path);
+const cls = (...names) => names.filter(Boolean).join(" ");
 
 function App() {
   const [params, go] = useAddress();
@@ -17,6 +22,8 @@ function App() {
   const [got, setGot] = useState(null);             // {path, data} or {path, error}: the last folder read
   const [again, setAgain] = useState(0);            // counts "read it again"
   const read = () => setAgain((n) => n + 1);
+  const [places, setPlaces] = useState([]);        // the workspace and the drives: found once, as the page opens
+  useEffect(() => { sb.call("drives").then(setPlaces, () => setPlaces([])); }, []);
 
   useEffect(() => {
     let live = true;
@@ -51,15 +58,22 @@ function App() {
       <//>
     <//>`;
   }
-  return html`<${Folder} here=${here} open=${open} read=${read} />`;
+  return html`<${Folder} here=${here} open=${open} read=${read} places=${places} />`;
 }
 
-function Folder({ here, open, read }) {
+function Folder({ here, open, read, places }) {
   const [filter, setFilter] = useState("");
   const [sort, setSort] = useKept("sort", "name");
   const [hidden, setHidden] = useKept("hidden", false);
   const [found, setFound] = useState(null);          // a search of every folder below: {name, data} or {name, error}
-  useEffect(() => { setFilter(""); setFound(null); }, [here.path]);
+  const [chosen, setChosen] = useState(() => new Set());   // paths ticked, for an act on several
+  const [naming, setNaming] = useState(null);        // "new" (a folder), or the path being renamed
+  const [doomed, setDoomed] = useState(null);        // paths to delete, once the person says so
+  const [status, setStatus] = useState(null);        // what the last act did: {busy} or {tone, title, lines}
+  const [uploads, setUploads] = useState([]);        // [{key, file, share, error, exists, path}]
+  const [dropping, setDropping] = useState(false);
+  const picker = useRef(null);
+  useEffect(() => { setFilter(""); setFound(null); setChosen(new Set()); setNaming(null); setDoomed(null); setStatus(null); setUploads([]); }, [here.path]);
 
   const text = filter.trim().toLowerCase();
   const shown = sorted(here.entries.filter((e) => (hidden || !e.name.startsWith("."))
@@ -67,7 +81,104 @@ function Folder({ here, open, read }) {
   const folders = here.entries.filter((e) => e.folder).length;
   const files = here.entries.length - folders;
 
+  // --- acts ---------------------------------------------------------------------------------------------------
+
+  // Run one act ("move 3 items"), say how it went, and read the folder again.
+  const act = async (busy, failed, work, said) => {
+    setStatus({ busy });
+    try {
+      setStatus(said(await work()));
+    } catch (error) {
+      setStatus({ tone: "bad", title: `Could not ${failed}`, lines: [error.message] });
+    }
+    setFound(null);
+    read();
+  };
+  const batch = (verb) => (r) => ({
+    tone: r.skipped.length ? "caution" : null,
+    title: r.skipped.length ? `${verb} ${r.done.length} of ${r.done.length + r.skipped.length}` : `${verb} ${count(r.done.length, "item")}`,
+    lines: r.skipped.map((s) => `${s.name}: ${s.why}`).concat(r.stopped ? ["You said no, so the rest were left alone."] : []),
+  });
+  const moveTo = async (paths, copy) => {
+    const folder = await sb.pick("folder", here.path);
+    if (!folder) return;
+    setChosen(new Set());
+    act(`${copy ? "Copying" : "Moving"} ${count(paths.length, "item")}...`, `${copy ? "copy" : "move"} ${count(paths.length, "item")}`,
+      () => sb.call("move", { paths, folder, copy }), batch(copy ? "Copied" : "Moved"));
+  };
+  const remove = (paths) => {
+    setDoomed(null);
+    setChosen(new Set());
+    act(`Deleting ${count(paths.length, "item")}...`, `delete ${count(paths.length, "item")}`, () => sb.call("delete", { paths }), batch("Deleted"));
+  };
+  const name = async (value) => {
+    const was = naming;
+    setNaming(null);
+    if (!value.trim() || (was !== "new" && value.trim() === baseName(was))) return;
+    if (was === "new") act("Making the folder...", "make the folder", () => sb.call("make_folder", { folder: here.path, name: value }),
+      (r) => ({ title: `Made ${baseName(r.path)}`, lines: [] }));
+    else act("Renaming...", "rename it", () => sb.call("rename", { path: was, name: value }),
+      (r) => ({ title: `Renamed to ${baseName(r.path)}`, lines: [] }));
+  };
+
+  // Upload files a part at a time, one after another; one whose name is here already waits for "Replace".
+  const send = async (item, replace = false) => {
+    const update = (change) => setUploads((all) => all.map((u) => (u.key === item.key ? { ...u, ...change } : u)));
+    update({ share: 0, error: null, exists: false });
+    let token = "";
+    let at = 0;
+    try {
+      do {
+        const part = item.file.slice(at, at + PART);
+        const data = await base64(part);
+        at += part.size;
+        const answer = await sb.call("upload", { folder: here.path, name: item.file.name, data, token, last: at >= item.file.size, replace });
+        token = answer.token || token;
+        update({ share: item.file.size ? at / item.file.size : 1, path: answer.path || null });
+      } while (at < item.file.size);
+    } catch (error) {
+      update(error.code === "exists" ? { exists: true, share: null } : { error: error.message, share: null });
+    }
+    read();
+  };
+  const upload = async (list) => {
+    const items = [...list].map((file, i) => ({ key: `${Date.now()}-${i}`, file, share: null }));
+    if (!items.length) return;
+    setUploads((all) => all.filter((u) => u.share !== 1).concat(items));
+    for (const item of items) await send(item);
+  };
+  // Files dropped anywhere on the page upload here (and never open in its place, as a browser does by itself).
+  const uploadNow = useRef(upload);
+  uploadNow.current = upload;
+  useEffect(() => {
+    const files = (e) => e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+    const over = (e) => { if (files(e)) { e.preventDefault(); setDropping(true); } };
+    const leave = (e) => { if (!e.relatedTarget) setDropping(false); };
+    const drop = (e) => { if (files(e)) { e.preventDefault(); setDropping(false); uploadNow.current(e.dataTransfer.files); } };
+    addEventListener("dragover", over);
+    addEventListener("dragleave", leave);
+    addEventListener("drop", drop);
+    return () => { removeEventListener("dragover", over); removeEventListener("dragleave", leave); removeEventListener("drop", drop); };
+  }, []);
+
+  // --- the list -----------------------------------------------------------------------------------------------
+
   const pick = (e) => (e.folder ? open(e.path) : sb.panel(viewer(e.path)));
+  const tick = (path) => setChosen((now) => {
+    const next = new Set(now);
+    if (next.has(path)) next.delete(path); else next.add(path);
+    return next;
+  });
+  const every = shown.length > 0 && shown.every((e) => chosen.has(e.path));
+  const menu = (e) => [
+    e.folder ? null : { label: "Open as a page", icon: "external", onClick: () => sb.open(viewer(e.path)) },
+    { label: "Rename", icon: "pencil", onClick: () => setNaming(e.path) },
+    { label: "Move to...", icon: "folder-input", onClick: () => moveTo([e.path], false) },
+    { label: "Copy to...", icon: "copy", onClick: () => moveTo([e.path], true) },
+    { label: "Delete", icon: "trash", danger: true, onClick: () => setDoomed([e.path]) },
+  ].filter(Boolean);
+  const rows = { chosen, tick, pick, menu, naming, name };
+
   const findBelow = async () => {
     if (!text) return;
     setFound({ name: filter.trim() });
@@ -88,52 +199,131 @@ function Folder({ here, open, read }) {
       setFound(null);
     }
   };
-  const goTo = async () => {
-    const chosen = await sb.pick("folder", here.path);
-    if (chosen) open(chosen);
-  };
 
   const actions = html`<${Cluster} gap="0.25rem">
     ${here.parent ? html`<${IconButton} icon="arrow-up" label="Up a folder" onClick=${() => open(here.parent)} />` : null}
     <${IconButton} icon="refresh" label="Read again" onClick=${read} />
-    <${IconButton} icon="search" label="Go to a folder" onClick=${goTo} />
+    ${places.length > 2 ? html`<${Menu} label="Drives" icon="hard-drive" items=${places.map((p, i) => ({
+      label: p.name, icon: i ? "hard-drive" : "folder", onClick: () => open(i ? p.path : "") }))} />` : null}
+    <${IconButton} icon="folder-plus" label="New folder" onClick=${() => setNaming("new")} />
+    <${IconButton} icon="upload" label="Upload files" onClick=${() => picker.current.click()} />
+    <input type="file" multiple hidden ref=${picker} onChange=${(e) => { upload(e.currentTarget.files); e.currentTarget.value = ""; }} />
   <//>`;
 
   return html`<${Page} title=${here.name} subtitle=${html`<span class="where">${here.path}</span>`} actions=${actions}>
+    ${dropping ? html`<div class="drop-here"><${Icon} name="upload" /> Drop to upload into ${here.name}</div>` : null}
     <div class="tools">
       <input type="search" class="filter" placeholder="Filter by name" value=${filter}
         onInput=${(e) => { setFilter(e.currentTarget.value); setFound(null); }} onKeyDown=${onKey} aria-label="Filter by name" />
       <${Select} options=${SORTS} value=${sort} onChange=${(e) => setSort(e.currentTarget.value)} aria-label="Sort" />
       <${Switch} checked=${hidden} onChange=${setHidden} label="Hidden" />
     </div>
-    <p class="count sb-muted">${count(folders, "folder")}, ${count(files, "file")}${here.more ? `: the first ${here.entries.length} are listed` : ""}${text ? `; ${shown.length} match` : ""}</p>
-    ${here.entries.length === 0 ? html`<${Empty} title="This folder is empty" />`
-      : shown.length === 0 ? html`<${Empty} title="Nothing here matches" action=${html`<${Button} variant="secondary" icon="search" onClick=${findBelow}>Look in every folder below<//>`} />`
-      : html`<${Entries} entries=${shown} pick=${pick} />`}
+    <${Status} status=${status} close=${() => setStatus(null)} />
+    <${Uploads} uploads=${uploads} send=${send} close=${() => setUploads([])} />
+    <p class="count sb-muted">
+      ${shown.length ? html`<label class="all"><input type="checkbox" checked=${every}
+        onChange=${() => setChosen(every ? new Set() : new Set(shown.map((e) => e.path)))} /> All</label>` : null}
+      ${count(folders, "folder")}, ${count(files, "file")}${here.more ? `: the first ${here.entries.length} are listed` : ""}${text ? `; ${shown.length} match` : ""}
+    </p>
+    ${naming === "new" ? html`<${List} class="entries"><li class="sb-row entry naming">
+        <span class="pick"></span><${Icon} name="folder" class="kind folder" />
+        <${NameField} value="" done=${name} label="The new folder's name" />
+      </li><//>` : null}
+    ${here.entries.length === 0 && naming !== "new" ? html`<${Empty} title="This folder is empty"
+        action=${html`<${Button} variant="secondary" icon="upload" onClick=${() => picker.current.click()}>Upload files<//>`}>
+        Drop files here, or upload them.<//>`
+      : shown.length === 0 && naming !== "new" ? html`<${Empty} title="Nothing here matches" action=${html`<${Button} variant="secondary" icon="search" onClick=${findBelow}>Look in every folder below<//>`} />`
+      : shown.length ? html`<${Entries} entries=${shown} ...${rows} />` : null}
     ${text && shown.length > 0 && !found ? html`<p><${Button} variant="ghost" size="sm" icon="search" onClick=${findBelow}>Look in every folder below for "${filter.trim()}"<//></p>` : null}
-    ${found ? html`<${Found} found=${found} pick=${pick} />` : null}
+    ${found ? html`<${Found} found=${found} rows=${rows} />` : null}
+    ${doomed ? html`<div class="bar-below danger" role="alertdialog" aria-label="Delete">
+        <span>Delete ${doomed.length === 1 ? baseName(doomed[0]) : count(doomed.length, "item")}${doomed.some(isFolder(here)) ? ", with everything in" : ""}? It can't be brought back.</span>
+        <${Cluster} gap="0.5rem"><${Button} variant="danger" icon="trash" onClick=${() => remove(doomed)}>Delete<//>
+          <${Button} variant="secondary" onClick=${() => setDoomed(null)}>Keep<//><//>
+      </div>`
+      : chosen.size ? html`<div class="bar-below">
+        <span>${count(chosen.size, "item")} chosen</span>
+        <${Cluster} gap="0.5rem">
+          <${Button} size="sm" variant="secondary" icon="folder-input" onClick=${() => moveTo([...chosen], false)}>Move to...<//>
+          <${Button} size="sm" variant="secondary" icon="copy" onClick=${() => moveTo([...chosen], true)}>Copy to...<//>
+          <${Button} size="sm" variant="danger" icon="trash" onClick=${() => setDoomed([...chosen])}>Delete<//>
+          <${IconButton} icon="x" label="Choose none" onClick=${() => setChosen(new Set())} />
+        <//>
+      </div>` : null}
   <//>`;
 }
 
-function Entries({ entries, pick, below }) {
+// Is this path one of the folder's folders (for "with everything in")?
+const isFolder = (here) => (path) => here.entries.some((e) => e.path === path && e.folder);
+
+function Entries({ entries, chosen, tick, pick, menu, naming, name, below }) {
   return html`<${List} class="entries">
-    ${entries.map((e) => html`<${Row} key=${e.path}
-      title=${html`<${Icon} name=${e.folder ? "folder" : "file"} class=${e.folder ? "kind folder" : "kind"} />${e.name}`}
-      detail=${below ? e.where || "." : null}
-      meta=${html`<span class="size">${e.folder ? "" : size(e.size)}</span><span class="when">${when(e.modified)}</span>`}
-      onClick=${() => pick(e)}
-      actions=${e.folder ? null : html`<${IconButton} icon="external" label="Open as a page" onClick=${() => sb.open(viewer(e.path))} />`} />`)}
+    ${entries.map((e) => html`<li key=${e.path} class=${cls("sb-row entry", chosen.has(e.path) && "sb-selected")}>
+      <input type="checkbox" class="pick" checked=${chosen.has(e.path)} onChange=${() => tick(e.path)} aria-label=${`Choose ${e.name}`} />
+      ${naming === e.path
+        ? html`<${Icon} name=${e.folder ? "folder" : "file"} class=${e.folder ? "kind folder" : "kind"} />
+            <${NameField} value=${e.name} done=${name} label=${`A new name for ${e.name}`} />`
+        : html`<button type="button" class="sb-row-main" onClick=${() => pick(e)}>
+            <span class="sb-row-text">
+              <span class="sb-row-title"><${Icon} name=${e.folder ? "folder" : "file"} class=${e.folder ? "kind folder" : "kind"} />${e.name}</span>
+              ${below ? html`<span class="sb-row-detail">${e.where || "."}</span>` : null}
+            </span>
+            <span class="sb-row-meta"><span class="size">${e.folder ? "" : size(e.size)}</span><span class="when">${when(e.modified)}</span></span>
+          </button>`}
+      <span class="sb-actions"><${Menu} label=${`More for ${e.name}`} items=${menu(e)} /></span>
+    </li>`)}
   <//>`;
 }
 
-function Found({ found, pick }) {
+// A name being typed: Enter keeps it, Escape or leaving the field drops it. The name is chosen, not its extension.
+function NameField({ value, done, label }) {
+  const field = useRef(null);
+  useEffect(() => {
+    const f = field.current;
+    f.focus();
+    const dot = value.lastIndexOf(".");
+    f.setSelectionRange(0, dot > 0 ? dot : value.length);
+  }, []);
+  const keys = (e) => {
+    if (e.key === "Enter") { e.preventDefault(); done(e.currentTarget.value); }
+    else if (e.key === "Escape") { e.preventDefault(); done(""); }
+  };
+  return html`<input class="name-field" ref=${field} value=${value} aria-label=${label} onKeyDown=${keys} onBlur=${() => done("")} />`;
+}
+
+function Status({ status, close }) {
+  if (!status) return null;
+  if (status.busy) return html`<p class="status sb-muted"><${Spinner} /> ${status.busy}</p>`;
+  return html`<div class="status">
+    <${Callout} tone=${status.tone} title=${status.title}>${status.lines.map((l) => html`<div>${l}</div>`)}<//>
+    <${IconButton} icon="x" label="Dismiss" onClick=${close} />
+  </div>`;
+}
+
+function Uploads({ uploads, send, close }) {
+  if (!uploads.length) return null;
+  const busy = uploads.some((u) => u.share !== null && u.share < 1);
+  return html`<div class="uploads">
+    <div class="uploads-head"><h2 class="sb-eyebrow">Uploads</h2>${busy ? null : html`<${IconButton} icon="x" label="Dismiss" onClick=${close} />`}</div>
+    ${uploads.map((u) => html`<div class="upload" key=${u.key}>
+      <span class="upload-name">${u.file.name}</span>
+      ${u.exists ? html`<span class="upload-said">is here already
+          <${Button} size="sm" variant="secondary" onClick=${() => send(u, true)}>Replace it<//></span>`
+        : u.error ? html`<span class="upload-said sb-problem">${u.error}</span>`
+        : u.share === 1 ? html`<span class="upload-said">${size(u.file.size)}, done</span>`
+        : html`<progress max="1" value=${u.share || 0}></progress>`}
+    </div>`)}
+  </div>`;
+}
+
+function Found({ found, rows }) {
   const title = `Every folder below, for "${found.name}"`;
   if (found.error) return html`<section class="found"><h2 class="sb-eyebrow">${title}</h2><${Callout} tone="bad" title="Could not look">${found.error.message}<//></section>`;
   if (!found.data) return html`<section class="found"><h2 class="sb-eyebrow">${title}</h2><${Spinner} /></section>`;
   const { entries, more } = found.data;
   return html`<section class="found">
     <h2 class="sb-eyebrow">${title}</h2>
-    ${entries.length ? html`<${Entries} entries=${entries} pick=${pick} below=${true} />` : html`<${Empty} title="Nothing below matches" />`}
+    ${entries.length ? html`<${Entries} entries=${entries} ...${rows} below=${true} />` : html`<${Empty} title="Nothing below matches" />`}
     ${more ? html`<p class="sb-muted">The first ${entries.length} are listed; there may be more.</p>` : null}
   </section>`;
 }
@@ -150,6 +340,16 @@ function useFollow(path, changed) {
     document.addEventListener("visibilitychange", seen);
     return () => { items.return(); document.removeEventListener("visibilitychange", seen); };
   }, [path]);
+}
+
+// A part of a file as base64, for the plugin.
+function base64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).slice(String(reader.result).indexOf(",") + 1));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
 }
 
 // --- paths and words -----------------------------------------------------------------------------------------

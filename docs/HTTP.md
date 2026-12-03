@@ -60,7 +60,7 @@ All are under `bundled/plugins/http/`.
 | `web/shell/events.js` | the browser's one event stream: the Web Lock, the BroadcastChannel, snapshots, deduplication, takeover. |
 | `web/shell/router.js` | History API routing. Links inside the app never reload it. `mark()` changes the address without drawing (`sb.go`). |
 | `web/shell/frames.js` | pages and popups: frame keys, `prepare()` (puts `sb.js` and a `<base>` into the page's HTML), what a frame may ask (`handle()`), "changed" notices, covers, the "was updated" offer. |
-| `web/shell/frame.html` | the document every frame starts as. It takes one message from the shell, the page's HTML, and becomes that page. |
+| `web/shell/frame.html` | the document every frame starts as. It takes one message from the shell, the page's HTML, and becomes that page. Until then it is drawn in the shell's scheme (`#light` or `#dark` on its address), so a page opening in the dark doesn't flash white. |
 | `web/shell/sb.js` | runs inside every page. It is the page's API (§4). |
 | `web/shell/streams.js` | pages' streams on this browser: open, route items, claim them after a reconnect (and are sent what they missed), leave them when the tab closes, "interrupted". |
 | `web/shell/dialogs.js` | the kernel's dialogs, drawn from their schema, with drafts kept on the device. Like the path picker and a popup's frame, drawn as the bar is (square, black on white or white on black, JetBrains Mono), so what the shell asks never looks like part of a page. |

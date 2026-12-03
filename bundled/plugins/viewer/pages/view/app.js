@@ -13,6 +13,8 @@ function App() {
   const path = params.get("path") || "";
   const [info, setInfo] = useState(null);           // {data} or {error}, for this path
   const [again, setAgain] = useState(0);            // counts "read it again"
+  const [popup, setPopup] = useState(false);        // over another page (the explorer's list): no picker of its own
+  useEffect(() => { sb.ready().then((context) => setPopup(context.displayMode === "popup")); }, []);
   const read = () => setAgain((n) => n + 1);
 
   useEffect(() => {
@@ -46,11 +48,11 @@ function App() {
       <${Callout} tone="bad" title=${gone ? "There is no file here" : "Could not read it"}>${gone ? path : info.error.message}<//>
     <//>`;
   }
-  return html`<${Viewer} file=${file} pick=${pick} read=${read} />`;
+  return html`<${Viewer} file=${file} pick=${pick} read=${read} popup=${popup} />`;
 }
 
 // One file, by kind. Text is read here; everything else the browser reads, at an sb.url address.
-function Viewer({ file, pick, read }) {
+function Viewer({ file, pick, read, popup }) {
   const [view, setView] = useKept("view", "drawn");         // drawn or source, for Markdown and SVG
   const [wrap, setWrap] = useKept("wrap", false);
   const url = useUrl(file);
@@ -64,7 +66,9 @@ function Viewer({ file, pick, read }) {
     ${asText ? html`<${IconButton} icon="wrap" label=${wrap ? "Don't wrap lines" : "Wrap lines"} aria-pressed=${wrap} onClick=${() => setWrap(!wrap)} />` : null}
     <${IconButton} icon="refresh" label="Read again" onClick=${read} />
     ${url ? html`<a class="sb-btn sb-ghost sb-icon-btn" href=${url} download=${file.name} title="Download" aria-label="Download"><${Icon} name="download" /></a>` : null}
-    <${IconButton} icon="folder" label="Open another file" onClick=${pick} />`;
+    ${popup
+      ? html`<${IconButton} icon="external" label="Show in viewer" onClick=${() => sb.open(`/viewer/view?path=${encodeURIComponent(file.path)}`)} />`
+      : html`<${IconButton} icon="folder" label="Open another file" onClick=${pick} />`}`;
 
   let body;
   if (asText) body = html`<${TextFile} file=${file} wrap=${wrap} />`;
