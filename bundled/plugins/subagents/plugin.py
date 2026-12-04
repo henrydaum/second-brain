@@ -20,9 +20,10 @@ The agent and its tasks talk only through tools, so nothing echoes back and fort
     is woken: a running turn takes it in, an idle one starts a turn (several reports wake one turn);
   - message_task sends the task more words (a reply, a correction), which wakes it again;
   - end_task stops it; finish_task (the task's own) stops it with its final report.
-A turn the person asked for (they messaged the task themselves) is theirs: its answer stays in the task
-unless they send it back (report). Anything said to a paused or stopped task sets it going again: a
-message is how it is unpaused.
+A turn the person asked for (they messaged the task themselves) is theirs: its answer stays in the task,
+even when the task finishes in it (finish_task): the person is there to read it, and nothing goes back.
+Anything said to a paused or stopped task sets it going again: a message is how it is unpaused. The person
+marks a task done (end) or not done (reopen); stopping its turn (pause) sends nothing back.
 
 Scheduled tasks: the timekeeper plugin calls start() at a job's times. Such a task starts fresh under the
 main chat, and its reports are "quiet": they land in the main chat for the person and wake no one.
@@ -47,12 +48,13 @@ MAX_RUNNING = 6                     # tasks one conversation may have running at
 FIRST_WORDS = 30                    # characters of the prompt that name an untitled task
 RELAY = 1                           # seconds between relay ticks, which wake the conversations reports came back to
 DOING = 140                         # characters of a task's last words list_tasks shows
-GO_ON = "Go on where you left off."  # what the person's resume says to a paused task
 
 BRIEF = ("[You are a task: a helper {who} started to work on the brief below in the background. Work until it is "
          "done, then call finish_task with your report (what you did, what you found, what is left); that stops "
          "the task. If you need something first (a decision, a fact), end your turn with the question: {whom} "
-         "gets it as a report and may answer. You cannot start tasks.{locked}]")
+         "gets it as a report and may answer. The person may also open this task and write to you themselves: "
+         "their words come without a label, and your answers to them stay here, for them. You cannot start "
+         "tasks.{locked}]")
 LOCKED = " Anything that needs the person's approval is refused."
 PLANNED = ("\n[Your plan is set: {steps}. Keep it with todo as you go (the step you are on \"doing\", then "
            "\"done\"; add steps you find). finish_task is refused while a step is not done.]")
@@ -190,6 +192,9 @@ class Subagents(Plugin):
                              "finish_task to ask about them.", "illegal")
         sdk.conversations.set(task, "stopped", {"by": "task", "reason": "finished", "report": report.strip(),
                                                 "at": time.time()})
+        if not self._asker(sdk, task):
+            return ("Finished. The person asked for this turn and reads it here, so the report is not sent on: "
+                    "tell them in your answer, then end the turn.")
         return "Finished: your report goes back when this turn ends. End the turn now."
 
     # --- for pages and other plugins ---------------------------------------------------------------
@@ -202,12 +207,14 @@ class Subagents(Plugin):
             conversation: The conversation that started them.
 
         Returns:
-            [{task, number, title, state, why, created, plan, doing, stopped_by, scheduled}]: number is given when
-            the task is made and never changes; state is running,
+            [{task, number, title, state, why, created, plan, doing, stopped_by, scheduled, asked_by}]: number is
+            given when the task is made and never changes; state is running,
             paused or stopped; why says more ("ready", "interrupted", "out of steps", "failed", "finished", or
             the reason it was stopped); plan is its todo list [{text, status}]; doing is what a running task
             does now (a tool's label, or its words) or a paused or stopped one said last; stopped_by is "task",
-            "agent" or "person" ("" while not stopped); scheduled says a schedule started it.
+            "agent" or "person" ("" while not stopped); scheduled says a schedule started it; asked_by, for a
+            running task, is who asked for the turn it runs ("agent" or "schedule": its answer goes back;
+            "person": it stays in the task), "" for the rest.
         """
         out = []
         labels = None
@@ -221,11 +228,12 @@ class Subagents(Plugin):
             out.append({"task": t["conversation"], "number": n, "title": t["title"], "state": state, "why": why,
                         "created": t["created"], "plan": plan, "doing": self._doing(sdk, t["conversation"], state, labels),
                         "stopped_by": str((meta.get("stopped") or {}).get("by") or ""),
-                        "scheduled": bool(meta.get("scheduled"))})
+                        "scheduled": bool(meta.get("scheduled")),
+                        "asked_by": (self._asker(sdk, t["conversation"]) or "person") if state == "running" else ""})
         return out
 
     @capability("subagents", label="start a scheduled task")
-    def start(self, sdk, title: str, prompt: str, steps: list | None = None) -> dict:
+    def start(self, sdk, title: str, prompt: str, steps: list | None = None, note: str = "") -> dict:
         """Start a task fresh under the main chat, for a schedule: it knows only its brief, and its reports
         are quiet (they land in the main chat for the person, and wake no one).
 
@@ -233,31 +241,19 @@ class Subagents(Plugin):
             title: Its name.
             prompt: The brief, complete in itself.
             steps: Optionally, its plan.
+            note: What the task should know about this run (which job, why now), for the model only.
 
         Returns:
             {task, number, title}.
         """
         main = sdk.agent.main()
         with sdk.scope(conversation=main, turn=None, call=None):
-            return self._start(sdk, main, title, prompt, False, steps, "schedule")
-
-    @capability("subagents", label="send a task's latest answer back")
-    def report(self, sdk, task: str) -> dict:
-        """Send a task's latest answer to the conversation that started it, and wake that conversation.
-
-        Args:
-            task: The task's conversation id.
-
-        Returns:
-            The SubagentReturned node appended to the parent.
-        """
-        meta = self._task_meta(sdk, task)
-        return self._report(sdk, task, meta, final=False, quiet=False, now=True)
+            return self._start(sdk, main, title, prompt, False, steps, "schedule", note)
 
     @capability("subagents", label="stop a task")
     def end(self, sdk, task: str, reason: str = "") -> None:
-        """The person stops a task: its turn is cut short if it is running, and it closes. Saying something to it
-        opens it again.
+        """The person marks a task done: its turn is cut short if it is running, and it closes (stopped, by the
+        person). Saying something to it opens it again.
 
         Args:
             task: The task's conversation id.
@@ -278,21 +274,9 @@ class Subagents(Plugin):
         sdk.conversations.set(task, "held", True)
         sdk.agent.stop(task)
 
-    @capability("subagents", label="resume a paused task")
-    def resume(self, sdk, task: str) -> None:
-        """The person sets a paused task going again: it is told, in their words, to go on where it left off
-        (agent.say), which opens a stopped one again as any message does. A running task is left as it is.
-
-        Args:
-            task: The task's conversation id.
-        """
-        self._task_meta(sdk, task)
-        if task not in sdk.agent.active():
-            sdk.agent.say(task, GO_ON)
-
     @capability("subagents", label="open a stopped task again")
     def reopen(self, sdk, task: str) -> None:
-        """Open a stopped task again: it is paused, waiting for a message.
+        """Open a stopped task again (the person marks it not done): it is paused, waiting for a message.
 
         Args:
             task: The task's conversation id.
@@ -330,8 +314,9 @@ class Subagents(Plugin):
 
     @capability("subagents", kind="hook", points=["TurnEnded"], order=500, label="send a task's report back")
     def returned(self, sdk, event: dict) -> None:
-        """A task's turn ended: when the agent or a schedule asked for it (or the task finished), its answer
-        goes back to the conversation that started it; quietly when a schedule asked."""
+        """A task's turn ended: when the agent or a schedule asked for it, its answer (its final report, if it
+        finished) goes back to the conversation that started it; quietly when a schedule asked. A turn the person
+        asked for keeps its answer, finished or not: they read it in the task."""
         task = event.get("conversation")
         meta = self._meta(sdk, task)
         if meta.get("kind") != "task" or not meta.get("parent") or meta.get("held"):
@@ -340,19 +325,20 @@ class Subagents(Plugin):
         quiet = bool(meta.get("scheduled")) and asker != "agent"
         if stopped.get("by") == "task" and not stopped.get("sent"):
             sdk.conversations.set(task, "stopped", {**stopped, "sent": True})
-            self._report(sdk, task, meta, final=True, quiet=quiet)
+            if asker in ("agent", "schedule"):
+                self._report(sdk, task, meta, final=True, quiet=quiet)
         elif not stopped and asker in ("agent", "schedule"):
             self._report(sdk, task, meta, final=False, quiet=quiet)
 
     # --- inside -------------------------------------------------------------------------------------
 
-    def _start(self, sdk, parent, title, prompt, fork, steps, by):
+    def _start(self, sdk, parent, title, prompt, fork, steps, by, note=""):
         """Make the task's conversation, brief it, and wake it, one at a time (a step's calls run together, and
         the cap and the numbers must hold). {task, number, title}."""
         with self._starting:
-            return self._make(sdk, parent, title, prompt, fork, steps, by)
+            return self._make(sdk, parent, title, prompt, fork, steps, by, note)
 
-    def _make(self, sdk, parent, title, prompt, fork, steps, by):
+    def _make(self, sdk, parent, title, prompt, fork, steps, by, note=""):
         if not isinstance(prompt, str) or not prompt.strip():
             raise sdk.Failed("the brief must be a non-empty text", "invalid_argument")
         tasks = self.tasks(sdk, parent)
@@ -387,6 +373,8 @@ class Subagents(Plugin):
                                locked=LOCKED if self.settings.get("lockdown") or by == "schedule" else "")
         if plan:
             preface += PLANNED.format(steps=" ".join(f"({i}) {s['text']}" for i, s in enumerate(plan, 1)))
+        if str(note or "").strip():
+            preface += "\n[" + " ".join(str(note).split()) + "]"
         self._tell(sdk, child, prompt, by, preface)
         return {"task": child, "number": number, "title": name}
 
@@ -413,9 +401,9 @@ class Subagents(Plugin):
                                                 "at": time.time()})
         sdk.agent.stop(task)
 
-    def _report(self, sdk, task, meta, final, quiet, now=False):
-        """Append the task's answer to its parent, and wake the parent (unless quiet): now (the person sent it
-        back), or at the next relay tick (see _wake)."""
+    def _report(self, sdk, task, meta, final, quiet):
+        """Append the task's answer to its parent, and wake the parent (unless quiet) at the next relay tick
+        (see _wake)."""
         parent = meta["parent"]
         info = sdk.conversations.info(task)
         nodes = sdk.conversations.tail(task, 200)["nodes"]
@@ -447,7 +435,7 @@ class Subagents(Plugin):
         with sdk.scope(conversation=parent, turn=None, call=None, by=None):
             node = sdk.conversations.act(parent, "SubagentReturned", body)
         if not quiet:
-            self._wake(sdk, parent, now=now)
+            self._wake(sdk, parent)
         return node
 
     def _asker(self, sdk, task):
@@ -561,15 +549,12 @@ class Subagents(Plugin):
                 raise sdk.Failed("cannot fork a conversation whose only node is the open turn", "illegal")
         return sdk.conversations.fork(parent, at)
 
-    def _wake(self, sdk, parent, now):
+    def _wake(self, sdk, parent):
         """Wake a conversation a report came back to. From a task's turn it waits for the relay tick: a tick
         starts a chain of its own ("plugin -> subagents"), so the woken turn does not carry the task's chain,
         which carried the parent's before it; a back and forth would otherwise grow the chain with every hop
         until the kernel refuses it. It also leaves the task's lockdown behind: the parent's turn asks as
         its own would."""
-        if now:
-            sdk.agent.wake(parent)
-            return
         with self._lock:
             self._waiting.add(parent)
 

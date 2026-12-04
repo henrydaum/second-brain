@@ -229,6 +229,8 @@ Small things, not worth an ID each. Give one an ID when it starts to matter.
     - **Priority:** behind gap 12. MCP has far more real use. Using other agents is cheap and safe whenever it's wanted; serving them waits on the trust design.
 14. **The chat page can't tell that a turn waits for the person's answer** (noted 2026-12-03). While an approval or a `dialog.ask` is open, the activity line under the answer still says "working · <the tool>": pages don't see dialogs (only the shell does, through the http plugin), and a dialog's detail names its chain, not its conversation. The dialog itself is on screen in the shell, so no separate state is needed now. If one is wanted: the http plugin passes open dialogs to pages (an http change), or the chat plugin hears them through a `dialog`-kind member, either way with a way to match a dialog to its conversation.
 
+15. **A task cannot speak to the main agent in the middle of its work** (noted 2026-12-03). Its one way back is ending a turn the agent asked for (a report) or `finish_task`; what the person says to it, and its answers, stay in the task. The person can copy what they want across, which is why the "send back" button was taken off the task view. If it is wanted: a `tell_main(text)` tool for tasks that appends a report and wakes the parent (subagents, ~15 lines), counted against `max_rounds`.
+
 Not kernel gaps (the gaps round, 2026-11-25, built each against the real bundled tree):
 
 - **File watching**: `timers.every(1)` and `fs.list(details=True)`, the kernel's own plugin watcher's method; about 3 s from a file landing to a turn starting.
@@ -277,6 +279,7 @@ The first, prose, would leave about 100 under the cap (it was about 330 before 2
 
 | ID | what it was | fixed |
 |---|---|---|
+| KI-142 | The Settings page took seconds to open, more with every plugin: `all_settings` called `plugins.describe` for each plugin, and each one rediscovered every plugin in every tree (0.39 s for the 19 bundled; 13.9 s in all with a few more). `describe` now takes the manifest the lifecycle holds, with the kinds as the kernel goes by them now (`kinds.definitions_of`), and rediscovers only a plugin it has no record of. The page's call: 21 ms. Kernel 0 net lines. | 2026-12-03 |
 | KI-106 | `tests/plugins/test_model_command.py` could not be collected: it imported `waits_for` from the console's tests, which no longer have it. It tested `/model`, which went with the old console; the file is deleted (a Models page replaces the command). | 2026-12-03 |
 | KI-53 | A question answered in another front end left the terminal's prompt waiting ("answered elsewhere - press Enter"), and each stale prompt swallowed the next line typed. The console, rebuilt as a bare terminal that answers questions and runs commands, reads the terminal in one place now: a question takes the next line only while it is open, and one answered elsewhere lets go of it. A command runs on a thread of its own, so what it asks is answered at the same prompt. | 2026-12-02 |
 | KI-16 | After "Deny once" on loading a plugin, the console said "(loaded the plugin)": `plugins.load` returns the plugin's entry rather than raising. The rebuilt console looks at the entry's state. | 2026-12-02 |

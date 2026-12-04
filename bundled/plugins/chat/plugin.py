@@ -5,6 +5,9 @@ members of the kind "page", which pass on to the agent (say, stop), the conversa
 subagents (tasks), file_tracker (the files a chat touched), llm (the model picker), approvals (the mode picker),
 timekeeper (scheduled jobs) and viewer (a file the agent shows in its answer, drawn by the kit's file.js). What a chat shows is worked out from its nodes in view.py.
 
+Its settings are the person's taste in small things the page does (prefs): where the chat scrolls when they
+send, and which key sends.
+
 It is a front end too: it follows conversations for its page, so a chat open there raises no notice when its
 turn ends. The notices themselves are shown by the other front ends. It hears every change to a conversation
 (@observe), so the page's lists of chats, tasks and jobs follow them through one stream (watch).
@@ -32,6 +35,17 @@ class Chat(Plugin):
     name = "chat"
     description = "The agent's chats in the web front end: the main chat, side chats, and each chat's tasks and files."
     requires = ["agent", "conversations"]
+    settings = {
+        "after_sending": {"type": "string", "default": "top", "oneOf": [
+            {"const": "top", "title": "Your message at the top, the answer filling in below it"},
+            {"const": "follow", "title": "Follow the answer to its end as it is written"}],
+            "description": "Where a chat scrolls when you send something. 'top' moves your message up near the top and "
+                           "keeps still while the answer is written under it, so you read it from its start; "
+                           "'follow' keeps the chat at its end, with the newest words in view."},
+        "enter_sends": {"type": "boolean", "default": True,
+                        "description": "Enter sends a message and Shift+Enter starts a new line. Off: Ctrl+Enter sends, "
+                                       "and Enter starts a new line."},
+    }
 
     def on_load(self, sdk):
         self._lock = Lock()
@@ -120,7 +134,7 @@ class Chat(Plugin):
         before is what to give for the page before them (more says there is one); files are the chat's files
         (file_tracker.list, with name, folder and where: the folder inside the workspace, "" for its top, or the
         whole folder outside it; [] without it); task is, for a task, {number, state, why,
-        plan, stopped_by, scheduled, parent} (subagents.tasks), else None. conversation "" is the main chat."""
+        plan, stopped_by, scheduled, asked_by, parent} (subagents.tasks), else None. conversation "" is the main chat."""
         conversation = conversation or sdk.agent.main()
         info = sdk.conversations.info(conversation)
         got = _own(sdk.conversations.tail(conversation, max(10, min(int(count), 400)), before), info)
@@ -148,7 +162,7 @@ class Chat(Plugin):
         if kind == "task":
             parent = info["meta"].get("parent") or ""
             found = next((t for t in self._tasks(sdk, parent) if t["task"] == conversation), {})
-            task = {k: found.get(k) for k in ("number", "state", "why", "plan", "stopped_by", "scheduled")}
+            task = {k: found.get(k) for k in ("number", "state", "why", "plan", "stopped_by", "scheduled", "asked_by")}
             task["parent"] = parent
         return {"conversation": conversation, "title": info["title"], "kind": kind, "main": kind == "main",
                 "profile": str(info["meta"].get("profile") or ""), "running": conversation in sdk.agent.active(),
@@ -190,6 +204,11 @@ class Chat(Plugin):
         chosen = str(sdk.conversations.info(conversation)["meta"].get("profile") or "") if conversation else ""
         return {"profiles": [{"name": n, "model": p.get("model") or "", "default": bool(p.get("default"))}
                              for n, p in found.items()], "chosen": chosen if chosen in found else ""}
+
+    @capability("chat", kind="page")
+    def prefs(self, sdk) -> dict:
+        """The person's taste in how the page behaves (this plugin's settings): {after_sending, enter_sends}."""
+        return {"after_sending": self.settings["after_sending"], "enter_sends": bool(self.settings["enter_sends"])}
 
     @capability("chat", kind="page")
     def modes(self, sdk) -> list:
@@ -326,39 +345,19 @@ class Chat(Plugin):
     # --- tasks and schedules (the subagents and timekeeper plugins) -----------------------------------
 
     @capability("chat", kind="page")
-    def resume_task(self, sdk, task: str) -> None:
-        """Set a paused task going again where it left off (subagents.resume)."""
-        sdk.subagents.resume(task)
-
-    @capability("chat", kind="page")
-    def end_task(self, sdk, task: str, reason: str = "") -> None:
-        """The person stops a task for good (subagents.end), until something is said to it."""
-        sdk.subagents.end(task, reason)
-
-    @capability("chat", kind="page")
-    def reopen_task(self, sdk, task: str) -> None:
-        """Open a stopped task again (subagents.reopen)."""
-        sdk.subagents.reopen(task)
+    def task_done(self, sdk, task: str, done: bool = True) -> None:
+        """The person marks a task done (subagents.end: a turn it runs is cut short) or not done (subagents.reopen).
+        Saying something to a done task opens it again too."""
+        if done:
+            sdk.subagents.end(task)
+        else:
+            sdk.subagents.reopen(task)
 
     @capability("chat", kind="page")
     def make_side_chat(self, sdk, task: str) -> None:
         """Make a task a side chat of its own (subagents.make_side)."""
         sdk.subagents.make_side(task)
 
-    @capability("chat", kind="page")
-    def report_back(self, sdk, task: str) -> None:
-        """Send a task's latest answer to the chat that started it, which answers it (subagents.report)."""
-        sdk.subagents.report(task)
-
-    @capability("chat", kind="page")
-    def add_schedule(self, sdk, prompt: str, when: str, title: str = "") -> str:
-        """Schedule a job (timekeeper.schedule): what it says it scheduled."""
-        return sdk.timekeeper.schedule(prompt, when, title)
-
-    @capability("chat", kind="page")
-    def edit_schedule(self, sdk, job: int, title: str = "", prompt: str = "", when: str = "") -> dict:
-        """Change a job's title, brief or schedule (timekeeper.edit)."""
-        return sdk.timekeeper.edit(job, title, prompt, when)
 
     @capability("chat", kind="page")
     def pause_schedule(self, sdk, job: int, paused: bool = True) -> None:

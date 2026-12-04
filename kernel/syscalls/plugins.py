@@ -31,11 +31,12 @@ class Plugins:
     @capability("plugins", label="describe a plugin")
     def describe(self, caller: Caller, name: str) -> dict:
         """One plugin's declarations and the methods it provides, with their parameters."""
-        found = discovery.discover(paths.dirs("plugins"))
-        m = found.plugins.get(name)
+        held = caller.dispatcher.lifecycle and caller.dispatcher.lifecycle.get(name)   # as read: rediscovering is slow
+        found = None if held and held.manifest else discovery.discover(paths.dirs("plugins")).plugins
+        m = held.manifest if found is None else found.get(name)
         if m is None:
             raise Failed(f"no plugin named '{name}'", "not_found")
-        return _describe(m, kinds.definitions(found.plugins.values()))
+        return _describe(m, kinds.definitions_of(caller.dispatcher) if found is None else kinds.definitions(found.values()))
 
     @capability("plugins", label="check a plugin's code")
     def validate(self, caller: Caller, path: str) -> dict:
@@ -168,8 +169,7 @@ class Plugins:
         if doing and holder and not life.can_wait((holder,), name, stops=True):     # it, or what it needs
             raise Denied(f"{doing} '{name}' would stop '{holder}', which holds the terminal"
                          + (" (reload it instead)" if what == "unload" else ""), "never")
-        # A plugin can't wait for its own stop (or for a stop it is in the middle of
-        # causing): such an order is taken and carried out once the call returns.
+        # A plugin can't wait for its own stop (or one it is causing): the order is carried out once the call returns.
         wait = life.can_wait(caller.chain.links, name, stops=what not in ("load", "enable"))
         kwargs = {"wait": wait} if what in ("unload", "disable") else {"wait": wait, "chain": caller.chain}
         done = getattr(life, what)(name, **kwargs)

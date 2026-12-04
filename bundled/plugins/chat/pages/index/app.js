@@ -5,14 +5,15 @@
 // chat's tasks, the scheduled jobs and the chat's files. On a wide screen the panels are columns, each folded away
 // with the button in its header (and back with the one at the centre's corner), and made wider or narrower by
 // dragging its inner edge (Handle); both kept with sb.keep. Narrower than
-// 70rem the right panel is a sheet over the centre; on a phone both are. Bubbles and the composer are rounded (the
-// kit's Round look, data-look="round"); everything else is Blocky.
+// 70rem the right panel is a sheet over the centre; on a phone both are. Panels come and go at once, with no
+// sliding. Bubbles and the composer are rounded (the kit's Round look, data-look="round") and the chat columns
+// scroll smoothly: what looks like more than Python made it is Rounded; everything else is Blocky.
 //
 // What changes elsewhere (a chat's turn, a task, a job) comes through the plugin's watch stream; the open chat's own
 // words come through its follow stream (chat.js).
 
 import { html, mount, useState, useEffect, useRef, useKept, useAddress, useCrumbs } from "/kit/v1/ui.js";
-import { useConversation, Messages, Composer, Latest, useEnd, listen } from "./chat.js";
+import { useConversation, Messages, Composer, Latest, useEnd, usePrefs, listen } from "./chat.js";
 import { LeftPanel, RightPanel } from "./panels.js";
 
 const PHONE = matchMedia("(max-width: 47.99rem)");        // both panels are sheets
@@ -117,9 +118,8 @@ function App() {
         working=${tasks.filter((t) => t.state === "running").length} />`
       : html`<section class="centre"></section>`}
     ${panel("right", rightSheet, rightShown, id ? html`<${RightPanel} tab=${tab} setTab=${(t) => { setTab(t); setPinned(null); }}
-        task=${task} openTask=${openTask} closeTask=${closeTask} tasks=${tasks} files=${files}
-        peek=${peek} pinned=${pinned} unpin=${() => setPinned(null)} shut=${shut("right", rightSheet)} tick=${tick}
-        isMain=${id === mainId} />` : null)}
+        task=${task} openTask=${openTask} closeTask=${closeTask} openChat=${(c) => go(address(c, ""))} tasks=${tasks} files=${files}
+        peek=${peek} pinned=${pinned} unpin=${() => setPinned(null)} shut=${shut("right", rightSheet)} tick=${tick} />` : null)}
     ${sheet ? html`<div class="scrim" onClick=${() => setSheet("")}></div>` : null}
   </div>`;
 }
@@ -174,10 +174,11 @@ function Handle({ side, px, other, drag, keep }) {
 
 function Centre({ id, main, tasks, onTask, onFiles, gone, setFiles, leftShown, rightShown, showLeft, showRight, working }) {
   const conv = useConversation(id, { onGone: gone });
+  const prefs = usePrefs();
   const scroller = useRef(null);
   const { data } = conv;
   const lastItem = conv.items.length ? conv.items[conv.items.length - 1].id : "";
-  const end = useEnd(scroller, id, [lastItem, conv.live, conv.sent, data && data.running]);
+  const end = useEnd(scroller, id, [lastItem, conv.live, conv.sent, data && data.running], prefs.after_sending);
   useCrumbs(data ? [main ? "Main chat" : data.title] : []);
   useEffect(() => {
     if (data) setFiles(data.files);
@@ -195,7 +196,7 @@ function Centre({ id, main, tasks, onTask, onFiles, gone, setFiles, leftShown, r
       <div class="dock">
         <${Latest} end=${end} />
         <${Composer} conversation=${id} running=${data && data.running} autofocus
-          onSent=${() => { end.stick(); conv.setSent(true); }} />
+          onSent=${() => { end.sent(); conv.setSent(true); }} />
       </div>
     </div>
   </section>`;

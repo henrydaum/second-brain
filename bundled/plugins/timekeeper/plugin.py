@@ -9,8 +9,9 @@ Nobody is there while a job's task runs, so this plugin declares lockdown = True
 task's first turn, and whatever that would need approval for is refused, never asked (what the person has
 always allowed still runs). Jobs live in the table timekeeper_jobs (created on install, dropped on
 uninstall); a job's conversation is its latest run's task, and every run's task carries the job's id as
-meta "job". A job can be changed, paused and run at once (edit, pause, run_now: for pages). Times are the
-computer's local time; when.py reads schedules.
+meta "job". The agent and its tasks schedule, change (reschedule) and remove jobs; a page pauses them, runs one
+at once (run_now: a one-time job run so has had its run) and removes them. Times are the computer's local time;
+when.py reads schedules. Each run's task is told which job it is and whether the person started it by hand.
 
 A job's next run is worked out and stored before its task starts, so a start that fails is not retried
 every tick. Runs missed while Second Brain was closed are not replayed: a job that fell due runs once,
@@ -65,7 +66,8 @@ class Timekeeper(Plugin):
         """Schedule a task to start by itself later, once or again and again, without the person there.
 
         Use it when the person asks for something at a later time or on a schedule: "every morning,
-        summarize my inbox", "remind me at 17:00 to call Ann", "check the build every 2 hours".
+        summarize my inbox", "remind me at 17:00 to call Ann", "check the build every 2 hours". Turn
+        their words into one of the forms below ("tomorrow at noon" is "at <tomorrow's date> 12:00").
         At each run a task starts fresh, under the main chat: it knows only the prompt, nothing of this
         conversation. Its report is shown to the person in the main chat; it does not come to you. Nobody
         is there during a run: anything that needs approval (writing outside the workspace, new sites,
@@ -84,9 +86,6 @@ class Timekeeper(Plugin):
         Returns:
             What was scheduled and when it first runs.
         """
-        conversation = sdk.context.get("conversation")
-        if conversation and sdk.conversations.info(conversation)["meta"].get("kind") == "task":
-            raise sdk.Failed("a task cannot schedule tasks", "illegal")
         prompt = str(prompt or "").strip()
         if not prompt:
             raise sdk.Failed("the prompt is empty: say what the run should do", "invalid_argument")
@@ -135,6 +134,27 @@ class Timekeeper(Plugin):
                 last = f"   last ({job['last_text']}): " + (f"{job['state']} ({job['why']})" if job["why"] else job["state"])
                 out.append(last + (f", {cut(job['said'], SHOWN_CHARS)}" if job["said"] else ""))
         return "\n".join(out)
+
+    @capability("timekeeper", kind="tool", label="change a scheduled job")
+    def reschedule(self, sdk, title_or_number: str, when: str = "", prompt: str = "", title: str = "") -> str:
+        """Change a scheduled job: its schedule, what it does, or its name. What you leave "" stays as it is.
+
+        Args:
+            title_or_number: The job's number in schedules() or its title.
+            when: Its new schedule, in the forms schedule() takes; it starts from now. A one-time job that
+                has run runs again at its new time.
+            prompt: Its new brief, complete in itself.
+            title: Its new name; titles are unique.
+
+        Returns:
+            The job as it now stands and when it next runs.
+        """
+        job = self._find(sdk, title_or_number)
+        if not any(str(x or "").strip() for x in (when, prompt, title)):
+            raise sdk.Failed("say what to change: when, prompt or title", "invalid_argument")
+        got = self.edit(sdk, job["id"], title, prompt, when)
+        return f"Changed {got['title']!r}: {got['schedule']}, " + (f"next run {got['next_text']}." if got["next_text"]
+                                                                    else "not running (paused, or a one-time job that has run).")
 
     @capability("timekeeper", kind="tool", label="remove a scheduled job")
     def unschedule(self, sdk, title_or_number: str) -> str:
@@ -245,7 +265,8 @@ class Timekeeper(Plugin):
 
     @capability("timekeeper", label="run a scheduled job now")
     def run_now(self, sdk, job: int) -> dict:
-        """Start a job's task now, once, besides its schedule (which stays as it is).
+        """Start a job's task now, by hand. A repeating job keeps its schedule; a one-time job has had its run
+        (it is done, as if it had run at its time).
 
         Args:
             job: The job's id (jobs_list).
@@ -253,9 +274,16 @@ class Timekeeper(Plugin):
         Returns:
             {task, number, title}: the task it started.
         """
-        row = self._by_id(sdk, job)
-        made = self._start(sdk, row)
-        sdk.db.write("UPDATE timekeeper_jobs SET last_run = ? WHERE id = ?", params=[time.time(), row["id"]])
+        row, now = self._by_id(sdk, job), time.time()
+        once = json.loads(row["rule"])["kind"] == "once"
+        made = self._start(sdk, row, "The person started this run by hand, now, " + (
+            "ahead of its time: it is the job's one run, and it will not run again." if once and row["next_run"] else
+            "besides its schedule, which stays as it is."))
+        if once:
+            sdk.db.write("UPDATE timekeeper_jobs SET last_run = ?, next_run = NULL, enabled = 0 WHERE id = ?",
+                         params=[now, row["id"]])
+        else:
+            sdk.db.write("UPDATE timekeeper_jobs SET last_run = ? WHERE id = ?", params=[now, row["id"]])
         return made
 
     @capability("timekeeper", label="remove a scheduled job, by its id")
@@ -301,7 +329,7 @@ class Timekeeper(Plugin):
         sdk.db.write("UPDATE timekeeper_jobs SET next_run = ?, enabled = ?, last_run = ? WHERE id = ?",
                      params=[later, 1 if later is not None else 0, now, job["id"]])
         try:
-            made = self._start(sdk, job)
+            made = self._start(sdk, job, "It is on schedule: this is its time.")
         except sdk.Failed as exc:
             if exc.code == "busy" or exc.retryable:
                 sdk.db.write("UPDATE timekeeper_jobs SET next_run = ?, enabled = 1, last_run = ? WHERE id = ?",
@@ -313,9 +341,11 @@ class Timekeeper(Plugin):
         sdk.log.info(f"timekeeper: started {job['title']!r} as task {made['number']}")
         return f"started as task {made['number']}"
 
-    def _start(self, sdk, job):
-        """Start a job's task, and mark it as the job's run (meta "job") and its latest."""
-        made = sdk.subagents.start(job["title"], job["prompt"])
+    def _start(self, sdk, job, how):
+        """Start a job's task, and mark it as the job's run (meta "job") and its latest. how: what the task is told
+        of this run, after which job it is."""
+        made = sdk.subagents.start(job["title"], job["prompt"],
+                                   note=f"This is a run of the scheduled job {job['title']!r} ({job['schedule']}). {how}")
         sdk.conversations.set(made["task"], "job", job["id"])
         sdk.db.write("UPDATE timekeeper_jobs SET conversation = ? WHERE id = ?", params=[made["task"], job["id"]])
         return made

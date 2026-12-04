@@ -185,10 +185,11 @@ export function useConversation(id, { onGone } = {}) {
       } else if (item.type === "tool") {
         setWriting(false);
         setRecent({ label: item.label, at: Date.now() });
-      } else if (item.type === "done") {
-        words.current = "";
+      } else if (item.type === "done") {                         // a turn ended: whatever was sent is answered,
+        words.current = "";                                      // even if no read saw it running
         setWriting(false);
         setRecent(null);
+        setSent(false);
         load();
       }
     };
@@ -219,46 +220,139 @@ export function useConversation(id, { onGone } = {}) {
   return { data, items, more, live, writing, recent, error, sent, setSent, loadEarlier, reload: load, count };
 }
 
-// A column of messages kept at its end while the person is there. Scrolled up, they stay where they are, and Latest
-// offers the way back (saying so when something new came meanwhile). scroller: the element that scrolls; key: the
-// chat (a new one starts at its end); last: what changes when something lands at the end.
-// {away, missed, onScroll, jump, stick}: stick() keeps it at the end from now on (the person just sent something).
-export function useEnd(scroller, key, last) {
-  const atEnd = useRef(true);
+// The person's taste in how the page behaves (the plugin's settings): {after_sending: "top" or "follow", enter_sends},
+// read once for every column, and again when the page is looked at after a while (a setting may have changed).
+const PREFS = { after_sending: "top", enter_sends: true };
+let prefsRead = null;
+const prefsHeard = new Set();
+function readPrefs() {
+  prefsRead = sb.call("prefs").then((p) => { Object.assign(PREFS, p); for (const f of prefsHeard) f({ ...PREFS }); }, () => {});
+  return prefsRead;
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) readPrefs(); });
+export function usePrefs() {
+  const [prefs, set] = useState({ ...PREFS });
+  useEffect(() => {
+    prefsHeard.add(set);
+    if (!prefsRead) readPrefs(); else set({ ...PREFS });
+    return () => prefsHeard.delete(set);
+  }, []);
+  return prefs;
+}
+
+const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// How a column of messages scrolls. While the person is at its end it stays there as things land and grow. Scrolled
+// up, it stays where they left it, and Latest offers the way back (saying so when something new came meanwhile).
+// When they send something (sent()), it goes as they like it (after: the after_sending setting): "top" takes their
+// message up near the top of the column and keeps still while the answer is written under it, room being made below
+// so there is somewhere to go (scrolled to the end by hand, it follows again); "follow" keeps it at its end.
+// scroller: the element that scrolls (its top padding is the gap left above a message taken up); key: the chat (a new
+// one starts at its end); last: what changes when something lands at the end.
+// {away, missed, onScroll, jump, sent}.
+export function useEnd(scroller, key, last, after = "top") {
+  const atEnd = useRef(true);             // the column follows its end
   const lastTop = useRef(0);
+  const ours = useRef(null);              // the top a scroll of ours is gliding to: its scroll events aren't the person's
+  const oursLate = useRef(0);
+  const waiting = useRef(null);           // after sent(), "top": {after: the person's last message then}, until the new one shows
+  const held = useRef(null);              // the person's message taken up near the top, the room under it made for it
+  const room = useRef(0);
   const [away, setAway] = useState(false);
   const [missed, setMissed] = useState(false);
-  useEffect(() => { atEnd.current = true; setAway(false); setMissed(false); }, [key]);
-  useEffect(() => {                                              // what grows later (a picture loading) keeps it there
+
+  const glide = (el, top) => {
+    if (still()) { el.scrollTo({ top, behavior: "instant" }); return; }
+    ours.current = Math.max(0, Math.min(top, el.scrollHeight - el.clientHeight));
+    clearTimeout(oursLate.current);                                // cut short (the person scrolled): theirs again
+    oursLate.current = setTimeout(() => { ours.current = null; }, 900);
+    el.scrollTo({ top, behavior: "smooth" });
+  };
+  const toEnd = (el) => el.scrollTo({ top: el.scrollHeight, behavior: "instant" });
+  const measure = (el) => {
+    const end = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    setAway(!end);
+    if (end) setMissed(false);
+    return end;
+  };
+  const setRoom = (el, px) => {
+    if (Math.abs(px - room.current) <= 1) return;
+    room.current = px;
+    el.style.setProperty("--room", `${px}px`);
+  };
+  // The room under the held message: enough to scroll it to the top whatever is under it; where that top is.
+  const fit = (el) => {
+    const msg = held.current;
+    if (!msg || !msg.isConnected) { held.current = null; setRoom(el, 0); return null; }
+    const gap = parseFloat(getComputedStyle(el).paddingTop) || 0;
+    const top = msg.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - gap;
+    setRoom(el, Math.max(0, Math.ceil(top + el.clientHeight - (el.scrollHeight - room.current))));
+    return top;
+  };
+  // After sent(): when the person's new message shows, take it up.
+  const settle = (el) => {
+    if (!waiting.current) return false;
+    const mine = [...el.querySelectorAll(".msg.user[data-id]")].pop();
+    if (!mine || mine.dataset.id === waiting.current.after) return false;
+    waiting.current = null;
+    held.current = mine;
+    atEnd.current = false;
+    const top = fit(el);
+    if (top !== null) glide(el, top);
+    return true;
+  };
+
+  useEffect(() => {
+    atEnd.current = true; waiting.current = null; held.current = null; ours.current = null;
+    if (scroller.current) setRoom(scroller.current, 0);
+    setAway(false); setMissed(false);
+  }, [key]);
+  useEffect(() => {                                              // what grows later (words, a picture loading)
     const el = scroller.current;
     if (!el || typeof ResizeObserver === "undefined") return undefined;
-    const grew = new ResizeObserver(() => { if (atEnd.current) el.scrollTop = el.scrollHeight; });
+    const grew = new ResizeObserver(() => {
+      if (held.current) fit(el);
+      if (atEnd.current) toEnd(el);
+      else measure(el);
+    });
     for (const child of el.children) grew.observe(child);
     return () => grew.disconnect();
   }, [key, scroller.current && scroller.current.children.length]);
-  useEffect(() => {
+  useEffect(() => {                                              // something landed
     const el = scroller.current;
-    if (!el) return;
-    if (atEnd.current) el.scrollTop = el.scrollHeight;
-    else setMissed(true);
+    if (!el || settle(el)) return;
+    if (held.current) fit(el);
+    if (atEnd.current) toEnd(el);
+    else if (!measure(el)) setMissed(true);
   }, last);
   const onScroll = () => {
     const el = scroller.current;
-    const end = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
     const moved = Math.abs(el.scrollTop - lastTop.current) > 1;    // the person scrolled, not the column grew
     lastTop.current = el.scrollTop;
-    atEnd.current = moved ? end : atEnd.current || end;
-    setAway(!end);
-    if (end) setMissed(false);
+    const end = measure(el);
+    if (ours.current !== null) {                                   // ours, gliding: not the person's
+      if (Math.abs(el.scrollTop - ours.current) < 2) ours.current = null;
+      return;
+    }
+    if (moved) atEnd.current = end && !(held.current && room.current > 0);   // at the end by hand: it follows again
+    else if (!held.current) atEnd.current = atEnd.current || end;
   };
   const jump = () => {
     const el = scroller.current;
     atEnd.current = true;
+    held.current = null;
     setAway(false);
     setMissed(false);
-    if (el) el.scrollTo({ top: el.scrollHeight, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    if (el) { setRoom(el, 0); glide(el, el.scrollHeight); }
   };
-  return { away, missed, onScroll, jump, stick: () => { atEnd.current = true; } };
+  const sent = () => {
+    const el = scroller.current;
+    if (after === "follow" || !el) { atEnd.current = true; held.current = null; if (el) setRoom(el, 0); return; }
+    const mine = [...el.querySelectorAll(".msg.user[data-id]")].pop();
+    waiting.current = { after: mine ? mine.dataset.id : "" };
+    atEnd.current = false;
+  };
+  return { away, missed, onScroll, jump, sent };
 }
 
 // The way back to the end of a column scrolled up (useEnd).
@@ -282,7 +376,7 @@ export function Messages({ conv, tasks = [], onTask, onFiles, scroller }) {
   useLayoutEffect(() => {                                        // older items above: keep the reader's place
     const el = scroller && scroller.current;
     if (!el || !anchor.current) return;
-    el.scrollTop = anchor.current.top + (el.scrollHeight - anchor.current.height);
+    el.scrollTo({ top: anchor.current.top + (el.scrollHeight - anchor.current.height), behavior: "instant" });
     anchor.current = null;
   }, [items.length]);
 
@@ -318,7 +412,7 @@ export function Messages({ conv, tasks = [], onTask, onFiles, scroller }) {
   const running = data && data.running;
   const lastTurn = [...items].reverse().find((i) => i.type === "turn");
   const runningTurn = lastTurn && lastTurn.running ? lastTurn : null;
-  const busyTasks = tasks.filter((t) => t.state === "running").length;
+  const busyTasks = tasks.filter((t) => t.state === "running" && t.asked_by !== "person").length;   // whose answers come here
   const alone = runningTurn ? null                               // the line under no answer of its own:
     : running || sent ? { calling: [] }                          // a turn about to begin (or begun, not yet read)
       : busyTasks ? { tasks: busyTasks } : null;                 // over, with tasks to come back
@@ -352,10 +446,12 @@ export function Messages({ conv, tasks = [], onTask, onFiles, scroller }) {
 // Markdown's marks taken out of a line of it: **42** and `x` and [text](link) read as 42, x and text.
 export const plain = (text) => String(text || "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_`~]+/g, "");
 
+// A task's state in a word or two: working, done, ready (its turn is over, nothing is wrong), stopped (by the person,
+// or Second Brain stopped under it), out of steps, failed.
 export function stateWord(t) {
   if (t.state === "running") return "working";
-  if (t.state === "stopped") return t.why === "finished" ? "finished" : "stopped";
-  return { ready: "ready", "paused by you": "paused" }[t.why] || t.why || "paused";
+  if (t.state === "stopped") return "done";
+  return { ready: "ready", "paused by you": "stopped", interrupted: "stopped" }[t.why] || t.why || "ready";
 }
 
 // 45s, 1m 23s: how long, as the activity line says it.
@@ -392,12 +488,12 @@ function Activity({ calling, tasks, conv }) {
 function UserSaid({ item, folded }) {
   if (item.from !== "person") {
     return html`<details class="brief" open=${!folded && item.text.length < 400}>
-      <summary><span class="brief-who">${item.from === "schedule" ? "from the schedule" : "from the agent"}</span>
+      <summary title=${item.from === "schedule" ? "What the schedule gave it to do" : "What the agent gave it to do"}><span class="brief-who">Context</span>
         <span class="brief-gist">${item.text.split("\n").find((l) => l.trim()) || ""}</span></summary>
       <div class="brief-text">${item.text}</div>
     </details>`;
   }
-  return html`<div class="msg user">
+  return html`<div class="msg user" data-id=${item.id}>
     ${item.attachments.length ? html`<div class="attached">${item.attachments.map((p) => html`<${Attachment} key=${p} path=${p} />`)}</div>` : null}
     ${item.text ? html`<div class="bubble">${item.text}</div>` : null}
   </div>`;
@@ -497,6 +593,7 @@ function Report({ item, onTask, link }) {
 // The rounded box the person writes in: text above; attach, voice, approval mode, model and send below.
 // small: a task's (text and send only). running: Send is Stop while the box is empty.
 export function Composer({ conversation, running, small, onSent, autofocus }) {
+  const prefs = usePrefs();
   const key = `draft:${conversation}`;
   const [text, setText] = useState(() => sb.keep(key) || "");
   const [files, setFiles] = useState([]);                        // [{name, path, busy, error}]
@@ -533,7 +630,8 @@ export function Composer({ conversation, running, small, onSent, autofocus }) {
   };
   const stop = () => sb.call("halt", { conversation }).catch((e) => setProblem(e.message));
   const key_ = (e) => {
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && matchMedia("(pointer: fine)").matches) {
+    const sends = prefs.enter_sends ? !e.shiftKey && !e.ctrlKey && !e.metaKey : e.ctrlKey || e.metaKey;
+    if (e.key === "Enter" && sends && !e.isComposing && matchMedia("(pointer: fine)").matches) {
       e.preventDefault();
       send();
     }

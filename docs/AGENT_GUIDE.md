@@ -351,8 +351,8 @@ Things to know about this harness:
   under your answer says whether you are thinking, writing, or working and
   with which tools), and the files a turn changed under your answer. Its right
   panel lists the chat's tasks, the scheduled jobs and the chat's files,
-  and there they can open a task, message it, pause, resume, stop or send it
-  back. A file you name in `code` or as a link (a workspace path or a full
+  and there they can open a task, message it, stop its turn, mark it done or
+  not, or make it a side chat. A file you name in `code` or as a link (a workspace path or a full
   one) opens in the viewer. To show one, put `![what it is](path)` on a
   line of its own: the first in an answer is drawn there as a preview
   (text, code, Markdown, a picture, sound, video), any more as a line each. Files they attach
@@ -377,20 +377,25 @@ Things to know about this harness:
   `list_tasks` shows each one's state, plan and what it is doing or said
   last. Tasks have your permissions; the setting `subagents.lockdown` runs
   them in lockdown instead (anything that would ask is refused). The person
-  can open a task and message it (those answers stay in the task unless they
-  send them back), pause it (nothing comes back to you), resume it (it is
-  told, in their words, "Go on where you left off."), stop it, or make it
-  a side chat of its own. The setting `subagents.max_rounds` caps how many
+  can open a task and talk with it in their own time: those turns are theirs,
+  and their answers stay in the task, even a `finish_task` report (so a
+  later report may mention things you were never told). They can also stop
+  its turn (nothing comes back to you), mark it done or not done (done is
+  stopped; a message opens it again), or make it a side chat of its own. The setting `subagents.max_rounds` caps how many
   times one task may report back before you must ask the person (0, the
   default, for no cap).
 - **Scheduled tasks.** `schedule(prompt, when, title)` (the `timekeeper`
   plugin) starts a fresh task under the main chat at those times ("every day
-  at 08:00"); `schedules()` lists the jobs and `unschedule(title_or_number)`
-  removes one. A scheduled task runs in lockdown, and its report is shown to
-  the person in the main chat without waking you: you see it at your next
-  turn there. The person can also add, change, pause, run and delete jobs
-  on the chat page (`timekeeper.edit`, `pause`, `run_now`, `remove`, by the
-  job's id from `jobs_list`).
+  at 08:00"; turn the person's words, "tomorrow at noon", into one of its
+  forms); `schedules()` lists the jobs, `reschedule(title_or_number, when,
+  prompt, title)` changes one and `unschedule(title_or_number)` removes it.
+  Tasks have these tools too. A scheduled task runs in lockdown, is told
+  which job it is and whether the person started it by hand, and its report
+  is shown to the person in the main chat without waking you: you see it at
+  your next turn there. Making and changing jobs is yours: the chat page
+  only pauses, runs and deletes them (`timekeeper.pause`, `run_now`,
+  `remove`, by the job's id from `jobs_list`). A one-time job run by hand
+  has had its run.
 - **Your plan.** The plan is your last `todo` call in the conversation
   (`tools.plan(conversation)` reads it); a task's is shown to the person
   when they open the task. An undo takes it back with the turns, and a fork

@@ -1,9 +1,10 @@
 // The side panels, in the kit's Blocky look. The left one lists the chats: the main chat, then the side chats.
 // The right one shows what grew out of the open chat, in three tabs: its tasks (one opens in the panel, with its
-// own transcript and a box to message it), the scheduled jobs (whose runs open the same way) and its files.
+// own transcript and a box to message it), the scheduled jobs (whose runs open the same way; the agent makes and
+// changes them, when asked) and its files.
 
 import { html, useState, useEffect, useRef, Icon } from "/kit/v1/ui.js";
-import { useConversation, Messages, Composer, Latest, Popover, useEnd, stateWord, plain, clock, ago, viewFile, openFolder } from "./chat.js";
+import { useConversation, Messages, Composer, Latest, useEnd, usePrefs, stateWord, plain, clock, ago, viewFile, openFolder } from "./chat.js";
 
 // --- the left panel: chats ---------------------------------------------------------------------------------
 
@@ -74,8 +75,8 @@ export function LeftPanel({ chats, current, go, shut }) {
 
 // --- the right panel: tasks, scheduled jobs, files -----------------------------------------------------------
 
-export function RightPanel({ tab, setTab, task, openTask, closeTask, tasks, files, peek, pinned, unpin, shut, tick, isMain }) {
-  if (task) return html`<div class="panel-body"><${TaskView} id=${task} back=${closeTask} tick=${tick} shut=${shut} /></div>`;
+export function RightPanel({ tab, setTab, task, openTask, closeTask, openChat, tasks, files, peek, pinned, unpin, shut, tick }) {
+  if (task) return html`<div class="panel-body"><${TaskView} id=${task} back=${closeTask} openChat=${openChat} tick=${tick} shut=${shut} /></div>`;
   const working = tasks.filter((t) => t.state === "running").length;
   const shown = peek ? "files" : tab;
   const tabs = [
@@ -92,7 +93,7 @@ export function RightPanel({ tab, setTab, task, openTask, closeTask, tasks, file
       ${shut}
     </header>
     ${shown === "tasks" ? html`<${Tasks} tasks=${tasks} open=${openTask} />` : null}
-    ${shown === "scheduled" ? html`<${Scheduled} open=${openTask} tick=${tick} isMain=${isMain} />` : null}
+    ${shown === "scheduled" ? html`<${Scheduled} open=${openTask} tick=${tick} />` : null}
     ${shown === "files" ? html`<${Files} files=${files} turn=${peek || pinned} unpin=${pinned && !peek ? unpin : null} />` : null}
   </div>`;
 }
@@ -132,51 +133,30 @@ function Files({ files, turn, unpin }) {
 
 // --- a task, opened in the panel ------------------------------------------------------------------------------
 
-// Pause, play and stop, drawn in pixels as on a tape deck: the button of the state the task is in stays down.
-const GLYPHS = {                                               // on a grid of 9, each square 2 pixels
-  pause: "M2 1h2v7H2zM5 1h2v7H5z",
-  play: [1, 2, 3, 4, 3, 2, 1].map((w, y) => `M3 ${y + 1}h${w}v1h-${w}z`).join(""),
-  stop: "M2 2h5v5H2z",
-};
-const glyph = (name) => html`<svg class="glyph-px" viewBox="0 0 9 9" aria-hidden="true" shape-rendering="crispEdges"><path d=${GLYPHS[name]} /></svg>`;
+// A tick drawn in pixels, on a grid of 9, for the done key.
+const TICK = [[1, 4], [2, 5], [3, 6], [4, 5], [5, 4], [6, 3], [7, 2]].map(([x, y]) => `M${x} ${y}h1v2h-1z`).join("");
 
-function Deck({ t, act }) {
-  const ready = t.state === "paused" && t.why === "ready";
-  const keys = [
-    { name: "pause", down: t.state === "paused" && !ready, can: t.state === "running", does: () => act("halt"),
-      title: "Pause: it stops where it is, and sends nothing back" },
-    { name: "play", down: t.state === "running", can: t.state === "paused" && !ready, does: () => act("resume_task"),
-      title: ready ? "It finished its turn: message it to give it more" : "Play: it goes on where it left off" },
-    { name: "stop", down: t.state === "stopped", can: t.state !== "stopped", does: () => act("end_task"),
-      title: "Stop it for good (a message opens it again)" },
-  ];
-  return html`<span class="deck" role="group" aria-label="Pause, play or stop the task">${keys.map((k) => html`
-    <button type="button" key=${k.name} class=${`deck-key${k.down ? " down" : ""}`} aria-label=${k.name} title=${k.title}
-      aria-pressed=${k.down} disabled=${!k.can} onClick=${k.does}>${glyph(k.name)}</button>`)}</span>`;
-}
-
-// A task in the panel: its name (back to the list) in the panel's head; one bar with pause, play and stop, its state
-// and a menu of what is rarely wanted; its plan in one line, opened on a click; then its transcript and a box to
-// message it.
-function TaskView({ id, back, tick, shut }) {
+// A task in the panel: its name (back to the list) in the panel's head; one bar with the one thing the person decides
+// about it, done or not, and the way to make it a side chat; its plan in one line, opened on a click; then its
+// transcript and a box to message it. Whether it is working shows in its transcript, and the box's Stop stops it
+// (nothing goes back to the chat that started it).
+function TaskView({ id, back, openChat, tick, shut }) {
   const conv = useConversation(id, { onGone: back });
+  const prefs = usePrefs();
   const scroller = useRef(null);
   const [problem, setProblem] = useState("");
   const [planOpen, setPlanOpen] = useState(false);
   const { data } = conv;
   useEffect(() => { if (tick) conv.reload(); }, [tick]);
   const lastItem = conv.items.length ? conv.items[conv.items.length - 1].id : "";
-  const end = useEnd(scroller, id, [lastItem, conv.live, Boolean(data)]);
-  const act = (name) => sb.call(name, name === "halt" ? { conversation: id } : { task: id }).then(conv.reload, (e) => setProblem(e.message));
+  const end = useEnd(scroller, id, [lastItem, conv.live, conv.sent, Boolean(data)], prefs.after_sending);
+  const act = (name, args = {}) => sb.call(name, { task: id, ...args }).then(() => { conv.reload(); return true; },
+    (e) => { setProblem(e.message); return false; });
   const t = data && data.task;
-  const state = t && t.state ? stateWord(t) : "";
-  const more = t ? [
-    t.state === "paused" && { name: "report_back", label: "Send back", detail: "Its last answer goes to the chat that started it." },
-    t.state === "stopped" && { name: "reopen_task", label: "Reopen", detail: "Open it again, paused, waiting for a message." },
-    t.state !== "running" && !t.scheduled && { name: "make_side_chat", label: "Make a side chat", detail: "It stops being a task and becomes a chat of its own." },
-  ].filter(Boolean) : [];
+  const done = Boolean(t && t.state === "stopped");
+  const trouble = t && t.state === "paused" && t.why !== "ready" ? stateWord(t) : "";   // stopped, out of steps, failed
   const plan = (t && t.plan) || [];
-  const done = plan.filter((s) => s.status === "done").length;
+  const ticked = plan.filter((s) => s.status === "done").length;
   const now = plan.find((s) => s.status === "doing") || plan.find((s) => s.status !== "done");
   return html`<div class="task-view">
     <header class="panel-head">
@@ -186,17 +166,18 @@ function TaskView({ id, back, tick, shut }) {
       ${shut}
     </header>
     ${t ? html`<div class="task-bar">
-      <${Deck} t=${t} act=${act} />
-      <span class="task-state"><span class=${`state ${t.state}`}>${state}</span>${t.why && t.why !== state && t.why !== "ready" ? ` (${t.why})` : ""}${t.scheduled ? ", scheduled" : ""}</span>
+      <button type="button" class="done-key" aria-pressed=${done} onClick=${() => act("task_done", { done: !done })}
+        title=${done ? "Done. Click to mark it not done (saying something to it opens it again too)" : "Mark it done: nothing more to do. A turn it is running stops."}>
+        <span class="done-box"><svg class="glyph-px" viewBox="0 0 9 9" aria-hidden="true" shape-rendering="crispEdges"><path d=${TICK} /></svg></span>done</button>
+      ${trouble ? html`<span class="task-state" title=${t.why}>${trouble}</span>` : null}
       <span class="gap"></span>
-      ${more.length ? html`<${Popover} class="below right" trigger="text-btn" title="More" label="[...]">
-        ${(close) => more.map((m) => html`<button type="button" onClick=${() => { close(); const r = act(m.name); if (m.name === "make_side_chat") r.then(back); }}>
-          <span class="pick-name">${m.label}</span><span class="pick-detail">${m.detail}</span></button>`)}
-      <//>` : null}
+      ${t.scheduled ? null : html`<button type="button" class="text-btn" disabled=${t.state === "running"}
+        title=${t.state === "running" ? "Once it stops working, it can become a side chat" : "It stops being a task and becomes a chat of its own"}
+        onClick=${() => act("make_side_chat").then((ok) => ok && openChat(id))}>[ make side chat ]</button>`}
     </div>` : null}
     ${plan.length ? html`<div class="task-plan">
       <button type="button" class="plan-line" aria-expanded=${planOpen} onClick=${() => setPlanOpen(!planOpen)}>
-        <span>plan ${done}/${plan.length}</span>${now && !planOpen ? html`<span class="plan-now">${"> "}${now.text}</span>` : null}
+        <span>plan ${ticked}/${plan.length}</span>${now && !planOpen ? html`<span class="plan-now">${"> "}${now.text}</span>` : null}
         <span class="gap"></span><span>${planOpen ? "-" : "+"}</span>
       </button>
       ${planOpen ? html`<ul class="plan">${plan.map((s) => html`<li class=${s.status}>
@@ -208,16 +189,17 @@ function TaskView({ id, back, tick, shut }) {
     </div>
     <div class="task-composer" data-look="round">
       <${Latest} end=${end} />
-      <${Composer} conversation=${id} running=${data && data.running} small onSent=${() => { end.stick(); conv.setSent(true); }} />
+      <${Composer} conversation=${id} running=${data && data.running} small onSent=${() => { end.sent(); conv.setSent(true); }} />
     </div>
   </div>`;
 }
 
 // --- scheduled jobs ---------------------------------------------------------------------------------------------
 
+// The jobs: each one's schedule and last run; opened, what it does, run now, pause or resume, delete, and its runs.
+// Making and changing jobs is the agent's (or a task's): the person says what they want in their own words.
 function Scheduled({ open, tick }) {
   const [got, setGot] = useState(null);
-  const [editing, setEditing] = useState(null);                  // null, "new", or a job's id
   const [expanded, setExpanded] = useState(null);
   const [asking, setAsking] = useState(null);                    // a job's id: delete it?
   const [problem, setProblem] = useState("");
@@ -227,14 +209,9 @@ function Scheduled({ open, tick }) {
   if (!got) return html`<p class="quiet pad"><span class="sb-spinner"></span></p>`;
   if (!got.on) return html`<p class="quiet pad">Scheduling is off: the timekeeper plugin isn't running.</p>`;
   return html`<div>
-    <div class="tab-top">
-      ${editing === "new" ? null : html`<button type="button" class="text-btn" onClick=${() => setEditing("new")}>+ new job</button>`}
-    </div>
     ${problem ? html`<p class="problem" role="alert" onClick=${() => setProblem("")}>${problem}</p>` : null}
-    ${editing === "new" ? html`<${JobForm} done=${() => { setEditing(null); load(); }} />` : null}
-    ${!got.jobs.length && editing !== "new" ? html`<p class="quiet pad">Nothing is scheduled. A job runs a task by itself at its times, and its result shows in the main chat. Ask the agent ("every morning at 8, ...") or add one here.</p>` : null}
+    ${!got.jobs.length ? html`<p class="quiet pad">Nothing is scheduled. To schedule something, ask the agent, in your own words ("every weekday at 8, sum up my inbox", "remind me tomorrow at noon to call Ann"). A job runs a task by itself at its times, and its result shows in the main chat.</p>` : null}
     <ul class="rows">${got.jobs.map((j) => {
-      if (editing === j.id) return html`<li key=${j.id}><${JobForm} job=${j} done=${() => { setEditing(null); load(); }} /></li>`;
       const on = expanded === j.id;
       return html`<li key=${j.id} class=${on ? "open" : ""}>
         <button type="button" class="row" aria-expanded=${on} onClick=${() => setExpanded(on ? null : j.id)}>
@@ -247,7 +224,6 @@ function Scheduled({ open, tick }) {
           <div class="task-acts">
             <button type="button" class="text-btn" onClick=${() => act("run_schedule", { job: j.id })}>[ run now ]</button>
             ${j.next_run || j.paused ? html`<button type="button" class="text-btn" onClick=${() => act("pause_schedule", { job: j.id, paused: !j.paused })}>${j.paused ? "[ resume ]" : "[ pause ]"}</button>` : null}
-            <button type="button" class="text-btn" onClick=${() => setEditing(j.id)}>[ edit ]</button>
             ${asking === j.id
               ? html`<span class="ask">delete it? <button type="button" class="text-btn bad" onClick=${() => { setAsking(null); act("remove_schedule", { job: j.id }); }}>yes</button> <button type="button" class="text-btn" onClick=${() => setAsking(null)}>no</button></span>`
               : html`<button type="button" class="text-btn" onClick=${() => setAsking(j.id)}>[ delete ]</button>`}
@@ -261,35 +237,6 @@ function Scheduled({ open, tick }) {
         </div>` : null}
       </li>`;
     })}</ul>
+    ${got.jobs.length ? html`<p class="quiet pad">To add a job or change one, ask the agent.</p>` : null}
   </div>`;
-}
-
-function JobForm({ job, done }) {
-  const [problem, setProblem] = useState("");
-  const [busy, setBusy] = useState(false);
-  const submit = async (e) => {
-    e.preventDefault();
-    const f = e.currentTarget;
-    const args = { title: f.title.value, prompt: f.prompt.value, when: f.when.value };
-    setBusy(true);
-    try {
-      if (job) await sb.call("edit_schedule", { job: job.id, ...args });
-      else await sb.call("add_schedule", args);
-      done();
-    } catch (err) {
-      setProblem(err.message);
-      setBusy(false);
-    }
-  };
-  return html`<form class="job-form" onSubmit=${submit}>
-    <label><span>Title</span><input name="title" defaultValue=${job ? job.title : ""} placeholder="Morning summary" /></label>
-    <label><span>What to do</span><textarea name="prompt" rows="4" required=${!job} placeholder="Read notes/todo.md and list what is due this week, in three lines." defaultValue=${job ? job.prompt : ""}></textarea></label>
-    <label><span>When</span><input name="when" required=${!job} placeholder=${job ? job.schedule : "every day at 08:00"} />
-      <small>every 2h, every day at 08:00, every monday at 09:00, at 17:30 (once)${job ? "; empty keeps it" : ""}</small></label>
-    ${problem ? html`<p class="problem" role="alert">${problem}</p>` : null}
-    <div class="task-acts">
-      <button type="submit" class="text-btn" disabled=${busy}>[ ${job ? "save" : "schedule"} ]</button>
-      <button type="button" class="text-btn" onClick=${done}>[ cancel ]</button>
-    </div>
-  </form>`;
 }

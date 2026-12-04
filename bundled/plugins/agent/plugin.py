@@ -73,8 +73,8 @@ class Agent(Plugin):
     description = "Runs a conversation's turns: model call, tool calls, hooks, until the model answers in text."
     requires = ["conversations", "llm", "prompt"]
     settings = {
-        "max_steps": {"type": "integer", "minimum": 1, "default": 25,
-                      "description": "Model calls a turn may make before it ends as 'blocked'."},
+        "max_steps": {"type": "integer", "minimum": 0, "default": 0,
+                      "description": "Model calls a turn may make before it ends as 'blocked'; 0 for no limit."},
     }
     kinds = {
         "tool": {
@@ -415,11 +415,11 @@ class Agent(Plugin):
         return True
 
     def _loop(self, sdk, conversation, profile, state):
-        """Steps 2-5 until the model answers in text, the step budget runs out, or stop() is seen."""
+        """Steps 2-5 until the model answers in text, the step budget (if there is one) runs out, or stop() is seen."""
         max_steps = self.settings["max_steps"]
         send_backs = 0
         step = 0
-        while step < max_steps:
+        while not max_steps or step < max_steps:
             step += 1
             with self._lock:
                 state["step"] = step
