@@ -11,7 +11,7 @@ import time
 
 from kernel import Plugin, capability
 
-from .router import BadRequest, Relay, check_messages, check_tools, pick_profile, wait_for
+from .router import BadRequest, Relay, check_messages, check_tools, inline, pick_profile, wait_for
 
 RETRIES = 2                                    # tries again after a retryable failure, this many times
 
@@ -78,7 +78,9 @@ class Llm(Plugin):
                 "Talks to one model provider. chat(request) is a generator: request is "
                 "{model, messages, tools, params, provider, base_url}; it yields {type: 'text', delta}, "
                 "{type: 'reasoning', delta}, {type: 'tool_call', id, name, args} and finally "
-                "{type: 'done', text, reasoning, tool_calls, usage, model, stop}. Errors are sdk.Failed with code "
+                "{type: 'done', text, reasoning, tool_calls, usage, model, stop}. A message may carry "
+                "attachments: [{name, media_type, data (base64)}], files to show the model (images, PDFs, audio): put "
+                "each where the provider takes it, or say in the text that it is not shown. Errors are sdk.Failed with code "
                 "auth, rate_limited, context_limit, bad_request, unreachable, timeout or unavailable. "
                 "models() lists [{id, context, provider?}]. providers() lists the providers it reaches "
                 "[{provider, label, base_url, needs_key, key}] (key: whether one is stored, never the key); "
@@ -89,6 +91,9 @@ class Llm(Plugin):
             "meta": {"display_name": ""},
         },
     }
+
+    def on_load(self, sdk):
+        self.blind = set()        # (backend, provider, model) that refused files: sent their paths only, until a restart
 
     # --- the capability ---------------------------------------------------------------------
 
@@ -105,7 +110,12 @@ class Llm(Plugin):
 
         Args:
             messages: OpenAI-style messages, [{"role": "system"|"user"|"assistant"|"tool",
-                "content": str, "tool_calls"?: [...], "tool_call_id"?: str}].
+                "content": str, "tool_calls"?: [...], "tool_call_id"?: str, "attachments"?: [path]}].
+                A user or tool message's attachments are shown to the model when they are images
+                (png, jpg, gif, webp), PDFs or audio (wav, mp3), and the backend and model take them:
+                read here, the newest 20 (10 MB in all), and sent as files. One the model is not shown
+                gets a note in the text saying so. A model that refuses a request with files is sent
+                the request again without them, and gets none from then on, until a restart.
             tools: Tools the model may call, [{"name", "description", "parameters": JSON schema}].
             profile: Which profile to use; "" means the default one (_default).
 
@@ -122,9 +132,11 @@ class Llm(Plugin):
         if member not in {m["name"] for m in sdk.kinds.list("llm_backend")}:
             raise sdk.Failed(f"profile {name!r} needs the backend {backend!r}, and no running plugin offers "
                              f"{member} as an llm_backend", "unavailable", retryable=True)
-        request = {"model": prof["model"], "messages": messages, "tools": tools, "params": prof["params"],
+        model = (backend, prof["provider"], prof["model"])
+        sent = self._inline(sdk, messages, model not in self.blind)
+        request = {"model": prof["model"], "messages": sent, "tools": tools, "params": prof["params"],
                    "provider": prof["provider"], "base_url": prof["base_url"]}
-        attempt = 0
+        attempt, trying_blind = 0, False
         while True:
             relay = Relay(prof["model"])
             try:
@@ -133,10 +145,17 @@ class Llm(Plugin):
                         yield out
                 for out in relay.finish():
                     yield out
+                if trying_blind:
+                    self.blind.add(model)
                 return
             except BadRequest as exc:
                 raise sdk.Failed(f"backend {backend!r} sent a bad event: {exc}", "failed") from None
             except sdk.Failed as exc:
+                if exc.code == "bad_request" and not relay.count and not trying_blind \
+                        and any(m.get("attachments") for m in sent):     # the model may take no files: once without
+                    sdk.log.warning(f"llm: {prof['model']} refused a request with files ({exc}); trying it without")
+                    trying_blind, request["messages"] = True, self._inline(sdk, messages, False)
+                    continue
                 if not exc.retryable or relay.count or attempt >= RETRIES:
                     raise
                 attempt += 1
@@ -145,6 +164,22 @@ class Llm(Plugin):
                                 + (f" in {pause:g} s" if pause else ""))
                 if pause:
                     time.sleep(pause)
+
+    def _inline(self, sdk, messages, shown):
+        """The messages with their attachments read in (router.inline), or noted as not shown."""
+        def size_of(path):
+            try:
+                st = sdk.fs.stat(path)
+            except sdk.Failed:
+                return None
+            return st["size"] if st["is_file"] else None
+
+        def read(path):
+            try:
+                return sdk.fs.read_bytes(path)
+            except sdk.Failed:
+                return None
+        return inline(messages, size_of, read, shown)
 
     @capability("llm", label="list the models on offer")
     def models(self, sdk) -> list:

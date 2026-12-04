@@ -17,23 +17,48 @@ def wire_messages(messages):
     """Turn the router's messages into chat-completions messages.
 
     Args:
-        messages: [{"role", "content", "tool_calls"?: [{"id", "name", "args"}], "tool_call_id"?}].
+        messages: [{"role", "content", "tool_calls"?: [{"id", "name", "args"}], "tool_call_id"?,
+            "attachments"?: [{"name", "media_type", "data"}]}].
 
     Returns:
-        The messages with tool calls in the {"id", "type": "function", "function": {...}} form.
+        The messages with tool calls in the {"id", "type": "function", "function": {...}} form, and a
+        message's files as content parts after its text (file_part). A tool message takes text only, so
+        the files tool answers showed go in one user message after the last of them.
     """
-    out = []
+    out, held = [], []                   # held: the files tool answers showed, for a user message after them all
     for m in messages:
+        if held and m["role"] != "tool":
+            out.append({"role": "user", "content": [{"type": "text", "text": "[the files the tools above showed]"}]
+                        + held})
+            held = []
         w = {"role": m["role"], "content": m.get("content") or ""}
+        parts = [file_part(f) for f in m.get("attachments") or []]
         if m["role"] == "tool":
             w["tool_call_id"] = m.get("tool_call_id", "")
+            held += parts
+        elif parts:
+            w["content"] = ([{"type": "text", "text": w["content"]}] if w["content"] else []) + parts
         calls = m.get("tool_calls") or []
         if m["role"] == "assistant" and calls:
             w["tool_calls"] = [wire_call(c) for c in calls]
             if not w["content"]:
                 w["content"] = None
         out.append(w)
+    if held:
+        out.append({"role": "user", "content": [{"type": "text", "text": "[the files the tools above showed]"}] + held})
     return out
+
+
+def file_part(f):
+    """One file shown to the model, {name, media_type, data (base64)}, as a content part: an image as a data URL,
+    audio as input_audio, anything else (a PDF) as a file."""
+    url = f"data:{f['media_type']};base64,{f['data']}"
+    if f["media_type"].startswith("image/"):
+        return {"type": "image_url", "image_url": {"url": url}}
+    if f["media_type"].startswith("audio/"):
+        return {"type": "input_audio", "input_audio": {"data": f["data"],
+                                                       "format": "mp3" if f["media_type"] == "audio/mpeg" else "wav"}}
+    return {"type": "file", "file": {"filename": f["name"], "file_data": url}}
 
 
 def wire_call(call):

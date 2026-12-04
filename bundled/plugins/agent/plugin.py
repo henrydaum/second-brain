@@ -79,7 +79,8 @@ class Agent(Plugin):
     kinds = {
         "tool": {
             "description": "A function the model may call. Any parameters; describe each under Args:. "
-                           "Return a JSON value, or {text, attachments}. Raise Failed to fail.",
+                           "Return a JSON value, or {text, attachments}: attachments are paths, and the "
+                           "images, PDFs and audio among them are shown to the model. Raise Failed to fail.",
             "meta": {"exclusive": False, "prompt": "", "schema": None},
         },
         "toolbox": {

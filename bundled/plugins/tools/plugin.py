@@ -25,6 +25,8 @@ READ_CAP = 20_000                              # characters of file text one rea
 INFO_CAP = 12_000                              # characters one info answer carries
 MAX_SEEN = 20_000                              # (conversation, file) reads remembered for the gate
 STATUSES = {"todo": "[ ]", "doing": "[>]", "done": "[x]"}
+SHOWN = {"png": "an image", "jpg": "an image", "jpeg": "an image", "gif": "an image", "webp": "an image",
+         "pdf": "a PDF", "wav": "audio", "mp3": "audio"}   # what read_file attaches for the model to see (llm.chat's)
 
 
 class Tools(Plugin):
@@ -84,11 +86,13 @@ class Tools(Plugin):
 
     @capability("tools", kind="tool", label="read a file")
     def read_file(self, sdk, path: str, start: int = 1, end: int | None = None,
-                  line_numbers: bool = True) -> str:
-        """Read a text file, or a window of its lines, numbered like "  12| text".
+                  line_numbers: bool = True) -> str | dict:
+        """Read a text file, or a window of its lines, numbered like "  12| text"; or see an image.
 
         At most about 20,000 characters come back, cut at a line, with a note
-        saying which start= continues. A binary file is reported by size, not shown.
+        saying which start= continues. An image (png, jpg, gif, webp), a PDF or
+        audio (wav, mp3) is attached instead, so you see or hear the file itself;
+        another binary file is reported by size, not shown.
         Reading a file is also what allows edit_file and write_file to change it.
 
         Args:
@@ -105,6 +109,11 @@ class Tools(Plugin):
         st = sdk.fs.stat(path)
         if st["is_dir"]:
             raise sdk.Failed(f"{path} is a folder; list it with list_files", "invalid_argument")
+        kind = SHOWN.get(path.rsplit(".", 1)[-1].lower()) if "." in path else None
+        if kind and st["size"]:
+            self._remember(sdk, st)
+            return {"text": f"{path}: {kind}, {st['size']:,} bytes. It is attached: you are shown the file itself.",
+                    "attachments": [st["path"]]}
         if st["size"] and looks_binary(sdk.fs.read_bytes(path, 0, 4096)):
             self._remember(sdk, st)
             return f"{path}: binary file, {st['size']} bytes; not shown as text"

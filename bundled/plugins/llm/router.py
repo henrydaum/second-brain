@@ -13,6 +13,7 @@ that crosses the router is a dict with a "type":
         as the message's "replay" key, without looking inside.
 """
 
+import base64
 import json
 import re
 
@@ -54,7 +55,62 @@ def check_messages(messages):
             raise BadRequest(f"message {i}: a tool message needs a tool_call_id")
         if "tool_calls" in m and not isinstance(m["tool_calls"], list):
             raise BadRequest(f"message {i}: tool_calls must be a list")
+        if not isinstance(m.get("attachments", []), list) or not all(isinstance(a, str) for a in m.get("attachments", [])):
+            raise BadRequest(f"message {i}: attachments must be a list of paths")
         out.append(dict(m, content=content))
+    return out
+
+
+# --- attachments ------------------------------------------------------------------------------
+
+MEDIA = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+         ".webp": "image/webp", ".pdf": "application/pdf", ".wav": "audio/wav", ".mp3": "audio/mpeg"}
+SHOWN_MOST = 20                        # files shown in one request at most, the newest
+SHOWN_BYTES = 10 * 1024 * 1024         # their bytes together at most: as base64 the request still fits one message
+                                       # to a backend in its own box (16 MB), and each file one read_bytes
+IMAGE_BYTES = 3_750_000                # one image at most: 5 MB as base64, what the providers take
+
+
+def inline(messages, size_of, read, shown=True):
+    """The messages with each one's "attachments" paths turned into the files the model is shown.
+
+    A file of a kind in MEDIA becomes {"name", "media_type", "data" (base64)}, the newest first, up to SHOWN_MOST
+    files and SHOWN_BYTES in all; one past a limit, or gone, or every one when not shown (a model that takes no
+    files), is left out with a note in its message's text. Other files (a text file, a spilled result) are only
+    named in the text already, and are dropped without a note.
+
+    Args:
+        messages: The checked messages; each may carry "attachments": [path].
+        size_of: path -> its size in bytes, or None when it is not a file.
+        read: path -> its bytes, or None when it cannot be read.
+        shown: Whether the model takes files at all.
+
+    Returns:
+        New message dicts; "attachments" is kept only where files are shown.
+    """
+    out, count, total = [dict(m) for m in messages], 0, 0
+    for m in reversed(out):
+        files, notes = [], []
+        for path in m.pop("attachments", None) or []:
+            name = path.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+            media = MEDIA.get("." + name.rsplit(".", 1)[-1].lower()) if "." in name else None
+            if not media:
+                continue
+            size = size_of(path) if shown else 0
+            cap = IMAGE_BYTES if media.startswith("image/") else SHOWN_BYTES
+            why = ("the model in use takes no files" if not shown else "it is gone" if size is None
+                   else f"it is too large ({size / 1e6:.1f} MB)" if size > cap
+                   else "more files are shown already" if count >= SHOWN_MOST or total + size > SHOWN_BYTES else "")
+            data = None if why else read(path)
+            if data is None:
+                notes.append(f"[not shown to you: {name}; {why or 'it is gone'}]")
+                continue
+            files.append({"name": name, "media_type": media, "data": base64.b64encode(data).decode("ascii")})
+            count, total = count + 1, total + size
+        if files:
+            m["attachments"] = files
+        if notes:
+            m["content"] = (m["content"] + "\n" + "\n".join(notes)).strip()
     return out
 
 

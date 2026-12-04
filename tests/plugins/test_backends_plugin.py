@@ -380,6 +380,39 @@ def test_anthropic_thinking_and_its_replay(life):
     assert all("replay" not in m for m in SEEN[-1][2]["messages"])
 
 
+def test_files_are_shown_where_each_api_takes_them(life):
+    ws = paths.WORKSPACE.path
+    for name, data in (("pic.png", b"\x89PNG one"), ("doc.pdf", b"%PDF two"), ("talk.mp3", b"ID3 three"),
+                       ("notes.txt", b"just text")):
+        (ws / name).write_bytes(data)
+    png, pdf, mp3 = "iVBORyBvbmU=", "JVBERiB0d28=", "SUQzIHRocmVl"                       # their base64
+    call_ = {"id": "c1", "name": "tools__read_file", "args": {"path": "pic.png"}}
+    history = [{"role": "system", "content": "be brief"},
+               {"role": "user", "content": "look", "attachments": ["pic.png", "talk.mp3", "notes.txt", "gone.png"]},
+               {"role": "assistant", "content": "", "tool_calls": [call_, dict(call_, id="c2")]},
+               {"role": "tool", "tool_call_id": "c1", "content": "pic.png: an image", "attachments": ["pic.png"]},
+               {"role": "tool", "tool_call_id": "c2", "content": "doc.pdf: a PDF", "attachments": ["doc.pdf"]},
+               {"role": "user", "content": "say ok"}]
+    assert call(life, "client.chat", history, TOOLS, profile="claude")[-1]["text"] == "ok"
+    sent = SEEN[-1][2]["messages"]
+    image = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": png}}
+    assert sent[0]["content"] == [image, {"type": "text", "text": "look\n[not shown to you: gone.png; it is gone]\n"
+                                          "[not shown to you: talk.mp3; Anthropic's models take no audio/mpeg]"}]
+    assert sent[2]["content"][:3] == [                       # the answers first, the PDF after them, then the words
+        {"type": "tool_result", "tool_use_id": "c1", "content": [{"type": "text", "text": "pic.png: an image"}, image]},
+        {"type": "tool_result", "tool_use_id": "c2", "content": "doc.pdf: a PDF"},
+        {"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": pdf}}]
+    assert call(life, "client.chat", history, TOOLS, profile="oa")[-1]["text"] == "ok"
+    sent = SEEN[-1][2]["messages"]
+    assert sent[1]["content"] == [{"type": "text", "text": "look\n[not shown to you: gone.png; it is gone]"},
+                                  {"type": "image_url", "image_url": {"url": "data:image/png;base64," + png}},
+                                  {"type": "input_audio", "input_audio": {"data": mp3, "format": "mp3"}}]
+    assert [m["role"] for m in sent[2:]] == ["assistant", "tool", "tool", "user", "user"]
+    assert sent[3]["content"] == "pic.png: an image" and sent[5]["content"][1:] == [     # after the tool answers
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64," + png}},
+        {"type": "file", "file": {"filename": "doc.pdf", "file_data": "data:application/pdf;base64," + pdf}}]
+
+
 # --- the router -------------------------------------------------------------------------------
 
 def test_models_lists_every_backend_with_context(life, logfile):

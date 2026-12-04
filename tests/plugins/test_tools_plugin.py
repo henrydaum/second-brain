@@ -152,8 +152,13 @@ def test_write_then_read_whole_windowed_capped_and_binary(life):
     assert first.splitlines()[-2].startswith(f"{shown:>4}| line {shown} ")           # whole lines only
     nxt = call(life, "tools.read_file", "big/long.txt", start=shown + 1)
     assert nxt.splitlines()[1].startswith(f"{shown + 1:>4}| line {shown + 1} ")
+    (paths.WORKSPACE.path / "big/blob.bin").write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00" + bytes(range(256)) * 4)
+    assert call(life, "tools.read_file", "big/blob.bin") == "big/blob.bin: binary file, 1034 bytes; not shown as text"
+    # an image is attached, for the model to see
     (paths.WORKSPACE.path / "big/pic.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00" + bytes(range(256)) * 4)
-    assert call(life, "tools.read_file", "big/pic.png") == "big/pic.png: binary file, 1034 bytes; not shown as text"
+    assert call(life, "tools.read_file", "big/pic.png") == {
+        "text": "big/pic.png: an image, 1,034 bytes. It is attached: you are shown the file itself.",
+        "attachments": [str(paths.WORKSPACE.path / "big/pic.png")]}
     put("big", "empty.txt", "")
     assert call(life, "tools.read_file", "big/empty.txt") == "(empty file)"
 

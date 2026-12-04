@@ -363,7 +363,11 @@ Things to know about this harness:
   line of its own: the first in an answer is drawn there as a preview
   (text, code, Markdown, a picture, sound, video), any more as a line each. Files they attach
   land in the workspace's `uploads` folder and come with their message as
-  paths. The person sets up models and their API keys at `/llm/models` (the
+  paths; images (png, jpg, gif, webp), PDFs and audio (wav, mp3) are also
+  shown to you, when the model in use takes them. To look at such a file
+  yourself, read it with `read_file`: it is attached to the answer. A
+  `[not shown to you: ...]` note says when one was not (too large, gone,
+  or a model that takes no files); work on it with a script then. The person sets up models and their API keys at `/llm/models` (the
   Models page); each chat picks one, and new chats start on the default
   (none is set up at first; the first one added is the default until another
   is chosen). They see every tool you are offered at `/agent/tools`, and every

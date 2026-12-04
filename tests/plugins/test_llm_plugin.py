@@ -65,6 +65,28 @@ FLAKY = '''
                    "usage": {"input_tokens": 1, "output_tokens": 3}, "model": request["model"]}
 '''
 
+# A backend whose model takes no files: a request with any is refused, as a text-only model's provider does.
+PICKY = '''
+    from kernel import Plugin, capability
+
+    class Picky(Plugin):
+        name = "picky"
+
+        def on_load(self, sdk):
+            self.seen = []
+
+        @capability("picky")
+        def requests(self, sdk):
+            return self.seen
+
+        @capability("picky", kind="llm_backend", display_name="Picky")
+        def chat(self, sdk, request):
+            self.seen.append(request["messages"])
+            if any(m.get("attachments") for m in request["messages"]):
+                raise sdk.Failed("this model takes text only", "bad_request")
+            yield {"type": "done", "text": "ok", "tool_calls": [], "usage": {}, "model": request["model"]}
+'''
+
 
 def put(name, text):
     folder = paths.WORKSPACE.path / "plugins"
@@ -83,10 +105,12 @@ def life(tmp_path, logfile, monkeypatch):
         "kernel.approval_mode": "yolo",
         "llm.profiles": {"default": {"backend": "mock", "model": "mock-1", "params": {}},
                          "shaky": {"backend": "flaky", "model": "flaky-9", "params": {"temperature": 0}},
-                         "gone": {"backend": "nobody", "model": "x", "params": {}}},
+                         "gone": {"backend": "nobody", "model": "x", "params": {}},
+                         "picky": {"backend": "picky", "model": "text-only", "params": {}}},
     })
     put("client", CLIENT)
     put("flaky", FLAKY)
+    put("picky", PICKY)
     d = Dispatcher()
     life = Lifecycle(d)
     life.start()
@@ -115,6 +139,17 @@ def test_retryable_failures_are_tried_twice_more(life):
     events = call(life, "client.chat", user("hi"), None, "shaky")
     assert [e["type"] for e in events] == ["text", "done"]
     assert events[-1]["text"] == "up after 3" and events[-1]["model"] == "flaky-9"
+
+
+def test_a_model_that_refuses_files_gets_their_names_from_then_on(life):
+    (paths.WORKSPACE.path / "pic.png").write_bytes(b"\x89PNG")
+    said = [{"role": "user", "content": "look", "attachments": ["pic.png"]}]
+    assert call(life, "client.chat", said, None, "picky")[-1]["text"] == "ok"
+    first, again = call(life, "picky.requests")
+    assert first[0]["attachments"] == [{"name": "pic.png", "media_type": "image/png", "data": "iVBORw=="}]
+    assert again[0] == {"role": "user", "content": "look\n[not shown to you: pic.png; the model in use takes no files]"}
+    assert call(life, "client.chat", said, None, "picky")[-1]["text"] == "ok"
+    assert call(life, "picky.requests")[2:] == [[again[0]]]                             # one request: no files tried
 
 
 def test_bad_input_and_missing_backends_fail_plainly(life):

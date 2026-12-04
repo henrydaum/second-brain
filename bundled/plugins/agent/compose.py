@@ -97,7 +97,9 @@ def resolve(name, names):
 def messages(nodes):
     """The llm messages for a conversation's nodes (conversations.read, compaction folded).
 
-    UserSaid -> user; ModelSaid -> assistant (with its tool_calls); ToolAnswered -> tool;
+    UserSaid -> user; ModelSaid -> assistant (with its tool_calls); ToolAnswered -> tool; a UserSaid's
+    or ToolAnswered's attachments ride on its message as "attachments" (paths: llm.chat shows the model
+    the images, PDFs and audio among them) and are named in its text;
     CommandRun -> a user-role note when the command is shown to the model; Compacted -> a
     user-role note with the summary (a system one would move into the system text, and the
     provider's cache with it); a ToolAnswered's hook notes (after_tool) follow its result; SubagentReturned -> a user-role note (report_note); the main agent's
@@ -117,9 +119,11 @@ def messages(nodes):
             if body.get("from") in ("agent", "schedule"):   # the main agent's (or a schedule's) words to a task
                 text = (str(body["preface"]) + "\n\n" + text) if body.get("preface") else \
                     f"[a message from {'the main agent' if body['from'] == 'agent' else 'a schedule'}]\n" + text
+            m = {"role": "user", "content": text}
             if body.get("attachments"):
-                text += "\n[attached: " + ", ".join(str(a) for a in body["attachments"]) + "]"
-            out.append({"role": "user", "content": text})
+                m["content"] += "\n[attached: " + ", ".join(str(a) for a in body["attachments"]) + "]"
+                m["attachments"] = [str(a) for a in body["attachments"]]
+            out.append(m)
         elif kind == "ModelSaid":
             m = {"role": "assistant", "content": body["text"]}
             if body.get("tool_calls"):
@@ -135,7 +139,10 @@ def messages(nodes):
                        if any(c.get("id") == body["call_id"] for c in out[i].get("tool_calls") or [])), len(out))
             while at < len(out) and out[at]["role"] == "tool":              # made the call (and its other answers), even
                 at += 1                                                     # if the person typed while the tool ran
-            out.insert(at, {"role": "tool", "tool_call_id": body["call_id"], "content": content})
+            m = {"role": "tool", "tool_call_id": body["call_id"], "content": content}
+            if body.get("attachments") and not body.get("error"):
+                m["attachments"] = [str(a) for a in body["attachments"]]
+            out.insert(at, m)
         elif kind == "CommandRun" and body.get("show_to_model", True):
             args = body.get("args") or {}
             shown = f"/{body['command']}" + (" " + json.dumps(args, ensure_ascii=False) if args else "")

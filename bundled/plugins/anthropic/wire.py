@@ -2,7 +2,8 @@
 
 Pure: no SDK. The router hands over OpenAI-style messages; to_anthropic turns
 them into Anthropic's (system apart, tool calls as tool_use blocks, tool
-answers as tool_result blocks in a user message, same-role neighbours merged)
+answers as tool_result blocks in a user message, same-role neighbours merged, a message's files as
+image and document blocks: a tool's images inside its tool_result, its PDFs after the answers)
 and marks two cache breakpoints: the system prompt (with the tools before it; kept an hour) and the
 last message's last block (five minutes), so the whole prefix is reused on the next step. The longer
 one comes first, as the API requires. A Reader turns the SSE
@@ -31,7 +32,7 @@ def to_anthropic(messages, replay=False):
 
     Args:
         messages: [{"role": "system"|"user"|"assistant"|"tool", "content", "tool_calls"?, "tool_call_id"?,
-            "replay"?}].
+            "replay"?, "attachments"?: [{"name", "media_type", "data"}]}].
         replay: Whether to send back the signed thinking blocks of the LAST assistant message
             (its "replay", as this backend's "done" gave it): the API needs them when thinking
             is on and a tool loop goes on. Older ones are never sent.
@@ -48,11 +49,23 @@ def to_anthropic(messages, replay=False):
             if text:
                 system.append(text)
             continue
-        blocks = []
+        blocks, shown, after = [], [], []          # the files shown: in the message, or after a tool's answers
+        for f in m.get("attachments") or []:
+            if f["media_type"].startswith("image/"):
+                shown.append({"type": "image", "source": {"type": "base64", "media_type": f["media_type"],
+                                                          "data": f["data"]}})
+            elif f["media_type"] == "application/pdf":
+                (after if role == "tool" else shown).append(
+                    {"type": "document", "source": {"type": "base64", "media_type": f["media_type"], "data": f["data"]}})
+            else:
+                text = (text + f"\n[not shown to you: {f['name']}; Anthropic's models take no {f['media_type']}]").strip()
         if role == "tool":
             role = "user"
-            blocks.append({"type": "tool_result", "tool_use_id": str(m.get("tool_call_id", "")), "content": text})
+            blocks.append({"type": "tool_result", "tool_use_id": str(m.get("tool_call_id", "")),
+                           "content": [{"type": "text", "text": text or "(no output)"}] + shown if shown else text})
+            blocks.extend(after)
         else:
+            blocks.extend(shown)
             kept = m.get("replay") if replay and i == last_said and isinstance(m.get("replay"), dict) else {}
             blocks.extend(dict(b) for b in kept.get("anthropic_thinking") or [] if isinstance(b, dict))
             if text:
@@ -74,6 +87,8 @@ def to_anthropic(messages, replay=False):
             out[-1]["content"].extend(blocks)
         else:
             out.append({"role": role, "content": blocks})
+    for m in out:                       # tool answers lead their message: a file shown after one goes after them all
+        m["content"].sort(key=lambda b: b["type"] != "tool_result")
     return "\n\n".join(system), out
 
 
