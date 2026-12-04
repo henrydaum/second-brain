@@ -227,7 +227,9 @@ body.framed main { padding: 1rem; }
   background: var(--sb-bg);
 }
 
-/* A popup: another page over this one (sb.panel). Its frames are kept after closing, hidden but on screen. */
+/* A popup: another page over this one (sb.panel). Its frames are kept after closing, in place but hidden. Hidden
+   means visibility, not only opacity and pointer-events: Safari on a phone still gave an unseen frame the page's
+   scrolling (taps went through, swipes did not), on every page after. The layer fades out, then hides. */
 .popup-layer {
   position: fixed;
   inset: 0;
@@ -239,9 +241,10 @@ body.framed main { padding: 1rem; }
   background: rgba(0, 0, 0, 0.4);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 120ms ease-out;
+  visibility: hidden;
+  transition: opacity 120ms ease-out, visibility 0s linear 120ms;
 }
-.popup-layer.open { opacity: 1; pointer-events: auto; }
+.popup-layer.open { opacity: 1; pointer-events: auto; visibility: visible; transition: opacity 120ms ease-out; }
 .popup {
   display: flex;
   flex-direction: column;
@@ -256,8 +259,8 @@ body.framed main { padding: 1rem; }
 .popup-title { flex: 1; margin: 0; font-size: 0.8125rem; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .popup-x { width: var(--sb-touch); padding: 0; font-size: 1.25rem; color: var(--bar-fg); }
 .popup-body { position: relative; flex: 1; }
-.popup-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: var(--sb-bg); opacity: 0; pointer-events: none; }
-.popup-frame.shown { opacity: 1; pointer-events: auto; z-index: 1; }
+.popup-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: var(--sb-bg); opacity: 0; pointer-events: none; visibility: hidden; }
+.popup-frame.shown { opacity: 1; pointer-events: auto; visibility: visible; z-index: 1; }
 
 /* A note over a page that did not start, or whose plugin stopped: in the frame's place. */
 .frame-cover {

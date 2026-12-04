@@ -360,8 +360,8 @@ Things to know about this harness:
   and there they can open a task, message it, stop its turn, mark it done or
   not, or make it a side chat. A file you name in `code` or as a link (a workspace path or a full
   one) opens in the viewer. To show one, put `![what it is](path)` on a
-  line of its own: the first in an answer is drawn there as a preview
-  (text, code, Markdown, a picture, sound, video), any more as a line each. Files they attach
+  line of its own: it is drawn there as a preview (text, code, Markdown,
+  a picture, sound, video). Files they attach
   land in the workspace's `uploads` folder and come with their message as
   paths; images (png, jpg, gif, webp), PDFs and audio (wav, mp3) are also
   shown to you, when the model in use takes them. To look at such a file

@@ -52,7 +52,7 @@ function summary(params) {
   if (params.temperature !== undefined) out.push(`temperature ${params.temperature}`);
   if (params.max_output_tokens) out.push(`${params.max_output_tokens} tokens out`);
   if (params.reasoning_effort) out.push(`${params.reasoning_effort} effort`);
-  if (params.context) out.push(`reads ${params.context} tokens`);
+  if (params.context) out.push(`${params.context} tokens of context`);
   return out.join(", ");
 }
 
@@ -102,7 +102,6 @@ function ProfileForm({ profile, providers: offered, first, done }) {
   const [base, setBase] = useState(profile.base_url || "");
   const params = profile.params || {};
   const [temperature, setTemperature] = useState(params.temperature ?? "");
-  const [tokens, setTokens] = useState(params.max_output_tokens ?? "");
   const [effort, setEffort] = useState(params.reasoning_effort || "");
   const [context, setContext] = useState(params.context ?? "");
   const [makeDefault, setMakeDefault] = useState(first);
@@ -125,9 +124,8 @@ function ProfileForm({ profile, providers: offered, first, done }) {
     try {
       if (needsKey && key.trim()) await sb.call("key", { backend: chosen.backend, provider: chosen.provider, key });
       const out = { ...params };                          // what the form does not show is kept as it was
-      for (const k of ["temperature", "max_output_tokens", "reasoning_effort", "context"]) delete out[k];
+      for (const k of ["temperature", "reasoning_effort", "context"]) delete out[k];
       if (temperature !== "") out.temperature = Number(temperature);
-      if (tokens !== "") out.max_output_tokens = Number.parseInt(tokens, 10);
       if (effort) out.reasoning_effort = effort;
       if (context !== "") out.context = Number.parseInt(context, 10);
       await sb.call("save", { name: name.trim(), backend: chosen.backend, provider: chosen.provider === chosen.backend ? "" : chosen.provider,
@@ -160,18 +158,15 @@ function ProfileForm({ profile, providers: offered, first, done }) {
     ${local ? html`<${Field} label="Server address" hint=${chosen.base_url ? `Leave it empty for ${chosen.base_url}` : "Where the server's API is, e.g. http://my-server:8000/v1"}>
         <input value=${base} placeholder=${chosen.base_url} onInput=${(e) => setBase(e.currentTarget.value)} />
       <//>` : null}
-    <div class="three">
+    <div class="two">
       <${Field} label="Temperature" hint="0 to 2; empty for the model's own">
         <input type="number" min="0" max="2" step="0.1" value=${temperature} onInput=${(e) => setTemperature(e.currentTarget.value)} />
-      <//>
-      <${Field} label="Longest answer" hint="In tokens; empty for the default">
-        <input type="number" min="1" step="1" value=${tokens} onInput=${(e) => setTokens(e.currentTarget.value)} />
       <//>
       <${Field} label="Reasoning effort">
         <${Select} value=${effort} onChange=${(e) => setEffort(e.currentTarget.value)} options=${EFFORTS} />
       <//>
     </div>
-    <${Field} label="Most it reads" hint="In tokens. Chats are summarized as they near it. Empty: the model's own figure, or what its errors say. Less costs less.">
+    <${Field} label="Maximum context size" hint="In tokens; empty for the model's own. Chats are summarized as they near it, so less costs less.">
       <input type="number" min="1000" step="1000" value=${context} onInput=${(e) => setContext(e.currentTarget.value)} />
     <//>
     ${profile.default ? null : html`<${Switch} checked=${makeDefault} onChange=${setMakeDefault} label="Make it the default" />`}

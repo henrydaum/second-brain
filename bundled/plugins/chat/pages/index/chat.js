@@ -4,9 +4,8 @@
 // started, a report, a summary line) is one quiet line of mono text. While the agent works, one line at the foot of
 // its answer says what it is doing (Activity): thinking, writing, working (with the tools it runs) or waiting.
 //
-// A file the agent shows, ![what it is](path) on a line of its own, is drawn there (Shown): the first in an answer as
-// a preview, by the kit's file.js reading through the viewer plugin; any more as one line each, so an answer stays
-// calm. The person's pictures show small in their message.
+// A file the agent shows, ![what it is](path) on a line of its own, is drawn there as a preview (Shown), by the kit's
+// file.js reading through the viewer plugin. The person's pictures show small in their message.
 
 import { html, useState, useEffect, useRef, useLayoutEffect, useCallback, Icon, icons } from "/kit/v1/ui.js";
 import { Markdown } from "/kit/v1/markdown.js";
@@ -535,7 +534,7 @@ function Activity({ calling, tasks, conv }) {
   const key = `${phase}:${what}`;
   if (since.current.key !== key) since.current = { key, at: Date.now() };
   const seconds = Math.max(0, Math.floor((now - since.current.at) / 1000));
-  const said = phase === "waiting" ? `waiting ${what}` : what ? `${phase} · ${what}` : phase;
+  const said = phase === "waiting" ? `waiting ${what}` : what ? `${phase} / ${what}` : phase;
   return html`<div class=${`activity ${phase}`} role="status" aria-label=${said}>
     <span class="sb-spinner" aria-hidden="true"></span>
     <span class="doing" aria-hidden="true">${said}</span>
@@ -565,7 +564,6 @@ function Turn({ item, last, live, conv, link, resolve, onFiles }) {
         onFocus: () => onFiles(item, "peek"), onBlur: () => onFiles(item, "leave"), onClick: () => onFiles(item, "pin") }
     : { onClick: () => setListed(!listed), "aria-expanded": listed };
   const texts = [...item.parts, ...(live ? [{ id: "live", text: live }] : [])];
-  let previewed = false;                                         // an answer previews its first file shown
   const blocks = texts.flatMap((t) => (t.tool ? [html`<${ToolLine} key=${t.id} call=${t.tool} conv=${conv} />`] : pieces(t.text).map((piece, i) => {
     const key = `${t.id}:${i}`;
     const path = piece.shown ? resolve(piece.shown.src) : null;
@@ -573,9 +571,7 @@ function Turn({ item, last, live, conv, link, resolve, onFiles }) {
       const text = piece.shown ? `![${piece.shown.alt}](${piece.shown.src})` : piece.text;
       return html`<${Markdown} key=${key} class=${t.id === "live" ? "streaming" : undefined} text=${text} link=${link} />`;
     }
-    const first = !previewed;
-    previewed = true;
-    return html`<${Shown} key=${key} path=${path} alt=${piece.shown.alt} preview=${first} />`;
+    return html`<${Shown} key=${key} path=${path} alt=${piece.shown.alt} />`;
   })));
   return html`<div class=${`msg agent${last ? " last" : ""}`}>
     ${blocks}
@@ -623,15 +619,10 @@ function ToolLine({ call, conv }) {
   </div>`;
 }
 
-// A file the agent showed: a preview of it under its name, with [ open ] for the viewer; or (preview false: not the
-// answer's first) one line that opens it.
-function Shown({ path, alt, preview }) {
+// A file the agent showed: a preview of it under its name, with [ open ] for the viewer.
+function Shown({ path, alt }) {
   const name = path.replace(/^.*[\\/]/, "") || path;
   const label = alt && alt !== name ? html`${alt} <span class="muted">${name}</span>` : name;
-  if (!preview) {
-    return html`<button type="button" class="line shown-line" onClick=${() => viewFile(path)} title=${path}>
-      <span class="glyph">[=]</span> ${label}</button>`;
-  }
   return html`<figure class="shown">
     <figcaption class="shown-head">
       <span class="shown-name" title=${path}>${label}</span>
