@@ -245,6 +245,7 @@ class Http(Plugin):
                                              # LOST_GRACE, with its "end", for a reader whose connection died)
         self._web = self._web_stamp(sdk)     # what the shell's files are now: devices are told when they change
         self._know_plugins(sdk)
+        self._files = {p["name"]: self._plugin_stamp(sdk, p.get("path")) for p in sdk.plugins.list()}   # see _plugin_news
         self._known = {(p["plugin"], p["page"]) for p in self._pages(sdk)}    # the pages there: a new one is a notice
         if self.settings.get("port"):        # 0: off
             self._listen(sdk, self.settings["port"])
@@ -517,7 +518,29 @@ class Http(Plugin):
         self._know_plugins(sdk)
         self._emit(sdk, {"type": "pages"})
         self._new_pages(sdk)
+        self._plugin_news(sdk, [c for c in event.get("changes") or [] if isinstance(c, dict)])
         self._used(sdk, {c.get("name") for c in event.get("changes") or [] if isinstance(c, dict) and c.get("state") == "active"})
+
+    def _plugin_news(self, sdk, changes):
+        """A plugin added, removed or edited is a quiet notice to every device. Edited means its files changed: a
+        plugin reloaded along with one it needs, restarted, or turned off and on is not news. The plugins there when
+        http loaded (Second Brain starting) are known already, so a start says nothing."""
+        listed = {p["name"]: p for p in sdk.plugins.list()}
+        for change in changes:
+            name = str(change.get("name") or "")
+            if change.get("state") == "disposed" or name not in listed:
+                if self._files.pop(name, None) is not None:
+                    self._emit(sdk, {"type": "notice", "text": f"Plugin removed: {name}", "quiet": True})
+                continue
+            p = listed[name]
+            stamp, before = self._plugin_stamp(sdk, p.get("path")), self._files.get(name)
+            self._files[name] = stamp
+            if before == stamp:
+                continue
+            text = f"New plugin: {name}" if before is None else f"Plugin edited: {name}"
+            if p["state"] != "active":
+                text += f"; it is not running ({p.get('error') or p['state']})"
+            self._emit(sdk, {"type": "notice", "text": text, "quiet": True})
 
     @observe("approvals.set_mode")
     def _mode_changed(self, sdk, event):
@@ -660,6 +683,20 @@ class Http(Plugin):
         if stamp != self._web:
             self._web = stamp
             self._emit(sdk, {"type": "web_changed", "web": stamp})
+
+    @staticmethod
+    def _plugin_stamp(sdk, path):
+        """What a plugin's files are now, in a few characters (its compiled caches left out): any edit changes it."""
+        try:
+            if not path or sdk.fs.stat(path)["is_file"]:
+                files = [sdk.fs.stat(path)] if path else []
+            else:
+                files = sdk.fs.list(path, recursive=True, files_only=True, details=True, limit=2000)["entries"]
+        except sdk.Failed:                                # gone, or not to be read
+            return ""
+        shown = sorted(f"{e['path']}|{e['size']}|{e['mtime']}" for e in files
+                       if "__pycache__" not in str(e["path"]).replace("\\", "/").split("/"))
+        return hashlib.sha1("|".join(shown).encode("utf-8")).hexdigest()[:16]
 
     @staticmethod
     def _stamp(sdk, folder, page):

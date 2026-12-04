@@ -99,6 +99,7 @@ SHOWN = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/
 class Mcp(Transport, Plugin):
     name = "mcp"
     description = "Calls tools on MCP servers, over HTTP or a program it starts, and offers them to the agent."
+    storage = True                                 # told.json: the servers the person was told need signing in
     settings = {
         "servers": {"type": "object", "default": {},
                     "description": "MCP servers by name: {\"docs\": {\"url\": \"http://127.0.0.1:8931/mcp\", "
@@ -129,7 +130,8 @@ class Mcp(Transport, Plugin):
         self._next_id = 0
         self._challenges = {}                  # server -> the WWW-Authenticate of its last 401
         self._pending = {}                     # state -> a sign-in begun: {server, at, verifier, redirect, ...}
-        self._needs = set()                    # servers that want the person to sign in (told once, in a notice)
+        self._needs = set()                    # servers that want the person to sign in
+        self._told = self._read_told(sdk)      # ...and those the person was told so, in a notice: once, across restarts
 
     # --- the toolbox ----------------------------------------------------------------------------
 
@@ -350,6 +352,24 @@ class Mcp(Transport, Plugin):
                 self._live.pop(server, None)
                 self._down.pop(server, None)
                 self._needs.discard(server)
+                told = self._told | {server} if not held else self._told - {server}   # signed out on purpose: no notice
+        if reconnect:
+            self._keep_told(sdk, told)
+
+    def _read_told(self, sdk):
+        try:
+            found = json.loads(sdk.fs.read(f"{sdk.paths.get('storage')}/told.json"))
+        except (sdk.Failed, ValueError):
+            return set()
+        return {str(n) for n in found} if isinstance(found, list) else set()
+
+    def _keep_told(self, sdk, told):
+        """Remember which servers the person was told need signing in (a signed-in or changed one is forgotten)."""
+        with self._lock:
+            if told == self._told:
+                return
+            self._told = set(told)
+        sdk.fs.write(f"{sdk.paths.get('storage')}/told.json", json.dumps(sorted(told)))
 
     # --- the page (pages/index: /mcp) ----------------------------------------------------------
 
@@ -544,6 +564,7 @@ class Mcp(Transport, Plugin):
             for n in names:
                 self._down.pop(n, None)
                 self._needs.discard(n)
+        self._keep_told(sdk, self._told - set(names))           # changed or gone: a new need is news again
         for state in stale:
             self._stop(sdk, state)
 

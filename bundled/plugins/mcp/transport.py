@@ -67,9 +67,10 @@ class Transport:
         if head["status"] == 401:                  # some servers list their tools to anyone, and refuse only a call
             self._challenges[name] = _header(head, "www-authenticate")
             with self._lock:
-                new = name not in self._needs
                 self._needs.add(name)
+                new = name not in self._told
             if new:
+                self._keep_told(sdk, self._told | {name})
                 self._tell(sdk, f"The MCP server {name} needs you to sign in, on the computer Second Brain "
                                 f"runs on: [sign in](/mcp?s={urllib.parse.quote(name)})")
             raise sdk.Failed(f"{name} needs you to sign in, on the MCP page (/mcp)", "sign_in")
