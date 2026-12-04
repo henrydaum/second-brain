@@ -315,9 +315,9 @@ Things to know about this harness:
   upload there (a file dropped on the page uploads). These are the person's
   own calls: free in the workspace, asked about elsewhere, one question per
   upload; a batch stops at the first "no", and nothing is replaced unasked.
-  A quiet Drives menu opens the other drives. The viewer's folder line links
-  back to it. To show a folder from a page of yours, link to it or
-  `sb.panel("/explorer/browse?path=" + encodeURIComponent(folder))`.
+  A quiet Drives menu opens Second Brain's own code (Kernel) and the drives.
+  The viewer's folder line links back to it. To show a folder from a page of
+  yours, link to it or `sb.panel("/explorer/browse?path=" + encodeURIComponent(folder))`.
 - The bundled `file_tracker` plugin keeps which files each of your turns changed:
   every `fs` write, move and delete, and the files a command named and
   changed (`run_command` says them on its `changed:` line), and the files your

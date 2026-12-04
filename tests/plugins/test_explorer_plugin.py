@@ -72,8 +72,10 @@ def test_a_folder_lists_folders_first_and_knows_its_parent(life):
     while call(life, "explorer.folder", top)["parent"]:                                     # up to the top of the drive
         top = call(life, "explorer.folder", top)["parent"]
     assert call(life, "explorer.folder", top)["parent"] == ""
-    places = call(life, "explorer.drives")                                                   # the workspace, then drives
-    assert places[0] == {"name": "Workspace", "path": workspace["path"]} and top in [p["path"] for p in places[1:]]
+    places = call(life, "explorer.drives")                                    # the workspace, the code, then drives
+    assert places[0] == {"name": "Workspace", "path": workspace["path"], "folder": True}
+    assert places[1]["name"] == "Kernel" and "kernel" in [e["name"] for e in call(life, "explorer.folder", places[1]["path"])["entries"]]
+    assert top in [p["path"] for p in places[2:]]
     assert call(life, "explorer.folder", top)["name"] in ("/", top.rstrip("\\"))            # C:\ is "C:"
     assert call(life, "explorer.folder", "work/b.txt")["file"] is True
     with pytest.raises(Exception) as missing:

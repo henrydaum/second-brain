@@ -72,10 +72,13 @@ class Explorer(Plugin):
 
     @capability("explorer", kind="page")
     def drives(self, sdk) -> list:
-        """The places to start from: the workspace, then each drive ([{name, path}]). On Windows, every drive letter
+        """The places to start from: the workspace, Second Brain's own code (the folder kernel/ and bundled/ are in),
+        then each drive ([{name, path, folder}]; folder is true for the first two). On Windows, every drive letter
         that answers (C:\\, Z:\\); elsewhere /, and what is under /Volumes (a Mac's disks)."""
         workspace = sdk.fs.stat(".")["path"]
-        places = [{"name": "Workspace", "path": workspace}]
+        code = sdk.fs.stat(sdk.paths.get("bundled") + "/..")["path"]
+        places = [{"name": "Workspace", "path": workspace, "folder": True},
+                  {"name": "Kernel", "path": code, "folder": True}]
         if len(workspace) > 1 and workspace[1] == ":":
             for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
                 if sdk.fs.exists(f"{letter}:\\"):

@@ -22,7 +22,7 @@ function App() {
   const [got, setGot] = useState(null);             // {path, data} or {path, error}: the last folder read
   const [again, setAgain] = useState(0);            // counts "read it again"
   const read = () => setAgain((n) => n + 1);
-  const [places, setPlaces] = useState([]);        // the workspace and the drives: found once, as the page opens
+  const [places, setPlaces] = useState([]);        // the workspace, the code and the drives: found once, as the page opens
   useEffect(() => { sb.call("drives").then(setPlaces, () => setPlaces([])); }, []);
 
   useEffect(() => {
@@ -203,8 +203,8 @@ function Folder({ here, open, read, places }) {
   const actions = html`<${Cluster} gap="0.25rem">
     ${here.parent ? html`<${IconButton} icon="arrow-up" label="Up a folder" onClick=${() => open(here.parent)} />` : null}
     <${IconButton} icon="refresh" label="Read again" onClick=${read} />
-    ${places.length > 2 ? html`<${Menu} label="Drives" icon="hard-drive" items=${places.map((p, i) => ({
-      label: p.name, icon: i ? "hard-drive" : "folder", onClick: () => open(i ? p.path : "") }))} />` : null}
+    ${places.length ? html`<${Menu} label="Drives" icon="hard-drive" items=${places.map((p, i) => ({
+      label: p.name, icon: p.folder ? "folder" : "hard-drive", onClick: () => open(i ? p.path : "") }))} />` : null}
     <${IconButton} icon="folder-plus" label="New folder" onClick=${() => setNaming("new")} />
     <${IconButton} icon="upload" label="Upload files" onClick=${() => picker.current.click()} />
     <input type="file" multiple hidden ref=${picker} onChange=${(e) => { upload(e.currentTarget.files); e.currentTarget.value = ""; }} />

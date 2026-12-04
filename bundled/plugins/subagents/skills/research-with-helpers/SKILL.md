@@ -18,8 +18,9 @@ to write well.
 
 ## 2. Write each brief
 
-A helper starts with nothing but what you tell it (with fresh=true) or with this conversation
-so far (the default). Either way, brief it as you would a capable colleague who was not in the
+A helper starts with this conversation as it stood before your turn (the default), or with
+nothing but what you tell it (fork=False: use it when the work does not need the conversation,
+since a forked helper rereads all of it at every step). Either way, brief it as you would a capable colleague who was not in the
 room:
 
 - What to find out, as a question that can be answered.
@@ -28,9 +29,10 @@ room:
 - What done looks like: the form of the answer (a table, a list with file and line, yes or no
   with the evidence), and how long it should be.
 - The limits: what not to change. Helpers can read, search and write files in the workspace,
-  but cannot ask the person anything: whatever would need approval (files outside the
-  workspace, a new website, most commands) is refused for them, so do not give them a task
-  that needs a yes. Say "read only" when they should change nothing; name the file when you
+  but cannot ask the person questions. Whatever needs approval (files outside the workspace, a
+  new website, most commands) puts an approval to a person who may not be watching, or is
+  refused outright when tasks run in lockdown (the subagents setting), so do not give them a
+  task that needs a yes. Say "read only" when they should change nothing; name the file when you
   want a long result written down.
 - Ask for sources: every claim with the file and line, the command and its output, or the URL
   it came from, and a line on what it could not check.

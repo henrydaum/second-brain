@@ -7,6 +7,7 @@ the prompt members' promise that their text stays the same until the notes or sk
 prompt cache), and a plugin's own skills, read where they are, with a saved copy used instead.
 """
 import textwrap
+import time
 
 import pytest
 
@@ -106,11 +107,15 @@ def test_remember_recall_forget_and_the_index_stays_put(life):
 def test_plugin_skills_are_listed_read_and_saved_over(life):
     ws = paths.WORKSPACE.path
     shipped = sorted(p.name for p in (paths.BUNDLED.path / "plugins/skills/skills").iterdir())
-    assert shipped == ["check-your-work", "research-with-helpers", "write-a-plugin"]
+    assert shipped == ["check-your-work", "write-a-plugin"]
     assert not (ws / "skills/write-a-plugin").exists()                  # read where it is, never copied
-    index = call(life, "standin.prompt", "skills.index")
+    names = shipped + ["research-with-helpers", "schedule-a-job", "write-a-page"]       # the skills plugin's, others'
+    end = time.monotonic() + 10                          # plugins loaded after skills are heard of after the fact
+    while time.monotonic() < end and not all(
+            f"- {name}: " in (index := call(life, "standin.prompt", "skills.index")) for name in names):
+        time.sleep(0.05)
     assert index.splitlines()[0] == "Skills you can use (use_skill to read one):"
-    assert all(f"- {name}: " in index for name in shipped)
+    assert all(f"- {name}: " in index for name in names), index
     text = tool(life, "skills.use_skill", name="write-a-plugin")
     assert "validate" in text
     (ws / "skills/release-notes").mkdir(parents=True)
