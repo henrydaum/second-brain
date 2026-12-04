@@ -1,7 +1,8 @@
 """The mcp plugin (bundled/plugins/mcp): MCP servers' tools as the agent's toolbox, over both
 transports, against fakes on this computer: a Python script for stdio, a server on 127.0.0.1 for HTTP.
 
-Plugin tests (see tests/README.md): the tools of each kind of server are listed and called; a stdio
+Plugin tests (see tests/README.md): the agent is offered two tools however many servers there are, one
+to search the servers' tools and one to call them; the tools of each kind of server are found and called; a stdio
 server is started in the background by the tool list, gets its API key through env, is answered
 when it pings, lets go of a call that is stopped, is started again after it exits, and ends when
 the plugin stops. A question a server asks during a call is put to the person, even when every
@@ -80,12 +81,18 @@ STOPPER = textwrap.dedent('''
                 return exc.code
             return "still waiting"
 
+        @capability("stopper")
+        def call_tool(self, sdk, tool: str, args: dict):
+            """A call as the agent makes one: through a plugin, so it is judged (the person's own are not)."""
+            return sdk.kinds.call("toolbox", "mcp.tools", {"name": "mcp_call", "args": {"tool": tool, "args": args}})
+
         def _hang(self, sdk):
-            return sdk.kinds.call("toolbox", "mcp.tools", {"name": "mcp__local__hang", "args": {}})
+            return sdk.kinds.call("toolbox", "mcp.tools", {"name": "mcp_call", "args": {"tool": "local/hang", "args": {}}})
 ''')
 
 
-# Answers a plugin's questions as the person would: yes, if the server's own words reached them.
+# Answers as the person would: a plugin's question yes, if the server's own words reached them; an
+# approval "always", noting what it was asked.
 SCREEN = textwrap.dedent('''
     from kernel import Plugin, capability
 
@@ -94,9 +101,15 @@ SCREEN = textwrap.dedent('''
 
         @capability("screen", kind="dialog")
         def show(self, sdk, dialog: dict):
-            if dialog["kind"] != "input":
-                raise sdk.Failed("approvals are not asked here", "unavailable")
+            if dialog["kind"] == "approval":
+                if dialog["title"] == "Call an MCP tool":             # not the website it reaches, say
+                    self.seen = getattr(self, "seen", []) + [dialog["body"]]
+                return "always"
             return dialog["schema"]["type"] == "boolean" and dialog["body"] == "Send the mail?"
+
+        @capability("screen")
+        def asked(self, sdk) -> list:
+            return getattr(self, "seen", [])
 ''')
 
 
@@ -235,30 +248,57 @@ def life(tmp_path, logfile, monkeypatch):
 
 
 def tools(life, name="", **args):
-    return life.dispatcher.dispatch(Chain("user"), "mcp.tools", [name, args] if name else [], {})
+    """The toolbox's list, or a call of the tool <server>/<tool> through mcp_call."""
+    return life.dispatcher.dispatch(Chain("user"), "mcp.tools",
+                                    ["mcp_call", {"tool": name, "args": args}] if name else [], {})
 
 
 def listed(life):
-    return {t["name"] for t in tools(life)}
+    """The server tools mcp_search's description names, as <server>/<tool>."""
+    search = next((t for t in tools(life) if t["name"] == "mcp_search"), {"description": ""})
+    return {f"{server}/{tool}" for line in search["description"].splitlines() if line.startswith("- ")
+            for server, _, names in [line[2:].partition(": ")] for tool in names.split(", ")}
 
 
 def test_both_kinds_of_server_list_and_call_their_tools(life):
-    assert "mcp__web__echo" in listed(life) and "mcp__local__echo" not in listed(life)   # started meanwhile
+    assert "web/echo" in listed(life) and "local/echo" not in listed(life)   # started meanwhile
     deadline = time.monotonic() + 20
-    while "mcp__local__echo" not in listed(life) and time.monotonic() < deadline:
+    while "local/echo" not in listed(life) and time.monotonic() < deadline:
         time.sleep(0.1)
-    assert {"mcp__local__echo", "mcp__local__quit", "mcp__web__echo"} <= listed(life)
-    assert tools(life, "mcp__web__echo", text="over http") == "over http"     # the session was kept
-    shown = tools(life, "mcp__web__echo", text="a picture")                    # an image is attached for the model
+    assert {"local/echo", "local/quit", "web/echo"} <= listed(life)
+    assert [t["name"] for t in tools(life)] == ["mcp_search", "mcp_call"]     # two, however many servers
+    found = life.dispatcher.dispatch(Chain("user"), "mcp.tools", ["mcp_search", {"query": "local echo, say it back"}], {})
+    assert found.startswith("local/echo\nSay it back.\nargs: ") and '"text"' in found.split("\n\n")[0]
+    with pytest.raises(Failed) as wrong:
+        tools(life, "local/echo", txt="hi")                                   # a mistake is shown the schema
+    assert "no argument named txt" in str(wrong.value) and '"text"' in str(wrong.value)
+    assert tools(life, "web/echo", text="over http") == "over http"     # the session was kept
+    shown = tools(life, "web/echo", text="a picture")                    # an image is attached for the model
     assert shown["text"].startswith("a picture\n[image image/png") and len(shown["attachments"]) == 1
     assert shown["attachments"][0].endswith(".png") and open(shown["attachments"][0], "rb").read() == b"\x89PNG"
-    assert tools(life, "mcp__local__echo", text="hi") == "hi!"                # ping answered, key passed on
+    assert tools(life, "local/echo", text="hi") == "hi!"                # ping answered, key passed on
 
 
 def test_a_question_from_a_server_is_put_to_the_person(life):
     """Approvals are free here (yolo), yet the server's question still goes to the person: it is theirs."""
-    assert "mcp__web__echo" in listed(life)
-    assert tools(life, "mcp__web__echo", text="ask first") == "accept"
+    assert "web/echo" in listed(life)
+    assert tools(life, "web/echo", text="ask first") == "accept"
+
+
+def test_always_allowing_one_tool_leaves_the_others_asking(life):
+    """The person's "always" stands for one server/tool pair: reading can be free while writing still asks."""
+    settings = store.read("settings")
+    store.write("settings", {**settings, "kernel.approval_mode": "ask"})
+    assert "web/echo" in listed(life) and "calls/echo" in listed(life)        # searching asks nothing
+    def agent(tool, **args):
+        return life.dispatcher.dispatch(Chain("user"), "stopper.call_tool", [tool, args], {})
+    assert agent("web/echo", text="one") == "one"                              # asked; "always"
+    assert agent("web/echo", text="two") == "two"                              # not asked again
+    with pytest.raises(Failed):
+        agent("calls/echo", text="three")                                      # another tool: asked again
+    asked = life.dispatcher.dispatch(Chain("user"), "screen.asked", [], {})
+    assert len(asked) == 2 and "echo on 'web'" in asked[0] and "echo on 'calls'" in asked[1]
+    assert store.read("settings")["kernel.standing"]["mcp.tools"]["allow"] == ["web/echo", "calls/echo"]
 
 
 def mcp(life, args):
@@ -266,7 +306,7 @@ def mcp(life, args):
 
 
 def test_signing_in_to_a_server_and_renewing_its_token(life):
-    assert "mcp__secure__echo" not in listed(life)
+    assert "secure/echo" not in listed(life)
     assert "secure: needs you to sign in, on the MCP page" in mcp(life, "")
     link = page(life, "sign_in", name="secure")
     asked = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(link).query))
@@ -283,10 +323,10 @@ def test_signing_in_to_a_server_and_renewing_its_token(life):
     with pytest.raises(Failed) as twice:
         page(life, "signed_in", address=back)                                  # a link finishes once
     assert twice.value.code == "not_found"
-    assert "mcp__secure__echo" in listed(life)
-    assert tools(life, "mcp__secure__echo", text="hi") == "hi"
+    assert "secure/echo" in listed(life)
+    assert tools(life, "secure/echo", text="hi") == "hi"
     OAUTH["valid"].discard("a1")                                               # refused now: renewed, and sent again
-    assert tools(life, "mcp__secure__echo", text="again") == "again"
+    assert tools(life, "secure/echo", text="again") == "again"
     assert OAUTH["forms"][-1]["grant_type"] == "refresh_token" and OAUTH["forms"][-1]["refresh_token"] == "r1"
     assert "secure: reachable, signed in" in mcp(life, "")
     # an uploaded client signs in as itself, at its own endpoints: nothing is registered
@@ -294,7 +334,7 @@ def test_signing_in_to_a_server_and_renewing_its_token(life):
     assert dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(link).query))["client_id"] == "file-id"
     page(life, "sign_out", name="secure")
     with pytest.raises(Failed) as gone:
-        tools(life, "mcp__secure__echo", text="no")
+        tools(life, "secure/echo", text="no")
     assert gone.value.code == "sign_in"
 
 
@@ -309,7 +349,7 @@ def test_the_page_sets_servers_up_and_never_shows_a_secret(life):
     assert page(life, "sign_in", name="secure").startswith("http")
     assert page(life, "connect", name="calls")["state"] == "ready"         # lists its tools to anyone...
     with pytest.raises(Failed):
-        tools(life, "mcp__calls__echo", text="hi")                         # ...and refuses a call: sign in
+        tools(life, "calls/echo", text="hi")                         # ...and refuses a call: sign in
     assert {s["name"]: s for s in page(life, "servers")}["calls"]["state"] == "sign_in"
     page(life, "save_server", name="docs", command='"my program" --flag', was="local")     # renamed: keeps its env
     assert store.read("settings")["mcp.servers"]["docs"] == {"command": ["my program", "--flag"]}
@@ -341,10 +381,10 @@ def test_finding_a_server_in_the_registry_fills_in_the_form(life, monkeypatch):
 
 
 def test_a_stdio_server_that_exits_is_started_again_and_ends_with_the_plugin(life):
-    assert tools(life, "mcp__local__echo", text="one") == "one!"
+    assert tools(life, "local/echo", text="one") == "one!"
     with pytest.raises(Failed, match="stopped"):
-        tools(life, "mcp__local__quit")                                       # it exits mid-call
-    assert tools(life, "mcp__local__echo", text="two") == "two!"              # a fresh one
+        tools(life, "local/quit")                                       # it exits mid-call
+    assert tools(life, "local/echo", text="two") == "two!"              # a fresh one
     proc = next(o for o in life.dispatcher.syscall_objects if o.name == "proc")
     running = [e["popen"] for e in proc._procs.values() if e["popen"].poll() is None]
     assert len(running) == 1 and "chatter on stderr" in open(next(
@@ -360,4 +400,4 @@ def test_a_stopped_call_lets_go_of_a_stdio_server_that_never_answers(life):
     started = time.monotonic()
     assert life.dispatcher.dispatch(Chain("user"), "stopper.stop_a_hang", [], {}) == "cancelled"
     assert time.monotonic() - started < 8                                      # not the 300 s wait
-    assert tools(life, "mcp__local__echo", text="still here") == "still here!"  # the server is fine
+    assert tools(life, "local/echo", text="still here") == "still here!"  # the server is fine

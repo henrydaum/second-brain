@@ -301,7 +301,7 @@ function Form({ server, found, taken, done }) {
       ${f.note ? html`<${Callout} tone="caution">${f.note}<//>` : null}
       ${found && f.wants.length ? html`<p class="mcp-muted">It reads ${f.wants.map((w) => w.name || "a token").join(", ")}: set
         ${f.wants.length === 1 ? "it" : "them"} on its page once it is added.</p>` : null}
-      <${Field} label="Name" hint=${"Short: its tools are called mcp__<name>__<tool>"}>
+      <${Field} label="Name" hint=${"Short: the agent calls its tools <name>/<tool>"}>
         <input value=${name} placeholder="gmail" onInput=${(e) => setName(e.currentTarget.value)} />
       <//>
       <${Field} label="Where it is">

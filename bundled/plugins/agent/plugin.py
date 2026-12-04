@@ -725,7 +725,7 @@ class Agent(Plugin):
         """One tool call under the turn's scope, tagged with its ToolCalled node too; a failure becomes an error text."""
         try:
             with sdk.scope(conversation=conversation, turn=turn, call=call_node):
-                box, sep, name = address.partition("#")   # "mcp.tools#mcp__docs__search": a toolbox's tool
+                box, sep, name = address.partition("#")   # "mcp.tools#mcp_call": a toolbox's tool
                 result = sdk.kinds.call("toolbox", box, {"name": name, "args": args}) if sep else \
                     sdk.kinds.call("tool", address, args)
                 if hasattr(result, "handle") and hasattr(result, "__iter__"):

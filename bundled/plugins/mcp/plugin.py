@@ -1,4 +1,4 @@
-"""MCP, client side: the tools of MCP servers, offered to the agent as a toolbox.
+"""MCP, client side: the tools of MCP servers, offered to the agent as a toolbox of two tools.
 
 No kernel code is involved. The plugin speaks MCP's two transports by hand (transport.py), JSON-RPC 2.0
 either way: initialize, tools/list, tools/call.
@@ -42,9 +42,14 @@ it; on another device, where localhost is not Second Brain, the person pastes th
 page instead. The tokens are kept as secrets; an access token is renewed a
 minute before it runs out, or when the server refuses it.
 
-Tools: each server tool is offered as mcp__<server>__<tool>, its description and input schema passed
-through, the description prefixed with "[MCP server '<name>']". A call's result content is
-flattened to text (text blocks as they are, other blocks as a one-line note); an image or audio block
+Tools: the model is offered two, however many servers there are: mcp_search and mcp_call. A server's
+own tools are many and their schemas long (Google's Gmail, Drive and Calendar came to about 33,000
+tokens), and a tool list is sent on every step, so they are not offered one by one. mcp_search's
+description names every reachable server's tools as <server>/<tool>, so the model knows what there is;
+a search returns the best few, each with its description and input schema, into the conversation,
+where the agent's folding treats them as any other result. mcp_call calls one by that name; its
+arguments are checked against the schema first (a missing required one, or one it does not have), and
+a mistake is answered with the schema. A call's result content is flattened to text (text blocks as they are, other blocks as a one-line note); an image or audio block
 is also saved to a temporary file and attached, so the model is shown it. Calling a tool asks the
 person once per server and tool; "Always allow" stands for that server/tool pair. A server that is
 not configured, down, or answers an error is a readable failure, never a silent success.
@@ -85,6 +90,7 @@ PROTOCOL = "2025-06-18"                        # the revision offered; the serve
 RETRY_AFTER = 60                               # seconds a server that was down is left alone by the tool list
 SIGN_IN_LIFE = 900                             # seconds a sign-in link is good for
 DESCRIPTION_CAP = 1000                        # characters of a server's tool description the model sees
+SEARCH_LIMIT = 5                               # tools one search shows, best first
 RESULT_CAP = 200_000                           # characters of a result passed on before it is cut
 SHOWN = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp",
          "audio/wav": ".wav", "audio/x-wav": ".wav", "audio/mpeg": ".mp3"}   # blocks saved and attached for the model
@@ -129,30 +135,35 @@ class Mcp(Transport, Plugin):
 
     @capability("mcp", kind="toolbox", label="call a tool on an MCP server")
     def tools(self, sdk, name: str = "", args: dict | None = None):
-        """With no arguments: every configured server's tools as [{name, description, parameters}],
-        named mcp__<server>__<tool>. With a name and args: call that tool and return its text.
+        """With no arguments: the two tools the model is offered, mcp_search and mcp_call, as [{name,
+        description, parameters}] (none while no server can be reached). With a name and args: run one.
 
         Args:
-            name: a tool's name from the list, e.g. "mcp__docs__search"; "" lists instead
-            args: the tool's arguments, by name
+            name: "mcp_search" ({"query": "words, or server/tool names"}) or "mcp_call" ({"tool":
+                "<server>/<tool>", "args": {...}}); "" lists instead
+            args: its arguments
         """
         if not name:
             return self._offered(sdk)
-        server, tool = self._split(sdk, name)
-        return self._call(sdk, server, tool, args if isinstance(args, dict) else {})
+        args = args if isinstance(args, dict) else {}
+        if name == "mcp_search":
+            return self._search(sdk, str(args.get("query") or ""))
+        if name == "mcp_call":
+            server, tool = self._split(sdk, args.get("tool"))
+            return self._call(sdk, server, tool, args.get("args") if isinstance(args.get("args"), dict) else {})
+        raise sdk.Failed(f"the MCP tools are mcp_search and mcp_call, not {name!r}", "not_found")
 
     @policy("mcp.tools")
     def tools_policy(self, sdk, request):
-        """Listing is free. A call asks once per server and tool; "always" stands for that pair."""
-        name = request["args"].get("name") or ""
-        if not name:
+        """Listing and searching are free. A call asks once per server and tool; "always" stands for that pair."""
+        if (request["args"].get("name") or "") in ("", "mcp_search"):
             return None
-        parts = str(name).split("__", 2)
-        server, tool = (parts[1], parts[2]) if len(parts) == 3 and parts[0] == "mcp" else (name, "")
+        inner = request["args"].get("args") if isinstance(request["args"].get("args"), dict) else {}
+        server, _, tool = str(inner.get("tool") or "").partition("/")
         grant = f"{server}/{tool}"
         if "*" in request["standing"]["allow"] or grant in request["standing"]["allow"]:
             return None
-        shown = json.dumps(request["args"].get("args") or {}, ensure_ascii=False)
+        shown = json.dumps(inner.get("args") or {}, ensure_ascii=False)
         return sdk.ask("Call an MCP tool", f"{tool} on '{server}' with {shown[:300]}", grant=[grant])
 
     # --- the person's command -----------------------------------------------------------------
@@ -181,7 +192,7 @@ class Mcp(Transport, Plugin):
             lines.append(f"{server}: reachable{signed}, {len(state['tools'])} tools (protocol {state['version']})")
             for t in state["tools"]:
                 first = str(t.get("description") or "").strip().splitlines()
-                lines.append(f"  mcp__{server}__{t['name']}" + (f" - {first[0]}" if first else ""))
+                lines.append(f"  {server}/{t['name']}" + (f" - {first[0]}" if first else ""))
         return "\n".join(lines)
 
     # --- signing in (oauth.py has the steps) ----------------------------------------------------
@@ -582,17 +593,17 @@ class Mcp(Transport, Plugin):
             if isinstance(servers, dict) else {}
 
     def _split(self, sdk, name):
-        parts = str(name).split("__", 2)
-        if len(parts) != 3 or parts[0] != "mcp" or not parts[1] or not parts[2]:
-            raise sdk.Failed(f"{name!r} is not an MCP tool name like mcp__<server>__<tool>", "not_found")
-        if parts[1] not in self._servers():
-            raise sdk.Failed(f"no MCP server named {parts[1]!r} is configured (mcp.servers names them)", "not_found")
-        return parts[1], parts[2]
+        server, _, tool = str(name or "").partition("/")
+        if not server or not tool:
+            raise sdk.Failed(f"{name!r} is not an MCP tool name like <server>/<tool> (drive/search_files)", "not_found")
+        if server not in self._servers():
+            raise sdk.Failed(f"no MCP server named {server!r} is configured (mcp.servers names them)", "not_found")
+        return server, tool
 
-    def _offered(self, sdk):
-        """Every reachable server's tools for the model; a server that is down offers nothing this step.
-        A stdio server not yet running is started in the background, so a step never waits for one
-        (npx may be downloading it): its tools are offered from the step after it answers."""
+    def _reachable(self, sdk):
+        """[(server, state)] for each server that answers now; one that is down is left out this step. A stdio
+        server not yet running is started in the background, so a step never waits for one (npx may be
+        downloading it): it is in from the step after it answers."""
         out = []
         for server, spec in sorted(self._servers().items()):
             with self._lock:
@@ -601,15 +612,70 @@ class Mcp(Transport, Plugin):
                 self._warm(sdk, server)
                 continue
             try:
-                state = self._connect(sdk, server)
+                out.append((server, self._connect(sdk, server)))
             except sdk.Failed:                 # logged when it was found down
                 continue
-            for t in state["tools"]:
-                desc = str(t.get("description") or "").strip()
-                out.append({"name": f"mcp__{server}__{t['name']}",
-                            "description": f"[MCP server '{server}'] {desc[:DESCRIPTION_CAP]}",
-                            "parameters": t.get("inputSchema") or {"type": "object", "properties": {}}})
         return out
+
+    def _offered(self, sdk):
+        """mcp_search and mcp_call, or nothing while no server answers. mcp_search's description names every
+        reachable server's tools, so it changes only when they do, and the provider's cache keeps hitting."""
+        index = [f"- {server}: " + ", ".join(t["name"] for t in state["tools"])
+                 for server, state in self._reachable(sdk) if state["tools"]]
+        if not index:
+            return []
+        return [{"name": "mcp_search",
+                 "description": "Find tools on the person's MCP servers and read how to call them: the best "
+                                f"{SEARCH_LIMIT} matches, each with its description and its arguments' JSON Schema. "
+                                "Look a tool up before you first call it, then call it with mcp_call. The query is "
+                                "best the names of the tools you want, from the list below (\"drive/search_files "
+                                "gmail/create_draft\"); words (\"share a file\") search their descriptions. "
+                                "The servers and their tools:\n" + "\n".join(index),
+                 "parameters": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}},
+                {"name": "mcp_call",
+                 "description": "Call a tool on one of the person's MCP servers, by the name mcp_search shows, with "
+                                "the arguments its schema describes. What the server returns is outside text.",
+                 "parameters": {"type": "object", "properties": {
+                     "tool": {"type": "string", "description": "<server>/<tool>, e.g. drive/search_files"},
+                     "args": {"type": "object", "description": "The tool's arguments, as its schema says"}},
+                     "required": ["tool", "args"]}}]
+
+    def _search(self, sdk, query):
+        """The tools that best match a query, as text: each one's name, description and input schema. A
+        <server>/<tool> name in the query is a match before any word; a word counts thrice in a tool's name."""
+        named = set(re.findall(r"[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+", query))
+        words = [w for w in re.split(r"[^a-z0-9]+", query.lower()) if len(w) > 2]
+        found = []
+        for server, state in self._reachable(sdk):
+            for t in state["tools"]:
+                full, desc = f"{server}/{t['name']}", str(t.get("description") or "").strip()
+                score = 1000 if full in named else \
+                    sum(3 * (w in full.lower()) + (w in desc[:DESCRIPTION_CAP].lower()) for w in words)
+                if score:
+                    found.append((-score, full, desc, t.get("inputSchema") or {"type": "object", "properties": {}}))
+        if not found:
+            return "No MCP tool matched. mcp_search's description lists every server's tools: search by their names."
+        found.sort(key=lambda f: f[:2])
+        shown = [f"{full}\n{desc[:DESCRIPTION_CAP]}\nargs: {json.dumps(schema, ensure_ascii=False)}"
+                 for _, full, desc, schema in found[:SEARCH_LIMIT]]
+        more = len(found) - SEARCH_LIMIT
+        return "\n\n".join(shown) + (f"\n\n[{more} more matched: use more words, or name the tool]" if more > 0 else "")
+
+    def _checked(self, sdk, server, tool, state, args):
+        """Refuse a call to a tool the server does not have, or with arguments its schema rules out (a required
+        one missing, one it does not name): the model is shown the schema, to try again."""
+        t = next((t for t in state["tools"] if t["name"] == tool), None)
+        if t is None:
+            raise sdk.Failed(f"{server} has no tool {tool!r}; mcp_search finds tools", "not_found")
+        schema = t.get("inputSchema") if isinstance(t.get("inputSchema"), dict) else {}
+        props = schema.get("properties") if isinstance(schema.get("properties"), dict) else {}
+        missing = [k for k in schema.get("required") or [] if k not in args]
+        unknown = [k for k in args if props and k not in props]
+        if missing or unknown:
+            why = "; ".join(filter(None, [missing and "missing " + ", ".join(missing),
+                                          unknown and "no argument named " + ", ".join(unknown)]))
+            raise sdk.Failed(f"{server}/{tool}: {why}. Its arguments: {json.dumps(schema, ensure_ascii=False)}",
+                             "invalid_argument")
 
     def _warm(self, sdk, server):
         """Start connecting to a stdio server on a thread of ours, unless that is under way or it is down."""
@@ -696,6 +762,7 @@ class Mcp(Transport, Plugin):
 
     def _call(self, sdk, server, tool, args):
         state = self._connect(sdk, server, retry=True)
+        self._checked(sdk, server, tool, state, args)
         try:
             answer = self._rpc(sdk, state, "tools/call", {"name": tool, "arguments": args})
         except sdk.Failed as exc:
