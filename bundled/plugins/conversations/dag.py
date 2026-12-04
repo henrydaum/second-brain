@@ -143,16 +143,20 @@ def set_title(sdk, conversation, title):
     sdk.db.write("UPDATE conversations_heads SET title = ? WHERE conversation = ?", params=[title, conversation])
 
 
-def list_heads(sdk, kind="", parent=""):
-    """The newest PAGE heads (of one kind, of one parent's tasks, when asked), oldest first, each with "updated":
-    when its head node was appended (its creation, when it has none)."""
+def list_heads(sdk, meta, before=0.0):
+    """The newest PAGE heads whose meta has these values (a false one also matches a missing key), made before
+    'before' when it is given, oldest first, each with "updated": when its head node was appended (its creation,
+    when it has none)."""
     where, params = [], []
-    if kind:
-        where.append("json_extract(h.meta, '$.kind') = ?")
-        params.append(kind)
-    if parent:
-        where.append("json_extract(h.meta, '$.parent') = ?")
-        params.append(parent)
+    for key, value in meta.items():
+        if value in (None, False, "", 0):
+            where.append(f"NOT coalesce(json_extract(h.meta, '$.{key}'), 0)")
+        else:
+            where.append(f"json_extract(h.meta, '$.{key}') = ?")
+            params.append(value)
+    if before:
+        where.append("h.created < ?")
+        params.append(before)
     columns = ", ".join(f"h.{c}" for c in HEAD_COLUMNS.split(", "))
     rows = sdk.db.query(f"SELECT {columns}, coalesce(n.at, h.created) AS updated FROM conversations_heads h "
                         f"LEFT JOIN conversations_nodes n ON n.id = h.head "

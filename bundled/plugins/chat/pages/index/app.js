@@ -19,6 +19,7 @@ import { LeftPanel, RightPanel } from "./panels.js";
 
 const PHONE = matchMedia("(max-width: 47.99rem)");        // both panels are sheets
 const NARROW = matchMedia("(max-width: 69.99rem)");       // the right panel is a sheet
+const DONE = 20;                                          // done tasks read at a time, for the Tasks tab's fold
 
 function useMedia(query) {
   const [on, set] = useState(query.matches);
@@ -47,8 +48,9 @@ function App() {
   const [pinned, setPinned] = useState(null);              // the answer whose files were clicked
   const [tick, setTick] = useState(0);                     // something changed somewhere: read the lists again
   const [chats, setChats] = useState(null);
-  const [tasks, setTasks] = useState([]);
-  const [files, setFiles] = useState([]);                  // the open chat's, as its transcript last gave them
+  const [taskList, setTaskList] = useState({ tasks: [], done: 0 });   // the open chat's: tasks() for its id
+  const [doneCount, setDoneCount] = useState(DONE);        // how many of its done tasks to read
+  const [files, setFiles] = useState([]);                  // the files of its turns on screen, from its transcript
 
   useEffect(() => {                                        // one stream for every change to the chats and jobs
     let alive = true, stop = null;
@@ -62,9 +64,10 @@ function App() {
   const id = chosen || mainId;
   useEffect(() => {
     if (!id) return;
-    sb.call("tasks", { conversation: id }).then(setTasks, () => setTasks([]));
-  }, [id, tick]);
-  useEffect(() => { setPinned(null); setPeek(null); setFiles([]); }, [id]);
+    sb.call("tasks", { conversation: id, done: doneCount }).then(setTaskList, () => setTaskList({ tasks: [], done: 0 }));
+  }, [id, tick, doneCount]);
+  useEffect(() => { setPinned(null); setPeek(null); setFiles([]); setDoneCount(DONE); }, [id]);
+  const tasks = taskList.tasks;
 
   const leftSheet = phone;
   const rightSheet = narrow;
@@ -116,7 +119,7 @@ function App() {
         gone=${() => goChat("")} setFiles=${setFiles} />`
       : html`<section class="centre"></section>`}
     ${panel("right", rightSheet, rightShown, id ? html`<${RightPanel} tab=${tab} setTab=${(t) => { setTab(t); setPinned(null); }}
-        task=${task} openTask=${openTask} closeTask=${closeTask} openChat=${(c) => go(address(c, ""))} tasks=${tasks} files=${files}
+        task=${task} openTask=${openTask} closeTask=${closeTask} openChat=${(c) => go(address(c, ""))} tasks=${taskList} more=${() => setDoneCount((n) => n + DONE)} chat=${id} files=${files}
         peek=${peek} pinned=${pinned} unpin=${() => setPinned(null)} tick=${tick} />` : null)}
     ${sheet ? html`<div class="scrim" onClick=${() => setSheet("")}></div>` : null}
     <${Toggle} side="right" shown=${rightShown} show=${showRight} count=${tasks.filter((t) => t.state === "running").length} />

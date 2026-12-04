@@ -117,7 +117,7 @@ class FileTracker(Plugin):
     # --- reading ---------------------------------------------------------------------------
 
     @capability("file_tracker", label="list the files a conversation changed")
-    def list(self, sdk, conversation: str, turn: str = "", after: str = "") -> list:
+    def list(self, sdk, conversation: str, turn: str = "", after: str = "", turns: list | None = None) -> list:
         """The files a conversation's turns changed or showed, one entry per file, in the order first seen.
 
         Its turns are the ones on its path now: a fork's include its parent's earlier turns, and an
@@ -127,6 +127,9 @@ class FileTracker(Plugin):
             conversation: The conversation's id.
             turn: Only this turn's files (the id of its TurnBegan node); "" for the whole conversation.
             after: Only the turns after this node on the path: what going back to it would undo.
+            turns: Only these turns (TurnBegan ids, and UserSaid ids for the person's words), read from the
+                record alone, without reading the conversation: what they changed and named, not what a tool
+                showed nor their helpers' files. Quick, for a page that shows a few turns of a long chat.
 
         Returns:
             [{path, change, via, shown, mentioned, turns, calls, at}]: change is the last thing that
@@ -137,6 +140,8 @@ class FileTracker(Plugin):
             turns and calls are the TurnBegan (or, for the person's words, UserSaid) and ToolCalled
             node ids that touched it, oldest first; at is when it last changed (or was shown or named).
         """
+        if turns is not None:
+            return _merged(self._rows(sdk, [str(t) for t in turns if t]))
         turns = self._turns(sdk, conversation, set(), after)
         if turn:
             turns = [t for t in turns if t["turn"] == turn]

@@ -189,15 +189,16 @@ class Timekeeper(Plugin):
         if any(j["conversation"] for j in jobs):
             try:
                 main = sdk.agent.main()
-                tasks = {t["task"]: t for t in sdk.subagents.tasks(main)}
-                for c in sdk.conversations.list(kind="task", parent=main):
-                    if c["meta"].get("job") is not None:
-                        made.setdefault(c["meta"]["job"], []).append(c)
+                tasks = {t["task"]: t for t in sdk.subagents.tasks(main, scheduled=True)}
+                for job in jobs:                                 # each job's newest runs
+                    made[job["id"]] = sdk.conversations.list(kind="task", parent=main, meta={"job": job["id"]})
             except sdk.Failed:
                 tasks, made = {}, {}
         out = []
         for i, job in enumerate(jobs, 1):
             task = tasks.get(job["conversation"] or "") or {}
+            if task.get("state") == "stopped":                   # its last words, read for this one alone
+                task = next(iter(sdk.subagents.tasks(main, scheduled=True, task=task["task"])), task)
             running = job["enabled"] and job["next_run"] is not None
             runs = [{"task": c["conversation"], "at": c["created"], "at_text": local(c["created"], now),
                      "state": (tasks.get(c["conversation"]) or {}).get("state") or "",

@@ -156,7 +156,7 @@ class Subagents(Plugin):
     @capability("subagents", kind="tool", label="list the tasks")
     def list_tasks(self, sdk) -> str:
         """The tasks this conversation started, numbered: each one's state (running, paused or stopped, and
-        why), how far through its plan it is, and what it is doing now or said last."""
+        why) and, for one not stopped, how far through its plan it is and what it is doing now or said last."""
         lines = []
         for t in self.tasks(sdk, self._parent(sdk)):
             line = f"{t['number']}. {t['title']}: {t['state']}" + (f" ({t['why']})" if t["why"] else "")
@@ -200,11 +200,13 @@ class Subagents(Plugin):
     # --- for pages and other plugins ---------------------------------------------------------------
 
     @capability("subagents", label="list a conversation's tasks")
-    def tasks(self, sdk, conversation: str) -> list:
-        """The tasks a conversation started, oldest first.
+    def tasks(self, sdk, conversation: str, scheduled: bool | None = None, task: str = "") -> list:
+        """The tasks a conversation started, oldest first: all of them.
 
         Args:
             conversation: The conversation that started them.
+            scheduled: True for only a schedule's runs, False for only the rest; None for all.
+            task: Only this one (its id), told in full.
 
         Returns:
             [{task, number, title, state, why, created, plan, doing, stopped_by, scheduled, asked_by}]: number is
@@ -214,19 +216,30 @@ class Subagents(Plugin):
             does now (a tool's label, or its words) or a paused or stopped one said last; stopped_by is "task",
             "agent" or "person" ("" while not stopped); scheduled says a schedule started it; asked_by, for a
             running task, is who asked for the turn it runs ("agent" or "schedule": its answer goes back;
-            "person": it stays in the task), "" for the rest.
+            "person": it stays in the task), "" for the rest. A stopped task's plan and doing are given only
+            when task names it: each costs a read, and a long-lived chat has many stopped tasks.
         """
-        out = []
-        labels = None
-        for n, t in enumerate(sdk.conversations.list(kind="task", parent=conversation), 1):
+        found, before = [], 0
+        meta = {} if scheduled is None else {"scheduled": bool(scheduled)}
+        while True:                                      # 500 at a time, newest first
+            page = sdk.conversations.list(kind="task", parent=conversation, meta=meta, before=before)
+            found = page + found
+            if len(page) < 500:
+                break
+            before = page[0]["created"]
+        out, labels = [], None
+        for n, t in enumerate(found, 1):
+            if task and t["conversation"] != task:
+                continue
             meta = t["meta"]
             n = meta.get("number") if isinstance(meta.get("number"), int) else n    # kept when it was made
             state, why = self._state(sdk, t["conversation"], meta)
-            if labels is None:
+            full = state != "stopped" or task
+            if labels is None and full:
                 labels = _labels(sdk)
-            plan = _plan_of(sdk, t["conversation"])
             out.append({"task": t["conversation"], "number": n, "title": t["title"], "state": state, "why": why,
-                        "created": t["created"], "plan": plan, "doing": self._doing(sdk, t["conversation"], state, labels),
+                        "created": t["created"], "plan": _plan_of(sdk, t["conversation"]) if full else [],
+                        "doing": self._doing(sdk, t["conversation"], state, labels) if full else "",
                         "stopped_by": str((meta.get("stopped") or {}).get("by") or ""),
                         "scheduled": bool(meta.get("scheduled")),
                         "asked_by": (self._asker(sdk, t["conversation"]) or "person") if state == "running" else ""})

@@ -11,7 +11,7 @@ button { font: inherit; color: inherit; }
 
 /* The page's own buttons start from nothing: not the kit's filled, padded, centred button. Each rule below sets
    what its button needs. */
-.text-btn, .row, .chat-row, .chat-open, .file-name, .file-folder, .line, .earlier, .toggle, .tool, .send, .files-btn, .done-key, .thumb, .latest, .plan-line,
+.text-btn, .row, .chat-row, .chat-open, .file-name, .file-folder, .line, .earlier, .toggle, .tool, .send, .files-btn, .done-key, .thumb, .latest, .plan-line, .fold,
 .chip, .chip > button, .pop-menu > button, .scheduled-head, .tabs > button {
   min-height: 0; padding: 0; gap: 0; border-radius: 0; font-size: inherit; font-weight: inherit;
   justify-content: flex-start; align-items: center; text-align: left;
@@ -178,6 +178,13 @@ button.row:hover, button.row:focus-visible, .rows > li.open > .row { background:
   font-family: var(--mono); font-size: var(--sb-text-xs); color: var(--sb-muted); text-align: left;
 }
 .plan-line:hover, .plan-line:focus-visible { color: var(--sb-fg); background: var(--sb-surface); }
+.fold {
+  display: flex; gap: 1ch; width: 100%; margin-top: 0.75rem; padding: 0.5rem 0.75rem; border: 0; border-top: 1px solid var(--sb-divider);
+  background: none; cursor: pointer; font-size: var(--sb-text-xs); color: var(--sb-muted); text-transform: uppercase; letter-spacing: 0.08em;
+}
+.fold:hover, .fold:focus-visible { color: var(--sb-fg); background: var(--sb-surface); }
+.rows.folded { border-top: 1px solid var(--sb-divider); }
+.more { margin: 0.5rem 0.75rem; }
 .plan-now { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sb-fg); }
 .task-plan .plan { margin: 0; padding: 0 0.75rem 0.5rem; }
 .plan { list-style: none; margin: 0.5rem 0 0; padding: 0; font-size: var(--sb-text-xs); color: var(--sb-muted); }
@@ -344,14 +351,23 @@ button.line:hover, button.line:focus-visible { color: var(--sb-fg); }
   background: linear-gradient(to bottom, transparent, var(--sb-bg) 1.25rem);
 }
 .scroll.empty .dock { position: static; margin: 0 auto; background: none; }
-/* back to the end of a column scrolled up: a Blocky tag just above the composer */
+/* back to the end of a column scrolled up: a round button with an arrow, just above the composer; a dot on it once
+   something new came below */
 .latest {
-  position: absolute; z-index: 2; left: 50%; bottom: calc(100% + 0.5rem); translate: -50% 0;
-  padding: 0.25rem 0.625rem; border: 1px solid var(--sb-line); border-radius: 0; background: var(--sb-bg);
-  font-family: var(--mono); font-size: var(--sb-text-xs); color: var(--sb-muted); cursor: pointer; white-space: nowrap;
+  position: absolute; z-index: 2; left: 50%; bottom: calc(100% + 0.625rem); translate: -50% 0;
+  display: grid; place-items: center; place-content: center; width: 2.25rem; height: 2.25rem; padding: 0;
+  border: 1px solid color-mix(in srgb, var(--sb-fg) 22%, transparent); border-radius: 50%;
+  background: var(--sb-bg); color: var(--sb-muted); cursor: pointer;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 18%);
+  transition: color var(--sb-motion-control) var(--sb-ease), background var(--sb-motion-control) var(--sb-ease);
 }
+.latest .sb-icon { width: 1.125rem; height: 1.125rem; }
 .latest:hover, .latest:focus-visible { color: var(--sb-fg); background: var(--sb-surface); }
-.latest.missed { color: var(--sb-fg); border-color: var(--sb-fg); }
+.latest.missed { color: var(--sb-fg); }
+.latest.missed::after {
+  content: ""; position: absolute; top: 0.125rem; right: 0.125rem; width: 0.5rem; height: 0.5rem;
+  border-radius: 50%; background: var(--sb-fg); box-shadow: 0 0 0 2px var(--sb-bg);
+}
 .composer {
   --edge: 0.625rem;
   display: flex; flex-direction: column;

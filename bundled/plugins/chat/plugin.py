@@ -131,9 +131,9 @@ class Chat(Plugin):
 
         items are view.items', each turn's last item with the files that turn changed or deleted (files: paths),
         and a running turn's calling as the tools' labels ("read a file");
-        before is what to give for the page before them (more says there is one); files are the chat's files
-        (file_tracker.list, with name, folder and where: the folder inside the workspace, "" for its top, or the
-        whole folder outside it; [] without it); task is, for a task, {number, state, why,
+        before is what to give for the page before them (more says there is one); files are the files these
+        turns changed or named (file_tracker.list, as files() gives them; the Files tab reads the whole list
+        there); task is, for a task, {number, state, why,
         plan, stopped_by, scheduled, asked_by, parent} (subagents.tasks), else None. conversation "" is the main chat."""
         conversation = conversation or sdk.agent.main()
         info = sdk.conversations.info(conversation)
@@ -141,27 +141,23 @@ class Chat(Plugin):
         nodes = view.whole_turns(got["nodes"], got["more"])
         more = got["more"] or len(nodes) < len(got["nodes"])
         kind = info["meta"].get("kind") or "side"
-        files = self._files(sdk, conversation)
+        turns = {n["turn"] for n in nodes if n.get("turn")} | {n["id"] for n in nodes if n["kind"] == "UserSaid"}
+        files = self._files(sdk, conversation, sorted(turns))
         items = view.items(nodes)
-        by_turn = {}
-        for f in files:
-            if f["change"] in EDITED:
-                for turn in f["turns"]:
-                    by_turn.setdefault(turn, []).append(f["path"])
         last = {}
         for item in items:
             if item["type"] == "turn":
                 item["files"] = []
                 last[item["turn"]] = item
-        for turn, item in last.items():
-            item["files"] = by_turn.get(turn, [])
+        for turn, item in last.items():                  # what this turn itself left changed or deleted
+            item["files"] = [f["path"] for f in self._files(sdk, conversation, [turn]) if f["change"] in EDITED] if files else []
             if item["calling"]:
                 labels = _labels(sdk)
                 item["calling"] = [_label(labels, name) for name in item["calling"]]
         task = None
         if kind == "task":
             parent = info["meta"].get("parent") or ""
-            found = next((t for t in self._tasks(sdk, parent) if t["task"] == conversation), {})
+            found = next(iter(self._tasks(sdk, parent, task=conversation)), {})
             task = {k: found.get(k) for k in ("number", "state", "why", "plan", "stopped_by", "scheduled", "asked_by")}
             task["parent"] = parent
         return {"conversation": conversation, "title": info["title"], "kind": kind, "main": kind == "main",
@@ -191,10 +187,25 @@ class Chat(Plugin):
                 yield {"type": "done", "reason": item.get("reason")}
 
     @capability("chat", kind="page")
-    def tasks(self, sdk, conversation: str) -> list:
-        """The tasks a chat started (subagents.tasks), less a schedule's runs, which the jobs list; [] without the
-        subagents plugin."""
-        return [t for t in self._tasks(sdk, conversation) if not t["scheduled"]]
+    def tasks(self, sdk, conversation: str, done: int = 20) -> dict:
+        """The tasks a chat started (subagents.tasks), less a schedule's runs, which the jobs list: {tasks, done}:
+        tasks are every one not done (stopped) and the newest 'done' of those done, oldest first; done is how
+        many are done in all. No tasks without the subagents plugin."""
+        found = self._tasks(sdk, conversation, scheduled=False)
+        finished = [t for t in found if t["state"] == "stopped"]
+        shown = {t["task"] for t in finished[-max(0, int(done)):]} if int(done) > 0 else set()
+        return {"tasks": [t for t in found if t["state"] != "stopped" or t["task"] in shown], "done": len(finished)}
+
+    @capability("chat", kind="page")
+    def files(self, sdk, conversation: str, count: int = 25) -> dict:
+        """A chat's files for the Files tab, newest first: {files, more}: files are the 'count' touched last
+        (0 for all), each file_tracker.list's entry with name, folder and where (the folder inside the
+        workspace, "" for its top, or the whole folder outside it); more is how many older ones were left out.
+        Nothing without the file_tracker plugin."""
+        found = sorted(self._files(sdk, conversation), key=lambda f: f["at"], reverse=True)
+        count = int(count)
+        shown = found[:count] if count > 0 else found
+        return {"files": shown, "more": len(found) - len(shown)}
 
     @capability("chat", kind="page")
     def models(self, sdk, conversation: str = "") -> dict:
@@ -376,9 +387,9 @@ class Chat(Plugin):
 
     # --- helpers ------------------------------------------------------------------------------------
 
-    def _files(self, sdk, conversation):
+    def _files(self, sdk, conversation, turns=None):
         try:
-            found = sdk.file_tracker.list(conversation)
+            found = sdk.file_tracker.list(conversation, turns=turns)
         except sdk.Failed:                               # no file_tracker plugin: no files
             return []
         root = str(sdk.paths.get("workspace")).replace("\\", "/").rstrip("/").lower() + "/"
@@ -390,9 +401,9 @@ class Chat(Plugin):
             out.append({**f, "name": view.base_name(f["path"]), "folder": folder, "where": where})
         return out
 
-    def _tasks(self, sdk, conversation):
+    def _tasks(self, sdk, conversation, scheduled=None, task=""):
         try:
-            return sdk.subagents.tasks(conversation) if conversation else []
+            return sdk.subagents.tasks(conversation, scheduled=scheduled, task=task) if conversation else []
         except sdk.Failed:                               # no subagents plugin: no tasks
             return []
 

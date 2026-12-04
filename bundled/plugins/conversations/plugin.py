@@ -286,18 +286,25 @@ class Conversations(Plugin):
         return {**phase, "undone_to": entry["undone_to"]}
 
     @capability("conversations", label="list the conversations")
-    def list(self, sdk, kind: str = "", parent: str = "") -> list:
+    def list(self, sdk, kind: str = "", parent: str = "", meta: dict | None = None, before: float = 0) -> list:
         """The conversations, oldest first: the newest 500, of one kind or one parent's when asked.
 
         Args:
             kind: Only those whose meta "kind" is this ("main", "side", "task"); "" for all.
             parent: Only those whose meta "parent" is this conversation (its tasks); "" for all.
+            meta: Only those whose meta has these values ({"scheduled": True}); a false value (false, null,
+                "", 0) also matches a key that is missing.
+            before: Only those made before this time: give the oldest one's created for the 500 before them.
 
         Returns:
             [{conversation, title, head, created, updated, parent_conversation, forked_at, meta}]: updated is
             when its last node was appended; an untitled conversation's title is "New conversation".
         """
-        return [{**r, "title": _shown(r.get("title"))} for r in dag.list_heads(sdk, str(kind), str(parent))]
+        meta = {"kind": kind, "parent": parent, **(meta or {})}
+        if not all(isinstance(k, str) and k.isidentifier() for k in meta):
+            raise sdk.Failed("meta's keys are plain words", "invalid_argument")
+        meta = {k: v for k, v in meta.items() if v or k not in ("kind", "parent")}
+        return [{**r, "title": _shown(r.get("title"))} for r in dag.list_heads(sdk, meta, float(before or 0))]
 
     @capability("conversations", label="delete a conversation")
     def delete(self, sdk, conversation: str) -> None:

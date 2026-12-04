@@ -247,6 +247,7 @@ def test_a_task_finishes_only_when_its_plan_is_done(life):
     call(life, "agent.say", c, "PLAN please")
     settle(life, lambda: "all done" in said(life, c))
     [task] = call(life, "subagents.tasks", c)
+    [task] = call(life, "subagents.tasks", c, task=task["task"])     # a stopped task's plan is told when it is named
     assert (task["state"], task["why"], task["plan"]) == ("stopped", "finished", [{"text": "step one", "status": "done"}])
     answers = [n["body"] for n in call(life, "conversations.read", task["task"]) if n["kind"] == "ToolAnswered"]
     assert "not done: step one" in answers[0]["error"]           # the first finish_task, refused

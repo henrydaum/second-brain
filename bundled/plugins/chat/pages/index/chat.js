@@ -15,6 +15,7 @@ import { FileView, useFile, useFileUrl } from "/kit/v1/file.js";
 icons.mic = ["M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z", "M19 10v2a7 7 0 0 1-14 0v-2", "M12 19v3"];
 icons.shield = ["M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z", "m9 12 2 2 4-4"];
 icons.stop = ["M7 7h10v10H7z"];
+icons["arrow-down"] = ["M12 5v14", "m19 12-7 7-7-7"];
 
 const PAGE = 150;                        // nodes read from a chat's end at first, and more each time
 const MOST = 500;                        // nodes one read gives at most; older ones come a page at a time
@@ -355,11 +356,13 @@ export function useEnd(scroller, key, last, after = "top") {
   return { away, missed, onScroll, jump, sent };
 }
 
-// The way back to the end of a column scrolled up (useEnd).
+// The way back to the end of a column scrolled up (useEnd): a round button with an arrow, and a dot on it once
+// something new came below.
 export function Latest({ end }) {
   if (!end.away) return null;
+  const said = end.missed ? "Back to the latest: something new came" : "Back to the latest";
   return html`<button type="button" class=${`latest${end.missed ? " missed" : ""}`} onClick=${end.jump}
-    title="Back to the latest">${end.missed ? "[ v new below ]" : "[ v latest ]"}</button>`;
+    title=${said} aria-label=${said}><${Icon} name="arrow-down" /></button>`;
 }
 
 // --- the messages ----------------------------------------------------------------------------------------
