@@ -45,7 +45,8 @@ class Code(Plugin):
         sdk.fs.read("notes.md"), sdk.kinds.call("tool", "tools.search_files", {"pattern": "TODO"})).
         `print` output comes back. The value of the last line, if it is an expression, comes back
         as "result". A dict called `state` holds JSON values from one run to the next in this
-        conversation. Imports outside the standard library ask the person first.
+        conversation. Imports outside the standard library ask the person first. A saved script
+        in the workspace's scripts folder runs with sdk.scripts.run("count.py", path="notes.md").
 
         Args:
             code: The Python to run. Top-level statements; no need to define a function.

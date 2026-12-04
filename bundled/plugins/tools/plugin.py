@@ -1,7 +1,7 @@
 """The bundled tools: the model's hands on the workspace, and its way to look things up.
 
 Every member here is a tool (kind `tool`, defined by the agent plugin) that
-wraps one of the kernel's built-in calls — sdk.fs, sdk.proc, sdk.scripts,
+wraps one of the kernel's built-in calls — sdk.fs, sdk.proc,
 sdk.plugins, sdk.dialog, sdk.db — and hands the answer back as text a model
 can read. What each one may touch is judged by the built-in call it makes, on
 the chain the agent's call started.
@@ -31,7 +31,7 @@ SHOWN = {"png": "an image", "jpg": "an image", "jpeg": "an image", "gif": "an im
 
 class Tools(Plugin):
     name = "tools"
-    description = ("Read, write, edit, list and search files; run commands and scripts; look up the SDK, "
+    description = ("Read, write, edit, list and search files; run commands; look up the SDK, "
                    "plugins and tools; check a plugin; ask the person; keep a plan; query the database.")
 
     def on_load(self, sdk):
@@ -284,24 +284,6 @@ class Tools(Plugin):
         if result.get("truncated"):
             parts.append("[the kernel cut the command's output at its own limit]")
         return cap_output("\n".join(parts), OUTPUT_CAP)
-
-    @capability("tools", kind="tool", label="run a script")
-    def run_script(self, sdk, name: str, entry: str = "main", args: dict = {}) -> str:
-        """Run one of the workspace's scripts and return what it printed, then what it answers.
-
-        Args:
-            name: The script: a file ("count.py") or a folder script ("count") in the scripts folder.
-            entry: The function to run; "main" unless the script offers another.
-            args: Keyword arguments for the function, by name.
-        """
-        if not isinstance(args, dict):
-            raise sdk.Failed("args must be an object of keyword arguments", "invalid_argument")
-        ran = sdk.scripts.run(name, entry=entry, **args)
-        result, printed = ran["value"], ran["printed"]
-        text = result if isinstance(result, str) else json.dumps(result, indent=2, ensure_ascii=False, default=str)
-        if not printed:
-            return text
-        return printed if result is None else printed.rstrip("\n") + "\n" + text
 
     # --- looking things up ----------------------------------------------------------------
 
