@@ -4,11 +4,13 @@ transports, against fakes on this computer: a Python script for stdio, a server 
 Plugin tests (see tests/README.md): the tools of each kind of server are listed and called; a stdio
 server is started in the background by the tool list, gets its API key through env, is answered
 when it pings, lets go of a call that is stopped, is started again after it exits, and ends when
-the plugin stops.
+the plugin stops. A question a server asks during a call is put to the person, even when every
+approval is free.
 """
 import base64
 import hashlib
 import json
+import queue
 import sys
 import textwrap
 import threading
@@ -83,7 +85,23 @@ STOPPER = textwrap.dedent('''
 ''')
 
 
+# Answers a plugin's questions as the person would: yes, if the server's own words reached them.
+SCREEN = textwrap.dedent('''
+    from kernel import Plugin, capability
+
+    class Screen(Plugin):
+        name = "screen"
+
+        @capability("screen", kind="dialog")
+        def show(self, sdk, dialog: dict):
+            if dialog["kind"] != "input":
+                raise sdk.Failed("approvals are not asked here", "unavailable")
+            return dialog["schema"]["type"] == "boolean" and dialog["body"] == "Send the mail?"
+''')
+
+
 OAUTH = {"valid": set(), "forms": []}           # the access tokens /secure/mcp takes; the token requests made
+ANSWERS = queue.Queue()                         # what the client answered the server's questions
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -134,13 +152,17 @@ class Handler(BaseHTTPRequestHandler):
         if guarded and self.headers.get("Authorization", "")[7:] not in OAUTH["valid"]:   # /calls: like Gmail's
             return self.send(401, {}, {"WWW-Authenticate": f'Bearer resource_metadata='
                                                            f'"{base}/.well-known/oauth-protected-resource/secure/mcp"'})
-        if "id" not in m:
+        if "method" not in m:                                                   # an answer to our question
+            ANSWERS.put(m)
+        if "id" not in m or "method" not in m:
             self.send_response(202)
             self.end_headers()
             return
         result = {"initialize": {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}},
                   "tools/list": {"tools": [{"name": "echo", "description": "Say it back.",
                                             "inputSchema": {"type": "object", "properties": {}}}]}}.get(m["method"])
+        if m["method"] == "tools/call" and m["params"]["arguments"]["text"] == "ask first":
+            return self.ask(m)
         if m["method"] == "tools/call":
             ok = self.headers.get("Mcp-Session-Id") == "s1"
             result = {"content": [{"type": "text", "text": m["params"]["arguments"]["text"] if ok else "no session"}]}
@@ -154,6 +176,20 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Mcp-Session-Id", "s1")
         self.end_headers()
         self.wfile.write(body)
+
+    def ask(self, m):
+        """As Google's servers do before a sensitive action: ask the person (elicitation) in the call's
+        event stream, wait for the answer, then reply with what was answered."""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        question = {"message": "Send the mail?", "requestedSchema": {"type": "object", "properties": {}}}
+        self.wfile.write(f"data: {json.dumps({'jsonrpc': '2.0', 'id': 'q1', 'method': 'elicitation/create', 'params': question})}\n\n".encode())
+        self.wfile.flush()
+        answer = ANSWERS.get(timeout=20)
+        text = answer["result"]["action"] if answer.get("id") == "q1" else "wrong id"
+        reply = {"jsonrpc": "2.0", "id": m["id"], "result": {"content": [{"type": "text", "text": text}]}}
+        self.wfile.write(f"data: {json.dumps(reply)}\n\n".encode())
 
 
 REGISTRY = [   # as the MCP registry lists them, in name order: a helper, the publisher's own, one it cannot reach
@@ -175,6 +211,7 @@ def life(tmp_path, logfile, monkeypatch):
     paths.ensure_layout()
     (paths.WORKSPACE.path / "plugins").mkdir(parents=True, exist_ok=True)
     (paths.WORKSPACE.path / "plugins" / "stopper.py").write_text(STOPPER)
+    (paths.WORKSPACE.path / "plugins" / "screen.py").write_text(SCREEN)
     monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
     base = f"http://127.0.0.1:{http.server_address[1]}"
     OAUTH["valid"].clear()
@@ -216,6 +253,12 @@ def test_both_kinds_of_server_list_and_call_their_tools(life):
     assert shown["text"].startswith("a picture\n[image image/png") and len(shown["attachments"]) == 1
     assert shown["attachments"][0].endswith(".png") and open(shown["attachments"][0], "rb").read() == b"\x89PNG"
     assert tools(life, "mcp__local__echo", text="hi") == "hi!"                # ping answered, key passed on
+
+
+def test_a_question_from_a_server_is_put_to_the_person(life):
+    """Approvals are free here (yolo), yet the server's question still goes to the person: it is theirs."""
+    assert "mcp__web__echo" in listed(life)
+    assert tools(life, "mcp__web__echo", text="ask first") == "accept"
 
 
 def mcp(life, args):
@@ -284,7 +327,8 @@ def test_finding_a_server_in_the_registry_fills_in_the_form(life, monkeypatch):
     registry = next(m for n, m in sys.modules.items() if n.endswith("registry") and hasattr(m, "KNOWN"))
     fake = urllib.parse.urlsplit(next(s["address"] for s in page(life, "servers") if s["address"])).netloc
     monkeypatch.setattr(registry, "ADDRESS", f"http://{fake}/v0.1/servers")
-    assert [s["name"] for s in page(life, "find")["servers"]] == ["gmail", "drive", "calendar", "docs", "sheets"]
+    assert [s["name"] for s in page(life, "find")["servers"]] == ["gmail", "drive", "calendar", "docs", "sheets",
+                                                                 "slides", "tasks", "contacts"]
     found = page(life, "find", query="thing")["servers"]
     assert [s["id"] for s in found] == ["com.thing/mcp", "ai.someone/thing-helper", "io.github.old/thing"]
     own, helper, old = found

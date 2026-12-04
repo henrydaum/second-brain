@@ -19,24 +19,37 @@ ADDRESS = "https://registry.modelcontextprotocol.io/v0.1/servers"
 PAGE = 100                                       # results asked for at once
 
 _GOOGLE = "https://www.googleapis.com/auth/"
-# Good servers the registry lacks: Google Workspace's own, which sign in with a client of the person's own
-# (uploaded on the MCP page as "google") and ask for the scopes given here, not every scope they could use.
+_FILES = ["drive.readonly", "drive.file"]
+# Good servers the registry lacks: Google Workspace's own. They sign in with a client of the person's own, made
+# in Google Cloud with "Use this client for an AI-powered agent" and uploaded on the MCP page as "google", and the
+# project must have the server's MCP service and its product's API turned on. The scopes are the ones Google's
+# guide lists for each server (developers.google.com/workspace/guides/configure-mcp-servers); a scope outside
+# the project's list is refused at sign-in.
 KNOWN = [
-    {"id": "google/gmail", "title": "Gmail", "name": "gmail", "address": "https://gmailmcp.googleapis.com/mcp/v1",
-     "scopes": [_GOOGLE + "gmail.modify"],
-     "description": "Search, read, draft, send and label your email. Google's own server."},
-    {"id": "google/drive", "title": "Google Drive", "name": "drive", "address": "https://drivemcp.googleapis.com/mcp/v1",
-     "scopes": [_GOOGLE + "drive"], "description": "Find, read and make files in your Drive. Google's own server."},
-    {"id": "google/calendar", "title": "Google Calendar", "name": "calendar",
-     "address": "https://calendarmcp.googleapis.com/mcp/v1", "scopes": [_GOOGLE + "calendar"],
-     "description": "Read and change your calendars and events. Google's own server."},
-    {"id": "google/docs", "title": "Google Docs", "name": "docs", "address": "https://docsmcp.googleapis.com/mcp/v1",
-     "scopes": [_GOOGLE + "documents", _GOOGLE + "drive.readonly"],
-     "description": "Read and write your documents. Google's own server."},
-    {"id": "google/sheets", "title": "Google Sheets", "name": "sheets", "address": "https://sheetsmcp.googleapis.com/mcp/v1",
-     "scopes": [_GOOGLE + "spreadsheets", _GOOGLE + "drive.readonly"],
-     "description": "Read and write your spreadsheets. Google's own server."},
+    {"id": "google/gmail", "title": "Gmail", "name": "gmail", "host": "gmailmcp",
+     "scopes": ["gmail.readonly", "gmail.compose", "gmail.modify"],
+     "description": "Search, read, draft, send and label your email."},
+    {"id": "google/drive", "title": "Google Drive", "name": "drive", "host": "drivemcp", "scopes": _FILES,
+     "description": "Find and read your files, and make new ones."},
+    {"id": "google/calendar", "title": "Google Calendar", "name": "calendar", "host": "calendarmcp",
+     "scopes": ["calendar.calendarlist.readonly", "calendar.events.freebusy", "calendar.events.readonly",
+                "calendar.events"],
+     "description": "Read your calendars, find free time, and make and change events."},
+    {"id": "google/docs", "title": "Google Docs", "name": "docs", "host": "docsmcp",
+     "scopes": _FILES + ["documents.readonly", "documents"], "description": "Read and write your documents."},
+    {"id": "google/sheets", "title": "Google Sheets", "name": "sheets", "host": "sheetsmcp",
+     "scopes": _FILES + ["spreadsheets.readonly", "spreadsheets"], "description": "Read and write your spreadsheets."},
+    {"id": "google/slides", "title": "Google Slides", "name": "slides", "host": "slidesmcp",
+     "scopes": _FILES + ["presentations.readonly", "presentations"], "description": "Read and write your presentations."},
+    {"id": "google/tasks", "title": "Google Tasks", "name": "tasks", "host": "tasksmcp",
+     "scopes": ["tasks.readonly", "tasks"], "description": "Read and change your task lists."},
+    {"id": "google/people", "title": "Google Contacts", "name": "contacts", "address": "https://people.googleapis.com/mcp/v1",
+     "scopes": ["userinfo.profile", "contacts.readonly", "directory.readonly"],
+     "description": "Your profile, your contacts, and your organization's directory."},
 ]
+
+_GOOGLE_NOTE = ("In Google Cloud, the client needs \"Use this client for an AI-powered agent\", and the project "
+                "needs this server's MCP service and its API turned on: Google's personal-mode setup does all three.")
 
 # How a package is run, by the registry it comes from: the words before its name, and how its name is written.
 _RUNNERS = {"npm": (["npx", "-y"], "{id}@{version}"), "pypi": (["uvx"], "{id}=={version}"),
@@ -51,10 +64,10 @@ def known(query, has_google):
         text = f"{k['id']} {k['title']} {k['description']}".lower()
         if all(w in text for w in words):
             out.append(_entry(id=k["id"], title=k["title"], publisher="Google", description=k["description"],
-                              name=k["name"], address=k["address"], client="google",
-                              scopes=" ".join(k["scopes"]),
-                              note="" if has_google else "It signs in with an OAuth client of yours from Google Cloud: "
-                                                         "upload its credentials file under Sign-in clients first."))
+                              name=k["name"], address=k.get("address") or f"https://{k['host']}.googleapis.com/mcp/v1",
+                              client="google", scopes=" ".join(_GOOGLE + s for s in k["scopes"]),
+                              note=_GOOGLE_NOTE if has_google else "Upload your Google OAuth client under Sign-in clients first. "
+                                                                    + _GOOGLE_NOTE))
     return out
 
 

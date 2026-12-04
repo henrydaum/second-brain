@@ -654,7 +654,7 @@ class Mcp(Transport, Plugin):
             raise sdk.Failed(why, "unavailable", retryable=True)
         state = {"name": server, "spec": spec, "session": None, "version": PROTOCOL, "tools": [], "pid": None}
         try:
-            answer = self._rpc(sdk, state, "initialize", {"protocolVersion": PROTOCOL, "capabilities": {},
+            answer = self._rpc(sdk, state, "initialize", {"protocolVersion": PROTOCOL, "capabilities": {"elicitation": {}},
                                                           "clientInfo": {"name": "second-brain", "version": "1"}})
             state["version"] = str(answer.get("protocolVersion") or PROTOCOL)
             self._rpc(sdk, state, "notifications/initialized", notify=True)

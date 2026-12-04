@@ -3,6 +3,10 @@ and stdio to a program it starts (sdk.proc.start with stdio=True), read by a thr
 
 Transport is a mixin of the plugin class: it uses the plugin's state (_lock, _live, _waiting, _next_id) and,
 for a server that answers 401, its sign-in (_bearer, _needs, _challenges, _tell).
+
+A server may ask something while it works on a call, either way: ping is answered, and elicitation/create
+(Google's servers ask the person to approve a sensitive action this way) is put to the person in the front
+end's own question; anything else is declined.
 """
 
 import json
@@ -96,7 +100,11 @@ class Transport:
                 if head["status"] < 300 and "text/event-stream" in _header(head, "content-type"):
                     if item.startswith("data:"):
                         found = _parse(item[5:])
-                        if found is not None and found.get("id") == id:
+                        if isinstance(found, dict) and "method" in found and "id" in found:   # it asks us
+                            answer = {"jsonrpc": "2.0", "id": found["id"], **self._asked(sdk, state["name"], found)}
+                            sdk.net.http(state["spec"]["url"], method="POST", headers=headers, json=answer,
+                                         timeout=QUICK)
+                        elif found is not None and found.get("id") == id:
                             reply = found
                             break              # the response; whatever follows is not for us
                 else:
@@ -156,9 +164,8 @@ class Transport:
                 found = _parse(line)
                 if not isinstance(found, dict):
                     continue                       # not a message: a server's chatter belongs on its stderr
-                if "method" in found and "id" in found:     # the server asks us: ping is answered, the rest declined
-                    answer = {"result": {}} if found["method"] == "ping" else \
-                        {"error": {"code": -32601, "message": f"{found['method']} is not supported by this client"}}
+                if "method" in found and "id" in found:     # the server asks us
+                    answer = self._asked(sdk, server, found)
                     sdk.proc.write(pid, json.dumps({"jsonrpc": "2.0", "id": found["id"], **answer}) + "\n")
                     continue
                 with self._lock:
@@ -176,6 +183,27 @@ class Transport:
             for waiter in stranded:
                 waiter["done"].set()                   # with no reply: the server stopped
 
+    def _asked(self, sdk, server, request):
+        """The answer to a request a server sends us ({"result"} or {"error"}): ping, or a question for the person."""
+        if request["method"] == "ping":
+            return {"result": {}}
+        if request["method"] != "elicitation/create":
+            return {"error": {"code": -32601, "message": f"{request['method']} is not supported by this client"}}
+        params = request.get("params") if isinstance(request.get("params"), dict) else {}
+        message = str(params.get("message") or "")[:2000]
+        if params.get("mode") == "url":                # a page to open: not offered (we said form only)
+            return {"result": {"action": "decline"}}
+        fields = _form(params.get("requestedSchema"))
+        try:
+            if not fields["properties"]:               # nothing to fill in: a yes or no, always the person's
+                yes = sdk.dialog.ask(f"{server} asks", message, schema={"type": "boolean"})
+                return {"result": {"action": "accept", "content": {}} if yes else {"action": "decline"}}
+            got = sdk.dialog.ask(f"{server} asks", message, schema=fields)
+        except sdk.Failed as exc:                      # nobody there, or the question was refused
+            sdk.log.info(f"mcp: {server} asked something nobody answered ({exc})")
+            return {"result": {"action": "cancel"}}
+        return {"result": {"action": "accept", "content": got}} if isinstance(got, dict) else {"result": {"action": "decline"}}
+
     def _stop(self, sdk, state):
         """End a stdio server this plugin started; nothing for an HTTP one."""
         if state.get("pid"):
@@ -189,6 +217,31 @@ def _command(spec):
     """A stdio server's command line as a list of words, or None."""
     command = spec.get("command")
     return [str(w) for w in command] if isinstance(command, list) and command else None
+
+
+def _form(schema):
+    """An elicitation's requestedSchema (a flat object of plain fields) as a question the front end draws: the
+    keywords it knows kept, enumNames turned into labelled choices, the rest (minLength, format: email) dropped."""
+    props = schema.get("properties") if isinstance(schema, dict) and isinstance(schema.get("properties"), dict) else {}
+    out = {}
+    for key, p in props.items():
+        if not isinstance(p, dict) or p.get("type") not in ("string", "number", "integer", "boolean", "array"):
+            continue
+        field = {k: p[k] for k in ("type", "title", "description", "default", "minimum", "maximum", "enum") if k in p}
+        names = p.get("enumNames")
+        if isinstance(p.get("enum"), list) and isinstance(names, list) and len(names) == len(p["enum"]):
+            del field["enum"]
+            field["oneOf"] = [{"const": v, "title": str(t)} for v, t in zip(p["enum"], names)]
+        elif isinstance(p.get("oneOf"), list):
+            field["oneOf"] = [{"const": o.get("const"), "title": str(o.get("title") or o.get("const"))}
+                              for o in p["oneOf"] if isinstance(o, dict) and "const" in o]
+        if p.get("type") == "array":
+            items = p.get("items") if isinstance(p.get("items"), dict) else {}
+            choices = items.get("enum") or [o.get("const") for o in items.get("anyOf") or [] if isinstance(o, dict)]
+            field["items"] = {"type": "string", "enum": [c for c in choices if c is not None]}
+        out[str(key)] = field
+    required = [r for r in (schema.get("required") or []) if r in out] if isinstance(schema, dict) else []
+    return {"type": "object", "properties": out, **({"required": required} if required else {})}
 
 
 def _header(head, name):
