@@ -591,7 +591,8 @@ function Report({ item, onTask, link }) {
 // --- the composer ------------------------------------------------------------------------------------------
 
 // The rounded box the person writes in: text above; attach, voice, approval mode, model and send below.
-// small: a task's (text and send only). running: Send is Stop while the box is empty.
+// small: a task's (text, attach and send). running: Send is Stop while the box is empty. A file attached shows as a
+// chip: its name opens it in the viewer (once it is up), x takes it off the message (the copy in uploads stays).
 export function Composer({ conversation, running, small, onSent, autofocus }) {
   const prefs = usePrefs();
   const key = `draft:${conversation}`;
@@ -665,17 +666,20 @@ export function Composer({ conversation, running, small, onSent, autofocus }) {
         title=${running ? "Send: the answer being worked on takes it in" : "Send"} disabled=${empty || busy} onClick=${send}><${Icon} name="arrow-up" /></button>`;
 
   return html`<div class=${`composer${small ? " small" : ""}`} onDragOver=${(e) => e.preventDefault()} onDrop=${drop}>
-    ${files.length ? html`<div class="attached">${files.map((f) => html`<span class=${`chip${f.error ? " bad" : ""}`} title=${f.error || f.path || f.name}>
-      ${f.busy ? html`<span class="sb-spinner" aria-hidden="true"></span>` : null}${f.name}
-      <button type="button" aria-label=${`Remove ${f.name}`} onClick=${() => setFiles((all) => all.filter((x) => x !== f))}>x</button>
+    ${files.length ? html`<div class="attached">${files.map((f) => html`<span key=${f.id} class=${`chip file-chip${f.error ? " bad" : ""}`}>
+      <button type="button" class="chip-name" disabled=${!f.path} onClick=${() => viewFile(f.path)}
+        title=${f.error ? `${f.name}: ${f.error}` : f.path ? `${f.name} (open it)` : `${f.name} (on its way)`}>
+        ${f.busy ? html`<span class="sb-spinner" aria-hidden="true"></span>` : null}<span class="chip-text">${f.name}</span></button>
+      <button type="button" class="chip-x" aria-label=${`Remove ${f.name}`} title="Take it off"
+        onClick=${() => setFiles((all) => all.filter((x) => x.id !== f.id))}>x</button>
     </span>`)}</div>` : null}
     <textarea ref=${area} rows="1" value=${text} placeholder=${small ? "Message this task" : "Message Second Brain"}
       onInput=${(e) => change(e.currentTarget.value)} onKeyDown=${key_} onPaste=${paste}></textarea>
     ${problem ? html`<p class="problem" role="alert">${problem}</p>` : null}
     <div class="tools">
+      <button type="button" class="tool" aria-label="Attach files" title="Attach files" onClick=${() => picker.current.click()}><${Icon} name="plus" /></button>
+      <input ref=${picker} type="file" multiple hidden onChange=${(e) => { attach([...e.currentTarget.files]); e.currentTarget.value = ""; }} />
       ${small ? null : html`
-        <button type="button" class="tool" aria-label="Attach files" title="Attach files" onClick=${() => picker.current.click()}><${Icon} name="plus" /></button>
-        <input ref=${picker} type="file" multiple hidden onChange=${(e) => { attach([...e.currentTarget.files]); e.currentTarget.value = ""; }} />
         <button type="button" class="tool" aria-label="Voice note (not yet)" title="Voice notes: not yet" disabled><${Icon} name="mic" /></button>
         <${ModePicker} />`}
       <span class="gap"></span>

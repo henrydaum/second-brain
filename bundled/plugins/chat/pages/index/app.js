@@ -2,9 +2,10 @@
 //
 // Three zones. The centre is the open chat and nothing else: no header, the messages, and the box to write in, which
 // sits in the middle under the logo while the chat is empty. The left panel lists the chats; the right one holds the
-// chat's tasks, the scheduled jobs and the chat's files. On a wide screen the panels are columns, each folded away
-// with the button in its header (and back with the one at the centre's corner), and made wider or narrower by
-// dragging its inner edge (Handle); both kept with sb.keep. Narrower than
+// chat's tasks, the scheduled jobs and the chat's files. Each panel is shown and hidden by one button (Toggle) at the
+// window's outer corner on its side, where the panel opens: the button is in the same place whether the panel is
+// open or not, so a second click undoes the first without the pointer moving. On a wide screen the panels are
+// columns, made wider or narrower by dragging their inner edge (Handle); both kept with sb.keep. Narrower than
 // 70rem the right panel is a sheet over the centre; on a phone both are. Panels come and go at once, with no
 // sliding. Bubbles and the composer are rounded (the kit's Round look, data-look="round") and the chat columns
 // scroll smoothly: what looks like more than Python made it is Rounded; everything else is Blocky.
@@ -95,9 +96,6 @@ function App() {
     else { setPeek(null); setPinned(item); setTab("files"); if (task) closeTask(); showRight(true); }
   };
 
-  const shut = (side, isSheet) => html`<button type="button" class="text-btn shut"
-    aria-label=${`Hide the ${side} panel`} title=${`Hide the ${side} panel`}
-    onClick=${() => (side === "left" ? showLeft(false) : showRight(false))}>${isSheet ? "x" : side === "left" ? "<<" : ">>"}</button>`;
 
   const width = (side) => (dragging && dragging.side === side ? dragging.px : side === "left" ? leftWidth : rightWidth);
   const panel = (side, isSheet, shown, body) => html`<aside class=${`side ${side}${isSheet ? " sheet" : ""}${shown ? " open" : ""}`}
@@ -112,16 +110,37 @@ function App() {
   if (width("right")) columns["--rw"] = `${width("right")}px`;
 
   return html`<div style=${columns} class=${`chat-app${dragging ? " dragging" : ""}${leftSheet || !left ? " left-shut" : ""}${rightSheet || !right ? " right-shut" : ""}`}>
-    ${panel("left", leftSheet, leftShown, html`<${LeftPanel} chats=${chats} current=${id} go=${goChat} shut=${shut("left", leftSheet)} />`)}
+    <${Toggle} side="left" shown=${leftShown} show=${showLeft} />
+    ${panel("left", leftSheet, leftShown, html`<${LeftPanel} chats=${chats} current=${id} go=${goChat} />`)}
     ${id ? html`<${Centre} key=${id} id=${id} main=${id === mainId} tasks=${tasks} onTask=${openTask} onFiles=${onFiles}
-        gone=${() => goChat("")} setFiles=${setFiles} leftShown=${leftShown} rightShown=${rightShown} showLeft=${showLeft} showRight=${showRight}
-        working=${tasks.filter((t) => t.state === "running").length} />`
+        gone=${() => goChat("")} setFiles=${setFiles} />`
       : html`<section class="centre"></section>`}
     ${panel("right", rightSheet, rightShown, id ? html`<${RightPanel} tab=${tab} setTab=${(t) => { setTab(t); setPinned(null); }}
         task=${task} openTask=${openTask} closeTask=${closeTask} openChat=${(c) => go(address(c, ""))} tasks=${tasks} files=${files}
-        peek=${peek} pinned=${pinned} unpin=${() => setPinned(null)} shut=${shut("right", rightSheet)} tick=${tick} />` : null)}
+        peek=${peek} pinned=${pinned} unpin=${() => setPinned(null)} tick=${tick} />` : null)}
     ${sheet ? html`<div class="scrim" onClick=${() => setSheet("")}></div>` : null}
+    <${Toggle} side="right" shown=${rightShown} show=${showRight} count=${tasks.filter((t) => t.state === "running").length} />
   </div>`;
+}
+
+// The button that shows and hides a side panel, at the window's corner on that side (the panel's header leaves it
+// room). Its glyph is a window with that side's strip, filled while the panel is open. count: tasks working, shown
+// beside it while the right panel is hidden.
+const PANEL = {                                             // pixels, on a grid of 16
+  frame: "M1 2h14v12H1zM2 3v10h12V3z",
+  left: { line: "M5 3h1v10H5z", strip: "M2 3h3v10H2z" },
+  right: { line: "M10 3h1v10h-1z", strip: "M11 3h3v10h-3z" },
+};
+
+function Toggle({ side, shown, show, count = 0 }) {
+  const what = side === "left" ? "the chats" : "tasks, schedules and files";
+  return html`<button type="button" class=${`toggle ${side}${shown ? " on" : ""}`} aria-expanded=${shown}
+      aria-label=${`${shown ? "Hide" : "Show"} ${what}`} title=${`${shown ? "Hide" : "Show"} ${what}`} onClick=${() => show(!shown)}>
+    <svg viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges">
+      <path fill-rule="evenodd" d=${PANEL.frame} /><path d=${PANEL[side].line} />${shown ? html`<path d=${PANEL[side].strip} />` : null}
+    </svg>
+    ${!shown && count ? html`<span class="toggle-count" aria-label=${`${count} working`}>${count}</span>` : null}
+  </button>`;
 }
 
 // The edge of a side column, dragged to make it wider or narrower (within LIMITS, and leaving the centre CENTRE_MIN);
@@ -172,7 +191,7 @@ function Handle({ side, px, other, drag, keep }) {
     onPointerDown=${start} onDblClick=${() => keep(0)} onKeyDown=${key}></div>`;
 }
 
-function Centre({ id, main, tasks, onTask, onFiles, gone, setFiles, leftShown, rightShown, showLeft, showRight, working }) {
+function Centre({ id, main, tasks, onTask, onFiles, gone, setFiles }) {
   const conv = useConversation(id, { onGone: gone });
   const prefs = usePrefs();
   const scroller = useRef(null);
@@ -186,8 +205,6 @@ function Centre({ id, main, tasks, onTask, onFiles, gone, setFiles, leftShown, r
   const empty = data && !conv.items.length && !data.running && !conv.sent;
 
   return html`<section class="centre" aria-label=${main ? "Main chat" : data ? data.title : "Chat"}>
-    ${leftShown ? null : html`<button type="button" class="corner left" onClick=${() => showLeft(true)} title="Show the chats">[ chats ]</button>`}
-    ${rightShown ? null : html`<button type="button" class="corner right" onClick=${() => showRight(true)} title="Show tasks, schedules and files">[ tasks${working ? ` ${working}` : ""} ]</button>`}
     <div class=${`scroll${empty ? " empty" : ""}`} ref=${scroller} onScroll=${end.onScroll} data-look="round">
       ${conv.error ? html`<p class="problem pad">${conv.error.message}</p>` : null}
       ${!data ? html`<div class="loading"><span class="sb-spinner" aria-label="Loading"></span></div>`

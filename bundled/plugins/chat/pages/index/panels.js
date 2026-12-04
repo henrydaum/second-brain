@@ -8,7 +8,7 @@ import { useConversation, Messages, Composer, Latest, useEnd, usePrefs, stateWor
 
 // --- the left panel: chats ---------------------------------------------------------------------------------
 
-export function LeftPanel({ chats, current, go, shut }) {
+export function LeftPanel({ chats, current, go }) {
   const [editing, setEditing] = useState("");                  // the chat being renamed
   const [deleting, setDeleting] = useState("");                // the chat asked about
   const [problem, setProblem] = useState("");
@@ -34,7 +34,6 @@ export function LeftPanel({ chats, current, go, shut }) {
       <h2>Chats</h2>
       <span class="gap"></span>
       <button type="button" class="text-btn" onClick=${fresh} title="Start a side chat">+ new</button>
-      ${shut}
     </header>
     ${problem ? html`<p class="problem" role="alert" onClick=${() => setProblem("")}>${problem}</p>` : null}
     ${main ? html`<button type="button" class=${`chat-row main${!current || current === main.conversation ? " on" : ""}`}
@@ -75,22 +74,15 @@ export function LeftPanel({ chats, current, go, shut }) {
 
 // --- the right panel: tasks, scheduled jobs, files -----------------------------------------------------------
 
-export function RightPanel({ tab, setTab, task, openTask, closeTask, openChat, tasks, files, peek, pinned, unpin, shut, tick }) {
-  if (task) return html`<div class="panel-body"><${TaskView} id=${task} back=${closeTask} openChat=${openChat} tick=${tick} shut=${shut} /></div>`;
-  const working = tasks.filter((t) => t.state === "running").length;
+export function RightPanel({ tab, setTab, task, openTask, closeTask, openChat, tasks, files, peek, pinned, unpin, tick }) {
+  if (task) return html`<div class="panel-body"><${TaskView} id=${task} back=${closeTask} openChat=${openChat} tick=${tick} /></div>`;
   const shown = peek ? "files" : tab;
-  const tabs = [
-    { id: "tasks", label: `Tasks${tasks.length ? ` ${working ? working + "/" : ""}${tasks.length}` : ""}` },
-    { id: "scheduled", label: "Scheduled" },
-    { id: "files", label: `Files${files.length ? ` ${files.length}` : ""}` },
-  ];
+  const tabs = [{ id: "tasks", label: "Tasks" }, { id: "scheduled", label: "Scheduled" }, { id: "files", label: "Files" }];
   return html`<div class="panel-body">
     <header class="panel-head tabs-head">
       <div class="tabs" role="tablist">
         ${tabs.map((t) => html`<button type="button" role="tab" aria-selected=${shown === t.id} onClick=${() => setTab(t.id)}>${t.label}</button>`)}
       </div>
-      <span class="gap"></span>
-      ${shut}
     </header>
     ${shown === "tasks" ? html`<${Tasks} tasks=${tasks} open=${openTask} />` : null}
     ${shown === "scheduled" ? html`<${Scheduled} open=${openTask} tick=${tick} />` : null}
@@ -140,7 +132,7 @@ const TICK = [[1, 4], [2, 5], [3, 6], [4, 5], [5, 4], [6, 3], [7, 2]].map(([x, y
 // about it, done or not, and the way to make it a side chat; its plan in one line, opened on a click; then its
 // transcript and a box to message it. Whether it is working shows in its transcript, and the box's Stop stops it
 // (nothing goes back to the chat that started it).
-function TaskView({ id, back, openChat, tick, shut }) {
+function TaskView({ id, back, openChat, tick }) {
   const conv = useConversation(id, { onGone: back });
   const prefs = usePrefs();
   const scroller = useRef(null);
@@ -163,7 +155,6 @@ function TaskView({ id, back, openChat, tick, shut }) {
       <button type="button" class="text-btn task-back" onClick=${back} title="Back to the tasks">
         <span>${"<"}</span>${t && t.number ? html`<span class="num">#${t.number}</span>` : null}<span class="task-title">${data ? data.title : ""}</span>
       </button>
-      ${shut}
     </header>
     ${t ? html`<div class="task-bar">
       <button type="button" class="done-key" aria-pressed=${done} onClick=${() => act("task_done", { done: !done })}
