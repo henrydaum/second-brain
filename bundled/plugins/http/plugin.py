@@ -126,7 +126,8 @@ Kind defined here (open):
             method.
 
 Its own page: /http/settings (also /settings), every plugin's settings drawn from their schemas, through the methods
-all_settings and change_setting below.
+all_settings and change_setting below. And /http/permissions: the person's standing answers (each "Always allow" and
+"Always deny" they gave), each one taken back with a button, through permissions and take_back below.
 
 Through a proxy (tailscale serve, Caddy): set http.public_url to the address the proxy answers at, such as
 https://mini.tailnet.ts.net. Its host then passes the Host check and its origin the Origin check. Every /api request
@@ -1232,6 +1233,26 @@ class Http(Plugin):
         sdk.config.write(f"{plugin}.{name}", value)
         return self._setting(sdk, plugin, name, declared[name])
 
+    @capability("http", kind="page")
+    def permissions(self, sdk) -> list:
+        """The person's standing answers, for the page /http/permissions: [{key, entry, allow, label}], where label is
+        for people: the method's own ("reach a website", "call a tool on an MCP server"), else its name."""
+        table = sdk.config.read("kernel.standing") or {}
+        out = []
+        for key in sorted(table if isinstance(table, dict) else {}):
+            held = table[key] if isinstance(table[key], dict) else {}
+            label = _label(sdk, key)
+            for kind in ("allow", "deny"):
+                for entry in held.get(kind) or []:
+                    out.append({"key": key, "entry": str(entry), "allow": kind == "allow", "label": label})
+        return out
+
+    @capability("http", kind="page")
+    def take_back(self, sdk, key: str, entry: str) -> bool:
+        """Take back one standing answer, so it is asked again; the kernel asks the person first, as it does for the
+        terminal's /permissions remove. True if it was there."""
+        return sdk.approvals.forget(key, entry)
+
     @staticmethod
     def _setting(sdk, plugin, name, spec):
         try:
@@ -1266,6 +1287,20 @@ def _bytes_of(name, got, args):
     if not isinstance(size, int) or isinstance(size, bool) or size < 0:
         size = None
     return bytes(got), kind, size
+
+
+STANDING_WORDS = {"code": "run code that uses", "pip": "install Python packages"}   # keys that are not methods
+
+
+def _label(sdk, key):
+    """What a standing answer's key is about, for the person: the method's label, else its name."""
+    if key in STANDING_WORDS:
+        return STANDING_WORDS[key]
+    try:
+        found = sdk.info.describe(key)
+    except sdk.Failed:                                    # a plugin that is not running now
+        return key
+    return next((m["label"] for m in found if m["name"] == key and m.get("label")), key)
 
 
 def _browser(agent):

@@ -131,7 +131,8 @@ function ApprovalMode() {
     setBusy(false);
     if (rereadMode) rereadMode();
   };
-  return html`<${Row} title="Approval mode" detail=${current ? firstLine(current.description) : "Reading the modes"}
+  return html`<${Row} title="Approval mode" detail=${html`${current ? firstLine(current.description) : "Reading the modes"}
+      ${" "}<a href="/http/permissions">What is always allowed</a>`}
     actions=${modes ? html`<${Select} options=${modes.map((m) => ({ value: m.name, label: modeLabel(m) }))}
       value=${current.name} disabled=${busy} aria-label="Approval mode"
       onChange=${(event) => choose(event.currentTarget.value)} />` : html`<${Spinner} />`} />`;

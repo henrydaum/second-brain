@@ -543,8 +543,10 @@ such calls are free, in this run and the next, for every plugin. These
 standing answers live in `<data>/settings.json` under `kernel.standing`, one
 table keyed by capability method (`fs.write`, `net.http`, `proc.run`,
 `notes.delete`, and `code` for libraries), each with an allow and a deny
-list; only the user's answers add to it (a plugin cannot), and to start
-clean you edit or delete that file while the kernel is stopped. The same file holds `kernel.approval_mode` (the user's choice).
+list; only the user's answers add to it (a plugin cannot). The user sees
+them, and takes one back, on the Permissions page (`/http/permissions`) or
+with `/permissions`; to start clean, they edit or delete that file while the
+kernel is stopped. The same file holds `kernel.approval_mode` (the user's choice).
 
 **Libraries outside the pure standard library** (`numpy`, `PIL`, and also
 `sqlite3`, `zipfile`, `threading`, `asyncio`) are allowed, but the

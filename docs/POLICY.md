@@ -107,7 +107,7 @@ consent (or refusal) that outlasts a call. They are kept in one table in the
 kernel's settings, `kernel.standing`, read live on every call, written only by
 those answers (`security.remember`) — `config.write` refuses it, so no plugin
 can widen its own permissions — and taken back one at a time by the person
-(`approvals.forget`, behind `/permissions remove`). The table is keyed by **capability method**,
+(`approvals.forget`, behind `/permissions remove` and the web app's Permissions page, `/http/permissions`). The table is keyed by **capability method**,
 and each method has an allow list and a deny list:
 
 ```json

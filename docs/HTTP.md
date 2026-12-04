@@ -76,6 +76,7 @@ All are under `bundled/plugins/http/`.
 | `web/kit/v1/` | `tokens.css` (every value, by name, in cascade layers), `base.css` (the elements; imports `form.css` and `ui.css`), `preact.js` (Preact 10 + hooks + HTM, bundled once), `ui.js` (components and hooks), `ui.css`, `icons.js`, `code.js` (`Code`: text coloured by language), `markdown.js` (`Markdown`: drawn as elements), `file.js` (`FileView`: a file drawn as what it is), `dom.js` (`h`, which puts text in as text), `form.js` (fields drawn from a schema). |
 | `web/kit/v1/fonts/`, `licenses/` | JetBrains Mono, 400 and 600, Latin; the licences of the font (OFL), Preact (MIT), HTM (Apache-2.0) and Lucide's icons (ISC). |
 | `pages/settings/` | `/settings`: every plugin's settings, through the members `all_settings` and `change_setting`, with an index of the plugins (beside them, or above them on a phone) and a search. |
+| `pages/permissions/` | `/http/permissions`: the person's standing answers ("Always allow" and "Always deny"), allowed then denied, each named by its method's label, and each taken back with a button (the members `permissions` and `take_back`; the kernel asks first, as for `/permissions remove`). Home's Approval mode row links here. |
 | `pages/diagnostic/` | `/http/diagnostic`: checks each link (script, `sb.ready`, a call, a stream, a tap, `keep` across a reload, a popup, no network) and shows how the device stands. Open it first when a page misbehaves on a phone. Below, a question of every kind, put through the member `try_question`, to try the dialogs with. |
 
 ## 3. Writing a page
