@@ -104,6 +104,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         base = f"http://127.0.0.1:{self.server.server_address[1]}"
+        if self.path.startswith("/v0.1/servers?"):                             # the MCP registry: part of the name
+            search = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query))["search"]
+            return self.send(200, {"servers": [{"server": s} for s in REGISTRY if search in s["name"]], "metadata": {}})
         docs = {"/.well-known/oauth-protected-resource/secure/mcp":
                     {"resource": f"{base}/secure/mcp", "authorization_servers": [base], "scopes_supported": ["files:read"]},
                 "/.well-known/oauth-authorization-server":
@@ -126,10 +129,11 @@ class Handler(BaseHTTPRequestHandler):
                 OAUTH["valid"].add("a2")
                 return self.send(200, {"access_token": "a2", "expires_in": 3600})
             return self.send(400, {"error": "invalid_grant"})
-        if self.path == "/secure/mcp" and self.headers.get("Authorization", "")[7:] not in OAUTH["valid"]:
+        m = json.loads(raw)
+        guarded = self.path == "/secure/mcp" or (self.path == "/calls/mcp" and m.get("method") == "tools/call")
+        if guarded and self.headers.get("Authorization", "")[7:] not in OAUTH["valid"]:   # /calls: like Gmail's
             return self.send(401, {}, {"WWW-Authenticate": f'Bearer resource_metadata='
                                                            f'"{base}/.well-known/oauth-protected-resource/secure/mcp"'})
-        m = json.loads(raw)
         if "id" not in m:
             self.send_response(202)
             self.end_headers()
@@ -152,6 +156,15 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
+REGISTRY = [   # as the MCP registry lists them, in name order: a helper, the publisher's own, one it cannot reach
+    {"name": "ai.someone/thing-helper", "packages": [{"registryType": "npm", "identifier": "thing-helper", "version": "1.0",
+                                                     "transport": {"type": "stdio"}, "environmentVariables": [
+                                                         {"name": "THING_KEY", "isSecret": True, "isRequired": True}]}]},
+    {"name": "com.thing/mcp", "remotes": [{"type": "streamable-http", "url": "https://mcp.thing.com/mcp"}]},
+    {"name": "io.github.old/thing", "remotes": [{"type": "sse", "url": "https://old.example/sse"}]},
+]
+
+
 @pytest.fixture
 def life(tmp_path, logfile, monkeypatch):
     http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -170,7 +183,8 @@ def life(tmp_path, logfile, monkeypatch):
                              "mcp.servers": {"local": {"command": [sys.executable, "-u", str(script)]},
                                              "web": {"url": f"{base}/mcp"},
                                              "secure": {"url": f"{base}/secure/mcp"},
-                                             "mine": {"url": f"{base}/secure/mcp", "client": "uploaded"}},
+                                             "mine": {"url": f"{base}/secure/mcp", "client": "uploaded"},
+                                             "calls": {"url": f"{base}/calls/mcp"}},
                              "mcp.secret_env": {"local": {"FAKE_KEY": "!"}},
                              "mcp.secret_oauth": {"uploaded": {"installed": {
                                  "client_id": "file-id", "client_secret": "file-secret-123",
@@ -210,7 +224,7 @@ def mcp(life, args):
 
 def test_signing_in_to_a_server_and_renewing_its_token(life):
     assert "mcp__secure__echo" not in listed(life)
-    assert "secure: needs you to sign in: /mcp sign-in secure" in mcp(life, "")
+    assert "secure: needs you to sign in, on the MCP page" in mcp(life, "")
     link = next(line for line in mcp(life, "sign-in secure").splitlines() if line.startswith("http"))
     asked = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(link).query))
     base = link.split("/authorize")[0]                                         # found from the 401's documents
@@ -239,6 +253,47 @@ def test_signing_in_to_a_server_and_renewing_its_token(life):
     with pytest.raises(Failed) as gone:
         tools(life, "mcp__secure__echo", text="no")
     assert gone.value.code == "sign_in"
+
+
+def page(life, member, **args):
+    return life.dispatcher.dispatch(Chain("user"), f"mcp.{member}", [], args)
+
+
+def test_the_page_sets_servers_up_and_never_shows_a_secret(life):
+    shown = {s["name"]: s for s in page(life, "servers")}
+    assert shown["local"]["env"] == ["FAKE_KEY"] and shown["secure"]["state"] == "unknown"
+    assert page(life, "connect", name="secure")["state"] == "sign_in"
+    assert page(life, "sign_in", name="secure").startswith("http")
+    assert page(life, "connect", name="calls")["state"] == "ready"         # lists its tools to anyone...
+    with pytest.raises(Failed):
+        tools(life, "mcp__calls__echo", text="hi")                         # ...and refuses a call: sign in
+    assert {s["name"]: s for s in page(life, "servers")}["calls"]["state"] == "sign_in"
+    page(life, "save_server", name="docs", command='"my program" --flag', was="local")     # renamed: keeps its env
+    assert store.read("settings")["mcp.servers"]["docs"] == {"command": ["my program", "--flag"]}
+    assert {s["name"]: s for s in page(life, "servers")}["docs"]["env"] == ["FAKE_KEY"]
+    page(life, "remove_secret", name="docs", variable="FAKE_KEY")
+    assert {s["name"]: s for s in page(life, "servers")}["docs"]["env"] == []
+    with pytest.raises(Failed):
+        page(life, "save_server", name="both", address="https://x.example/mcp", command="x")
+    assert page(life, "clients") == [{"name": "uploaded", "provider": "127.0.0.1"}]
+    everything = json.dumps([page(life, "servers"), page(life, "clients")])
+    assert "file-secret-123" not in everything and "file-id" not in everything
+
+
+def test_finding_a_server_in_the_registry_fills_in_the_form(life, monkeypatch):
+    registry = next(m for n, m in sys.modules.items() if n.endswith("registry") and hasattr(m, "KNOWN"))
+    fake = urllib.parse.urlsplit(next(s["address"] for s in page(life, "servers") if s["address"])).netloc
+    monkeypatch.setattr(registry, "ADDRESS", f"http://{fake}/v0.1/servers")
+    assert [s["name"] for s in page(life, "find")["servers"]] == ["gmail", "drive", "calendar", "docs", "sheets"]
+    found = page(life, "find", query="thing")["servers"]
+    assert [s["id"] for s in found] == ["com.thing/mcp", "ai.someone/thing-helper", "io.github.old/thing"]
+    own, helper, old = found
+    assert own["name"] == "thing" and own["address"] == "https://mcp.thing.com/mcp" and not own["unsupported"]
+    assert helper["command"] == "npx -y thing-helper@1.0" and helper["wants"][0]["name"] == "THING_KEY"
+    assert "SSE" in old["unsupported"]
+    page(life, "save_server", name=helper["name"], command=helper["command"], wants=helper["wants"])
+    shown = {s["name"]: s for s in page(life, "servers")}["thing-helper"]
+    assert shown["wants"] == [{"name": "THING_KEY", "description": "", "secret": True, "required": True}] and shown["env"] == []
 
 
 def test_a_stdio_server_that_exits_is_started_again_and_ends_with_the_plugin(life):

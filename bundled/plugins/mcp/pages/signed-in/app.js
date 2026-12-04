@@ -1,7 +1,7 @@
 // Where a sign-in to an MCP server comes back to (/mcp/signed-in?code=...&state=...): the plugin trades the code
 // for tokens (signed_in), and this page says how it went. Once finished, the code leaves the address, so opening
 // the page again does not try it twice.
-import { html, mount, useState, useEffect, useRef, Page, Callout, Spinner, useAddress } from "/kit/v1/ui.js";
+import { html, mount, useState, useEffect, useRef, Page, Callout, Spinner, Button, useAddress } from "/kit/v1/ui.js";
 
 function App() {
   const [params, go] = useAddress();
@@ -18,7 +18,8 @@ function App() {
   return html`<${Page} title="Signing in to an MCP server">
     ${said ? html`<${Callout} tone=${said.ok ? "notice" : "bad"}>${said.text}<//>`
       : answer ? html`<p><${Spinner} label="Finishing" /> Finishing the sign-in...</p>`
-      : html`<p>Nothing to finish here. <code>${"/mcp sign-in <server>"}</code> gives a link to sign in to a server.</p>`}
+      : html`<p>Nothing to finish here.</p>`}
+    ${answer && !said ? null : html`<${Button} variant="secondary" size="sm" onClick=${() => sb.open("/mcp")}>MCP servers<//>`}
   <//>`;
 }
 

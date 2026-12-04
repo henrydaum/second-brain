@@ -12,7 +12,7 @@ initialize, tools/list, tools/call.
     answered (ping) or declined; its errors go to its log (sdk.proc.status). The tool list starts
     a server in the background, so no step waits for one (npx may be downloading it): its tools
     are offered from the step after it answers. Starting it asks the person, as any command does;
-    a no stands until /mcp refresh. A server that exits is started again at the next call; one the
+    a no stands until the person tries it again (the MCP page, or /mcp refresh). A server that exits is started again at the next call; one the
     plugin starts ends when it stops.
 A JSON-RPC error becomes sdk.Failed with a plain message.
 
@@ -34,12 +34,13 @@ Settings:
   secret_signins kept by the plugin: each signed-in server's tokens and the client they came from.
 
 Signing in (oauth.py has the steps): an HTTP server that answers 401 needs the person to sign in, and
-offers no tools until they do. /mcp sign-in <server> finds where (the server's protected-resource
-document, then its authorization server's), takes the uploaded client or registers one on the spot,
-and gives a link with PKCE. The browser comes back to /mcp/signed-in?code=...&state=... (this
-plugin's page), which finishes it; on another device, where localhost is not Second Brain, the person
-pastes that address into /mcp sign-in instead. The tokens are kept as secrets; an access token is
-renewed a minute before it runs out, or when the server refuses it.
+offers no tools until they do; the first time, a notice links to the server on the MCP page. Its Sign
+in button (or /mcp sign-in <server>) finds where (the server's protected-resource document, then its
+authorization server's), takes the uploaded client or registers one on the spot, and opens a link with
+PKCE. The browser comes back to /mcp/signed-in?code=...&state=... (this plugin's page), which finishes
+it; on another device, where localhost is not Second Brain, the person pastes that address on the MCP
+page (or into /mcp sign-in) instead. The tokens are kept as secrets; an access token is renewed a
+minute before it runs out, or when the server refuses it.
 
 Tools: each server tool is offered as mcp__<server>__<tool>, its description and input schema passed
 through, the description prefixed with "[MCP server '<name>']". A call's result content is
@@ -56,6 +57,14 @@ Untrusted: everything a server sends is outside text. Its tool names, descriptio
 reach the model unchecked (descriptions are cut at a fixed length), and so do its results. The
 question before each new server/tool pair is the control; nothing a server says changes it.
 
+The page, /mcp (pages/index): the servers, each one's state and tools; finding one to add (find: a few
+known servers the registry lacks, Google Workspace's, then the official MCP registry's, the publisher's
+own first; registry.py turns a listing into what the form fills in, with the secrets it needs); adding,
+changing and removing one, with its token or environment (asked for in the shell's own question);
+signing in and out; and uploading OAuth clients (a provider's credentials file). Its members are kind
+"page"; servers reads without reaching any server, and connect reaches one. pages/signed-in is where a
+sign-in comes back to.
+
 Command: /mcp lists the servers, whether each is reachable and its tools; /mcp refresh reconnects;
 /mcp sign-in <server> and /mcp sign-out <server>.
 """
@@ -70,7 +79,7 @@ from threading import Event, Lock
 
 from kernel import Plugin, capability, policy
 
-from . import oauth
+from . import oauth, registry
 
 PROTOCOL = "2025-06-18"                        # the revision offered; the server's answer is used after that
 WAIT = 300                                     # seconds to wait for a tool call's reply, and between its lines
@@ -92,7 +101,7 @@ class Mcp(Plugin):
                     "description": "MCP servers by name: {\"docs\": {\"url\": \"http://127.0.0.1:8931/mcp\", "
                                    "\"headers\": {}}} over HTTP, or {\"files\": {\"command\": [\"npx\", \"-y\", "
                                    "\"@modelcontextprotocol/server-filesystem\", \"C:/notes\"]}} started here. "
-                                   "The name is what tools and approvals are called by."},
+                                   "The name is what tools and approvals are called by. The MCP page (/mcp) sets them up."},
         "secret_tokens": {"type": "object", "writeOnly": True, "default": {},
                           "description": "Bearer tokens by server name, for the HTTP servers that need one."},
         "secret_env": {"type": "object", "writeOnly": True, "default": {},
@@ -104,7 +113,7 @@ class Mcp(Plugin):
                                         "server signs in with the one its \"client\" names, or the one named like it."},
         "secret_signins": {"type": "object", "writeOnly": True, "default": {},
                            "description": "Kept by the plugin: what signing in to each server gave (its tokens). "
-                                          "/mcp sign-out <server> forgets one."},
+                                          "Signing out, on the MCP page, forgets one."},
     }
 
     def on_load(self, sdk):
@@ -117,6 +126,7 @@ class Mcp(Plugin):
         self._next_id = 0
         self._challenges = {}                  # server -> the WWW-Authenticate of its last 401
         self._pending = {}                     # state -> a sign-in begun: {server, at, verifier, redirect, ...}
+        self._needs = set()                    # servers that want the person to sign in (told once, in a notice)
 
     # --- the toolbox ----------------------------------------------------------------------------
 
@@ -171,15 +181,10 @@ class Mcp(Plugin):
         if what in ("sign-in", "sign-out"):
             raise sdk.Failed(f"/mcp {what} <server>: which server", "invalid_argument")
         if args.strip() == "refresh":
-            with self._lock:
-                stale = list(self._live.values())
-                self._live.clear()
-                self._down.clear()
-            for state in stale:
-                self._stop(sdk, state)
+            self.refresh(sdk)
         servers = self._servers()
         if not servers:
-            return "No MCP servers. Add one with /config mcp.servers, e.g. " \
+            return "No MCP servers. Add one on the MCP page (/mcp), or with /config mcp.servers, e.g. " \
                    '{"docs": {"url": "http://127.0.0.1:8931/mcp"}} or ' \
                    '{"files": {"command": ["npx", "-y", "@modelcontextprotocol/server-filesystem", "C:/notes"]}}; ' \
                    "a token goes in /config mcp.secret_tokens, an API key a started server reads in /config mcp.secret_env."
@@ -188,7 +193,7 @@ class Mcp(Plugin):
             try:
                 state = self._connect(sdk, server, retry=True)
             except sdk.Failed as exc:
-                lines.append(f"{server}: needs you to sign in: /mcp sign-in {server}" if exc.code == "sign_in"
+                lines.append(f"{server}: needs you to sign in, on the MCP page or with /mcp sign-in {server}" if exc.code == "sign_in"
                              else f"{server}: down ({exc})")
                 continue
             signed = ", signed in" if server in self._signins() else ""
@@ -214,7 +219,7 @@ class Mcp(Plugin):
             raise sdk.Failed(f"the sign-in was refused: {got.get('error_description') or got['error']}", "refused")
         if begun is None or not got.get("code"):
             raise sdk.Failed("that is not the address of a sign-in begun here in the last 15 minutes; "
-                             "/mcp sign-in <server> gives a new link", "not_found")
+                             "sign in again on the MCP page", "not_found")
         server = begun["server"]
         held = self._token(sdk, server, begun, {"grant_type": "authorization_code", "code": got["code"],
                                                 "redirect_uri": begun["redirect"], "code_verifier": begun["verifier"]})
@@ -352,6 +357,241 @@ class Mcp(Plugin):
             if reconnect:
                 self._live.pop(server, None)
                 self._down.pop(server, None)
+                self._needs.discard(server)
+
+    # --- the page (pages/index: /mcp) ----------------------------------------------------------
+
+    @capability("mcp", kind="page", label="list the MCP servers")
+    def servers(self, sdk) -> list:
+        """Every server, as set up and as last found, without reaching any (connect does):
+        [{name, address, command, client, scopes, signed_in, token, env, state, why, tools}]. state is ready
+        (tools: [{name, description}]), sign_in, down (why), starting, or unknown (not tried since the start)."""
+        tokens, env = self.settings.get("secret_tokens") or {}, self.settings.get("secret_env") or {}
+        return [{"name": name, "address": str(spec.get("url") or ""), "command": " ".join(_command(spec) or []),
+                 "client": str(spec.get("client") or ""), "scopes": " ".join(oauth.scopes_of(spec.get("scopes"))),
+                 "signed_in": name in self._signins(), "token": bool(tokens.get(name)),
+                 "wants": [w for w in spec.get("wants") or [] if isinstance(w, dict)],
+                 "env": sorted((env.get(name) or {}) if isinstance(env.get(name), dict) else {}),
+                 **self._status(name, spec)} for name, spec in sorted(self._servers().items())]
+
+    def _status(self, server, spec):
+        with self._lock:
+            live, down = self._live.get(server), self._down.get(server)
+            starting, needs = server in self._starting, server in self._needs
+        if needs:                                  # before ready: a server may list its tools and refuse a call
+            return {"state": "sign_in", "why": "", "tools": []}
+        if live is not None and live["spec"] == spec:
+            return {"state": "ready", "why": "", "tools": [{"name": t["name"], "description": str(
+                t.get("description") or "").strip()[:DESCRIPTION_CAP]} for t in live["tools"]]}
+        if starting:
+            return {"state": "starting", "why": "", "tools": []}
+        return {"state": "down", "why": down[1], "tools": []} if down else {"state": "unknown", "why": "", "tools": []}
+
+    @capability("mcp", kind="page", label="connect to an MCP server")
+    def connect(self, sdk, name: str) -> dict:
+        """Reach a server now (a program is started, which may ask the person): its state, as servers gives it."""
+        try:
+            self._connect(sdk, name, retry=True)
+        except sdk.Failed:
+            pass                                       # its state says why
+        return next((s for s in self.servers(sdk) if s["name"] == name), {})
+
+    @capability("mcp", kind="page", label="start signing in to an MCP server")
+    def sign_in(self, sdk, name: str) -> str:
+        """The link to open to sign in to a server; the browser comes back to /mcp/signed-in, which finishes it."""
+        return self._begin(sdk, name)
+
+    @capability("mcp", kind="page", label="sign out of an MCP server")
+    def sign_out(self, sdk, name: str) -> None:
+        """Forget a server's tokens."""
+        self._keep_signin(sdk, name, None)
+
+    @capability("mcp", kind="page", label="reconnect the MCP servers")
+    def refresh(self, sdk) -> None:
+        """Let go of every server (the started programs end), so each is reached afresh."""
+        with self._lock:
+            stale = list(self._live.values())
+            self._live.clear()
+            self._down.clear()
+        for state in stale:
+            self._stop(sdk, state)
+
+    @capability("mcp", kind="page", label="add or change an MCP server")
+    def save_server(self, sdk, name: str, address: str = "", command: str = "", client: str = "", scopes: str = "",
+                    was: str = "", headers: dict = None, wants: list = None) -> None:
+        """Add a server, or change one (was: its name before). One of address (http or https) and command (a
+        program's words; "quoted words" hold spaces). Its secrets are set apart (set_secret). headers and wants
+        come from what find gave: the fixed headers it sends, and the secrets it needs ([{name, description,
+        secret, required}], name "" for the token), which its page asks for; given, they replace what was kept."""
+        name, address, was = name.strip(), address.strip(), was.strip()
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,30}", name) or "__" in name:
+            raise sdk.Failed("a server's name is letters, digits, - and _ (never two _ together), 30 at most: "
+                             "it goes into its tools' names", "invalid_argument")
+        words = [a or b for a, b in re.findall(r'"([^"]*)"|(\S+)', command)]
+        if bool(address) == bool(words):
+            raise sdk.Failed("give the server's address or the program that runs it, not both", "invalid_argument")
+        if address and not re.match(r"https?://\S+$", address):
+            raise sdk.Failed("the address starts with https:// (or http://)", "invalid_argument")
+        servers = dict(self.settings.get("servers") or {})
+        if name != was and name in servers:
+            raise sdk.Failed(f"there is a server named {name} already", "invalid_argument")
+        spec = {k: v for k, v in (servers.pop(was, None) or {}).items() if k not in ("url", "command", "client", "scopes")}
+        spec.update({"url": address} if address else {"command": words})
+        if address and client.strip():
+            spec["client"] = client.strip()
+        if address and scopes.split():
+            spec["scopes"] = scopes.split()
+        if headers is not None:
+            spec.pop("headers", None)
+            if address and headers:
+                spec["headers"] = {str(k): str(v) for k, v in headers.items()}
+        if wants is not None:
+            spec.pop("wants", None)
+            if wants:
+                spec["wants"] = [{"name": str(w.get("name") or ""), "description": str(w.get("description") or "")[:300],
+                                  "secret": bool(w.get("secret")), "required": bool(w.get("required"))}
+                                 for w in wants if isinstance(w, dict)]
+        servers[name] = spec
+        moved = {}
+        for setting in ("secret_tokens", "secret_env", "secret_signins"):   # a renamed server keeps its secrets
+            held = dict(self.settings.get(setting) or {})
+            if was and was != name and was in held:
+                held[name] = held.pop(was)
+            moved[setting] = held
+        sdk.config.write("servers", servers)
+        for setting, held in moved.items():
+            if held != (self.settings.get(setting) or {}):
+                sdk.config.write(setting, held)
+        self._forget(sdk, [name, was])
+
+    @capability("mcp", kind="page", label="set a secret of an MCP server")
+    def set_secret(self, sdk, name: str, variable: str = "", hidden: bool = True) -> bool:
+        """Ask the person for a server's token, or (variable) one of its program's environment variables, in the
+        front end's own question (hidden: a secret one), so it is never typed into a page. False when they did
+        not answer."""
+        if name not in self._servers():
+            raise sdk.Failed(f"no MCP server named {name}", "not_found")
+        variable = variable.strip()
+        if variable and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", variable):
+            raise sdk.Failed("a variable's name is letters, digits and _, not starting with a digit", "invalid_argument")
+        value = sdk.dialog.ask(f"{variable} for {name}" if variable else f"The token for {name}",
+                               "The program reads it from its environment." if variable else
+                               "Sent to the server as \"Authorization: Bearer <token>\".",
+                               schema={"type": "string", "writeOnly": True} if hidden or not variable else {"type": "string"})
+        if not value:
+            return False
+        self._keep_secret(sdk, name, variable, value)
+        return True
+
+    @capability("mcp", kind="page", label="remove a secret of an MCP server")
+    def remove_secret(self, sdk, name: str, variable: str = "") -> None:
+        """Forget a server's token, or one of its environment variables."""
+        self._keep_secret(sdk, name, variable.strip(), None)
+
+    def _keep_secret(self, sdk, name, variable, value):
+        setting = "secret_env" if variable else "secret_tokens"
+        held = dict(self.settings.get(setting) or {})
+        if variable:
+            mine = {k: v for k, v in (held.get(name) or {}).items() if k != variable}
+            if value is not None:
+                mine[variable] = value
+            value = mine or None
+        held.pop(name, None)
+        if value is not None:
+            held[name] = value
+        sdk.config.write(setting, held)
+        self._forget(sdk, [name])
+
+    @capability("mcp", kind="page", label="find MCP servers to add")
+    def find(self, sdk, query: str = "", cursor: str = "") -> dict:
+        """Servers to add, each ready for the form (registry.py says what an entry holds): the known ones that
+        match, then the MCP registry's, the publisher's own first. {servers, cursor}: cursor, when not "", gives
+        the next page of the registry's. No query: the known ones only."""
+        query = query.strip()
+        has_google = "google" in (self.settings.get("secret_oauth") or {})
+        found = [] if cursor else registry.known(query, has_google)
+        if not query:
+            return {"servers": found, "cursor": ""}
+        # The registry matches part of the whole name, namespace too, so "github" matches every io.github.* server
+        # and the publisher's own may not be in the first page: "<word>/" finds the namespaces that end in it.
+        owners = [] if cursor or " " in query else self._registry(sdk, query + "/", "")[0]
+        listed, cursor = self._registry(sdk, query, cursor)
+        seen = {r.get("name") for r in owners}
+        servers = [registry.entry_of(r, has_google) for r in owners + [r for r in listed if r.get("name") not in seen]]
+        return {"servers": found + registry.rank(query, servers), "cursor": cursor}
+
+    def _registry(self, sdk, search, cursor):
+        """One page of the registry's active servers whose names hold search, and the cursor of the next."""
+        params = {"search": search, "limit": str(registry.PAGE), "version": "latest", **({"cursor": cursor} if cursor else {})}
+        answer = sdk.net.http(registry.ADDRESS, params=params, headers={"Accept": "application/json"}, parse="json",
+                              timeout=QUICK)
+        body = answer.get("body")
+        if answer.get("status") != 200 or not isinstance(body, dict):
+            raise sdk.Failed(f"the MCP registry did not answer (HTTP {answer.get('status')})", "unavailable", retryable=True)
+        official = "io.modelcontextprotocol.registry/official"
+        servers = [r["server"] for r in body.get("servers") or [] if isinstance(r, dict) and isinstance(r.get("server"), dict)
+                   and ((r.get("_meta") or {}).get(official) or {}).get("status", "active") == "active"]
+        return servers, str((body.get("metadata") or {}).get("nextCursor") or "")
+
+    @capability("mcp", kind="page", label="remove an MCP server")
+    def remove_server(self, sdk, name: str) -> None:
+        """Remove a server, with its token, environment and sign-in."""
+        servers = dict(self.settings.get("servers") or {})
+        servers.pop(name, None)
+        sdk.config.write("servers", servers)
+        for setting in ("secret_tokens", "secret_env", "secret_signins"):
+            held = dict(self.settings.get(setting) or {})
+            if held.pop(name, None) is not None:
+                sdk.config.write(setting, held)
+        self._forget(sdk, [name])
+
+    def _forget(self, sdk, names):
+        """Let go of servers whose setting changed: reached afresh at next use."""
+        with self._lock:
+            stale = [self._live.pop(n) for n in names if n in self._live]
+            for n in names:
+                self._down.pop(n, None)
+                self._needs.discard(n)
+        for state in stale:
+            self._stop(sdk, state)
+
+    @capability("mcp", kind="page", label="list the uploaded OAuth clients")
+    def clients(self, sdk) -> list:
+        """The OAuth clients uploaded, by name, with the provider each signs in at: [{name, provider}]. Never a
+        client's id or secret."""
+        held = self.settings.get("secret_oauth") or {}
+        out = []
+        for name, value in sorted(held.items() if isinstance(held, dict) else []):
+            found = oauth.client_of(value)
+            out.append({"name": name, "provider": (urllib.parse.urlsplit(found["auth_uri"]).hostname or "") if found else ""})
+        return out
+
+    @capability("mcp", kind="page", label="upload an OAuth client")
+    def upload_client(self, sdk, name: str, data: dict) -> dict:
+        """Keep an OAuth client the person made with a provider: data is its credentials file, as it is (Google's
+        {"installed": {...}}). Stored as a secret; never shown again. {name, provider}."""
+        name = name.strip()
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,30}", name):
+            raise sdk.Failed("a client's name is letters, digits, - and _, 30 at most", "invalid_argument")
+        found = oauth.client_of(data)
+        if not found:
+            raise sdk.Failed("that file holds no OAuth client (it has no client_id): download the client's JSON "
+                             "from the provider's console", "invalid_argument")
+        sdk.config.write("secret_oauth", {**(self.settings.get("secret_oauth") or {}), name: data})
+        return {"name": name, "provider": urllib.parse.urlsplit(found["auth_uri"]).hostname or ""}
+
+    @capability("mcp", kind="page", label="remove an uploaded OAuth client")
+    def remove_client(self, sdk, name: str) -> None:
+        held = dict(self.settings.get("secret_oauth") or {})
+        if held.pop(name, None) is not None:
+            sdk.config.write("secret_oauth", held)
+
+    def _tell(self, sdk, text):
+        """A notice for the person, on every front end; the web app's Notifications. Lost when none can show it."""
+        try:
+            sdk.conversations.notify("", {"type": "notice", "text": text})
+        except sdk.Failed as exc:
+            sdk.log.info(f"mcp: no front end was told ({exc}): {text}")
 
     # --- the servers --------------------------------------------------------------------------
 
@@ -441,9 +681,9 @@ class Mcp(Plugin):
         except sdk.Failed as exc:
             self._stop(sdk, state)                # a started one that would not answer is not left running
             refused = isinstance(exc, sdk.Denied) and exc.code == "refused"
-            why = f"{server} was not started: you said no; /mcp refresh asks again" if refused \
+            why = f"{server} was not started: you said no; trying it again on the MCP page asks again" if refused \
                 else str(exc) if exc.code == "sign_in" else f"{server} could not be reached: {exc}"
-            with self._lock:                       # a no stands until /mcp refresh, so it is not asked every step
+            with self._lock:                       # a no stands until it is tried again, so it is not asked every step
                 self._down[server] = (float("inf") if refused else time.time(), why)
             sdk.log.warning("mcp: " + why)
             if exc.code == "sign_in":
@@ -553,9 +793,15 @@ class Mcp(Plugin):
                 break
         if head["status"] == 401 and fixed:
             raise sdk.Failed(f"{name} refused its token (HTTP 401): check mcp.secret_tokens", "auth")
-        if head["status"] == 401:
+        if head["status"] == 401:                  # some servers list their tools to anyone, and refuse only a call
             self._challenges[name] = _header(head, "www-authenticate")
-            raise sdk.Failed(f"{name} needs you to sign in: /mcp sign-in {name}", "sign_in")
+            with self._lock:
+                new = name not in self._needs
+                self._needs.add(name)
+            if new:
+                self._tell(sdk, f"The MCP server {name} needs you to sign in, on the computer Second Brain "
+                                f"runs on: [sign in](/mcp?s={urllib.parse.quote(name)})")
+            raise sdk.Failed(f"{name} needs you to sign in, on the MCP page (/mcp)", "sign_in")
         if id is None:
             return None
         if head["status"] == 404 and state["session"]:
