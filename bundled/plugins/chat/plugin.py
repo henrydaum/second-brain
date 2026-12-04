@@ -6,7 +6,9 @@ subagents (tasks), file_tracker (the files a chat touched), llm (the model picke
 timekeeper (scheduled jobs) and viewer (a file the agent shows in its answer, drawn by the kit's file.js). What a chat shows is worked out from its nodes in view.py.
 
 Its settings are the person's taste in small things the page does (prefs): where the chat scrolls when they
-send, and which key sends.
+send, which key sends, and whether the agent's tool calls show as lines in its answers (tool_call reads one in
+full when it is opened). What is typed and not sent is kept for every device, in its own table (draft,
+keep_draft).
 
 It is a front end too: it follows conversations for its page, so a chat open there raises no notice when its
 turn ends. The notices themselves are shown by the other front ends. It hears every change to a conversation
@@ -14,6 +16,7 @@ turn ends. The notices themselves are shown by the other front ends. It hears ev
 """
 
 import base64
+import json
 import secrets
 import time
 from threading import Condition, Event, Lock
@@ -28,13 +31,19 @@ UPLOADS = "uploads"                            # the workspace folder attachment
 EDITED = ("changed", "deleted")                # what a turn did to a file for its answer to show it
 QUIET = 0.5                                    # seconds watch waits after a change, so a burst is one event
 WAIT = 60                                      # seconds a watch waits before looking whether it should still
+READ_PAGE = 400                                # nodes a transcript reads back at a time
+READ_MOST = 4000                               # nodes one transcript reads at most, however few items they make
+DRAFTS = ("CREATE TABLE IF NOT EXISTS chat_drafts (conversation TEXT PRIMARY KEY, text TEXT NOT NULL, "
+          "at REAL NOT NULL)")                 # the text left in each chat's box, for every device
+TOOL_SHOWN = 50_000                            # characters of a tool call's arguments, or of its answer, shown
+DRAFT_MOST = 100_000                           # characters of a draft kept
 LISTED = ("UserSaid", "TurnBegan", "TurnEnded", "SubagentSpawned", "SubagentReturned")   # nodes the lists show
 
 
 class Chat(Plugin):
     name = "chat"
     description = "The agent's chats in the web front end: the main chat, side chats, and each chat's tasks and files."
-    requires = ["agent", "conversations"]
+    requires = ["agent", "conversations", "db"]
     settings = {
         "after_sending": {"type": "string", "default": "top", "oneOf": [
             {"const": "top", "title": "Your message at the top, the answer filling in below it"},
@@ -42,12 +51,20 @@ class Chat(Plugin):
             "description": "Where a chat scrolls when you send something. 'top' moves your message up near the top and "
                            "keeps still while the answer is written under it, so you read it from its start; "
                            "'follow' keeps the chat at its end, with the newest words in view."},
+        "show_tool_calls": {"type": "boolean", "default": False,
+                            "description": "Show the agent's tool calls in the chat, each a line in its answer that opens "
+                                           "to what it was given and what came back. Off: they show only while they "
+                                           "run, in the line that says what the agent is doing."},
         "enter_sends": {"type": "boolean", "default": True,
                         "description": "Enter sends a message and Shift+Enter starts a new line. Off: Ctrl+Enter sends, "
                                        "and Enter starts a new line."},
     }
 
+    def on_uninstall(self, sdk):
+        sdk.db.define("DROP TABLE IF EXISTS chat_drafts")
+
     def on_load(self, sdk):
+        sdk.db.define(DRAFTS)                    # here, not on_install: an install from before drafts were kept has it too
         self._lock = Lock()
         self._uploads = {}                       # token -> {"temp", "name", "at"}: attachments still arriving
         self._heard = Condition()
@@ -125,9 +142,10 @@ class Chat(Plugin):
         return out
 
     @capability("chat", kind="page")
-    def transcript(self, sdk, conversation: str = "", before: str = "", count: int = 150) -> dict:
+    def transcript(self, sdk, conversation: str = "", before: str = "", count: int = 30) -> dict:
         """A chat as the page shows it, read from its end: {conversation, title, kind, main, profile, running,
-        items, more, before, files, task}.
+        items, more, before, files, task}. count is the items wanted: nodes are read back until that many show
+        (a turn of many tool calls is many nodes and one item), or READ_MOST nodes are read.
 
         items are view.items', each turn's last item with the files that turn changed or deleted (files: paths),
         and a running turn's calling as the tools' labels ("read a file");
@@ -137,18 +155,28 @@ class Chat(Plugin):
         plan, stopped_by, scheduled, asked_by, parent} (subagents.tasks), else None. conversation "" is the main chat."""
         conversation = conversation or sdk.agent.main()
         info = sdk.conversations.info(conversation)
-        got = _own(sdk.conversations.tail(conversation, max(10, min(int(count), 400)), before), info)
-        nodes = view.whole_turns(got["nodes"], got["more"])
-        more = got["more"] or len(nodes) < len(got["nodes"])
+        want, read, more, at = max(1, min(int(count), 200)), [], True, before
+        while more and len(read) < READ_MOST:
+            got = _own(sdk.conversations.tail(conversation, READ_PAGE, at), info)
+            read, more = got["nodes"] + read, got["more"] and bool(got["nodes"])
+            if not more or len(view.items(read)) > want:     # one over: the first may be a turn cut in two
+                break
+            at = read[0]["id"]
+        nodes = view.whole_turns(read, more)
+        more = more or len(nodes) < len(read)
         kind = info["meta"].get("kind") or "side"
         turns = {n["turn"] for n in nodes if n.get("turn")} | {n["id"] for n in nodes if n["kind"] == "UserSaid"}
         files = self._files(sdk, conversation, sorted(turns))
-        items = view.items(nodes)
+        items = view.items(nodes, tools=bool(self.settings["show_tool_calls"]))
+        labels = _labels(sdk) if self.settings["show_tool_calls"] else {}
         last = {}
         for item in items:
             if item["type"] == "turn":
                 item["files"] = []
                 last[item["turn"]] = item
+                for part in item["parts"]:
+                    if "tool" in part:
+                        part["tool"]["label"] = _label(labels, part["tool"]["name"])
         for turn, item in last.items():                  # what this turn itself left changed or deleted
             item["files"] = [f["path"] for f in self._files(sdk, conversation, [turn]) if f["change"] in EDITED] if files else []
             if item["calling"]:
@@ -218,8 +246,27 @@ class Chat(Plugin):
 
     @capability("chat", kind="page")
     def prefs(self, sdk) -> dict:
-        """The person's taste in how the page behaves (this plugin's settings): {after_sending, enter_sends}."""
-        return {"after_sending": self.settings["after_sending"], "enter_sends": bool(self.settings["enter_sends"])}
+        """The person's taste in how the page behaves (this plugin's settings): {after_sending, enter_sends,
+        show_tool_calls}."""
+        return {"after_sending": self.settings["after_sending"], "enter_sends": bool(self.settings["enter_sends"]),
+                "show_tool_calls": bool(self.settings["show_tool_calls"])}
+
+    @capability("chat", kind="page")
+    def tool_call(self, sdk, conversation: str, called: str, answered: str = "") -> dict:
+        """One tool call in full, for its line in the chat: {name, label, args, result, error} (result and error
+        None while it runs; each cut at TOOL_SHOWN characters). called and answered: its nodes, as the transcript's
+        part names them."""
+        nodes = sdk.conversations.read(conversation, until=answered or called, folded=False)
+        found = {n["id"]: n for n in nodes[-READ_PAGE:]} if nodes else {}
+        if called not in found:
+            found = {n["id"]: n for n in nodes}
+        if called not in found:
+            raise sdk.Failed("that tool call is not in this chat", "not_found")
+        asked, got = found[called].get("body") or {}, (found.get(answered) or {}).get("body") or {}
+        name = str(asked.get("tool") or "")
+        return {"name": name, "label": _label(_labels(sdk), name), "args": _shown(asked.get("args")),
+                "result": _shown(got.get("result")) if answered else None,
+                "error": _shown(got.get("error")) if got.get("error") is not None else None}
 
     @capability("chat", kind="page")
     def modes(self, sdk) -> list:
@@ -332,6 +379,21 @@ class Chat(Plugin):
         sdk.conversations.set(conversation, "profile", profile or None)
 
     @capability("chat", kind="page")
+    def draft(self, sdk, conversation: str) -> dict:
+        """The text left in a chat's box, from whichever device wrote it last: {text, at}, at being when it was kept
+        (the server's clock, so devices whose clocks differ agree); {"text": "", "at": 0} for none."""
+        rows = sdk.db.query("SELECT text, at FROM chat_drafts WHERE conversation = ?", params=[conversation], max_rows=1)
+        return {"text": rows[0]["text"], "at": rows[0]["at"]} if rows else {"text": "", "at": 0}
+
+    @capability("chat", kind="page")
+    def keep_draft(self, sdk, conversation: str, text: str = "") -> dict:
+        """Keep the text in a chat's box, for every device ("" once it is sent or cleared): {at}, when it was kept."""
+        at = time.time()
+        sdk.db.write("INSERT INTO chat_drafts (conversation, text, at) VALUES (?, ?, ?) ON CONFLICT (conversation) "
+                     "DO UPDATE SET text = excluded.text, at = excluded.at", params=[conversation, str(text)[:DRAFT_MOST], at])
+        return {"at": at}
+
+    @capability("chat", kind="page")
     def choose_mode(self, sdk, name: str) -> str:
         """Choose the approval mode for everything (approvals.set_mode): loosening it asks the person."""
         return sdk.approvals.set_mode(name)
@@ -411,6 +473,12 @@ class Chat(Plugin):
 def _entry(c, busy):
     return {"conversation": c["conversation"], "title": c["title"], "created": c["created"],
             "updated": c.get("updated") or c["created"], "running": c["conversation"] in busy}
+
+
+def _shown(value):
+    """A tool's arguments or answer as text to read: as it is if text, else as JSON; cut at TOOL_SHOWN."""
+    text = value if isinstance(value, str) else json.dumps(value, indent=2, ensure_ascii=False, default=str)
+    return text if len(text) <= TOOL_SHOWN else text[:TOOL_SHOWN] + f"\n[cut at {TOOL_SHOWN:,} characters]"
 
 
 def _own(got, info):

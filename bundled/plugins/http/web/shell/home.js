@@ -3,7 +3,7 @@
 // and any a plugin offers), and restarting or quitting Second Brain; and the plugins, each turned on or off here. (The sample
 // questions, to try the dialogs with, are on the diagnostic page.) Read again when the server says a plugin or a page changed (the event "pages": refresh).
 
-import { html, render, useState, useEffect, Header, Section, List, Row, Button, Pill, Tabs, Select, Callout, Spinner }
+import { html, render, useState, useEffect, Header, Section, List, Row, Button, Pill, Tabs, Select, Menu, Callout, Spinner }
   from "/kit/v1/ui.js";
 import { call, pages } from "./api.js";
 import * as events from "./events.js";
@@ -69,25 +69,42 @@ function PageGrid({ pages: list }) {
 function Controls() {
   const [choice, setChoice] = useState(scheme.choice());
   useEffect(() => scheme.onChange(() => setChoice(scheme.choice())), []);
-  const [busy, setBusy] = useState("");
-  const stop = async (how) => {
-    setBusy(how);
-    try {
-      toast(await call("app", how), "info");      // the kernel asks the person first; "Restarting." when they agree
-    } catch (error) {
-      if (error.code !== "refused") toast(error.message, "error");      // the person said no: nothing to say
-    }
-    setBusy("");
-  };
   return html`<${List} class="home-controls">
     <${Row} title="Appearance" detail="Light or dark, on this device. Every page follows it."
       actions=${html`<${Tabs} tabs=${SCHEMES} value=${choice} onChange=${scheme.choose} aria-label="Appearance" />`} />
     <${ApprovalMode} />
-    <${Row} title="Restart" detail="Unload every plugin and start Second Brain again."
-      actions=${html`<${Button} variant="secondary" size="sm" icon="refresh" busy=${busy === "restart"} onClick=${() => stop("restart")}>Restart<//>`} />
-    <${Row} title="Quit" detail="Stop Second Brain. Start it again on its computer."
-      actions=${html`<${Button} variant="secondary" size="sm" icon="power" class="sb-danger-text" busy=${busy === "shutdown"} onClick=${() => stop("shutdown")}>Quit<//>`} />
+    <${Power} />
   <//>`;
+}
+
+// Updating, restarting and quitting, behind one button, as a computer's power menu is. Update is the console's /update:
+// the code made exactly what GitHub has, whatever else was in its folder thrown away, asked about each time (and
+// saying what it threw away). Changed plugins reload by themselves; a changed kernel needs a restart.
+// What a choice answers shows in the row until the next one.
+function Power() {
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState("");
+  const run = async (what) => {
+    setBusy(true);
+    setSaid("");
+    try {
+      const out = what === "restart" || what === "shutdown" ? await call("app", what)     // the kernel asks first
+        : await call("commands", "run", { name: "console.update", args: what === "update-restart" ? "restart" : "" });
+      setSaid(String(out || ""));
+    } catch (error) {
+      if (error.code !== "refused") setSaid(error.message);             // the person said no: nothing to say
+    }
+    setBusy(false);
+  };
+  const items = [
+    { label: "Update", icon: "download", onClick: () => run("update") },
+    { label: "Update and restart", icon: "download", onClick: () => run("update-restart") },
+    { label: "Restart", icon: "refresh", onClick: () => run("restart") },
+    { label: "Quit", icon: "power", danger: true, onClick: () => run("shutdown") },
+  ];
+  return html`<${Row} title="Power"
+    detail=${said ? html`<span class="home-said">${said}</span>` : "Update Second Brain's code, restart it, or quit."}
+    actions=${busy ? html`<${Spinner} label="Working" />` : html`<${Menu} label="Power" icon="power" items=${items} />`} />`;
 }
 
 // The approval mode: what happens when a plugin or the agent does something that needs approval. Tightening is

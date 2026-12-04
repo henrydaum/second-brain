@@ -17,11 +17,14 @@ icons.shield = ["M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 
 icons.stop = ["M7 7h10v10H7z"];
 icons["arrow-down"] = ["M12 5v14", "m19 12-7 7-7-7"];
 
-const PAGE = 150;                        // nodes read from a chat's end at first, and more each time
-const MOST = 500;                        // nodes one read gives at most; older ones come a page at a time
+const PAGE = 30;                         // items read from a chat's end at first, and more each time
+const MOST = 90;                         // items the read of a chat's end grows to; older ones come a page at a time
+const AHEAD = 3;                         // screens above the reader at which older items are read
+const SETTLED = 150;                     // ms without scrolling before older items are put in above the reader
 const PART = 2 * 1024 * 1024;            // bytes of an attachment sent in one call
 const LINGER = 1200;                     // ms a tool stays named after it starts, so a quick one is seen too
-const ELAPSED = 3;                       // seconds before the activity line says how long it has been
+const ELAPSED = 3;
+const KEEP_AFTER = 700;                  // ms after the last key a draft is kept on the server                       // seconds before the activity line says how long it has been
 
 // --- small helpers --------------------------------------------------------------------------------------
 
@@ -140,10 +143,16 @@ export function useConversation(id, { onGone } = {}) {
   const countRef = useRef(PAGE);
   const gone = useRef(onGone);
   gone.current = onGone;
+  const shownId = useRef(id);
+  shownId.current = id;
+  const { show_tool_calls: tools } = usePrefs();
+  const toolsWere = useRef(tools);
 
-  const load = useCallback(() => {
+  // gate: awaited between the read and drawing it (loadEarlier's: until the person is not scrolling).
+  const load = useCallback((gate) => {
     const mine = ++seq.current;
-    return sb.call("transcript", { conversation: id, count: countRef.current }).then((d) => {
+    return sb.call("transcript", { conversation: id, count: countRef.current }).then(async (d) => {
+      if (typeof gate === "function") await gate();
       if (mine !== seq.current) return;                          // a newer read is coming
       setData(d);
       setError(null);
@@ -203,15 +212,26 @@ export function useConversation(id, { onGone } = {}) {
     return () => { alive = false; if (stop) stop(); clearTimeout(soon.current); };
   }, [id, load]);
 
-  const loadEarlier = useCallback(async () => {
+  useEffect(() => {                                              // tool calls turned on or off: drawn again
+    if (toolsWere.current === tools) return;
+    toolsWere.current = tools;
+    setOlder({ items: [], before: "" });
+    countRef.current = PAGE; setCount(PAGE);
+    load();
+  }, [tools]);
+
+  // Read the items before those shown. gate: awaited before they are drawn (see Messages).
+  const loadEarlier = useCallback(async (gate) => {
     if (countRef.current < MOST) {
       countRef.current = Math.min(MOST, countRef.current + PAGE);
       setCount(countRef.current);
-      return load();
+      return load(gate);
     }
     const before = older.before || (data && data.before);
     if (!before) return undefined;
-    const page = await sb.call("transcript", { conversation: id, before, count: MOST });
+    const page = await sb.call("transcript", { conversation: id, before, count: PAGE });
+    if (gate) await gate();
+    if (shownId.current !== id) return undefined;              // another chat is shown now
     setOlder((o) => ({ items: [...page.items, ...o.items], before: page.more ? page.before : "" }));
     return undefined;
   }, [id, load, older, data]);
@@ -223,7 +243,7 @@ export function useConversation(id, { onGone } = {}) {
 
 // The person's taste in how the page behaves (the plugin's settings): {after_sending: "top" or "follow", enter_sends},
 // read once for every column, and again when the page is looked at after a while (a setting may have changed).
-const PREFS = { after_sending: "top", enter_sends: true };
+const PREFS = { after_sending: "top", enter_sends: true, show_tool_calls: false };
 let prefsRead = null;
 const prefsHeard = new Set();
 function readPrefs() {
@@ -231,6 +251,7 @@ function readPrefs() {
   return prefsRead;
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) readPrefs(); });
+sb.on("changed", () => readPrefs());                     // a setting of this plugin's may have changed
 export function usePrefs() {
   const [prefs, set] = useState({ ...PREFS });
   useEffect(() => {
@@ -373,15 +394,53 @@ export function Latest({ end }) {
 export function Messages({ conv, tasks = [], onTask, onFiles, scroller }) {
   const { data, items, more, live, sent } = conv;
   const box = useRef(null);
-  const anchor = useRef(null);
   const files = data ? data.files : [];
 
-  useLayoutEffect(() => {                                        // older items above: keep the reader's place
-    const el = scroller && scroller.current;
-    if (!el || !anchor.current) return;
-    el.scrollTo({ top: anchor.current.top + (el.scrollHeight - anchor.current.height), behavior: "instant" });
+  // Older items come by themselves, read while the reader is still AHEAD screens below the top of what is drawn, and
+  // put in above only once the column has stopped moving (or the reader is nearly there): a message on screen is held
+  // where it was, so nothing on screen moves and only the scroll bar shows it.
+  const anchor = useRef(null);                                   // {node, top, at}: the message held, just now
+  const reading = useRef(false);
+  const scrolled = useRef(0);                                    // when the column last moved
+  const hold = (el) => {
+    const top = el.getBoundingClientRect().top;
+    const node = box.current && [...box.current.children].find((c) => c.getBoundingClientRect().bottom > top);
+    anchor.current = node ? { node, top: node.getBoundingClientRect().top, at: performance.now() } : null;
+  };
+  const settled = () => new Promise((resolve) => {
+    const look = () => {
+      const el = scroller && scroller.current;
+      if (!el || !el.isConnected) return resolve();
+      if (Date.now() - scrolled.current < SETTLED && el.scrollTop > el.clientHeight / 2) return setTimeout(look, 50);
+      hold(el);
+      return resolve();
+    };
+    look();
+  });
+  useLayoutEffect(() => {                                        // older items went in above: the held one stays put
+    const held = anchor.current, el = scroller && scroller.current;
     anchor.current = null;
-  }, [items.length]);
+    if (!held || !el || !held.node.isConnected || performance.now() - held.at > 250) return;
+    const moved = held.node.getBoundingClientRect().top - held.top;
+    if (Math.abs(moved) >= 1) el.scrollTo({ top: el.scrollTop + moved, behavior: "instant" });
+  });
+  const ahead = useRef(null);
+  ahead.current = async () => {
+    const el = scroller && scroller.current;
+    if (!el || !more || reading.current || el.scrollTop > el.clientHeight * AHEAD) return;
+    reading.current = true;
+    try { await conv.loadEarlier(settled); } catch { /* the next scroll tries again */ }
+    reading.current = false;
+    setTimeout(() => ahead.current(), 0);                        // still short of AHEAD screens: read on
+  };
+  useEffect(() => {
+    const el = scroller && scroller.current;
+    if (!el) return undefined;
+    const moved = () => { scrolled.current = Date.now(); ahead.current(); };
+    el.addEventListener("scroll", moved, { passive: true });
+    const first = setTimeout(() => ahead.current(), 0);          // once the column is at its end (useEnd)
+    return () => { el.removeEventListener("scroll", moved); clearTimeout(first); };
+  }, [scroller && scroller.current]);
 
   useEffect(() => {                                              // a file named in `code` opens in the viewer
     if (!box.current) return;
@@ -406,11 +465,6 @@ export function Messages({ conv, tasks = [], onTask, onFiles, scroller }) {
     const path = resolve(href);
     return path === null ? href : viewerAt(path);
   };
-  const earlier = async () => {
-    const el = scroller && scroller.current;
-    if (el) anchor.current = { height: el.scrollHeight, top: el.scrollTop };
-    await conv.loadEarlier();
-  };
 
   const running = data && data.running;
   const lastTurn = [...items].reverse().find((i) => i.type === "turn");
@@ -423,7 +477,6 @@ export function Messages({ conv, tasks = [], onTask, onFiles, scroller }) {
   const brief = items.find((i) => i.type === "user" && i.from !== "person");   // a task's own brief, folded
 
   return html`<div class="messages" ref=${box} onClick=${click}>
-    ${more ? html`<button type="button" class="earlier" onClick=${earlier}>[ earlier messages ]</button>` : null}
     ${items.map((item) => {
       switch (item.type) {
         case "user": return html`<${UserSaid} key=${item.id} item=${item} folded=${item === brief} />`;
@@ -472,11 +525,13 @@ function Activity({ calling, tasks, conv }) {
     return () => clearInterval(t);
   }, []);
   const { writing, recent } = conv;
+  const inline = usePrefs().show_tool_calls;                     // the tools are lines in the answer above
   let phase = "thinking", what = "";
   if (tasks) { phase = "waiting"; what = `on ${tasks} ${tasks === 1 ? "task" : "tasks"}`; }
   else if (calling.length) { phase = "working"; what = calling.length > 2 ? `${calling.slice(0, 2).join(", ")} +${calling.length - 2}` : calling.join(", "); }
   else if (writing) phase = "writing";
   else if (recent && now - recent.at < LINGER) { phase = "working"; what = recent.label; }
+  if (inline && phase === "working") what = "";
   const key = `${phase}:${what}`;
   if (since.current.key !== key) since.current = { key, at: Date.now() };
   const seconds = Math.max(0, Math.floor((now - since.current.at) / 1000));
@@ -511,7 +566,7 @@ function Turn({ item, last, live, conv, link, resolve, onFiles }) {
     : { onClick: () => setListed(!listed), "aria-expanded": listed };
   const texts = [...item.parts, ...(live ? [{ id: "live", text: live }] : [])];
   let previewed = false;                                         // an answer previews its first file shown
-  const blocks = texts.flatMap((t) => pieces(t.text).map((piece, i) => {
+  const blocks = texts.flatMap((t) => (t.tool ? [html`<${ToolLine} key=${t.id} call=${t.tool} conv=${conv} />`] : pieces(t.text).map((piece, i) => {
     const key = `${t.id}:${i}`;
     const path = piece.shown ? resolve(piece.shown.src) : null;
     if (!piece.shown || path === null) {                         // words, or a picture from the web: Markdown's
@@ -521,7 +576,7 @@ function Turn({ item, last, live, conv, link, resolve, onFiles }) {
     const first = !previewed;
     previewed = true;
     return html`<${Shown} key=${key} path=${path} alt=${piece.shown.alt} preview=${first} />`;
-  }));
+  })));
   return html`<div class=${`msg agent${last ? " last" : ""}`}>
     ${blocks}
     ${item.running ? html`<${Activity} calling=${item.calling} conv=${conv} />` : null}
@@ -534,6 +589,37 @@ function Turn({ item, last, live, conv, link, resolve, onFiles }) {
     ${listed && n ? html`<ul class="turn-files">${item.files.map((p) => html`<li key=${p}>
       <button type="button" class="file-name" onClick=${() => viewFile(p)} title=${p}>${p.replace(/^.*[\\/]/, "")}</button>
     </li>`)}</ul>` : null}
+  </div>`;
+}
+
+// A tool call, when the chat shows them (the setting show_tool_calls): one quiet line in its place in the answer, the
+// tool's label and what it was given; a spinner while it runs, x if it failed. A tap opens what it was given and what
+// came back, read then (the transcript carries neither: a tool's answer can be a whole file).
+function ToolLine({ call, conv }) {
+  const [open, setOpen] = useState(false);
+  const [got, setGot] = useState(null);
+  const running = !call.answered;
+  useEffect(() => {
+    if (!open) return;
+    sb.call("tool_call", { conversation: conv.data.conversation, called: call.called, answered: call.answered })
+      .then(setGot, (e) => setGot({ problem: e.message }));
+  }, [open, call.answered]);
+  const name = call.label || call.name;
+  return html`<div class=${`tool-call${call.error ? " failed" : ""}`}>
+    <button type="button" class="line tool-line" aria-expanded=${open} onClick=${() => setOpen(!open)}
+      title=${open ? "Fold it away" : "What it was given, and what came back"}>
+      <span class="glyph">${running ? html`<span class="sb-spinner" aria-label="running"></span>` : call.error ? "x" : ">"}</span>
+      <span class="tool-name">${name}</span>${call.hint ? html`<span class="tool-hint">${call.hint}</span>` : null}
+    </button>
+    ${open ? html`<div class="tool-detail">
+      ${!got ? html`<span class="sb-spinner" aria-label="Reading"></span>`
+        : got.problem ? html`<p class="problem">${got.problem}</p>`
+        : html`
+          <p class="tool-head">${got.name}(...)</p><pre>${got.args}</pre>
+          ${got.error !== null ? html`<p class="tool-head bad">failed</p><pre>${got.error}</pre>`
+            : got.result !== null ? html`<p class="tool-head">answered</p><pre>${got.result}</pre>`
+            : html`<p class="tool-head">still running</p>`}`}
+    </div>` : null}
   </div>`;
 }
 
@@ -596,15 +682,51 @@ function Report({ item, onTask, link }) {
 // The rounded box the person writes in: text above; attach, voice, approval mode, model and send below.
 // small: a task's (text, attach and send). running: Send is Stop while the box is empty. A file attached shows as a
 // chip: its name opens it in the viewer (once it is up), x takes it off the message (the copy in uploads stays).
+// What is written stays when the person leaves, on every device: kept on the server (the chat's keep_draft) soon after
+// the last key, and on this device at once ({text, seen: the server's time of what it has, dirty: not on the server
+// yet}). Opening the chat, or coming back to the app, takes the server's if it is newer, unless this box is mid-edit.
 export function Composer({ conversation, running, small, onSent, autofocus }) {
   const prefs = usePrefs();
   const key = `draft:${conversation}`;
-  const [text, setText] = useState(() => sb.keep(key) || "");
+  const [text, setText] = useState(() => (sb.keep(key) || {}).text || "");
+  const seen = useRef(0);                                        // the server's time of the draft shown
+  const unkept = useRef(null);                                   // text not yet on the server, or null
+  const timer = useRef(0);
+  const drafts = useRef(null);                                   // {push: keep it now, soon: keep it after KEEP_AFTER}
   const [files, setFiles] = useState([]);                        // [{name, path, busy, error}]
   const [problem, setProblem] = useState("");
   const area = useRef(null), picker = useRef(null);
 
-  useEffect(() => { setText(sb.keep(key) || ""); setFiles([]); setProblem(""); }, [key]);
+  useEffect(() => {
+    const local = sb.keep(key) || {};
+    setText(local.text || ""); setFiles([]); setProblem("");
+    seen.current = local.seen || 0;
+    unkept.current = local.dirty ? local.text || "" : null;
+    const push = () => {                                         // what is written here, to the server
+      clearTimeout(timer.current);
+      const said = unkept.current;
+      if (said === null) return Promise.resolve();
+      unkept.current = null;
+      return sb.call("keep_draft", { conversation, text: said }).then((r) => {
+        seen.current = Math.max(seen.current, r.at);
+        if (unkept.current === null) sb.keep(key, said ? { text: said, seen: seen.current } : undefined);
+      }, () => { if (unkept.current === null) unkept.current = said; });   // kept here; sent with the next change
+    };
+    const pull = () => {                                         // the server's, if newer and this box is not mid-edit
+      if (unkept.current !== null) return;
+      sb.call("draft", { conversation }).then((d) => {
+        if (unkept.current !== null || d.at <= seen.current) return;
+        seen.current = d.at;
+        setText(d.text);
+        sb.keep(key, d.text ? { text: d.text, seen: d.at } : undefined);
+      }, () => {});
+    };
+    drafts.current = { push, soon: () => { clearTimeout(timer.current); timer.current = setTimeout(push, KEEP_AFTER); } };
+    push().then(pull);                                           // what was left unsent here first
+    const back = () => (document.hidden ? push() : pull());
+    document.addEventListener("visibilitychange", back);
+    return () => { document.removeEventListener("visibilitychange", back); push(); };
+  }, [key]);
   useLayoutEffect(() => {                                        // grow with the text
     const el = area.current;
     if (!el) return;
@@ -613,7 +735,12 @@ export function Composer({ conversation, running, small, onSent, autofocus }) {
   }, [text]);
   useEffect(() => { if (autofocus && area.current && matchMedia("(pointer: fine)").matches) area.current.focus(); }, [conversation]);
 
-  const change = (v) => { setText(v); sb.keep(key, v || undefined); };
+  const change = (v, now = false) => {
+    setText(v);
+    unkept.current = v;
+    sb.keep(key, { text: v, seen: seen.current, dirty: true });
+    if (now) drafts.current.push(); else drafts.current.soon();
+  };
   const ready = files.filter((f) => f.path);
   const empty = !text.trim() && !ready.length;
   const busy = files.some((f) => f.busy);
@@ -621,7 +748,7 @@ export function Composer({ conversation, running, small, onSent, autofocus }) {
   const send = async () => {
     if (empty || busy) return;
     const said = text, paths = ready.map((f) => f.path);
-    change("");
+    change("", true);
     setFiles([]);
     setProblem("");
     try {

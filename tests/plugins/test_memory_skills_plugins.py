@@ -4,7 +4,7 @@ Loads the real bundled tree on a scratch data folder and calls the tools the way
 
 Plugin tests (see tests/README.md): each tool's main path end to end, called through the kind 'tool';
 the prompt members' promise that their text stays the same until the notes or skills change (the
-prompt cache), and the seed skills copied once at install.
+prompt cache), and a plugin's own skills, read where they are, with a saved copy used instead.
 """
 import textwrap
 
@@ -103,19 +103,17 @@ def test_remember_recall_forget_and_the_index_stays_put(life):
     assert err.value.code == "not_found" and "henrys-preferences.md" in str(err.value)
 
 
-def test_seed_skills_are_installed_listed_read_and_saved(life):
+def test_plugin_skills_are_listed_read_and_saved_over(life):
     ws = paths.WORKSPACE.path
-    seeds = sorted(p.name for p in (paths.BUNDLED.path / "plugins/skills/seed").iterdir())
-    assert seeds == ["check-your-work", "research-with-helpers", "write-a-plugin"]
-    for s in seeds:
-        assert (ws / "skills" / s / "SKILL.md").read_text() == \
-            (paths.BUNDLED.path / "plugins/skills/seed" / s / "SKILL.md").read_text()
+    shipped = sorted(p.name for p in (paths.BUNDLED.path / "plugins/skills/skills").iterdir())
+    assert shipped == ["check-your-work", "research-with-helpers", "write-a-plugin"]
+    assert not (ws / "skills/write-a-plugin").exists()                  # read where it is, never copied
     index = call(life, "standin.prompt", "skills.index")
     assert index.splitlines()[0] == "Skills you can use (use_skill to read one):"
-    assert len(index.splitlines()) == 4 and "- write-a-plugin: " in index
+    assert all(f"- {name}: " in index for name in shipped)
     text = tool(life, "skills.use_skill", name="write-a-plugin")
     assert "validate" in text
-    (ws / "skills/release-notes").mkdir()
+    (ws / "skills/release-notes").mkdir(parents=True)
     (ws / "skills/release-notes/template.md").write_text("## Changes\n")
     assert tool(life, "skills.save_skill", name="Release notes", description="Draft release notes from git log",
                 text="1. git log\n2. fill template.md") == "Saved the skill 'release-notes' in skills/release-notes/SKILL.md."
@@ -124,24 +122,12 @@ def test_seed_skills_are_installed_listed_read_and_saved(life):
     assert "- release-notes: Draft release notes from git log" in call(life, "standin.prompt", "skills.index")
     read = tool(life, "skills.use_skill", name="release-notes")
     assert read.endswith("Other files in skills/release-notes/:\n- template.md")
+    # A plugin's skill saved under its own name: the workspace copy is used instead, and the plugin's is untouched.
+    said = tool(life, "skills.save_skill", name="check-your-work", description="my own way", text="1. look twice")
+    assert said.endswith("It is used instead of the skills plugin's.")
+    assert "- check-your-work: my own way" in call(life, "standin.prompt", "skills.index")
+    assert "look twice" in tool(life, "skills.use_skill", name="check-your-work")
+    assert "my own way" not in (paths.BUNDLED.path / "plugins/skills/skills/check-your-work/SKILL.md").read_text()
     with pytest.raises(Failed) as err:
         tool(life, "skills.use_skill", name="nope")
     assert err.value.code == "not_found" and "release-notes" in str(err.value)
-
-
-def test_seed_skills_are_not_copied_over_the_persons_own(tmp_path, logfile, monkeypatch):
-    paths.relocate(tmp_path / "data")
-    paths.ensure_layout()
-    monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
-    mine = paths.WORKSPACE.path / "skills/check-your-work/SKILL.md"
-    mine.parent.mkdir(parents=True)
-    mine.write_text("description: my own\n")
-    d = Dispatcher()
-    life = Lifecycle(d)
-    life.start()
-    try:
-        assert mine.read_text() == "description: my own\n"
-        assert (paths.WORKSPACE.path / "skills/write-a-plugin/SKILL.md").exists()
-    finally:
-        life.stop()
-        d.close()

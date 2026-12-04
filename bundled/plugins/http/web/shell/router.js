@@ -1,4 +1,8 @@
-// The router: an address is a path the shell draws; links inside the app never reload it.
+// The router: an address is a path the shell draws; links inside the app never reload it. The address drawn last is
+// kept on this device, and the shell opened afresh at Home (the app launched again, a new tab) goes back to it: Home
+// is where one lands only by going there.
+
+import * as keep from "./keep.js";
 
 let draw = () => {};
 let drawn = "";                       // the path and query drawn last: a change of the #fragment alone draws nothing
@@ -6,12 +10,15 @@ let drawn = "";                       // the path and query drawn last: a change
 export function start(render) {
   draw = (path) => {
     drawn = location.pathname + location.search;
+    keep.set("place", location.pathname + location.search + location.hash);
     render(path);
   };
   addEventListener("popstate", () => {
     if (location.pathname + location.search !== drawn) draw(location.pathname);
   });
   document.addEventListener("click", follow);
+  const was = inside(keep.get("place", "/"));
+  if (location.pathname === "/" && !location.search && was && was !== "/") history.replaceState(null, "", was);
   draw(location.pathname);
 }
 
@@ -39,6 +46,7 @@ export function mark(path, replace) {
   if (replace) history.replaceState(null, "", path);
   else history.pushState(null, "", path);
   drawn = location.pathname + location.search;
+  keep.set("place", path);
 }
 
 function follow(event) {

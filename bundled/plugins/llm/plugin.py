@@ -60,16 +60,16 @@ class Llm(Plugin):
     description = "Routes chat requests to the language-model backend a profile names."
     settings = {
         "profiles": {"type": "object", 
-            "default": {"default": {"backend": "anthropic", "model": "claude-sonnet-5-5", "params": {}}},
+            "default": {},
             "description": ("Profiles by name: {backend: the backend plugin's capability (openai_compat, anthropic), "
                             "provider: a preset of that backend (openai, deepseek, ollama...; optional), model: its model id, "
                             "base_url: a different server address (optional), params: {temperature, max_output_tokens, "
                             "reasoning_effort, top_p, stop, context (the most tokens the model reads: set it when the "
                             "model's own figure is unknown or too much), extra}}."),
         },
-        "default_profile": {"type": "string", 
-            "default": "default",
-            "description": "The profile llm.chat uses when the caller names none.",
+        "default_profile": {"type": "string",
+            "default": "",
+            "description": "The profile llm.chat uses when the caller names none; while it names no profile, the first one.",
         },
     }
     kinds = {
@@ -107,7 +107,7 @@ class Llm(Plugin):
             messages: OpenAI-style messages, [{"role": "system"|"user"|"assistant"|"tool",
                 "content": str, "tool_calls"?: [...], "tool_call_id"?: str}].
             tools: Tools the model may call, [{"name", "description", "parameters": JSON schema}].
-            profile: Which profile to use; "" means the default_profile setting.
+            profile: Which profile to use; "" means the default one (_default).
 
         Returns:
             A stream of event dicts, ending with the "done" event.
@@ -115,7 +115,7 @@ class Llm(Plugin):
         try:
             messages = check_messages(messages)
             tools = check_tools(tools)
-            name, prof = pick_profile(sdk.config.read("profiles"), profile, sdk.config.read("default_profile") or "")
+            name, prof = pick_profile(sdk.config.read("profiles"), profile, self._default(sdk))
         except BadRequest as exc:
             raise sdk.Failed(str(exc), "invalid_argument") from None
         backend, member = prof["backend"], f"{prof['backend']}.chat"
@@ -185,7 +185,7 @@ class Llm(Plugin):
             "model" or ""}.
         """
         try:
-            name, prof = pick_profile(sdk.config.read("profiles"), profile, sdk.config.read("default_profile") or "")
+            name, prof = pick_profile(sdk.config.read("profiles"), profile, self._default(sdk))
         except BadRequest as exc:
             raise sdk.Failed(str(exc), "invalid_argument") from None
         if isinstance(prof["params"].get("context"), int) and prof["params"]["context"] > 0:
@@ -209,7 +209,7 @@ class Llm(Plugin):
             and base_url are "" when the profile gives none; "default" is True on the profile llm.chat
             uses when none is named.
         """
-        chosen = sdk.config.read("default_profile")
+        chosen = self._default(sdk)
         out = {}
         for name, p in (sdk.config.read("profiles") or {}).items():
             if isinstance(p, dict):
@@ -217,6 +217,16 @@ class Llm(Plugin):
                              "model": p.get("model", ""), "base_url": str(p.get("base_url") or ""),
                              "params": dict(p.get("params") or {}), "default": name == chosen}
         return out
+
+    @staticmethod
+    def _default(sdk) -> str:
+        """The default profile's name: the one the default_profile setting names, or while it names none (nothing
+        is set up yet, or that one was removed elsewhere) the first profile; "" when there is none."""
+        profiles = sdk.config.read("profiles") or {}
+        if not isinstance(profiles, dict):
+            return ""
+        chosen = sdk.config.read("default_profile") or ""
+        return chosen if chosen in profiles else next(iter(profiles), "")
 
     @capability("llm", label="choose the default model profile")
     def use(self, sdk, profile: str) -> dict:
@@ -303,7 +313,7 @@ class Llm(Plugin):
         if not isinstance(name, str) or name not in profiles:
             known = ", ".join(profiles) or "none"
             raise sdk.Failed(f"no profile {name!r}; the profiles are: {known}", "not_found")
-        if name == sdk.config.read("default_profile"):
+        if name == self._default(sdk):
             raise sdk.Failed(f"{name!r} is the default profile; make another one the default first", "illegal")
         del profiles[name]
         sdk.config.write("profiles", profiles)
@@ -327,7 +337,7 @@ class Llm(Plugin):
             The profile after the change: {"backend", "provider", "model", "base_url", "params", "default"}.
         """
         profiles = dict(sdk.config.read("profiles") or {})
-        profile = profile or sdk.config.read("default_profile") or ""
+        profile = profile or self._default(sdk)
         if not isinstance(profile, str) or not isinstance(profiles.get(profile), dict):
             known = ", ".join(profiles) or "none"
             raise sdk.Failed(f"no profile {profile!r}; the profiles are: {known}", "not_found")
@@ -396,7 +406,7 @@ class Llm(Plugin):
         renamed = bool(was) and was != name
         if renamed and name in self.profiles(sdk):
             raise sdk.Failed(f"there is already a profile called {name!r}", "invalid_argument")
-        was_default = bool(was) and sdk.config.read("default_profile") == was
+        was_default = bool(was) and self._default(sdk) == was
         self.add_profile(sdk, name, backend, provider, model, base_url, params, replace=bool(was) and not renamed)
         if default or (renamed and was_default):
             self.use(sdk, name)

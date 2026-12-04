@@ -92,7 +92,8 @@ The event stream. Every event is one "id:" line and one "data:" line of JSON wit
     dialog        {"type": "dialog", "dialog": {id, kind, title, body, schema, detail}}: draw it from its schema
                   (kernel/values.py), with an X
     dialog_closed {"type": "dialog_closed", "id"}: answered or closed, on this device or another
-    notice        {"type": "notice", ...}: something for the person's attention
+    notice        {"type": "notice", ...}: something for the person's attention; "quiet": true for one that comes with no
+                  toast (a new page: "New page: [its title](/plugin/page)")
     pages         {"type": "pages"}: a plugin or a page came, went or changed state: read GET /api/pages again
     page_changed  {"type": "page_changed", "plugin", "page"}: a file of that page changed (page "": any of the
                   plugin's pages); heard from fs.write, write_bytes, delete, move and proc.run's 'changed'
@@ -243,6 +244,7 @@ class Http(Plugin):
                                              # LOST_GRACE, with its "end", for a reader whose connection died)
         self._web = self._web_stamp(sdk)     # what the shell's files are now: devices are told when they change
         self._know_plugins(sdk)
+        self._known = {(p["plugin"], p["page"]) for p in self._pages(sdk)}    # the pages there: a new one is a notice
         if self.settings.get("port"):        # 0: off
             self._listen(sdk, self.settings["port"])
 
@@ -513,6 +515,7 @@ class Http(Plugin):
         (again: a reload is a fresh instance) read again. A plugin that stopped is not told: the shell covers its pages."""
         self._know_plugins(sdk)
         self._emit(sdk, {"type": "pages"})
+        self._new_pages(sdk)
         self._used(sdk, {c.get("name") for c in event.get("changes") or [] if isinstance(c, dict) and c.get("state") == "active"})
 
     @observe("approvals.set_mode")
@@ -559,6 +562,17 @@ class Http(Plugin):
             self._emit(sdk, {"type": "page_changed", "plugin": plugin, "page": page})
         if hit:
             self._emit(sdk, {"type": "pages"})
+            self._new_pages(sdk)
+
+    def _new_pages(self, sdk):
+        """A page that was not there before (an agent wrote one, a plugin with pages came) is a notice to every device,
+        linking to it; quiet, so it comes with no toast (the count on Notifications says it came)."""
+        found = {(p["plugin"], p["page"]): p for p in self._pages(sdk)}
+        with self._lock:
+            new, self._known = [found[k] for k in found if k not in self._known], set(found)
+        for p in new:
+            title = p["title"].replace("[", "(").replace("]", ")")
+            self._emit(sdk, {"type": "notice", "text": f"New page: [{title}]({p['path']})", "quiet": True})
 
     def _used(self, sdk, names):
         """Tell every device these plugins were used, so their open pages read again (sb.on("changed")); collected

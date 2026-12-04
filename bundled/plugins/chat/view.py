@@ -4,13 +4,15 @@ ENDINGS = {"cancelled": "Stopped", "error": "Something went wrong", "blocked": "
 STOPS_TASKS = ("end_task", "subagents__end_task")    # the agent's tool that stops a task, by both its names
 
 
-def items(nodes):
-    """The chat's items for a run of nodes (root side first), in the order they happened.
+def items(nodes, tools=False):
+    """The chat's items for a run of nodes (root side first), in the order they happened. tools: a turn's tool calls
+    are among its parts too (the chat's setting show_tool_calls).
 
     {type: "user", id, text, attachments, from, at}: the person's words, or ("from": "agent" or "schedule") the main
         agent's or a schedule's to a task (a hook's send-backs are left out).
-    {type: "turn", id, turn, parts: [{id, text}], end, running, calling, at}: the agent's answers in one turn
-        (its tool calls are not shown); end is None or {reason, label, detail} for a turn that did not complete;
+    {type: "turn", id, turn, parts: [{id, text}], end, running, calling, at}: the agent's answers in one turn,
+        and with tools its tool calls in their places, {id, tool: {name, hint, called, answered, error}} (hint: what
+        it was given, in a few words; called and answered: its nodes' ids, answered "" while it runs); end is None or {reason, label, detail} for a turn that did not complete;
         calling names the tools a running turn has started and not heard back from (the tool as the model called
         it), [] for the rest. A turn something else broke into (the person's words, a task) goes on in a new item.
     {type: "task", id, task, title, number, at}: the agent started a task (a schedule's runs are not shown here).
@@ -20,6 +22,7 @@ def items(nodes):
     {type: "compacted", id, at}: what came before was summarized for the model (the person still sees it all).
     """
     out, current, ended, stopping, calls = [], None, set(), {}, {}     # calls: turn -> {call_id: tool}, not answered
+    shown = {}                                                          # call_id -> its part's "tool", with tools
     for node in nodes:
         kind, body, turn = node["kind"], node.get("body") or {}, node.get("turn")
         if kind == "UserSaid":
@@ -43,6 +46,8 @@ def items(nodes):
         elif kind == "ToolAnswered":
             for waiting in calls.values():
                 waiting.pop(body.get("call_id"), None)
+            if body.get("call_id") in shown:
+                shown[body["call_id"]].update(answered=node["id"], error=body.get("error") is not None)
             if body.get("call_id") not in stopping or body.get("error"):
                 continue
             args = stopping.pop(body["call_id"])
@@ -59,6 +64,10 @@ def items(nodes):
             current["at"] = node["at"]
             if kind == "ModelSaid" and str(body.get("text") or "").strip():
                 current["parts"].append({"id": node["id"], "text": body["text"]})
+            elif kind == "ToolCalled" and tools:
+                call = shown[body.get("call_id")] = {"name": str(body.get("tool") or ""), "hint": hint(body.get("args")),
+                                                     "called": node["id"], "answered": "", "error": False}
+                current["parts"].append({"id": node["id"], "tool": call})
             elif kind == "TurnEnded":
                 ended.add(turn)
                 reason = body.get("reason") or "completed"
@@ -74,6 +83,15 @@ def items(nodes):
         if item["running"]:
             item["calling"] = list(calls.get(turn, {}).values())
     return [i for i in out if i["type"] != "turn" or i["parts"] or i["end"] or i["running"]]
+
+
+def hint(args, most=60):
+    """What a tool was given, in a few words: its first argument that is a line of text ("notes.md"), cut at most."""
+    for value in (args or {}).values() if isinstance(args, dict) else []:
+        if isinstance(value, str) and value.strip():
+            line = " ".join(value.split())
+            return line if len(line) <= most else line[:most - 3] + "..."
+    return ""
 
 
 def _put(out, item):

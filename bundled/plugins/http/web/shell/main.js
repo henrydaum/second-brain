@@ -33,11 +33,9 @@ if ("serviceWorker" in navigator) {
   });
 }
 
-let offered = null;
+// In Notifications, with a Reload button, and no toast: the count on "Notifications" says it came.
 function offerReload() {
-  if (!(offered && offered.isConnected)) {
-    offered = notices.toast("Second Brain's web app was updated.", "info", [{ label: "Reload", run: () => location.reload() }]);
-  }
+  notices.note("Second Brain's web app was updated.", { reload: true });
 }
 
 // The server says what the shell's files are (in every "hello") and when they change ("web_changed"): this tab has

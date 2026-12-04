@@ -58,7 +58,7 @@ All are under `bundled/plugins/http/`.
 | `web/shell/main.js` | the start: token, service worker, routes (`/` is Home; `/<plugin>/<page>` is a page, `/<plugin>` its page named `index`; anything else is not found). |
 | `web/shell/api.js` | every call to `/api`, with the token. Every POST carries an `Idempotency-Key` and is retried on a network failure. |
 | `web/shell/events.js` | the browser's one event stream: the Web Lock, the BroadcastChannel, snapshots, deduplication, takeover. |
-| `web/shell/router.js` | History API routing. Links inside the app never reload it. `mark()` changes the address without drawing (`sb.go`). |
+| `web/shell/router.js` | History API routing. Links inside the app never reload it. `mark()` changes the address without drawing (`sb.go`). The address drawn last is kept on the device, and the shell opened afresh at `/` (the app launched, a new tab) goes back to it. |
 | `web/shell/frames.js` | pages and popups: frame keys, `prepare()` (puts `sb.js` and a `<base>` into the page's HTML), what a frame may ask (`handle()`), "changed" notices, covers, the "was updated" offer. |
 | `web/shell/frame.html` | the document every frame starts as. It takes one message from the shell, the page's HTML, and becomes that page. Until then it is drawn in the shell's scheme (`#light` or `#dark` on its address), so a page opening in the dark doesn't flash white. |
 | `web/shell/sb.js` | runs inside every page. It is the page's API (§4). |
@@ -67,7 +67,7 @@ All are under `bundled/plugins/http/`.
 | `web/shell/keep.js` | `localStorage` with writes collapsed to one per 500 ms, flushed when the page hides. |
 | `web/shell/bar.js` | the bar's breadcrumbs. |
 | `web/shell/notices.js` | the right end of the bar: Notifications and the list it opens, and toasts, beside it after a slash for a moment (in its place on a narrow screen). |
-| `web/shell/home.js` | Home, the control panel, drawn with the kit (in Blocky, its default look): the command bar; every page as a tile; light or dark, Restart and Quit; and the plugins, each turned on or off. |
+| `web/shell/home.js` | Home, the control panel, drawn with the kit (in Blocky, its default look): the command bar; every page as a tile; light or dark, the approval mode, and Power (one menu: Update, which is the console's `/update`: the checkout made exactly the branch it follows on GitHub, edits, unpushed commits and untracked files thrown away and listed; Update and restart; Restart; Quit); and the plugins, each turned on or off. |
 | `web/shell/commands.js` | the command bar: on Home, and over any page with Ctrl+K (Cmd+K on a Mac). Runs commands (the kind `command`), opens pages, picks light or dark. |
 | `web/shell/scheme.js` | light or dark: the person's choice (System, Light, Dark), kept on the device, set on the shell and on every page. |
 | `web/shell/picker.js` | the path picker (`fs.list`), for dialogs and `sb.pick`. |
@@ -297,7 +297,7 @@ Not heard (KI-104): data a plugin keeps in another plugin's store (a database), 
 - A page that never starts (no `sb.ready` in 10 s) is covered with Reload.
 - A page whose files change is offered a reload. Changes are heard through `page_changed`; an edit made outside Second Brain (an editor) is caught by comparing the page's stamp (`GET /api/pages/<plugin>/<page>`) when the tab or frame gets focus.
 
-**The shell's own files.** The service worker serves the device's copy at once and fetches the server's behind it. When they differ it tells the tabs, which offer "Second Brain's web app was updated" with Reload.
+**The shell's own files.** The service worker serves the device's copy at once and fetches the server's behind it. When they differ it tells the tabs, which put "Second Brain's web app was updated" in Notifications, with Reload (no toast); the notice goes once the shell loads again.
 
 **Drafts.** `sb.keep` and the dialogs' drafts are kept on the device only, in `localStorage`, at most 256 K characters per page. Secrets are never kept.
 
@@ -340,7 +340,7 @@ A page member that yields becomes a kernel `Stream`. The http plugin reads it an
 **The bar.** The one thing the shell draws on every page: a thin row of its own at the top (2 rem, 2.25 on a touch screen, plus the notch), so nothing a page draws goes under it. Plain black on white, white on black in the dark, in JetBrains Mono.
 - **At the left, the breadcrumbs:** Home > the page's title > its own (`sb.crumbs`). Only places one can go are crumbs, so a plugin is not one. On a narrow screen they scroll sideways with the last in view, and "Home >" stays pinned at the left.
 - **At the right, "Notifications"**, with the unread count (a "|" before it only while the breadcrumbs scroll), opens the list of notices under the bar (the width of the screen on a phone). A tap elsewhere or Escape closes it.
-- **A toast shows by "Notifications" for a moment**, a slash between them (in its place on a screen under 40rem wide), with a flash: 5 s (an error 8 s), or until it is answered when it asks something ("This page was updated (reload, dismiss)"). The breadcrumbs keep at least "Home >". The shell's toasts: a page or the web app was updated, a page's first error, a failed shell call, and each notice as it comes (a tap opens the list).
+- **A toast shows by "Notifications" for a moment**, a slash between them (in its place on a screen under 40rem wide), with a flash: 5 s (an error 8 s), or until it is answered when it asks something ("This page was updated (reload, dismiss)"). The breadcrumbs keep at least "Home >". The shell's toasts: a page was updated, a page's first error, a failed shell call, and each notice as it comes that is not quiet (a tap opens the list).
 - **The connection** shows before "Notifications" only when it is not online ("offline /").
 - Dialogs and popups are drawn over the bar.
 
@@ -351,7 +351,7 @@ A page member that yields becomes a kernel `Stream`. The http plugin reads it an
 - **`/web`**, the http plugin's own command (on the terminal too), says where the web front end is: its address on this computer, the phone's (`http.public_url`, or how to set it up), whether a token is set (never the token), and the browsers connected now, each named from its User-Agent ("Edge on Windows, on this computer, for 12 min"). The tabs of one browser share a stream, so they count once; a tab just closed still counts until the keep-alive finds it gone (about 30 s).
 - The arrows go through what is listed. With nothing listed, they go through the lines run before on this device (the last 50, in `localStorage`). Escape closes the bar over a page; on Home it clears the line, then the answer.
 
-**Notices.** The `show` member (kind `frontend`) sends a `notice` event. The shell shows it as a toast and keeps the last 50 in the Notifications list on the device. A notice's text may link with markdown, `[label](address)`: `"Setting updated: [agent.api_key](/settings?key=agent.api_key)"` shows the label, linked. Only a page here (`/plugin/page?...`, never under `/api`) or an `http(s)` site, which opens in a new tab, becomes a link; any other is left as written. A toast shows the labels only, and a tap on it opens the list, where the links are. `url` still links the whole text of a notice without links of its own.
+**Notices.** The `show` member (kind `frontend`) sends a `notice` event. The shell shows it as a toast and keeps the last 50 in the Notifications list on the device. A notice with `"quiet": true` comes with no toast, only the unread count: http sends one for each new page ("New page: [its title](/plugin/page)"), when its `index.html` first appears or a plugin with pages comes. A notice's text may link with markdown, `[label](address)`: `"Setting updated: [agent.api_key](/settings?key=agent.api_key)"` shows the label, linked. Only a page here (`/plugin/page?...`, never under `/api`) or an `http(s)` site, which opens in a new tab, becomes a link; any other is left as written. A toast shows the labels only, and a tap on it opens the list, where the links are. `url` still links the whole text of a notice without links of its own.
 
 **Settings opens at one setting** with `/settings?key=<plugin>.<setting>`: scrolled to, marked, its field focused where there is a mouse, and named in the bar (Home > Settings > agent.api_key).
 

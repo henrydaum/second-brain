@@ -498,6 +498,22 @@ class Agent(Plugin):
             loop can tell what landed after it; nodes are the conversation's (folded) the messages were
             made from; noted is the ContextNoted node appended, or None.
         """
+        tools, names = self._offer(sdk)
+        built = sdk.prompt.build(conversation)
+        nodes = sdk.conversations.read(conversation)
+        noted = None
+        context = str(built.get("context") or "")
+        if context != compose.last_context(nodes):
+            noted = sdk.conversations.act(conversation, "ContextNoted", {"text": context})
+            nodes = nodes + [noted]
+        seen = nodes[-1]["id"] if nodes else None
+        messages = [{"role": "system", "content": str(built.get("system") or "")}] + compose.messages(nodes)
+        return messages, tools, names, seen, nodes, noted
+
+    def _offer(self, sdk):
+        """(tools, names): the tools the model is offered, the members of the kind 'tool' (compose.tool_list) and what
+        each toolbox lists now, and the map from each model-facing name to its address ("tools.read_file", or
+        "<toolbox>#<name>")."""
         tools, names = compose.tool_list(sdk.kinds.list("tool"))
         for box in sdk.kinds.list("toolbox"):
             try:
@@ -509,16 +525,22 @@ class Agent(Plugin):
                 if tool["name"] not in names:            # a fixed tool keeps its name
                     names[tool["name"]] = f"{box['name']}#{tool['name']}"
                     tools.append(tool)
-        built = sdk.prompt.build(conversation)
-        nodes = sdk.conversations.read(conversation)
-        noted = None
-        context = str(built.get("context") or "")
-        if context != compose.last_context(nodes):
-            noted = sdk.conversations.act(conversation, "ContextNoted", {"text": context})
-            nodes = nodes + [noted]
-        seen = nodes[-1]["id"] if nodes else None
-        messages = [{"role": "system", "content": str(built.get("system") or "")}] + compose.messages(nodes)
-        return messages, tools, names, seen, nodes, noted
+        return tools, names
+
+    @capability("agent", kind="page")
+    def offered(self, sdk) -> list:
+        """The tools the agent is offered now, as the model sees them, for the page /agent/tools: [{name, plugin,
+        label, description, parameters}] by plugin, then name; plugin is the plugin a tool comes from (for a
+        toolbox's, an MCP server's say, the toolbox's), label its few words for people ("" for a toolbox's)."""
+        tools, names = self._offer(sdk)
+        labels = {m["name"]: m.get("label") or "" for m in sdk.kinds.list("tool")}
+        out = []
+        for t in tools:
+            address = names.get(t["name"], "")
+            out.append({"name": t["name"], "plugin": address.replace("#", ".").partition(".")[0],
+                        "label": labels.get(address, ""), "description": str(t.get("description") or ""),
+                        "parameters": t.get("parameters") or {}})
+        return sorted(out, key=lambda t: (t["plugin"], t["name"]))
 
     def _new_input(self, sdk, conversation, seen):
         """Did something that wants an answer (compose.wants_answer), or a command shown to the model,

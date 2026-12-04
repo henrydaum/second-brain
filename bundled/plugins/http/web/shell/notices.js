@@ -1,6 +1,7 @@
 // The right end of the bar: "Notifications", which opens the list of notices, and for a moment a toast: beside it on a
 // wide screen, in its place on a narrow one (shell.css).
-// Notices are kept on this device, so a reload keeps them.
+// Notices are kept on this device, so a reload keeps them. A notice marked quiet (a new page) comes with no toast: the
+// count on "Notifications" says it came. This device's own (the web app was updated) are added with note().
 
 import * as events from "./events.js";
 import * as keep from "./keep.js";
@@ -72,9 +73,15 @@ export function start() {
     const text = describe(notice);
     keep.set("notices", [{ id, text, url: notice.url || "", time: Date.now() }, ...kept].slice(0, MAX));
     keep.set("notices.unread", keep.get("notices.unread", 0) + 1);
-    toast(plain(text), "info", [], () => openList(true));
+    if (!notice.quiet) toast(plain(text), "info", [], () => openList(true));
     list();
   });
+  // A reload was offered and this tab is the reload, or another tab's: the offer is done with.
+  const kept = keep.get("notices", []);
+  if (kept.some((n) => n.reload)) {
+    keep.set("notices", kept.filter((n) => !n.reload));
+    keep.set("notices.unread", Math.max(0, keep.get("notices.unread", 0) - kept.filter((n) => n.reload && n.unread).length));
+  }
   bell.addEventListener("click", () => openList(panel.hidden));
   panel.addEventListener("click", (event) => {             // a link followed: the list goes
     if (event.target.closest && event.target.closest("a")) openList(false);
@@ -93,11 +100,23 @@ export function start() {
   list();
 }
 
+// A notice of this device's own, quiet: reload: true gives it a Reload button, and it goes once the shell loads again.
+// One with the same text already in the list is left as it is.
+export function note(text, { reload = false } = {}) {
+  const kept = keep.get("notices", []);
+  if (kept.some((n) => n.text === text)) return;
+  keep.set("notices", [{ id: "", text, url: "", time: Date.now(), reload, unread: true }, ...kept].slice(0, MAX));
+  keep.set("notices.unread", keep.get("notices.unread", 0) + 1);
+  list();
+}
+
 function openList(open) {
   panel.hidden = !open;
   bell.setAttribute("aria-expanded", String(open));
   if (open) {
     keep.set("notices.unread", 0);
+    const kept = keep.get("notices", []);
+    if (kept.some((n) => n.unread)) keep.set("notices", kept.map(({ unread, ...n }) => n));
     for (const t of up.filter((t) => t.open)) t.remove();   // the notices' own toasts: the list has them all
   }
   list();
@@ -117,7 +136,8 @@ function list() {
     kept.length
       ? h("ul", {}, kept.map((n) => h("li", {},
         h("span", { class: "notice-time" }, when(n.time)),
-        GOES.test(n.url || "") && !n.text.match(LINK) ? h("a", { href: n.url }, n.text) : h("span", {}, linked(n.text)))))
+        GOES.test(n.url || "") && !n.text.match(LINK) ? h("a", { href: n.url }, n.text) : h("span", {}, linked(n.text)),
+        n.reload ? h("button", { type: "button", class: "bar-text notice-act", onclick: () => location.reload() }, "Reload") : "")))
       : h("p", { class: "notice-none" }, "Nothing yet."),
     ...(kept.length ? [h("button", { type: "button", class: "bar-text notice-clear", onclick: () => { keep.set("notices", []); list(); } }, "Clear")] : []));
 }

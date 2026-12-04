@@ -106,6 +106,7 @@
 .notice-time { flex: none; color: var(--bar-muted); }
 .notice-none { margin: 0.5rem 0 0; color: var(--bar-muted); }
 .notice-clear { height: auto; margin-top: 0.5rem; color: var(--bar-muted); }
+.notice-act { flex: none; height: auto; margin-left: auto; text-decoration: underline; }   /* "Reload", after its notice */
 
 /* What is under the bar scrolls by itself, not the document: its scrollbar starts under the bar, which keeps the
    whole width. The reading column is kept in the middle by the padding. */
@@ -291,6 +292,7 @@ a.home-page:hover { border-color: color-mix(in srgb, var(--sb-fg) 35%, transpare
 .home-page-plugin { font-family: var(--sb-font-mono); font-size: var(--sb-text-xs); color: var(--sb-muted); }
 .home-page.off { opacity: 0.55; }
 .home-controls .sb-row-main { cursor: default; }
+.home-said { white-space: pre-wrap; }   /* what Power's choice answered: /update lists the changes it took, a line each */
 @media (max-width: 30rem) {
   .home-controls .sb-row { flex-wrap: wrap; }
   .home-controls .sb-row-main { flex-basis: 100%; }                /* the text above, the buttons under it */

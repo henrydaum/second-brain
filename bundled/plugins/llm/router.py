@@ -95,7 +95,7 @@ def pick_profile(profiles, name, default_name):
     Args:
         profiles: The profiles setting, name -> {"backend", "provider"?, "model", "base_url"?, "params"}.
         name: The profile asked for, or "" for the default.
-        default_name: The default_profile setting.
+        default_name: The default profile's name ("" when there is none).
 
     Returns:
         (name, profile) with backend, provider, model, base_url and params filled in
@@ -105,6 +105,8 @@ def pick_profile(profiles, name, default_name):
         BadRequest: when no such profile exists or it names no backend.
     """
     name = name or default_name
+    if not name and not profiles:
+        raise BadRequest("no model is set up yet: add one on the Models page (/llm/models), or with /config llm.profiles")
     if not isinstance(profiles, dict) or name not in profiles:
         known = ", ".join(sorted(profiles)) if isinstance(profiles, dict) and profiles else "none"
         raise BadRequest(f"no profile {name!r}; the profiles are: {known}")

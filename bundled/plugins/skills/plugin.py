@@ -1,25 +1,29 @@
-"""Skills: procedures the agent has written down, to follow again.
+"""Skills: procedures written down, to follow again.
 
-A skill is a folder <workspace>/skills/<name>/ holding SKILL.md, whose first line is
-"description: <one line>" and whose rest is the procedure in plain Markdown. Other files in the
-folder are the skill's own scripts and templates. The person can read and edit all of it.
+A skill is a folder <name>/ holding SKILL.md, whose first line is "description: <one line>" and whose rest is the
+procedure in plain Markdown. Other files in the folder are the skill's own scripts and templates. Skills come from
+two places:
 
-The model sees one line per skill in its context note (name: description); when a skill is added,
-removed or redescribed, a new context note is added to the conversation, and the cached prefix before
-it stays. use_skill reads one in full. save_skill writes one.
+    <workspace>/skills/<name>/          the agent's and the person's own: save_skill writes here
+    <plugin>/skills/<name>/             a running plugin's, shipped with it (this plugin's own, the http plugin's
+                                        write-a-page...): read where they are, so an edit to one is seen at once
 
-Seed skills ship in this plugin's seed/ folder; on_install copies each one into the workspace
-unless a skill of that name is already there. After that they are the person's (and the
-agent's) to change or delete; they are not copied again.
+A workspace skill of the same name as a plugin's is used instead of it: that is how a plugin's skill is changed
+(save_skill writes the workspace copy; a plugin's folder is its code, not the agent's to edit). Only running
+plugins' skills count: a stopped plugin's would describe tools that are not there.
+
+The model sees one line per skill in its context note (name: description); when a skill is added, removed or
+redescribed, a new context note is added to the conversation, and the cached prefix before it stays. use_skill
+reads one in full. save_skill writes one. The page /skills shows them all.
 """
 
 import posixpath
 import re
 from threading import Lock
 
-from kernel import Plugin, capability
+from kernel import Plugin, capability, observe
 
-FOLDER = "skills"                 # in the workspace
+FOLDER = "skills"                 # in the workspace, and in a plugin's folder
 INDEX_LINES = 50                  # skills named in the context note
 DESCRIPTION_CAP = 160             # characters of a description shown in the index
 READ_CAP = 30_000                 # characters of one SKILL.md that use_skill answers
@@ -32,22 +36,24 @@ class Skills(Plugin):
 
     def on_load(self, sdk):
         self.lock = Lock()
-        self.described = {}       # skill name -> ((mtime, size), description): the index without rereading
+        self.described = {}       # SKILL.md path -> ((mtime, size), description): the index without rereading
+        self._know_plugins(sdk)
 
-    def on_install(self, sdk):
-        """Copy the seed skills into the workspace, each unless a skill of its name is there."""
-        seed = self._seed_folder(sdk)
-        if not seed:
-            sdk.log.warning("skills: no seed folder found; no skills were copied")
-            return
-        for entry in sdk.fs.list(seed, details=True)["entries"]:
-            if not entry["is_dir"] or sdk.fs.exists(f"{FOLDER}/{entry['name']}"):
-                continue
-            files = sdk.fs.list(entry["path"], recursive=True, files_only=True)["entries"]
-            for path in files:
-                rel = under(path, entry["path"])
-                sdk.fs.move(path, f"{FOLDER}/{entry['name']}/{rel}", copy=True)
-            sdk.log.info(f"skills: copied the seed skill {entry['name']}")
+    @observe("plugins")
+    def _plugins_changed(self, sdk, event):
+        """A plugin came, went, changed state or was edited: which ones have skills may have changed."""
+        self._know_plugins(sdk)
+
+    def _know_plugins(self, sdk):
+        """The running plugins that have a skills folder, {name: folder}: looked up when plugins change, not every
+        time the index is built (which is every step of a turn)."""
+        found = {}
+        for p in sdk.plugins.list():
+            folder = (p.get("path") or "").replace("\\", "/").rstrip("/") + f"/{FOLDER}"
+            if (p.get("state") == "active" or p["name"] == self.name) and p.get("path") and sdk.fs.exists(folder):
+                found[p["name"]] = folder
+        with self.lock:
+            self.shipping = found
 
     # --- the prompt ------------------------------------------------------------------------
 
@@ -59,9 +65,9 @@ class Skills(Plugin):
             return (f"Skills: none yet. save_skill(name, description, text) writes a procedure you worked out "
                     f"to {FOLDER}/<name>/SKILL.md, to follow again later.")
         lines = ["Skills you can use (use_skill to read one):"]
-        lines += [f"- {name}: {text}" for name, text in skills[:INDEX_LINES]]
+        lines += [f"- {s['name']}: {s['description']}" for s in skills[:INDEX_LINES]]
         if len(skills) > INDEX_LINES:
-            lines.append(f"... and {len(skills) - INDEX_LINES} more in {FOLDER}/.")
+            lines.append(f"... and {len(skills) - INDEX_LINES} more; the page /skills lists them all.")
         return "\n".join(lines)
 
     # --- the tools -------------------------------------------------------------------------
@@ -79,19 +85,18 @@ class Skills(Plugin):
             name: The skill's name, as listed (e.g. "write-a-plugin").
         """
         slug = skill_name(sdk, name)
-        folder = f"{FOLDER}/{slug}"
-        path = f"{folder}/SKILL.md"
-        if not sdk.fs.exists(path):
-            known = [n for n, _ in self._skills(sdk)]
-            raise sdk.Failed(f"there is no skill '{slug}'; the skills are: {', '.join(known) or 'none yet'}",
+        found = {s["name"]: s for s in self._skills(sdk)}
+        if slug not in found:
+            raise sdk.Failed(f"there is no skill '{slug}'; the skills are: {', '.join(found) or 'none yet'}",
                              "not_found")
-        text = sdk.fs.read(path)
+        folder = found[slug]["folder"]
+        text = sdk.fs.read(f"{folder}/SKILL.md")
         if len(text) > READ_CAP:
             text = text[:READ_CAP] + f"\n[cut at {READ_CAP} characters; read the rest with read_file]"
         listed = sdk.fs.list(folder, recursive=True, files_only=True)
         others = sorted(under(p, listed["root"]) for p in listed["entries"])
         others = [p for p in others if p != "SKILL.md"]
-        out = [f"Skill '{slug}' ({path}):", "", text.rstrip()]
+        out = [f"Skill '{slug}' ({folder}/SKILL.md):", "", text.rstrip()]
         if others:
             out += ["", f"Other files in {folder}/:"] + [f"- {p}" for p in others[:FILES_SHOWN]]
             if len(others) > FILES_SHOWN:
@@ -102,7 +107,8 @@ class Skills(Plugin):
     def save_skill(self, sdk, name: str, description: str, text: str) -> str:
         """Write down a procedure you worked out, so you (or a helper) can follow it next time;
         or improve an existing one. Replaces the skill's SKILL.md if it exists; read it with
-        use_skill first and keep what still holds.
+        use_skill first and keep what still holds. A skill a plugin ships is changed by saving
+        it under its own name: your copy is used instead of the plugin's.
 
         Save a skill when a task took real working out and will come up again: the steps in
         order, the commands or code that worked, the traps and how you got past them, and how
@@ -129,44 +135,74 @@ class Skills(Plugin):
         if first.strip().lower().startswith("description:"):        # the model wrote the line itself too
             body = rest.strip("\n")
         path = f"{FOLDER}/{slug}/SKILL.md"
+        shipped = next((s["plugin"] for s in self._skills(sdk) if s["name"] == slug and s["plugin"]), "")
         with self.lock:
             existed = sdk.fs.exists(path)
             sdk.fs.write(path, f"description: {line}\n\n{body.rstrip()}\n")
-        return f"{'Updated' if existed else 'Saved'} the skill '{slug}' in {path}."
+        said = f"{'Updated' if existed else 'Saved'} the skill '{slug}' in {path}."
+        return said + (f" It is used instead of the {shipped} plugin's." if shipped else "")
+
+    # --- the page /skills ------------------------------------------------------------------
+
+    @capability("skills", kind="page")
+    def listed(self, sdk) -> list:
+        """Every skill the agent has: [{name, description, plugin ("" for the workspace's), folder, shadows (the
+        plugin whose skill of the same name this one is used instead of, or "")}], by name."""
+        return [{k: s[k] for k in ("name", "description", "plugin", "folder", "shadows")} for s in self._skills(sdk)]
+
+    @capability("skills", kind="page")
+    def read(self, sdk, name: str) -> dict:
+        """One skill's SKILL.md: {name, text}."""
+        found = {s["name"]: s for s in self._skills(sdk)}
+        if name not in found:
+            raise sdk.Failed(f"there is no skill '{name}'", "not_found")
+        return {"name": name, "text": sdk.fs.read(f"{found[name]['folder']}/SKILL.md")[:READ_CAP]}
 
     # --- helpers ---------------------------------------------------------------------------
 
     def _skills(self, sdk):
-        """[(name, description)] for every skills/<name>/SKILL.md, by name; cached by mtime and size."""
+        """[{name, description, folder, plugin, shadows}], by name: the workspace's, and every running plugin's that
+        the workspace has none of that name; the descriptions cached by each SKILL.md's mtime and size."""
+        found = {}
+        with self.lock:
+            shipping = dict(self.shipping)
+        for plugin, folder in shipping.items():
+            for s in self._read(sdk, folder, plugin):
+                found.setdefault(s["name"], s)                  # two plugins with one name: the first listed
+        for s in self._read(sdk, FOLDER, ""):
+            shadowed = found.get(s["name"])
+            found[s["name"]] = {**s, "shadows": shadowed["plugin"] if shadowed else ""}
+        return [found[n] for n in sorted(found)]
+
+    def _read(self, sdk, root, plugin):
+        """The skills in one folder of skills: [{name, description, folder, plugin, shadows: ""}]."""
         try:
-            listed = sdk.fs.list(FOLDER, glob="*/SKILL.md", recursive=True, files_only=True,
-                                 details=True)["entries"]
+            listed = sdk.fs.list(root, glob="*/SKILL.md", recursive=True, files_only=True, details=True)
         except sdk.Failed as exc:
             if exc.code == "not_found":
                 return []
             raise
         out = []
-        for e in listed:
-            name = posixpath.basename(posixpath.dirname(e["path"].replace("\\", "/")))
+        for e in listed["entries"]:
+            path = e["path"].replace("\\", "/")
+            if posixpath.dirname(posixpath.dirname(path)) != listed["root"].replace("\\", "/").rstrip("/"):
+                continue                                      # a SKILL.md deeper down: one of a skill's own files
             key = (e.get("mtime"), e.get("size"))
             with self.lock:
-                cached = self.described.get(name)
+                cached = self.described.get(path)
             if cached and cached[0] == key:
                 text = cached[1]
             else:
                 try:
-                    text = description_of(sdk.fs.read(f"{FOLDER}/{name}/SKILL.md"))
+                    text = description_of(sdk.fs.read(path))
                 except sdk.Failed:
                     continue
                 with self.lock:
-                    self.described[name] = (key, text)
-            out.append((name, text))
-        return sorted(out)
-
-    def _seed_folder(self, sdk):
-        """This plugin's seed/ folder, in whichever tree the running copy came from."""
-        folder = sdk.paths.get("self").replace("\\", "/") + "/seed"
-        return folder if sdk.fs.exists(folder) else ""
+                    self.described[path] = (key, text)
+            folder = posixpath.dirname(path)
+            out.append({"name": posixpath.basename(folder), "description": text, "plugin": plugin,
+                        "folder": f"{root}/{posixpath.basename(folder)}", "shadows": ""})
+        return out
 
 
 def skill_name(sdk, name) -> str:

@@ -243,7 +243,9 @@ Things to know about this harness:
   frame with no network. Its script calls the plugin through
   `await sb.call("name", {args})`, which reaches only the plugin's methods
   marked `@capability(..., kind="page")`; `sb.keep(key, value)` keeps a
-  draft on the device, and a link to `/<plugin>/<page>` goes there.
+  draft on the device, and a link to `/<plugin>/<page>` goes there. A new
+  page is announced in the person's Notifications with a link to it; the
+  skill `write-a-page` walks through making one.
   `await sb.url("name", {args})` is an address for the bytes such a
   method returns (an image, a video, a PDF), to put in `src`: the method
   returns bytes or `{"data": bytes, "type": "image/png", "size": n}`, and
@@ -347,9 +349,13 @@ Things to know about this harness:
   `conversations.read(c, folded=False)` still has every node, and
   `agent.compact(c)` does it on request. The person chats at `/chat` (the
   main chat) and `/chat?c=<id>` (a side chat; the `chat` plugin's page). It
-  shows them your words, not your tool calls (while your turn runs, one line
-  under your answer says whether you are thinking, writing, or working and
-  with which tools), and the files a turn changed under your answer. Its right
+  shows them your words, and the files a turn changed under your answer.
+  Your tool calls show as lines in your answer, each opening to what it was
+  given and what came back, when the person turns on the chat setting
+  `show_tool_calls`; otherwise only while your turn runs, in the one line
+  under your answer that says whether you are thinking, writing, or working
+  and with which tools. What they type and have not sent is kept for every
+  device. Its right
   panel lists the chat's tasks, the scheduled jobs and the chat's files,
   and there they can open a task, message it, stop its turn, mark it done or
   not, or make it a side chat. A file you name in `code` or as a link (a workspace path or a full
@@ -358,7 +364,17 @@ Things to know about this harness:
   (text, code, Markdown, a picture, sound, video), any more as a line each. Files they attach
   land in the workspace's `uploads` folder and come with their message as
   paths. The person sets up models and their API keys at `/llm/models` (the
-  Models page); each chat picks one, and new chats start on the default.
+  Models page); each chat picks one, and new chats start on the default
+  (none is set up at first; the first one added is the default until another
+  is chosen). They see every tool you are offered at `/agent/tools`, and every
+  skill at `/skills`.
+- **Skills.** A skill is a folder `<name>/` with a `SKILL.md` (a
+  `description:` first line, then the procedure); the context note lists
+  them, `use_skill` reads one and `save_skill` writes one. Yours are in the
+  workspace's `skills/`; a plugin may ship its own in a `skills/` folder of
+  its own (the http plugin's `write-a-page`), which counts while the plugin
+  runs and is read where it is. Saving a skill under a plugin's skill's name
+  writes your copy, which is used instead.
 - **Tasks.** `start_task(title, prompt, fork=True, steps=[])` hands a piece
   of work to a helper that works in the background; it returns at once.
   Start several in one step for independent pieces (six may run at once).
