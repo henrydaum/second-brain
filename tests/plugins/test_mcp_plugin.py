@@ -6,11 +6,14 @@ server is started in the background by the tool list, gets its API key through e
 when it pings, lets go of a call that is stopped, is started again after it exits, and ends when
 the plugin stops.
 """
+import base64
+import hashlib
 import json
 import sys
 import textwrap
 import threading
 import time
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -80,13 +83,53 @@ STOPPER = textwrap.dedent('''
 ''')
 
 
+OAUTH = {"valid": set(), "forms": []}           # the access tokens /secure/mcp takes; the token requests made
+
+
 class Handler(BaseHTTPRequestHandler):
-    """A Streamable HTTP server with one tool, echo, and a session."""
+    """A Streamable HTTP server with one tool, echo, and a session; at /secure/mcp the same behind a sign-in,
+    with the documents that say where it is, a registration endpoint and a token endpoint."""
     def log_message(self, *args):
         pass
 
+    def send(self, status, data, headers=None):
+        body = json.dumps(data).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        base = f"http://127.0.0.1:{self.server.server_address[1]}"
+        docs = {"/.well-known/oauth-protected-resource/secure/mcp":
+                    {"resource": f"{base}/secure/mcp", "authorization_servers": [base], "scopes_supported": ["files:read"]},
+                "/.well-known/oauth-authorization-server":
+                    {"issuer": base, "authorization_endpoint": f"{base}/authorize", "token_endpoint": f"{base}/token",
+                     "registration_endpoint": f"{base}/register"}}
+        self.send(200, docs[self.path]) if self.path in docs else self.send(404, {})
+
     def do_POST(self):
-        m = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
+        base = f"http://127.0.0.1:{self.server.server_address[1]}"
+        raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        if self.path == "/register":
+            return self.send(201, {"client_id": "reg-1", **json.loads(raw)})
+        if self.path == "/token":
+            form = dict(urllib.parse.parse_qsl(raw.decode()))
+            OAUTH["forms"].append(form)
+            if form.get("grant_type") == "authorization_code" and form.get("code") == "c1":
+                OAUTH["valid"].add("a1")
+                return self.send(200, {"access_token": "a1", "refresh_token": "r1", "expires_in": 3600})
+            if form.get("grant_type") == "refresh_token" and form.get("refresh_token") == "r1":
+                OAUTH["valid"].add("a2")
+                return self.send(200, {"access_token": "a2", "expires_in": 3600})
+            return self.send(400, {"error": "invalid_grant"})
+        if self.path == "/secure/mcp" and self.headers.get("Authorization", "")[7:] not in OAUTH["valid"]:
+            return self.send(401, {}, {"WWW-Authenticate": f'Bearer resource_metadata='
+                                                           f'"{base}/.well-known/oauth-protected-resource/secure/mcp"'})
+        m = json.loads(raw)
         if "id" not in m:
             self.send_response(202)
             self.end_headers()
@@ -97,6 +140,8 @@ class Handler(BaseHTTPRequestHandler):
         if m["method"] == "tools/call":
             ok = self.headers.get("Mcp-Session-Id") == "s1"
             result = {"content": [{"type": "text", "text": m["params"]["arguments"]["text"] if ok else "no session"}]}
+            if m["params"]["arguments"]["text"] == "a picture":
+                result["content"].append({"type": "image", "mimeType": "image/png", "data": "iVBORw=="})
         body = json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": result}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -118,10 +163,18 @@ def life(tmp_path, logfile, monkeypatch):
     (paths.WORKSPACE.path / "plugins").mkdir(parents=True, exist_ok=True)
     (paths.WORKSPACE.path / "plugins" / "stopper.py").write_text(STOPPER)
     monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
+    base = f"http://127.0.0.1:{http.server_address[1]}"
+    OAUTH["valid"].clear()
+    OAUTH["forms"].clear()
     store.write("settings", {"kernel.approval_mode": "yolo",
                              "mcp.servers": {"local": {"command": [sys.executable, "-u", str(script)]},
-                                             "web": {"url": f"http://127.0.0.1:{http.server_address[1]}/mcp"}},
-                             "mcp.secret_env": {"local": {"FAKE_KEY": "!"}}})
+                                             "web": {"url": f"{base}/mcp"},
+                                             "secure": {"url": f"{base}/secure/mcp"},
+                                             "mine": {"url": f"{base}/secure/mcp", "client": "uploaded"}},
+                             "mcp.secret_env": {"local": {"FAKE_KEY": "!"}},
+                             "mcp.secret_oauth": {"uploaded": {"installed": {
+                                 "client_id": "file-id", "client_secret": "file-secret-123",
+                                 "auth_uri": f"{base}/authorize", "token_uri": f"{base}/token"}}}})
     life = Lifecycle(Dispatcher())
     life.start()
     yield life
@@ -145,7 +198,47 @@ def test_both_kinds_of_server_list_and_call_their_tools(life):
         time.sleep(0.1)
     assert {"mcp__local__echo", "mcp__local__quit", "mcp__web__echo"} <= listed(life)
     assert tools(life, "mcp__web__echo", text="over http") == "over http"     # the session was kept
+    shown = tools(life, "mcp__web__echo", text="a picture")                    # an image is attached for the model
+    assert shown["text"].startswith("a picture\n[image image/png") and len(shown["attachments"]) == 1
+    assert shown["attachments"][0].endswith(".png") and open(shown["attachments"][0], "rb").read() == b"\x89PNG"
     assert tools(life, "mcp__local__echo", text="hi") == "hi!"                # ping answered, key passed on
+
+
+def mcp(life, args):
+    return life.dispatcher.dispatch(Chain("user"), "mcp.mcp", [], {"args": args})
+
+
+def test_signing_in_to_a_server_and_renewing_its_token(life):
+    assert "mcp__secure__echo" not in listed(life)
+    assert "secure: needs you to sign in: /mcp sign-in secure" in mcp(life, "")
+    link = next(line for line in mcp(life, "sign-in secure").splitlines() if line.startswith("http"))
+    asked = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(link).query))
+    base = link.split("/authorize")[0]                                         # found from the 401's documents
+    assert link.startswith(f"{base}/authorize?") and asked["client_id"] == "reg-1"     # registered on the spot
+    assert asked["scope"] == "files:read" and asked["resource"] == f"{base}/secure/mcp"
+    assert asked["redirect_uri"].endswith("/mcp/signed-in") and asked["code_challenge_method"] == "S256"
+    back = f"{asked['redirect_uri']}?code=c1&state={asked['state']}"           # the address pasted back
+    assert mcp(life, f"sign-in {back}").startswith("Signed in to secure.")
+    traded = OAUTH["forms"][-1]
+    assert traded["client_id"] == "reg-1" and traded["redirect_uri"] == asked["redirect_uri"]
+    assert base64.urlsafe_b64encode(hashlib.sha256(traded["code_verifier"].encode()).digest()).rstrip(b"=").decode() \
+        == asked["code_challenge"]                                             # PKCE: the verifier fits the challenge
+    with pytest.raises(Failed) as twice:
+        mcp(life, f"sign-in {back}")                                           # a link finishes once
+    assert twice.value.code == "not_found"
+    assert "mcp__secure__echo" in listed(life)
+    assert tools(life, "mcp__secure__echo", text="hi") == "hi"
+    OAUTH["valid"].discard("a1")                                               # refused now: renewed, and sent again
+    assert tools(life, "mcp__secure__echo", text="again") == "again"
+    assert OAUTH["forms"][-1]["grant_type"] == "refresh_token" and OAUTH["forms"][-1]["refresh_token"] == "r1"
+    assert "secure: reachable, signed in" in mcp(life, "")
+    # an uploaded client signs in as itself, at its own endpoints: nothing is registered
+    link = next(line for line in mcp(life, "sign-in mine").splitlines() if line.startswith("http"))
+    assert dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(link).query))["client_id"] == "file-id"
+    assert mcp(life, "sign-out secure") == "Signed out of secure."
+    with pytest.raises(Failed) as gone:
+        tools(life, "mcp__secure__echo", text="no")
+    assert gone.value.code == "sign_in"
 
 
 def test_a_stdio_server_that_exits_is_started_again_and_ends_with_the_plugin(life):

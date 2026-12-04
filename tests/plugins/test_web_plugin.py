@@ -97,8 +97,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, '{"name":"tomato","colors":["red","yellow"]}', "application/json")
         if url.path == "/notes.txt":
             return self.reply(200, "line one\n  line two\n", "text/plain")
-        if url.path == "/report.pdf":
+        if url.path in ("/report.pdf", "/report"):
             return self.reply(200, b"%PDF-1.7" + bytes(range(256)) * 40, "application/pdf")
+        if url.path == "/login.png":
+            return self.reply(200, "<html><body><h1>Sign in first</h1></body></html>", "text/html")
         if url.path == "/gone":
             return self.reply(404, "<html><title>Not here</title><p>No such page.</p></html>", "text/html")
         if url.path == "/long":
@@ -186,8 +188,12 @@ def test_fetch_url_answers_each_kind_of_page_readably(life, server):
           ]
         }""")
     assert tool(life, "web.fetch_url", url=f"{server}/notes.txt") == "line one\n  line two"
-    pdf = tool(life, "web.fetch_url", url=f"{server}/report.pdf")
+    pdf = tool(life, "web.fetch_url", url=f"{server}/report")                    # no .pdf in the address: named
     assert "application/pdf (10.0 KB)" in pdf and "not text" in pdf
+    pdf = tool(life, "web.fetch_url", url=f"{server}/report.pdf")                # .pdf: attached for the model
+    assert pdf["text"].startswith(f"{server}/report.pdf is application/pdf (10.0 KB). It is attached")
+    assert open(pdf["attachments"][0], "rb").read(8) == b"%PDF-1.7"
+    assert "# Sign in first" in tool(life, "web.fetch_url", url=f"{server}/login.png")   # a page after all
     missing = tool(life, "web.fetch_url", url=f"{server}/gone")
     assert "HTTP 404 (not found)" in missing and "No such page." in missing
 

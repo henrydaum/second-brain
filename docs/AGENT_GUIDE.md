@@ -365,7 +365,9 @@ Things to know about this harness:
   land in the workspace's `uploads` folder and come with their message as
   paths; images (png, jpg, gif, webp), PDFs and audio (wav, mp3) are also
   shown to you, when the model in use takes them. To look at such a file
-  yourself, read it with `read_file`: it is attached to the answer. A
+  yourself, read it with `read_file`: it is attached to the answer
+  (`fetch_url` attaches an address ending in one of those types, and an
+  MCP tool's pictures come attached too). A
   `[not shown to you: ...]` note says when one was not (too large, gone,
   or a model that takes no files); work on it with a script then. The person sets up models and their API keys at `/llm/models` (the
   Models page); each chat picks one, and new chats start on the default
@@ -496,7 +498,7 @@ The full reference, with every parameter, is **docs/SDK.md**. In short:
 | `sdk.dialog` | ask, approve, check | ask the person something: `ask(title, body, schema={"type": "string"})`, the schema as a setting's (§8) → the answer, or None if they closed it; it waits until answered, with no time limit; `approve(reason)` → True/False, answered as the approval mode says; `check(dialog, answer)` (for a front end) → "" if it fits, else what is wrong |
 | `sdk.app` | shutdown, restart | always asks |
 | any plugin's capability | `sdk.<capability>.<method>(...)` | `sdk.available()` lists what can be called right now |
-| an MCP server's tools | `mcp__<server>__<tool>` | the bundled `mcp` plugin offers the tools of the servers in `mcp.servers` (over HTTP, or a program it starts) to the agent by that name; each server/tool pair asks the person once. They are for the model to call, not for plugin code; a plugin calls one through `sdk.kinds.call("toolbox", "mcp.tools", {"name": ..., "args": {...}})` |
+| an MCP server's tools | `mcp__<server>__<tool>` | the bundled `mcp` plugin offers the tools of the servers in `mcp.servers` (over HTTP, or a program it starts) to the agent by that name; each server/tool pair asks the person once. A server that needs the person to sign in offers no tools until they do (`/mcp sign-in <server>`). They are for the model to call, not for plugin code; a plugin calls one through `sdk.kinds.call("toolbox", "mcp.tools", {"name": ..., "args": {...}})` |
 
 Write every call out in full, `sdk.fs.read(...)`. Don't keep `sdk.fs` in a
 variable or build method names at run time: the kernel reads your code to see
