@@ -2,8 +2,8 @@
 
 /chat is the main chat and /chat?c=<id> any chat. The page (pages/index) reads and acts through this plugin's
 members of the kind "page", which pass on to the agent (say, stop), the conversations, and, when they run,
-subagents (tasks), file_tracker (the files a chat touched), llm (the model picker), approvals (the mode picker)
-and timekeeper (scheduled jobs). What a chat shows is worked out from its nodes in view.py.
+subagents (tasks), file_tracker (the files a chat touched), llm (the model picker), approvals (the mode picker),
+timekeeper (scheduled jobs) and viewer (a file the agent shows in its answer, drawn by the kit's file.js). What a chat shows is worked out from its nodes in view.py.
 
 It is a front end too: it follows conversations for its page, so a chat open there raises no notice when its
 turn ends. The notices themselves are shown by the other front ends. It hears every change to a conversation
@@ -305,6 +305,23 @@ class Chat(Plugin):
     def choose_mode(self, sdk, name: str) -> str:
         """Choose the approval mode for everything (approvals.set_mode): loosening it asks the person."""
         return sdk.approvals.set_mode(name)
+
+    # --- files, as the viewer plugin reads them (for the kit's file.js) -----------------------------------
+
+    @capability("chat", kind="page")
+    def view_describe(self, sdk, path: str) -> dict:
+        """What a file is, for a preview (viewer.describe)."""
+        return sdk.viewer.describe(path)
+
+    @capability("chat", kind="page")
+    def view_text(self, sdk, path: str, limit: int = 0) -> dict:
+        """A text file's text, or its start (viewer.text)."""
+        return sdk.viewer.text(path, limit)
+
+    @capability("chat", kind="page")
+    def view_file(self, sdk, path: str, offset: int = 0, length: int = 0) -> dict:
+        """A file's bytes, a window at a time, for sb.url (viewer.file)."""
+        return sdk.viewer.file(path, offset, length)
 
     # --- tasks and schedules (the subagents and timekeeper plugins) -----------------------------------
 

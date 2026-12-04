@@ -3,6 +3,9 @@
 Text and code (coloured), Markdown (drawn, or as its source), images, audio and video. Anything else gets its name,
 size and type, and a download. A folder is not shown: that is an explorer's job.
 
+Its page draws the file with the kit's /kit/v1/file.js, which any page may use to show a file the same way, reading
+it through these page members (describe, text, file): a page of another plugin reaches them through its own plugin.
+
 Its page is /viewer/view?path=<path>. Any page may open a file in it, with sb.open or as a popup with sb.panel:
 
     sb.panel("/viewer/view?path=" + encodeURIComponent(path))
@@ -71,10 +74,12 @@ class Viewer(Plugin):
                 "type": out["type"] or "text/plain"}
 
     @capability("viewer", kind="page")
-    def text(self, sdk, path: str) -> dict:
-        """A text file's text, up to 2 MiB of it: {text, size, cut}. cut is true when there was more."""
+    def text(self, sdk, path: str, limit: int = 0) -> dict:
+        """A text file's text, up to 2 MiB of it, or up to limit bytes (a preview's): {text, size, cut}. cut is true
+        when there was more."""
         size = sdk.fs.stat(path)["size"]
-        data = sdk.fs.read_bytes(path, 0, TEXT) if size else b""
+        want = min(int(limit), TEXT) if limit and int(limit) > 0 else TEXT
+        data = sdk.fs.read_bytes(path, 0, want) if size else b""
         cut = size > len(data)
         encoding = _encoding(data[:SNIFF], size > SNIFF) or "utf-8"
         text = codecs.getincrementaldecoder(encoding)(errors="replace").decode(data, final=not cut)

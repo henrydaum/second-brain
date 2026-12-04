@@ -295,3 +295,21 @@ button.sb-row-main:active:not(:disabled) { scale: none; }
 .sb-markdown img { height: auto; }
 .sb-md-table { margin: 0 0 0.75rem; overflow-x: auto; }
 .sb-md-image-wait { color: var(--sb-muted); }
+
+/* A file (file.js): a text fills the width and scrolls sideways in its own box; a picture is fitted, or at its own
+   size, over a checkerboard that shows where it is see-through; a short one (a preview) is kept small. */
+.sb-file .sb-code { margin: 0; font-size: var(--sb-text-sm); }
+.sb-picture { margin: 0; }
+.sb-picture img {
+  display: block; max-height: 80vh; margin: 0 auto; object-fit: contain; cursor: zoom-in;
+  background: repeating-conic-gradient(var(--sb-surface) 0 25%, var(--sb-bg) 0 50%) 0 0 / 16px 16px;
+}
+.sb-picture.sb-whole { overflow: auto; }
+.sb-picture.sb-whole img { max-width: none; max-height: none; cursor: zoom-out; }
+.sb-picture figcaption { margin-top: 0.5rem; text-align: center; color: var(--sb-muted); font-size: var(--sb-text-xs); }
+.sb-file audio { display: block; width: 100%; }
+.sb-file video { display: block; max-width: 100%; max-height: 80vh; margin: 0 auto; background: #000; }
+.sb-file.sb-short .sb-picture img { max-height: 20rem; margin: 0; cursor: default; }
+.sb-file.sb-short video { max-height: 20rem; margin: 0; }
+.sb-file.sb-short.sb-file-markdown { max-height: 20rem; overflow: hidden; mask-image: linear-gradient(#000 75%, transparent); }
+.sb-file-more, .sb-file-about { margin: 0.25rem 0 0; color: var(--sb-muted); font-size: var(--sb-text-xs); }

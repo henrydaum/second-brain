@@ -3,7 +3,8 @@
 // Three zones. The centre is the open chat and nothing else: no header, the messages, and the box to write in, which
 // sits in the middle under the logo while the chat is empty. The left panel lists the chats; the right one holds the
 // chat's tasks, the scheduled jobs and the chat's files. On a wide screen the panels are columns, each folded away
-// with the button in its header (and back with the one at the centre's corner), kept with sb.keep. Narrower than
+// with the button in its header (and back with the one at the centre's corner), and made wider or narrower by
+// dragging its inner edge (Handle); both kept with sb.keep. Narrower than
 // 70rem the right panel is a sheet over the centre; on a phone both are. Bubbles and the composer are rounded (the
 // kit's Round look, data-look="round"); everything else is Blocky.
 //
@@ -11,7 +12,7 @@
 // words come through its follow stream (chat.js).
 
 import { html, mount, useState, useEffect, useRef, useKept, useAddress, useCrumbs } from "/kit/v1/ui.js";
-import { useConversation, Messages, Composer, listen } from "./chat.js";
+import { useConversation, Messages, Composer, Latest, useEnd, listen } from "./chat.js";
 import { LeftPanel, RightPanel } from "./panels.js";
 
 const PHONE = matchMedia("(max-width: 47.99rem)");        // both panels are sheets
@@ -35,6 +36,9 @@ function App() {
   const narrow = useMedia(NARROW);
   const [left, setLeft] = useKept("left", true);           // the columns, on a wide screen
   const [right, setRight] = useKept("right", true);
+  const [leftWidth, setLeftWidth] = useKept("left-width", 0);   // px a column was dragged to; 0 for the usual
+  const [rightWidth, setRightWidth] = useKept("right-width", 0);
+  const [dragging, setDragging] = useState(null);           // {side, px} while a column's edge is dragged
   const [sheet, setSheet] = useState("");                  // "left" or "right": the sheet open over the centre
   const [tab, setTab] = useKept("tab", "tasks");
   const [peek, setPeek] = useState(null);                  // the answer whose files are hovered
@@ -94,12 +98,19 @@ function App() {
     aria-label=${`Hide the ${side} panel`} title=${`Hide the ${side} panel`}
     onClick=${() => (side === "left" ? showLeft(false) : showRight(false))}>${isSheet ? "x" : side === "left" ? "<<" : ">>"}</button>`;
 
+  const width = (side) => (dragging && dragging.side === side ? dragging.px : side === "left" ? leftWidth : rightWidth);
   const panel = (side, isSheet, shown, body) => html`<aside class=${`side ${side}${isSheet ? " sheet" : ""}${shown ? " open" : ""}`}
       aria-label=${side === "left" ? "Chats" : "Tasks, schedules and files"} hidden=${!isSheet && !shown} inert=${isSheet && !shown}>
     ${body}
+    ${isSheet ? null : html`<${Handle} side=${side} px=${width(side)} other=${width(side === "left" ? "right" : "left")}
+      drag=${(px) => setDragging(px === null ? null : { side, px })}
+      keep=${(px) => (side === "left" ? setLeftWidth(px) : setRightWidth(px))} />`}
   </aside>`;
+  const columns = {};
+  if (width("left")) columns["--lw"] = `${width("left")}px`;
+  if (width("right")) columns["--rw"] = `${width("right")}px`;
 
-  return html`<div class=${`chat-app${leftSheet || !left ? " left-shut" : ""}${rightSheet || !right ? " right-shut" : ""}`}>
+  return html`<div style=${columns} class=${`chat-app${dragging ? " dragging" : ""}${leftSheet || !left ? " left-shut" : ""}${rightSheet || !right ? " right-shut" : ""}`}>
     ${panel("left", leftSheet, leftShown, html`<${LeftPanel} chats=${chats} current=${id} go=${goChat} shut=${shut("left", leftSheet)} />`)}
     ${id ? html`<${Centre} key=${id} id=${id} main=${id === mainId} tasks=${tasks} onTask=${openTask} onFiles=${onFiles}
         gone=${() => goChat("")} setFiles=${setFiles} leftShown=${leftShown} rightShown=${rightShown} showLeft=${showLeft} showRight=${showRight}
@@ -113,37 +124,78 @@ function App() {
   </div>`;
 }
 
+// The edge of a side column, dragged to make it wider or narrower (within LIMITS, and leaving the centre CENTRE_MIN);
+// double-click it, or Home, for the usual width again; the arrow keys move it too. px: its width now (0: the usual);
+// other: the other column's; drag(px) while it moves (null when it stops); keep(px) when it stops.
+const LIMITS = { left: [192, 448], right: [288, 768] };     // px, at least and at most
+const USUAL = { left: 272, right: 384 };                    // 17rem and 24rem, as style.css has them
+const CENTRE_MIN = 360;
+
+function Handle({ side, px, other, drag, keep }) {
+  const clamp = (want) => {
+    const [least, most] = LIMITS[side];
+    const room = window.innerWidth - (other || USUAL[side === "left" ? "right" : "left"]) - CENTRE_MIN;
+    return Math.round(Math.max(least, Math.min(want, most, room)));
+  };
+  const start = (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const handle = e.currentTarget;
+    const column = handle.parentElement.getBoundingClientRect();
+    handle.setPointerCapture(e.pointerId);
+    let last = px || USUAL[side];
+    const move = (m) => { last = clamp(side === "left" ? m.clientX - column.left : column.right - m.clientX); drag(last); };
+    const stop = () => {
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", stop);
+      handle.removeEventListener("pointercancel", stop);
+      drag(null);
+      keep(last);
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", stop);
+    handle.addEventListener("pointercancel", stop);
+  };
+  const key = (e) => {
+    const step = e.shiftKey ? 64 : 16, now = px || USUAL[side];
+    const wider = side === "left" ? "ArrowRight" : "ArrowLeft", narrower = side === "left" ? "ArrowLeft" : "ArrowRight";
+    if (e.key === wider) keep(clamp(now + step));
+    else if (e.key === narrower) keep(clamp(now - step));
+    else if (e.key === "Home") keep(0);
+    else return;
+    e.preventDefault();
+  };
+  return html`<div class=${`handle ${side}`} role="separator" aria-orientation="vertical" tabindex="0"
+    aria-label=${`Width of the ${side === "left" ? "chats" : "tasks"} panel`} aria-valuenow=${px || USUAL[side]}
+    aria-valuemin=${LIMITS[side][0]} aria-valuemax=${LIMITS[side][1]}
+    title="Drag to widen or narrow; double-click for the usual width"
+    onPointerDown=${start} onDblClick=${() => keep(0)} onKeyDown=${key}></div>`;
+}
+
 function Centre({ id, main, tasks, onTask, onFiles, gone, setFiles, leftShown, rightShown, showLeft, showRight, working }) {
   const conv = useConversation(id, { onGone: gone });
   const scroller = useRef(null);
-  const atEnd = useRef(true);
   const { data } = conv;
+  const lastItem = conv.items.length ? conv.items[conv.items.length - 1].id : "";
+  const end = useEnd(scroller, id, [lastItem, conv.live, conv.sent, data && data.running]);
   useCrumbs(data ? [main ? "Main chat" : data.title] : []);
   useEffect(() => {
     if (data) setFiles(data.files);
   }, [data]);
-  useEffect(() => { atEnd.current = true; }, [id]);
-  useEffect(() => {                                        // keep to the end while the person is there
-    const el = scroller.current;
-    if (el && atEnd.current) el.scrollTop = el.scrollHeight;
-  }, [conv.items.length, conv.live, conv.sent, data && data.running]);
-  const scrolled = () => {
-    const el = scroller.current;
-    atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-  };
   const empty = data && !conv.items.length && !data.running && !conv.sent;
 
   return html`<section class="centre" aria-label=${main ? "Main chat" : data ? data.title : "Chat"}>
     ${leftShown ? null : html`<button type="button" class="corner left" onClick=${() => showLeft(true)} title="Show the chats">[ chats ]</button>`}
     ${rightShown ? null : html`<button type="button" class="corner right" onClick=${() => showRight(true)} title="Show tasks, schedules and files">[ tasks${working ? ` ${working}` : ""} ]</button>`}
-    <div class=${`scroll${empty ? " empty" : ""}`} ref=${scroller} onScroll=${scrolled} data-look="round">
+    <div class=${`scroll${empty ? " empty" : ""}`} ref=${scroller} onScroll=${end.onScroll} data-look="round">
       ${conv.error ? html`<p class="problem pad">${conv.error.message}</p>` : null}
       ${!data ? html`<div class="loading"><span class="sb-spinner" aria-label="Loading"></span></div>`
         : empty ? html`<div class="hello"><div class="logotype" role="img" aria-label="Second Brain"></div></div>`
         : html`<${Messages} conv=${conv} tasks=${tasks} onTask=${onTask} onFiles=${onFiles} scroller=${scroller} />`}
       <div class="dock">
+        <${Latest} end=${end} />
         <${Composer} conversation=${id} running=${data && data.running} autofocus
-          onSent=${() => { atEnd.current = true; conv.setSent(true); }} />
+          onSent=${() => { end.stick(); conv.setSent(true); }} />
       </div>
     </div>
   </section>`;

@@ -1,27 +1,7 @@
-/* The file viewer's own look, on the kit's. */
+/* The file viewer's own look, on the kit's (the file itself is drawn by /kit/v1/file.js, in ui.css). */
 
 /* A file's name keeps its case, even in Blocky's capital headings: README.md is not README.MD. */
 .sb-header h1 { text-transform: none; overflow-wrap: anywhere; }
 .sb-header { flex-wrap: wrap; }
 .sb-subtitle .where { display: block; overflow-wrap: anywhere; color: inherit; text-decoration: none; }
 .sb-subtitle a.where:hover { text-decoration: underline; }
-
-/* A text file fills the width, and scrolls sideways inside its own box rather than the page. */
-.file-text { margin: 0; font-size: var(--sb-text-sm); }
-
-/* A picture: fitted to the page, or at its own size; a checkerboard shows where it is see-through. */
-.picture { margin: 0; }
-.picture img {
-  display: block;
-  max-height: 80vh;
-  margin: 0 auto;
-  object-fit: contain;
-  cursor: zoom-in;
-  background: repeating-conic-gradient(var(--sb-surface) 0 25%, var(--sb-bg) 0 50%) 0 0 / 16px 16px;
-}
-.picture.whole { overflow: auto; }
-.picture.whole img { max-width: none; max-height: none; cursor: zoom-out; }
-.picture figcaption { margin-top: 0.5rem; text-align: center; color: var(--sb-muted); font-size: var(--sb-text-xs); }
-
-audio { width: 100%; }
-video { display: block; max-height: 80vh; margin: 0 auto; background: #000; }

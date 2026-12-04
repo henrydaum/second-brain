@@ -9,31 +9,41 @@ button { font: inherit; color: inherit; }
 
 /* The page's own buttons start from nothing: not the kit's filled, padded, centred button. Each rule below sets
    what its button needs. */
-.text-btn, .row, .chat-row, .chat-open, .file-name, .file-folder, .line, .earlier, .corner, .tool, .send, .files-btn, .deck-key,
+.text-btn, .row, .chat-row, .chat-open, .file-name, .file-folder, .line, .earlier, .corner, .tool, .send, .files-btn, .deck-key, .thumb, .latest, .plan-line,
 .chip, .chip > button, .pop-menu > button, .scheduled-head, .tabs > button {
   min-height: 0; padding: 0; gap: 0; border-radius: 0; font-size: inherit; font-weight: inherit;
   justify-content: flex-start; align-items: center; text-align: left;
 }
 
 .chat-app {
-  --l: 17rem;                          /* the left panel */
-  --r: 24rem;                          /* the right panel */
+  --l: var(--lw, 17rem);               /* the left panel (--lw: as its edge was dragged) */
+  --r: var(--rw, 24rem);               /* the right panel */
   --column: 44rem;                     /* the chat's reading width */
   --mono: var(--sb-font-mono);
   display: grid;
   grid-template-columns: var(--l) minmax(0, 1fr) var(--r);
   height: 100dvh;
+  transition: grid-template-columns var(--sb-motion-enter) var(--sb-ease);
 }
+.chat-app.dragging { transition: none; user-select: none; cursor: col-resize; }
 .chat-app.left-shut { --l: 0rem; }
 .chat-app.right-shut { --r: 0rem; }
 
 /* --- the side panels --------------------------------------------------------------------------------------- */
 
-.side { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--sb-bg); font-family: var(--mono); font-size: var(--sb-text-sm); }
+.side { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--sb-bg); font-family: var(--mono); font-size: var(--sb-text-sm); }
 .side.left { grid-column: 1; border-right: 1px solid var(--sb-line); }
 .side.right { grid-column: 3; border-left: 1px solid var(--sb-line); }
 .side[hidden] { display: none; }
 .centre { grid-column: 2; }
+
+/* a side column's inner edge: dragged to widen or narrow it; a line shows on hover, while dragged and with focus */
+.handle { position: absolute; z-index: 3; top: 0; bottom: 0; width: 0.5rem; cursor: col-resize; touch-action: none; }
+.handle.left { right: -0.25rem; }
+.handle.right { left: -0.25rem; }
+.handle::after { content: ""; position: absolute; top: 0; bottom: 0; left: calc(50% - 1px); width: 2px; background: transparent; transition: background var(--sb-motion-control) var(--sb-ease); }
+.handle:hover::after, .handle:focus-visible::after, .dragging .handle::after { background: var(--sb-fg); }
+.handle:focus-visible { outline: none; }
 
 .side.sheet {
   position: fixed; z-index: 3; top: 0; bottom: 0;
@@ -44,7 +54,7 @@ button { font: inherit; color: inherit; }
 .side.right.sheet { right: 0; width: min(26rem, 92vw); transform: translateX(100%); }
 .side.sheet.open { visibility: visible; transform: none; transition: transform var(--sb-motion-enter) var(--sb-ease); }
 .scrim { position: fixed; z-index: 2; inset: 0; background: rgb(0 0 0 / 40%); }
-@media (prefers-reduced-motion: reduce) { .side.sheet, .side.sheet.open { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .chat-app, .side.sheet, .side.sheet.open { transition: none; } }
 
 .panel-body { display: flex; flex-direction: column; min-height: 0; flex: 1; overflow-y: auto; }
 .panel-head {
@@ -131,13 +141,26 @@ button.row:hover, button.row:focus-visible, .rows > li.open > .row { background:
 /* a task opened in the panel */
 .task-view { display: flex; flex-direction: column; min-height: 0; flex: 1; }
 .task-view > .panel-head { position: static; }
-.task-head { padding: 0.75rem 0.75rem 0.5rem; border-bottom: 1px solid var(--sb-line); }
-.task-head h2 { margin: 0 0 0.25rem; font-size: var(--sb-text-sm); font-weight: 600; }
-.task-state { margin: 0; font-size: var(--sb-text-xs); color: var(--sb-muted); }
+.task-back { display: flex; gap: 1ch; flex: 1; min-width: 0; margin-left: -0.375rem; color: var(--sb-fg); font-size: var(--sb-text-sm); }
+.task-back .num { flex: none; color: var(--sb-muted); }
+.task-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.task-bar { display: flex; align-items: center; gap: 0.625rem; padding: 0.5rem 0.5rem 0.5rem 0.75rem; border-bottom: 1px solid var(--sb-line); }
+.task-bar .deck { margin: 0; }
+.task-state { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--sb-text-xs); color: var(--sb-muted); }
+.task-plan { border-bottom: 1px solid var(--sb-line); }
+.plan-line {
+  display: flex; align-items: center; gap: 1ch; width: 100%; padding: 0.375rem 0.75rem; border: 0; background: none; cursor: pointer;
+  font-family: var(--mono); font-size: var(--sb-text-xs); color: var(--sb-muted); text-align: left;
+}
+.plan-line:hover, .plan-line:focus-visible { color: var(--sb-fg); background: var(--sb-surface); }
+.plan-now { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sb-fg); }
+.task-plan .plan { margin: 0; padding: 0 0.75rem 0.5rem; }
 .plan { list-style: none; margin: 0.5rem 0 0; padding: 0; font-size: var(--sb-text-xs); color: var(--sb-muted); }
 .plan li { white-space: pre-wrap; }
 .plan li.doing { color: var(--sb-fg); }
 .task-acts { display: flex; flex-wrap: wrap; gap: 0.25rem; margin: 0.5rem -0.375rem 0; align-items: center; }
+.pop.below .pop-menu { bottom: auto; top: calc(100% + 0.25rem); }
+.pop.right .pop-menu { left: auto; right: 0; min-width: 15rem; }
 .deck { display: inline-flex; margin: 0 0.5rem 0 0.375rem; }
 .deck-key {
   display: grid; place-items: center; width: 2rem; height: 1.75rem; padding: 0; margin-left: -1px;
@@ -151,7 +174,7 @@ button.row:hover, button.row:focus-visible, .rows > li.open > .row { background:
 .task-acts .ask { font-size: var(--sb-text-xs); color: var(--sb-bad); padding-left: 0.375rem; }
 .task-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0.75rem 0.75rem 0; }
 .task-scroll .messages { gap: 1rem; }
-.task-composer { padding: 0.5rem 0.75rem 0.75rem; }
+.task-composer { position: relative; padding: 0.5rem 0.75rem 0.75rem; }
 
 /* jobs */
 .job { padding: 0 0.75rem 0.75rem; background: var(--sb-surface); }
@@ -223,6 +246,27 @@ button.row:hover, button.row:focus-visible, .rows > li.open > .row { background:
 .msg.agent code.file-ref { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 0.2em; }
 .msg.agent code.file-ref:hover { text-decoration-style: solid; }
 .end { margin: 0.5rem 0 0; font-family: var(--mono); font-size: var(--sb-text-xs); color: var(--sb-muted); }
+/* a file the agent shows: its answer's first in a square frame (Blocky, inside the round column), any more one line */
+.msg.agent > .shown, .msg.agent > .shown-line { margin: 0.75rem 0; }
+.msg.agent > .shown:first-child, .msg.agent > .shown-line:first-child { margin-top: 0; }
+.shown { border: 1px solid var(--sb-line); border-radius: 0; background: var(--sb-bg); overflow: hidden; }
+.shown-head {
+  display: flex; align-items: center; gap: 0.75rem; padding: 0.25rem 0.375rem 0.25rem 0.625rem;
+  border-bottom: 1px solid var(--sb-line); font-family: var(--mono); font-size: var(--sb-text-xs);
+}
+.shown-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.shown-body { padding: 0.625rem; }
+.shown-body.sb-file-text, .shown-body.sb-file-audio { padding: 0; }
+.shown-body.sb-file-text .sb-code { border: 0; border-radius: 0; }
+.shown-body.sb-file-text .sb-file-more { padding: 0 0.625rem 0.5rem; }
+.shown-body .sb-picture img { margin: 0 auto; }
+.shown-gone { margin: 0; padding: 0.625rem; font-family: var(--mono); font-size: var(--sb-text-xs); color: var(--sb-muted); }
+.line.shown-line .glyph { width: auto; margin-right: 1ch; }
+
+/* the person's pictures, small, in their message */
+.thumb { padding: 0; border: 0; background: none; cursor: zoom-in; border-radius: 0.75rem; overflow: hidden; }
+.thumb img { display: block; max-height: 8rem; max-width: 12rem; object-fit: cover; }
+
 /* what the agent is doing, at the foot of its answer while the turn runs */
 .activity {
   display: flex; align-items: center; gap: 0.5rem; min-height: 1.75rem; margin-top: 0.25rem;
@@ -271,7 +315,14 @@ button.line:hover, button.line:focus-visible { color: var(--sb-fg); }
 .scheduled > .sb-markdown { padding-bottom: 0.75rem; line-height: var(--sb-leading); }
 
 .brief { border-left: 2px solid var(--sb-line); padding-left: 0.75rem; font-size: var(--sb-text-sm); }
-.brief > summary { cursor: pointer; font-family: var(--mono); font-size: var(--sb-text-xs); color: var(--sb-muted); text-transform: uppercase; letter-spacing: 0.06em; }
+.brief > summary { display: flex; gap: 1ch; cursor: pointer; font-family: var(--mono); font-size: var(--sb-text-xs); color: var(--sb-muted); }
+.brief > summary { list-style: none; }
+.brief > summary::-webkit-details-marker { display: none; }
+.brief > summary::before { content: "+"; flex: none; }
+.brief[open] > summary::before { content: "-"; }
+.brief-who { flex: none; text-transform: uppercase; letter-spacing: 0.06em; }
+.brief-gist { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.brief[open] .brief-gist { display: none; }
 .brief-text { margin-top: 0.375rem; white-space: pre-wrap; overflow-wrap: anywhere; line-height: var(--sb-leading); }
 
 /* the composer: rounded, the text above and the controls below, Send a circle in its corner */
@@ -282,6 +333,14 @@ button.line:hover, button.line:focus-visible { color: var(--sb-fg); }
   background: linear-gradient(to bottom, transparent, var(--sb-bg) 1.25rem);
 }
 .scroll.empty .dock { position: static; margin: 0 auto; background: none; }
+/* back to the end of a column scrolled up: a Blocky tag just above the composer */
+.latest {
+  position: absolute; z-index: 2; left: 50%; bottom: calc(100% + 0.5rem); translate: -50% 0;
+  padding: 0.25rem 0.625rem; border: 1px solid var(--sb-line); border-radius: 0; background: var(--sb-bg);
+  font-family: var(--mono); font-size: var(--sb-text-xs); color: var(--sb-muted); cursor: pointer; white-space: nowrap;
+}
+.latest:hover, .latest:focus-visible { color: var(--sb-fg); background: var(--sb-surface); }
+.latest.missed { color: var(--sb-fg); border-color: var(--sb-fg); }
 .composer {
   --edge: 0.625rem;
   display: flex; flex-direction: column;

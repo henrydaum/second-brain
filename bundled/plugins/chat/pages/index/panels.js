@@ -3,7 +3,7 @@
 // own transcript and a box to message it), the scheduled jobs (whose runs open the same way) and its files.
 
 import { html, useState, useEffect, useRef, Icon } from "/kit/v1/ui.js";
-import { useConversation, Messages, Composer, stateWord, plain, clock, ago, viewFile, openFolder } from "./chat.js";
+import { useConversation, Messages, Composer, Latest, Popover, useEnd, stateWord, plain, clock, ago, viewFile, openFolder } from "./chat.js";
 
 // --- the left panel: chats ---------------------------------------------------------------------------------
 
@@ -155,45 +155,60 @@ function Deck({ t, act }) {
       aria-pressed=${k.down} disabled=${!k.can} onClick=${k.does}>${glyph(k.name)}</button>`)}</span>`;
 }
 
+// A task in the panel: its name (back to the list) in the panel's head; one bar with pause, play and stop, its state
+// and a menu of what is rarely wanted; its plan in one line, opened on a click; then its transcript and a box to
+// message it.
 function TaskView({ id, back, tick, shut }) {
   const conv = useConversation(id, { onGone: back });
   const scroller = useRef(null);
   const [problem, setProblem] = useState("");
+  const [planOpen, setPlanOpen] = useState(false);
   const { data } = conv;
   useEffect(() => { if (tick) conv.reload(); }, [tick]);
-  useEffect(() => {                                              // keep to the end as it grows
-    const el = scroller.current;
-    if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 120) el.scrollTop = el.scrollHeight;
-  }, [conv.items.length, conv.live]);
-  useEffect(() => { const el = scroller.current; if (el) el.scrollTop = el.scrollHeight; }, [id, Boolean(data)]);
+  const lastItem = conv.items.length ? conv.items[conv.items.length - 1].id : "";
+  const end = useEnd(scroller, id, [lastItem, conv.live, Boolean(data)]);
   const act = (name) => sb.call(name, name === "halt" ? { conversation: id } : { task: id }).then(conv.reload, (e) => setProblem(e.message));
   const t = data && data.task;
   const state = t && t.state ? stateWord(t) : "";
+  const more = t ? [
+    t.state === "paused" && { name: "report_back", label: "Send back", detail: "Its last answer goes to the chat that started it." },
+    t.state === "stopped" && { name: "reopen_task", label: "Reopen", detail: "Open it again, paused, waiting for a message." },
+    t.state !== "running" && !t.scheduled && { name: "make_side_chat", label: "Make a side chat", detail: "It stops being a task and becomes a chat of its own." },
+  ].filter(Boolean) : [];
+  const plan = (t && t.plan) || [];
+  const done = plan.filter((s) => s.status === "done").length;
+  const now = plan.find((s) => s.status === "doing") || plan.find((s) => s.status !== "done");
   return html`<div class="task-view">
     <header class="panel-head">
-      <button type="button" class="text-btn" onClick=${back}>${"<"} back</button>
-      <span class="gap"></span>
+      <button type="button" class="text-btn task-back" onClick=${back} title="Back to the tasks">
+        <span>${"<"}</span>${t && t.number ? html`<span class="num">#${t.number}</span>` : null}<span class="task-title">${data ? data.title : ""}</span>
+      </button>
       ${shut}
     </header>
-    <div class="task-head">
-      <h2>${t && t.number ? html`<span class="num">#${t.number}</span> ` : null}${data ? data.title : ""}</h2>
-      ${t ? html`<p class="task-state"><span class=${`state ${t.state}`}>${state}</span>${t.why && t.why !== state && t.why !== "ready" ? ` (${t.why})` : ""}
-        ${t.scheduled ? " - a scheduled run" : ""}</p>` : null}
-      ${t && t.plan && t.plan.length ? html`<ul class="plan">${t.plan.map((s) => html`<li class=${s.status}>
+    ${t ? html`<div class="task-bar">
+      <${Deck} t=${t} act=${act} />
+      <span class="task-state"><span class=${`state ${t.state}`}>${state}</span>${t.why && t.why !== state && t.why !== "ready" ? ` (${t.why})` : ""}${t.scheduled ? ", scheduled" : ""}</span>
+      <span class="gap"></span>
+      ${more.length ? html`<${Popover} class="below right" trigger="text-btn" title="More" label="[...]">
+        ${(close) => more.map((m) => html`<button type="button" onClick=${() => { close(); const r = act(m.name); if (m.name === "make_side_chat") r.then(back); }}>
+          <span class="pick-name">${m.label}</span><span class="pick-detail">${m.detail}</span></button>`)}
+      <//>` : null}
+    </div>` : null}
+    ${plan.length ? html`<div class="task-plan">
+      <button type="button" class="plan-line" aria-expanded=${planOpen} onClick=${() => setPlanOpen(!planOpen)}>
+        <span>plan ${done}/${plan.length}</span>${now && !planOpen ? html`<span class="plan-now">${"> "}${now.text}</span>` : null}
+        <span class="gap"></span><span>${planOpen ? "-" : "+"}</span>
+      </button>
+      ${planOpen ? html`<ul class="plan">${plan.map((s) => html`<li class=${s.status}>
         ${s.status === "done" ? "[x]" : s.status === "doing" ? "[>]" : "[ ]"} ${s.text}</li>`)}</ul>` : null}
-      ${t ? html`<div class="task-acts">
-        <${Deck} t=${t} act=${act} />
-        ${t.state === "paused" ? html`<button type="button" class="text-btn" onClick=${() => act("report_back")} title="Send its last answer to the chat that started it">[ send back ]</button>` : null}
-        ${t.state === "stopped" ? html`<button type="button" class="text-btn" onClick=${() => act("reopen_task")} title="Open it again, paused">[ reopen ]</button>` : null}
-        ${t.state !== "running" && !t.scheduled ? html`<button type="button" class="text-btn" onClick=${() => act("make_side_chat").then(back)} title="Make it a side chat of its own">[ to side chat ]</button>` : null}
-      </div>` : null}
-      ${problem ? html`<p class="problem" role="alert" onClick=${() => setProblem("")}>${problem}</p>` : null}
-    </div>
-    <div class="task-scroll" ref=${scroller} data-look="round">
+    </div>` : null}
+    ${problem ? html`<p class="problem" role="alert" onClick=${() => setProblem("")}>${problem}</p>` : null}
+    <div class="task-scroll" ref=${scroller} onScroll=${end.onScroll} data-look="round">
       ${data ? html`<${Messages} conv=${conv} scroller=${scroller} />` : html`<p class="quiet pad"><span class="sb-spinner"></span></p>`}
     </div>
     <div class="task-composer" data-look="round">
-      <${Composer} conversation=${id} running=${data && data.running} small onSent=${() => conv.setSent(true)} />
+      <${Latest} end=${end} />
+      <${Composer} conversation=${id} running=${data && data.running} small onSent=${() => { end.stick(); conv.setSent(true); }} />
     </div>
   </div>`;
 }

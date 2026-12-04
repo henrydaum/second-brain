@@ -353,7 +353,9 @@ Things to know about this harness:
   panel lists the chat's tasks, the scheduled jobs and the chat's files,
   and there they can open a task, message it, pause, resume, stop or send it
   back. A file you name in `code` or as a link (a workspace path or a full
-  one) opens in the viewer. Files they attach
+  one) opens in the viewer. To show one, put `![what it is](path)` on a
+  line of its own: the first in an answer is drawn there as a preview
+  (text, code, Markdown, a picture, sound, video), any more as a line each. Files they attach
   land in the workspace's `uploads` folder and come with their message as
   paths. The person sets up models and their API keys at `/llm/models` (the
   Models page); each chat picks one, and new chats start on the default.

@@ -3,9 +3,14 @@
 // use these. The person's words are rounded bubbles; the agent's are plain text on the page; the rest (a task
 // started, a report, a summary line) is one quiet line of mono text. While the agent works, one line at the foot of
 // its answer says what it is doing (Activity): thinking, writing, working (with the tools it runs) or waiting.
+//
+// A file the agent shows, ![what it is](path) on a line of its own, is drawn there (Shown): the first in an answer as
+// a preview, by the kit's file.js reading through the viewer plugin; any more as one line each, so an answer stays
+// calm. The person's pictures show small in their message.
 
 import { html, useState, useEffect, useRef, useLayoutEffect, useCallback, Icon, icons } from "/kit/v1/ui.js";
 import { Markdown } from "/kit/v1/markdown.js";
+import { FileView, useFile, useFileUrl } from "/kit/v1/file.js";
 
 icons.mic = ["M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z", "M19 10v2a7 7 0 0 1-14 0v-2", "M12 19v3"];
 icons.shield = ["M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z", "m9 12 2 2 4-4"];
@@ -39,7 +44,8 @@ export function listen(name, args, onItem, onEnd) {
   return () => { open = false; it.return(); };
 }
 
-export const viewFile = (path) => sb.panel("/viewer/view?path=" + encodeURIComponent(path));
+const viewerAt = (path) => "/viewer/view?path=" + encodeURIComponent(path);
+export const viewFile = (path) => sb.panel(viewerAt(path));
 export const openFolder = (folder) => sb.panel("/explorer/browse?path=" + encodeURIComponent(folder));
 
 const pad = (n) => String(n).padStart(2, "0");
@@ -85,6 +91,33 @@ function linkedPath(href, files) {
   if (/^[a-z][a-z0-9+.-]*:/i.test(path) || path.startsWith("#")) return null;
   if (path.startsWith("/")) return known(files, path) ? path : null;
   return path;
+}
+
+// The viewer plugin's reading members, through this plugin's (view_describe, view_text, view_file), for file.js.
+const VIEWER = { call: (name, args) => sb.call(`view_${name}`, args), url: (path) => sb.url("view_file", { path }) };
+
+// A line that is only a file shown: ![what it is](path), with <path> or a "title" allowed.
+const SHOWN = /^ {0,3}!\[([^\]\n]*)\]\(\s*<?([^()<>\n]+?)>?(?:\s+"[^"\n]*")?\s*\)\s*$/;
+const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+
+// An answer's text cut at the lines that are only a file shown: [{text}] and [{shown: {alt, src}}], in order. A line
+// inside a fenced block of code is never one.
+function pieces(text) {
+  const out = [];
+  let fence = "", run = [];
+  const flush = () => {
+    if (run.join("").trim()) out.push({ text: run.join("\n") });
+    run = [];
+  };
+  for (const line of String(text).split("\n")) {
+    const f = line.match(FENCE);
+    const m = !fence && !f && line.match(SHOWN);
+    if (m) { flush(); out.push({ shown: { alt: m[1].trim(), src: m[2].trim() } }); continue; }
+    if (fence) { if (f && f[1][0] === fence[0] && f[1].length >= fence.length) fence = ""; } else if (f) fence = f[1];
+    run.push(line);
+  }
+  flush();
+  return out;
 }
 
 // --- reading a conversation -------------------------------------------------------------------------------
@@ -186,6 +219,55 @@ export function useConversation(id, { onGone } = {}) {
   return { data, items, more, live, writing, recent, error, sent, setSent, loadEarlier, reload: load, count };
 }
 
+// A column of messages kept at its end while the person is there. Scrolled up, they stay where they are, and Latest
+// offers the way back (saying so when something new came meanwhile). scroller: the element that scrolls; key: the
+// chat (a new one starts at its end); last: what changes when something lands at the end.
+// {away, missed, onScroll, jump, stick}: stick() keeps it at the end from now on (the person just sent something).
+export function useEnd(scroller, key, last) {
+  const atEnd = useRef(true);
+  const lastTop = useRef(0);
+  const [away, setAway] = useState(false);
+  const [missed, setMissed] = useState(false);
+  useEffect(() => { atEnd.current = true; setAway(false); setMissed(false); }, [key]);
+  useEffect(() => {                                              // what grows later (a picture loading) keeps it there
+    const el = scroller.current;
+    if (!el || typeof ResizeObserver === "undefined") return undefined;
+    const grew = new ResizeObserver(() => { if (atEnd.current) el.scrollTop = el.scrollHeight; });
+    for (const child of el.children) grew.observe(child);
+    return () => grew.disconnect();
+  }, [key, scroller.current && scroller.current.children.length]);
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    if (atEnd.current) el.scrollTop = el.scrollHeight;
+    else setMissed(true);
+  }, last);
+  const onScroll = () => {
+    const el = scroller.current;
+    const end = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    const moved = Math.abs(el.scrollTop - lastTop.current) > 1;    // the person scrolled, not the column grew
+    lastTop.current = el.scrollTop;
+    atEnd.current = moved ? end : atEnd.current || end;
+    setAway(!end);
+    if (end) setMissed(false);
+  };
+  const jump = () => {
+    const el = scroller.current;
+    atEnd.current = true;
+    setAway(false);
+    setMissed(false);
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  };
+  return { away, missed, onScroll, jump, stick: () => { atEnd.current = true; } };
+}
+
+// The way back to the end of a column scrolled up (useEnd).
+export function Latest({ end }) {
+  if (!end.away) return null;
+  return html`<button type="button" class=${`latest${end.missed ? " missed" : ""}`} onClick=${end.jump}
+    title="Back to the latest">${end.missed ? "[ v new below ]" : "[ v latest ]"}</button>`;
+}
+
 // --- the messages ----------------------------------------------------------------------------------------
 
 // A chat's items, drawn. tasks: the chat's tasks, for their state beside "Task 3 started" (and, once its turn is
@@ -219,9 +301,13 @@ export function Messages({ conv, tasks = [], onTask, onFiles, scroller }) {
     const a = e.target.closest("a[href]");
     if (a && a.getAttribute("href").startsWith("/viewer/view?")) { e.preventDefault(); sb.panel(a.getAttribute("href")); }
   };
-  const link = (href) => {
+  const resolve = (href) => {                                    // a file's path, or null for an address
     const path = linkedPath(href, files);
-    return path === null ? href : "/viewer/view?path=" + encodeURIComponent(known(files, path) || path);
+    return path === null ? null : known(files, path) || path;
+  };
+  const link = (href) => {
+    const path = resolve(href);
+    return path === null ? href : viewerAt(path);
   };
   const earlier = async () => {
     const el = scroller && scroller.current;
@@ -237,14 +323,15 @@ export function Messages({ conv, tasks = [], onTask, onFiles, scroller }) {
     : running || sent ? { calling: [] }                          // a turn about to begin (or begun, not yet read)
       : busyTasks ? { tasks: busyTasks } : null;                 // over, with tasks to come back
   const taskOf = (id) => tasks.find((t) => t.task === id);
+  const brief = items.find((i) => i.type === "user" && i.from !== "person");   // a task's own brief, folded
 
   return html`<div class="messages" ref=${box} onClick=${click}>
     ${more ? html`<button type="button" class="earlier" onClick=${earlier}>[ earlier messages ]</button>` : null}
     ${items.map((item) => {
       switch (item.type) {
-        case "user": return html`<${UserSaid} key=${item.id} item=${item} />`;
+        case "user": return html`<${UserSaid} key=${item.id} item=${item} folded=${item === brief} />`;
         case "turn": return html`<${Turn} key=${item.id} item=${item} last=${item === lastTurn} conv=${conv}
-          live=${item === runningTurn ? live : ""} link=${link} onFiles=${onFiles} />`;
+          live=${item === runningTurn ? live : ""} link=${link} resolve=${resolve} onFiles=${onFiles} />`;
         case "task": {
           const t = taskOf(item.task);
           return html`<button type="button" key=${item.id} class="line task-line" onClick=${() => onTask && onTask(item.task)}>
@@ -302,29 +389,42 @@ function Activity({ calling, tasks, conv }) {
   </div>`;
 }
 
-function UserSaid({ item }) {
+function UserSaid({ item, folded }) {
   if (item.from !== "person") {
-    return html`<details class="brief" open=${item.text.length < 400}>
-      <summary>${item.from === "schedule" ? "from the schedule" : "from the agent"}</summary>
+    return html`<details class="brief" open=${!folded && item.text.length < 400}>
+      <summary><span class="brief-who">${item.from === "schedule" ? "from the schedule" : "from the agent"}</span>
+        <span class="brief-gist">${item.text.split("\n").find((l) => l.trim()) || ""}</span></summary>
       <div class="brief-text">${item.text}</div>
     </details>`;
   }
   return html`<div class="msg user">
-    ${item.attachments.length ? html`<div class="attached">${item.attachments.map((p) => html`<button type="button" class="chip" onClick=${() => viewFile(p)} title=${p}>${p.replace(/^.*[\\/]/, "")}</button>`)}</div>` : null}
+    ${item.attachments.length ? html`<div class="attached">${item.attachments.map((p) => html`<${Attachment} key=${p} path=${p} />`)}</div>` : null}
     ${item.text ? html`<div class="bubble">${item.text}</div>` : null}
   </div>`;
 }
 
-function Turn({ item, last, live, conv, link, onFiles }) {
+function Turn({ item, last, live, conv, link, resolve, onFiles }) {
   const n = item.files.length;
   const [listed, setListed] = useState(false);                   // its files, open under it (no onFiles)
   const files = onFiles
     ? { onMouseEnter: () => onFiles(item, "peek"), onMouseLeave: () => onFiles(item, "leave"),
         onFocus: () => onFiles(item, "peek"), onBlur: () => onFiles(item, "leave"), onClick: () => onFiles(item, "pin") }
     : { onClick: () => setListed(!listed), "aria-expanded": listed };
+  const texts = [...item.parts, ...(live ? [{ id: "live", text: live }] : [])];
+  let previewed = false;                                         // an answer previews its first file shown
+  const blocks = texts.flatMap((t) => pieces(t.text).map((piece, i) => {
+    const key = `${t.id}:${i}`;
+    const path = piece.shown ? resolve(piece.shown.src) : null;
+    if (!piece.shown || path === null) {                         // words, or a picture from the web: Markdown's
+      const text = piece.shown ? `![${piece.shown.alt}](${piece.shown.src})` : piece.text;
+      return html`<${Markdown} key=${key} class=${t.id === "live" ? "streaming" : undefined} text=${text} link=${link} />`;
+    }
+    const first = !previewed;
+    previewed = true;
+    return html`<${Shown} key=${key} path=${path} alt=${piece.shown.alt} preview=${first} />`;
+  }));
   return html`<div class=${`msg agent${last ? " last" : ""}`}>
-    ${item.parts.map((p) => html`<${Markdown} key=${p.id} text=${p.text} link=${link} />`)}
-    ${live ? html`<${Markdown} class="streaming" text=${live} link=${link} />` : null}
+    ${blocks}
     ${item.running ? html`<${Activity} calling=${item.calling} conv=${conv} />` : null}
     ${item.end ? html`<p class="end">-- ${item.end.reason === "cancelled" ? "stopped" : item.end.label + (item.end.detail ? `: ${item.end.detail}` : "")}</p>` : null}
     ${item.running ? null : html`<div class="foot">
@@ -336,6 +436,43 @@ function Turn({ item, last, live, conv, link, onFiles }) {
       <button type="button" class="file-name" onClick=${() => viewFile(p)} title=${p}>${p.replace(/^.*[\\/]/, "")}</button>
     </li>`)}</ul>` : null}
   </div>`;
+}
+
+// A file the agent showed: a preview of it under its name, with [ open ] for the viewer; or (preview false: not the
+// answer's first) one line that opens it.
+function Shown({ path, alt, preview }) {
+  const name = path.replace(/^.*[\\/]/, "") || path;
+  const label = alt && alt !== name ? html`${alt} <span class="muted">${name}</span>` : name;
+  if (!preview) {
+    return html`<button type="button" class="line shown-line" onClick=${() => viewFile(path)} title=${path}>
+      <span class="glyph">[=]</span> ${label}</button>`;
+  }
+  return html`<figure class="shown">
+    <figcaption class="shown-head">
+      <span class="shown-name" title=${path}>${label}</span>
+      <button type="button" class="text-btn" onClick=${() => viewFile(path)}>[ open ]</button>
+    </figcaption>
+    <${Preview} path=${path} />
+  </figure>`;
+}
+
+function Preview({ path }) {
+  const { file, error } = useFile(path, VIEWER);
+  if (error) return html`<p class="shown-gone">-- ${error.code === "not_found" ? "there is no file here" : error.message}</p>`;
+  if (!file) return html`<p class="shown-gone"><span class="sb-spinner" aria-hidden="true"></span></p>`;
+  if (file.kind === "folder") {
+    return html`<p class="shown-gone">a folder: <button type="button" class="text-btn" onClick=${() => openFolder(file.path)}>[ open in the explorer ]</button></p>`;
+  }
+  return html`<${FileView} file=${file} source=${VIEWER} short href=${viewerAt} class="shown-body" />`;
+}
+
+// A file the person attached: a picture shows small, anything else by its name.
+function Attachment({ path }) {
+  const { file } = useFile(path, VIEWER);
+  const url = useFileUrl(file && file.kind === "image" ? file : null, VIEWER);
+  const name = path.replace(/^.*[\\/]/, "");
+  if (url) return html`<button type="button" class="thumb" onClick=${() => viewFile(path)} title=${path}><img src=${url} alt=${name} /></button>`;
+  return html`<button type="button" class="chip" onClick=${() => viewFile(path)} title=${path}>${name}</button>`;
 }
 
 function Report({ item, onTask, link }) {
@@ -459,8 +596,9 @@ function base64(blob) {
   });
 }
 
-// A button that opens a menu above it (square, mono), closed by a choice, Escape or a click elsewhere.
-function Popover({ label, title, children, class: c, onOpen }) {
+// A button that opens a menu (square, mono; above it, or with class "below" under it), closed by a choice, Escape or
+// a click elsewhere. trigger: the button's class.
+export function Popover({ label, title, children, class: c, onOpen, trigger = "tool pick" }) {
   const [open, setOpen] = useState(false);
   const box = useRef(null);
   useEffect(() => {
@@ -472,7 +610,7 @@ function Popover({ label, title, children, class: c, onOpen }) {
     return () => { document.removeEventListener("pointerdown", away); document.removeEventListener("keydown", esc); };
   }, [open]);
   return html`<div class=${`pop${c ? " " + c : ""}`} ref=${box}>
-    <button type="button" class="tool pick" aria-expanded=${open} title=${title} onClick=${() => { if (!open && onOpen) onOpen(); setOpen(!open); }}>${label}</button>
+    <button type="button" class=${trigger} aria-expanded=${open} title=${title} onClick=${() => { if (!open && onOpen) onOpen(); setOpen(!open); }}>${label}</button>
     ${open ? html`<div class="pop-menu" role="menu">${children(() => setOpen(false))}</div>` : null}
   </div>`;
 }
