@@ -225,20 +225,20 @@ def mcp(life, args):
 def test_signing_in_to_a_server_and_renewing_its_token(life):
     assert "mcp__secure__echo" not in listed(life)
     assert "secure: needs you to sign in, on the MCP page" in mcp(life, "")
-    link = next(line for line in mcp(life, "sign-in secure").splitlines() if line.startswith("http"))
+    link = page(life, "sign_in", name="secure")
     asked = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(link).query))
     base = link.split("/authorize")[0]                                         # found from the 401's documents
     assert link.startswith(f"{base}/authorize?") and asked["client_id"] == "reg-1"     # registered on the spot
     assert asked["scope"] == "files:read" and asked["resource"] == f"{base}/secure/mcp"
     assert asked["redirect_uri"].endswith("/mcp/signed-in") and asked["code_challenge_method"] == "S256"
     back = f"{asked['redirect_uri']}?code=c1&state={asked['state']}"           # the address pasted back
-    assert mcp(life, f"sign-in {back}").startswith("Signed in to secure.")
+    assert page(life, "signed_in", address=back).startswith("Signed in to secure.")
     traded = OAUTH["forms"][-1]
     assert traded["client_id"] == "reg-1" and traded["redirect_uri"] == asked["redirect_uri"]
     assert base64.urlsafe_b64encode(hashlib.sha256(traded["code_verifier"].encode()).digest()).rstrip(b"=").decode() \
         == asked["code_challenge"]                                             # PKCE: the verifier fits the challenge
     with pytest.raises(Failed) as twice:
-        mcp(life, f"sign-in {back}")                                           # a link finishes once
+        page(life, "signed_in", address=back)                                  # a link finishes once
     assert twice.value.code == "not_found"
     assert "mcp__secure__echo" in listed(life)
     assert tools(life, "mcp__secure__echo", text="hi") == "hi"
@@ -247,9 +247,9 @@ def test_signing_in_to_a_server_and_renewing_its_token(life):
     assert OAUTH["forms"][-1]["grant_type"] == "refresh_token" and OAUTH["forms"][-1]["refresh_token"] == "r1"
     assert "secure: reachable, signed in" in mcp(life, "")
     # an uploaded client signs in as itself, at its own endpoints: nothing is registered
-    link = next(line for line in mcp(life, "sign-in mine").splitlines() if line.startswith("http"))
+    link = page(life, "sign_in", name="mine")
     assert dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(link).query))["client_id"] == "file-id"
-    assert mcp(life, "sign-out secure") == "Signed out of secure."
+    page(life, "sign_out", name="secure")
     with pytest.raises(Failed) as gone:
         tools(life, "mcp__secure__echo", text="no")
     assert gone.value.code == "sign_in"
