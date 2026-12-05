@@ -3,7 +3,9 @@
 // so are the kit's, until v1 is settled (then they never change, and the cache alone answers them: KIT_SETTLED);
 // /api and pages' own files are never touched,
 // and neither is a page's frame (an opaque origin this worker does not serve).
-const VERSION = "sb-shell-16";
+// Push notifications are push-sw.js's (with push.js, the only code that knows how a browser takes a push).
+importScripts("/shell/push-sw.js");
+const VERSION = "sb-shell-17";
 const KIT_SETTLED = false;
 const SHELL = [
   "/", "/manifest.webmanifest", "/favicon.ico", "/icon.png", "/kit/v1/fonts/jetbrains-mono-400.woff2",
@@ -11,7 +13,7 @@ const SHELL = [
   "/shell/dialogs.js", "/shell/picker.js", "/shell/notices.js", "/shell/home.js", "/shell/scheme.js", "/shell/commands.js",
   "/kit/v1/dom.js", "/kit/v1/form.js", "/kit/v1/form.css", "/kit/v1/base.css", "/kit/v1/tokens.css",
   "/kit/v1/ui.css", "/kit/v1/ui.js", "/kit/v1/icons.js", "/kit/v1/preact.js", "/kit/v1/code.js", "/kit/v1/markdown.js",
-  "/shell/frames.js", "/shell/frame.html", "/shell/sb.js", "/shell/streams.js",
+  "/shell/frames.js", "/shell/frame.html", "/shell/sb.js", "/shell/streams.js", "/shell/push.js",
 ];
 
 self.addEventListener("install", (event) => {

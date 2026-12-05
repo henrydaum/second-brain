@@ -66,7 +66,8 @@ All are under `bundled/plugins/http/`.
 | `web/shell/dialogs.js` | the kernel's dialogs, drawn from their schema, with drafts kept on the device. Like the path picker and a popup's frame, drawn as the bar is (square, black on white or white on black, JetBrains Mono), so what the shell asks never looks like part of a page. |
 | `web/shell/keep.js` | `localStorage` with writes collapsed to one per 500 ms, flushed when the page hides. |
 | `web/shell/bar.js` | the bar's breadcrumbs. |
-| `web/shell/notices.js` | the right end of the bar: Notifications and the list it opens, and toasts, beside it after a slash for a moment (in its place on a narrow screen). |
+| `web/shell/notices.js` | the right end of the bar: Notifications and the list it opens, and toasts, beside it after a slash for a moment (in its place on a narrow screen). At the top of the list, with the push plugin running: this device's notifications, on or off, with Turn on, Test and Turn off. |
+| `web/shell/push.js`, `web/shell/push-sw.js` | push notifications, the browser's side: permission and the subscription (`push.js`, checked at every start), and the service worker's push and tap handlers (`push-sw.js`, imported by `sw.js`). With the push plugin's `message()`, the only code that knows how a browser takes a push. §10, "Push". |
 | `web/shell/home.js` | Home, the control panel, drawn with the kit (in Blocky, its default look): the command bar; every page as a tile; light or dark, the approval mode, and Power (one menu: Update, which is the console's `/update`: the checkout made exactly the branch it follows on GitHub, edits, unpushed commits and untracked files thrown away and listed; Update and restart; Restart; Quit); and the plugins, each turned on or off. |
 | `web/shell/commands.js` | the command bar: on Home, and over any page with Ctrl+K (Cmd+K on a Mac). Runs commands (the kind `command`), opens pages, picks light or dark. |
 | `web/shell/scheme.js` | light or dark: the person's choice (System, Light, Dark), kept on the device, set on the shell and on every page. |
@@ -380,6 +381,13 @@ A page member that yields becomes a kernel `Stream`. The http plugin reads it an
 | 409 | busy, not running, or not connected |
 | 503 | unavailable, or too many |
 
+**Push.** A notice marked `"push": true` also reaches the person's devices as a system notification, with the app closed: the push plugin (`bundled/plugins/push`) is a member of the kind `frontend`, so it hears every notice, and sends on those. Today only a schedule's runs mark theirs (the subagents plugin, unless the job is silent). Any plugin may mark one (`conversations.notify`), or call `push.send(title, body, url)`. The plugin is optional; without it the Notifications list says nothing about devices.
+
+- **Turning it on** is per device and from the device: Notifications, then Turn on. `push.js` subscribes the browser with the plugin's key (`push.key`, through `/api/call`, as all of this does) straight from the tap (iOS asks only then), hands the subscription to `push.subscribe`, and the plugin sends a first notification. That first send asks to reach the push service (`net.http`, from the person's own tap): answer **Always**, because a schedule's run is in lockdown and cannot ask.
+- **What is sent** is Declarative Web Push's JSON, `{web_push: 8030, notification: {title, body, navigate}}`, encrypted (RFC 8291) and signed (VAPID, RFC 8292) in plain Python (`push/webpush.py`, checked against the RFCs' examples). Safari 18.4 and later can show it with no service worker; `push-sw.js` shows it the same way on every browser (a notification the worker shows replaces Safari's own), and a tap opens `navigate`, in the open window if there is one.
+- **iOS rules** (iOS 26, December 2026): only the Home Screen app gets push (16.4 and later), so Safari in a tab is told how to add it; permission is asked only from a tap; every push must show a notification, or the subscription is revoked; subscriptions vanish after an update, a reinstall or long disuse, so `push.check()` subscribes again at every start when permission was given. A service that answers 404 or 410 has dropped the subscription, and the plugin forgets it.
+- **The servicing points** are `push.js`, `push-sw.js`, the plugin's `message()` and its `SUBJECT` (the contact Apple checks is a `mailto:` or `https:` address). `/push` lists the devices and how the last send to each went.
+
 ## 11. Limits
 
 | limit | value | where |
@@ -441,6 +449,8 @@ Run them with:
 
 **On the phone.** Open `/http/diagnostic` through `tailscale serve`. Every row should pass, and the device rows should show https, installed and the service worker.
 
+**Push, after an iOS or Chrome update.** On the device, open Notifications: it should say "This device gets notifications"; press Test. Then open `/push`, which lists every device with the push service's answer to the last send (`BadJwtToken`: Apple refused the signed token, look at `SUBJECT` in the push plugin; 410: the service dropped the subscription, turn it on again on that device). Write what broke into `docs/KNOWN_ISSUES.md` with the iOS version.
+
 ## 13. Not done yet
 
 See `docs/WEB_PLAN.md`, "Steps" and "Plugin gaps found in review", for the full list. The main ones:
@@ -453,5 +463,5 @@ See `docs/WEB_PLAN.md`, "Steps" and "Plugin gaps found in review", for the full 
 - **Pairing,** and a token per device.
 - **The rest of the sync work:** `sb.keep` on the server, the read cache, and queued offline writes.
 - **Kept-alive page frames** (only popups are kept today), and drawers and sheets.
-- **Push notifications**, a separate optional plugin (step 7).
+- **Push notifications** reach the devices for the notices marked `push` (today, a schedule's runs): §10, "Push". Not yet: approvals while the phone is locked, and leaving out a device that has the app open.
 - **KI-103 and KI-104**, the gaps in "used".

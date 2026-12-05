@@ -107,6 +107,10 @@
 .notice-none { margin: 0.5rem 0 0; color: var(--bar-muted); }
 .notice-clear { height: auto; margin-top: 0.5rem; color: var(--bar-muted); }
 .notice-act { flex: none; height: auto; margin-left: auto; text-decoration: underline; }   /* "Reload", after its notice */
+.notice-device { display: flex; flex-wrap: wrap; gap: 0 1.5ch; padding: 0.4rem 0; border-bottom: 1px solid color-mix(in srgb, var(--bar-fg) 24%, transparent); }
+.notice-device[hidden] { display: none; }
+.notice-device .notice-act + .notice-act { margin-left: 0; }
+.notice-said { flex-basis: 100%; color: var(--bar-muted); }
 
 /* What is under the bar scrolls by itself, not the document: its scrollbar starts under the bar, which keeps the
    whole width. The reading column is kept in the middle by the padding. */

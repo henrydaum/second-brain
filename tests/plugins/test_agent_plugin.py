@@ -3,8 +3,8 @@ Loads the real bundled tree on a scratch data folder, with a scripted model back
 
 Plugin tests (see tests/README.md): words said while a turn runs are answered, not dropped; a task works in
 the background and its report reaches the conversation that started it and wakes it; the agent can answer a
-task and close it; the back and forth stops after ROUNDS reports; a scheduled task's report wakes no one, and
-the run stops once it has reported; a stopped turn goes on at the next message; tasks run in lockdown when set. The loop: a transcript too long for the model is summarized, never lost; after_tool
+task and close it; the back and forth stops after ROUNDS reports; a scheduled task's report wakes no one, comes
+with one notice marked to push, and the run stops once it has reported; a silent one reports nowhere; a stopped turn goes on at the next message; tasks run in lockdown when set. The loop: a transcript too long for the model is summarized, never lost; after_tool
 hooks change what the model reads of a tool's answer; a reply cut off at its length limit runs no tool
 call and goes on, but not for ever (tenet 8: the backend and the hook are members of kinds).
 """
@@ -120,13 +120,25 @@ SCRIPTED = '''
                    "model": "scripted-1", "stop": stop}
 '''
 
-# An after_tool hook: one todo call's answer is replaced, and a note added after it.
+# An after_tool hook: one todo call's answer is replaced, and a note added after it. And a front end that keeps the
+# notices it is sent.
 HOOK = '''
     from kernel import Plugin, capability
 
     class Checker(Plugin):
         name = "checker"
         requires = ["conversations"]
+
+        def on_load(self, sdk):
+            self.shown = []
+
+        @capability("checker", kind="frontend")
+        def show(self, sdk, event):
+            self.shown.append(event)
+
+        @capability("checker")
+        def notices(self, sdk):
+            return self.shown
 
         @capability("checker", kind="hook", points=["after_tool"])
         def check(self, sdk, event):
@@ -250,6 +262,17 @@ def test_a_scheduled_tasks_report_wakes_no_one(life):
     assert said(life, main) == [] and not call(life, "agent.status", main)["running"]
     [task] = call(life, "subagents.tasks", main)
     assert task["scheduled"] and (task["state"], task["why"], task["stopped_by"]) == ("stopped", "finished", "schedule")
+    [notice] = [e for e in call(life, "checker.notices") if e.get("conversation") == made["task"]]   # one, its own
+    assert notice["push"] and notice["text"] == "found 42" and notice["url"] == f"/chat?t={made['task']}"
+
+
+def test_a_silent_scheduled_task_reports_nowhere(life):
+    main = call(life, "agent.main")
+    made = call(life, "subagents.start", "Quiet numbers", "look for the number", notify=False)
+    settle(life, lambda: call(life, "subagents.tasks", main)[0]["state"] == "stopped")
+    assert said(life, made["task"]) == ["found 42"]                                # it ran
+    assert not any(n["kind"] == "SubagentReturned" for n in call(life, "conversations.read", main))
+    assert not any(e.get("conversation") == made["task"] for e in call(life, "checker.notices"))
 
 
 @pytest.mark.parametrize("locked", [True, False])

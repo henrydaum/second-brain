@@ -3,7 +3,9 @@
 A job is a brief and a schedule in plain words ("every day at 08:00"). A timer checks every 30 seconds
 for jobs that are due; each due job starts a task, fresh (it knows only its brief), under the main chat,
 through the subagents plugin (subagents.start). The task works in the background like any other; its
-report lands in the main chat for the person, quietly: it wakes no one, the main agent included.
+report lands in the main chat for the person, quietly: it wakes no one, the main agent included, and it comes with a
+notification (in the web app, and on the person's devices when the push plugin is set up). A job with notify off
+runs silently: no report, no notification; its runs are still listed with the job.
 
 Nobody is there while a job's task runs, so this plugin declares lockdown = True: it is in the chain of the
 task's first turn, and whatever that would need approval for is refused, never asked (what the person has
@@ -35,10 +37,10 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS timekeeper_jobs (
     id INTEGER PRIMARY KEY, title TEXT NOT NULL, prompt TEXT NOT NULL, schedule TEXT NOT NULL,
     rule TEXT NOT NULL, next_run REAL, enabled INTEGER NOT NULL DEFAULT 1,
-    last_run REAL, created REAL NOT NULL)
+    last_run REAL, created REAL NOT NULL, notify INTEGER NOT NULL DEFAULT 1)
 """
 DROP = "DROP TABLE IF EXISTS timekeeper_jobs"
-COLUMNS = "id, title, prompt, schedule, rule, next_run, enabled, last_run, created"
+COLUMNS = "id, title, prompt, schedule, rule, next_run, enabled, last_run, created, notify"
 
 
 class Timekeeper(Plugin):
@@ -61,14 +63,15 @@ class Timekeeper(Plugin):
     # --- the tools --------------------------------------------------------------------------------
 
     @capability("timekeeper", kind="tool", label="schedule a task")
-    def schedule(self, sdk, prompt: str, when: str, title: str = "") -> str:
+    def schedule(self, sdk, prompt: str, when: str, title: str = "", notify: bool = True) -> str:
         """Schedule a task to start by itself later, once or again and again, without the person there.
 
         Use it when the person asks for something at a later time or on a schedule: "every morning,
         summarize my inbox", "remind me at 17:00 to call Ann", "check the build every 2 hours". Turn
         their words into one of the forms below ("tomorrow at noon" is "at <tomorrow's date> 12:00").
         At each run a task starts fresh, under the main chat: it knows only the prompt, nothing of this
-        conversation. Its report is shown to the person in the main chat; it does not come to you. Nobody
+        conversation. Its report is shown to the person in the main chat, with a notification on their
+        devices; it does not come to you. Nobody
         is there during a run: anything that needs approval (writing outside the workspace, new sites,
         most commands) is refused, so plan work that can be done without it. Times are the computer's
         local time.
@@ -81,6 +84,9 @@ class Timekeeper(Plugin):
                 "every weekday at 09:00", "every monday at 09:00", "at 2026-11-24 09:00" (once) or
                 "at 17:30" (once, the next time it is 17:30). At least 5 minutes apart.
             title: A short name for the job; "" takes the prompt's first words. Titles are unique.
+            notify: False for a job the person does not want to hear from each time (filing their email
+                every hour, tidying a folder): its runs report nowhere, with no notification. Only when they
+                say so; they can switch it on the schedules list.
 
         Returns:
             What was scheduled and when it first runs.
@@ -100,12 +106,13 @@ class Timekeeper(Plugin):
             if taken:
                 raise sdk.Failed(f"a job called {title!r} already exists; give this one another title, "
                                  f"or unschedule that one first", "invalid_argument")
-            sdk.db.write("INSERT INTO timekeeper_jobs (title, prompt, schedule, rule, next_run, enabled, created) "
-                         "VALUES (?, ?, ?, ?, ?, 1, ?)",
-                         params=[title, prompt, describe(rule), json.dumps(rule), first, now])
+            sdk.db.write("INSERT INTO timekeeper_jobs (title, prompt, schedule, rule, next_run, enabled, created, "
+                         "notify) VALUES (?, ?, ?, ?, ?, 1, ?, ?)",
+                         params=[title, prompt, describe(rule), json.dumps(rule), first, now, 1 if notify else 0])
+        told = ("its report is shown to the person there, with a notification" if notify else
+                "it runs silently: no report, no notification")
         return (f"Scheduled {title!r}: {describe(rule)}, first run {local(first, now)}. Each run is a fresh task "
-                f"under the main chat; its report is shown to the person there. Anything that needs approval is "
-                f"refused during a run.")
+                f"under the main chat; {told}. Anything that needs approval is refused during a run.")
 
     @capability("timekeeper", kind="tool", label="list the scheduled jobs")
     def schedules(self, sdk) -> str:
@@ -124,7 +131,7 @@ class Timekeeper(Plugin):
             return "Nothing is scheduled."
         out = []
         for job in jobs:
-            out.append(f"{job['number']}. {job['title']} - {job['schedule']}")
+            out.append(f"{job['number']}. {job['title']} - {job['schedule']}" + ("" if job["notify"] else " (silent)"))
             out.append(f"   does: {cut(job['prompt'], SHOWN_CHARS)}")
             out.append(f"   next: {job['next_text']}" if job["next_text"] else "   done: a one-time job that has run")
             if not job["last_text"]:
@@ -135,8 +142,10 @@ class Timekeeper(Plugin):
         return "\n".join(out)
 
     @capability("timekeeper", kind="tool", label="change a scheduled job")
-    def reschedule(self, sdk, title_or_number: str, when: str = "", prompt: str = "", title: str = "") -> str:
-        """Change a scheduled job: its schedule, what it does, or its name. What you leave "" stays as it is.
+    def reschedule(self, sdk, title_or_number: str, when: str = "", prompt: str = "", title: str = "",
+                   notify: bool | None = None) -> str:
+        """Change a scheduled job: its schedule, what it does, its name, or whether it notifies. What you leave ""
+        (or notify null) stays as it is.
 
         Args:
             title_or_number: The job's number in schedules() or its title.
@@ -144,16 +153,17 @@ class Timekeeper(Plugin):
                 has run runs again at its new time.
             prompt: Its new brief, complete in itself.
             title: Its new name; titles are unique.
+            notify: True to report each run with a notification, False to run silently.
 
         Returns:
             The job as it now stands and when it next runs.
         """
         job = self._find(sdk, title_or_number)
-        if not any(str(x or "").strip() for x in (when, prompt, title)):
-            raise sdk.Failed("say what to change: when, prompt or title", "invalid_argument")
-        got = self.edit(sdk, job["id"], title, prompt, when)
-        return f"Changed {got['title']!r}: {got['schedule']}, " + (f"next run {got['next_text']}." if got["next_text"]
-                                                                    else "not running (paused, or a one-time job that has run).")
+        if not any(str(x or "").strip() for x in (when, prompt, title)) and notify is None:
+            raise sdk.Failed("say what to change: when, prompt, title or notify", "invalid_argument")
+        got = self.edit(sdk, job["id"], title, prompt, when, notify)
+        return f"Changed {got['title']!r}: {got['schedule']}" + ("" if got["notify"] else ", silent") + ", " + (
+            f"next run {got['next_text']}." if got["next_text"] else "not running (paused, or a one-time job that has run).")
 
     @capability("timekeeper", kind="tool", label="remove a scheduled job")
     def unschedule(self, sdk, title_or_number: str) -> str:
@@ -177,8 +187,9 @@ class Timekeeper(Plugin):
         """The scheduled jobs, oldest first.
 
         Returns:
-            [{id, number, title, prompt, schedule, paused, next_run, next_text, last_run, last_text, task, state,
-            why, said, runs}]: id names the job for edit, pause, run_now and remove; next_text and last_text are
+            [{id, number, title, prompt, schedule, paused, notify, next_run, next_text, last_run, last_text, task,
+            state, why, said, runs}]: id names the job for edit, pause, run_now and remove; notify False for a job
+            whose runs report nowhere; next_text and last_text are
             local times in words ("" for none: paused, or a one-time job that has run; not run yet); task is the
             last run's task ("" for none), with its state and why (subagents.tasks) and said, its last words;
             runs its latest runs' tasks, newest first: [{task, at, at_text, state, why}].
@@ -206,6 +217,7 @@ class Timekeeper(Plugin):
                     for c in reversed(made.get(job["id"], [])[-RUNS:])]
             out.append({"id": job["id"], "number": i, "title": job["title"], "prompt": job["prompt"],
                         "schedule": job["schedule"], "paused": not job["enabled"] and job["next_run"] is not None,
+                        "notify": bool(job["notify"]),
                         "next_run": job["next_run"] if running else None,
                         "next_text": local(job["next_run"], now) if running else "",
                         "last_run": job["last_run"], "last_text": local(job["last_run"], now) if job["last_run"] else "",
@@ -214,17 +226,19 @@ class Timekeeper(Plugin):
         return out
 
     @capability("timekeeper", label="change a scheduled job")
-    def edit(self, sdk, job: int, title: str = "", prompt: str = "", when: str = "") -> dict:
-        """Change a job's title, brief or schedule; what is "" stays as it is. A new schedule starts from now.
+    def edit(self, sdk, job: int, title: str = "", prompt: str = "", when: str = "", notify: bool | None = None) -> dict:
+        """Change a job's title, brief, schedule or notify; what is "" (notify None) stays as it is. A new schedule
+        starts from now.
 
         Args:
             job: The job's id (jobs_list).
             title: Its new name; unique.
             prompt: Its new brief.
             when: Its new schedule, as schedule() takes it.
+            notify: Whether its runs report, with a notification (False: they run silently).
 
         Returns:
-            {title, schedule, next_text}.
+            {title, schedule, next_text, notify}.
         """
         row, now = self._by_id(sdk, job), time.time()
         title = " ".join(str(title or "").split()) or row["title"]
@@ -242,10 +256,12 @@ class Timekeeper(Plugin):
                                  params=[title, row["id"]], max_rows=1)
             if taken:
                 raise sdk.Failed(f"a job called {title!r} already exists; give this one another title", "invalid_argument")
+            notifies = row["notify"] if notify is None else (1 if notify else 0)
             sdk.db.write("UPDATE timekeeper_jobs SET title = ?, prompt = ?, schedule = ?, rule = ?, next_run = ?, "
-                         "enabled = ? WHERE id = ?",
-                         params=[title, prompt, schedule, json.dumps(rule), upcoming, enabled, row["id"]])
-        return {"title": title, "schedule": schedule, "next_text": local(upcoming, now) if upcoming and enabled else ""}
+                         "enabled = ?, notify = ? WHERE id = ?",
+                         params=[title, prompt, schedule, json.dumps(rule), upcoming, enabled, notifies, row["id"]])
+        return {"title": title, "schedule": schedule, "next_text": local(upcoming, now) if upcoming and enabled else "",
+                "notify": bool(notifies)}
 
     @capability("timekeeper", label="pause or resume a scheduled job")
     def pause(self, sdk, job: int, paused: bool = True) -> None:
@@ -345,7 +361,7 @@ class Timekeeper(Plugin):
     def _start(self, sdk, job, how):
         """Start a job's task, marked as the job's run (meta "job"). how: what the task is told of this run, after
         which job it is."""
-        return sdk.subagents.start(job["title"], job["prompt"], job=job["id"],
+        return sdk.subagents.start(job["title"], job["prompt"], job=job["id"], notify=bool(job["notify"]),
                                    note=f"This is a run of the scheduled job {job['title']!r} ({job['schedule']}). {how}")
 
     # --- the table ---------------------------------------------------------------------------------

@@ -8,6 +8,7 @@ import * as dialogs from "./dialogs.js";
 import * as events from "./events.js";
 import * as frames from "./frames.js";
 import * as notices from "./notices.js";
+import * as push from "./push.js";
 import * as router from "./router.js";
 import * as streams from "./streams.js";
 import { h } from "./dom.js";
@@ -21,6 +22,7 @@ let asking = null;                    // the token form, while it is up
 api.takeTokenFromUrl();
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("/sw.js").catch((error) => console.warn("no service worker:", error));
+  push.check();                       // a device that said yes to notifications keeps its subscription (push.js)
   // This tab was drawn from the device's copy of the shell, and the server has a newer one (now kept for next time).
   navigator.serviceWorker.addEventListener("message", (event) => {
     if (event.data && event.data.type === "sb/shell-updated") offerReload();

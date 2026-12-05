@@ -412,8 +412,14 @@ Things to know about this harness:
   prompt, title)` changes one and `unschedule(title_or_number)` removes it.
   Tasks have these tools too. A scheduled task runs in lockdown, is told
   which job it is and whether the person started it by hand, and its report
-  is shown to the person in the main chat without waking you: you see it at
-  your next turn there. Making and changing jobs is yours: the chat page
+  is shown to the person in the main chat without waking you, with a
+  notification on their devices (the `push` plugin): you see it at your next
+  turn there. `schedule(..., notify=False)` (or `reschedule`) makes a job
+  silent, for routine work the person does not want to hear about each time:
+  its runs report nowhere. The person can switch it on the schedules list.
+  A plugin reaches the person's devices with `sdk.push.send(title, body,
+  url)`, or by marking a notice `"push": true` (`sdk.conversations.notify`);
+  keep that for what they would want to hear with the app closed. Making and changing jobs is yours: the chat page
   only pauses, runs and deletes them (`timekeeper.pause`, `run_now`,
   `remove`, by the job's id from `jobs_list`). A one-time job run by hand
   has had its run.

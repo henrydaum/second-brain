@@ -465,6 +465,11 @@ class Chat(Plugin):
         sdk.timekeeper.pause(job, paused)
 
     @capability("chat", kind="page")
+    def notify_schedule(self, sdk, job: int, notify: bool = True) -> None:
+        """Whether a job's runs report, with a notification, or run silently (timekeeper.edit)."""
+        sdk.timekeeper.edit(job, notify=bool(notify))
+
+    @capability("chat", kind="page")
     def run_schedule(self, sdk, job: int) -> dict:
         """Run a job now, once (timekeeper.run_now): the task it started."""
         return sdk.timekeeper.run_now(job)

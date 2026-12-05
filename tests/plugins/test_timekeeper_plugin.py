@@ -143,7 +143,8 @@ def test_unschedule_by_number_or_title(life):
 
 
 def test_a_due_job_starts_a_fresh_task_under_the_main_chat(life):
-    call(life, "timekeeper.schedule", "say hi", "every 2h", "Greeter")
+    call(life, "timekeeper.schedule", "say hi", "every 2h", "Greeter", notify=False)
+    assert "Greeter - every 2 hours (silent)" in call(life, "timekeeper.schedules")
     later = jobs(life)[0]["next_run"] + 1
     assert tick(life, later) == [{"title": "Greeter", "result": "started as task 1"}]
     main = call(life, "agent.main")
@@ -151,6 +152,7 @@ def test_a_due_job_starts_a_fresh_task_under_the_main_chat(life):
     assert task["title"] == "Greeter" and task["scheduled"]
     info = call(life, "conversations.info", task["task"])
     assert info["forked_at"] == "" and info["meta"]["kind"] == "task"      # fresh: not a fork of the main chat
+    assert info["meta"]["notify"] is False and info["meta"]["job"] == jobs(life)[0]["id"]   # the job's run, silent
     [job] = call(life, "timekeeper.jobs_list")
     assert job["task"] == task["task"] and job["next_run"] > later
     assert tick(life, later) == []                                         # not due again until its next run

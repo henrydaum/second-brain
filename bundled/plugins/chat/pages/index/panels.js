@@ -251,13 +251,15 @@ function Scheduled({ open, tick }) {
           ${j.state === "running" ? html`<span class="sb-spinner" aria-hidden="true"></span>` : null}
           <span class=${`state${j.paused ? " paused" : j.state === "running" ? " running" : ""}`}>${j.paused ? "paused"
             : j.state === "running" ? "working" : j.next_text ? `next ${j.next_text}` : "done"}</span></span>
-        <span class="row-detail">${j.schedule}${j.last_text ? ` - last ${j.last_text}${j.state && j.state !== "gone" && j.state !== "running" ? `, ${stateWord(j)}` : ""}` : ""}</span>
+        <span class="row-detail">${j.schedule}${j.notify ? "" : " - silent"}${j.last_text ? ` - last ${j.last_text}${j.state && j.state !== "gone" && j.state !== "running" ? `, ${stateWord(j)}` : ""}` : ""}</span>
       </button>
       ${on ? html`<div class="job">
         <p class="job-prompt">${j.prompt}</p>
         <div class="task-acts">
           <button type="button" class="text-btn" onClick=${() => act("run_schedule", { job: j.id })}>[ run now ]</button>
           ${j.next_run || j.paused ? html`<button type="button" class="text-btn" onClick=${() => act("pause_schedule", { job: j.id, paused: !j.paused })}>${j.paused ? "[ resume ]" : "[ pause ]"}</button>` : null}
+          <button type="button" class="text-btn" aria-pressed=${j.notify} title=${j.notify ? "Each run reports in the main chat, with a notification" : "Runs report nowhere: no message, no notification"}
+            onClick=${() => act("notify_schedule", { job: j.id, notify: !j.notify })}>${j.notify ? "[ notify: on ]" : "[ notify: off ]"}</button>
           ${asking === j.id
             ? html`<span class="ask">delete it? <button type="button" class="text-btn bad" onClick=${() => { setAsking(null); act("remove_schedule", { job: j.id }); }}>yes</button> <button type="button" class="text-btn" onClick=${() => setAsking(null)}>no</button></span>`
             : html`<button type="button" class="text-btn" onClick=${() => setAsking(j.id)}>[ delete ]</button>`}

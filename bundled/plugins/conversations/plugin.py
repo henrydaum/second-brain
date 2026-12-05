@@ -15,7 +15,9 @@ Kinds defined here:
   frontend  closed; `show(self, sdk, event)`: where a notice goes. A front end that follows a
             conversation is "showing" it (see showing()); when a turn ends in a conversation no
             front end is showing, every front end gets one {"type": "notice"} event — never the
-            conversation's nodes or tokens, which only its followers see.
+            conversation's nodes or tokens, which only its followers see. notify() sends one of any
+            plugin's; one marked "push": true is for the person's devices too (the push plugin, a
+            front end, sends it on; the rest show it as any other).
 """
 
 import json
@@ -566,9 +568,10 @@ class Conversations(Plugin):
     def _notice(self, sdk, conversation, row, path, node):
         """One notice to every front end for a turn that ended where none is showing it.
 
-        None for a turn run by an agent's tool (a subagent: its parent's tool is waiting
-        for it and reports to the parent)."""
-        if sdk.context.get("by") == "agent":
+        None for a task's turn the agent or a schedule asked for: the subagents plugin reports
+        it (to the agent; or, for a schedule's run, with a notice of its own, or none for a
+        silent job)."""
+        if sdk.context.get("by") in ("agent", "schedule"):
             return
         text = ""
         for n in reversed(path):
