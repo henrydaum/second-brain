@@ -6,12 +6,13 @@
 // (/help lists them). "/" lists them as you type; the rest of the best match shows as ghost text, and Tab (or the
 // right arrow) takes it; once a command's name is whole, its usage shows the same way. Enter runs it on the server,
 // as the person's own work, and its answer is shown under the bar. What it asks is asked as every question is, in
-// the shell's dialogs. Without the "/", the same box finds pages, appearances and approval modes (and commands by name; a line that
-// finds nothing and starts with a command's name runs it, as "config http" does on the terminal). The arrow
-// keys go through what is listed, or, when nothing is, through the commands run before on this device.
+// the shell's dialogs. Without the "/", the same box finds pages, settings (opened at the setting), appearances and
+// approval modes (and commands by name; a line that finds nothing and starts with a command's name runs it, as
+// "config http" does on the terminal). The arrow keys go through what is listed, or, when nothing is, through the
+// commands run before on this device.
 
 import { html, render, useState, useEffect, useRef, Spinner } from "/kit/v1/ui.js";
-import { call, pages } from "./api.js";
+import { call, pages, pageCall } from "./api.js";
 import { go } from "./router.js";
 import * as scheme from "./scheme.js";
 import { h } from "./dom.js";
@@ -86,9 +87,10 @@ async function readCommands() {
 
 const firstLine = (doc) => String(doc || "").split(/(?<=\.)\s|\n/)[0].trim();
 
-// What plain words find: pages, the appearances, the approval modes, and the commands by name. Each
+// What plain words find: pages, the appearances, the approval modes, the commands by name, and every plugin's
+// settings (by its plugin, name, title and description; last, so a page comes before a setting it names). Each
 // {id, label, detail, words, run}.
-function things(commands, found, modes) {
+function things(commands, found, modes, settings) {
   const looks = ["Light", "Dark", "System"].map((label) => ({
     id: `look:${label}`, label: `${label} appearance`, detail: "Home > Controls", words: `${label} appearance theme scheme`,
     run: () => scheme.choose(label.toLowerCase()),
@@ -105,6 +107,11 @@ function things(commands, found, modes) {
       words: `${m.name} approval mode permissions`, run: () => chooseMode(m.name),
     })),
     ...commands.map(commandThing),
+    ...settings.flatMap((p) => p.settings.map((s) => {
+      const key = `${p.plugin}.${s.name}`, title = s.schema.title || s.name;
+      return { id: `setting:${key}`, label: title, detail: `Settings > ${p.plugin}`,
+        words: `${key} ${title} ${s.schema.description || ""} setting`, run: () => go(`/settings?key=${encodeURIComponent(key)}`) };
+    })),
   ];
 }
 
@@ -136,7 +143,7 @@ function listFor(text, data) {
   const typed = text.trim().toLowerCase();
   if (!typed) return [];
   const words = typed.split(/\s+/);
-  return things(data.commands, data.pages, data.modes)
+  return things(data.commands, data.pages, data.modes, data.settings)
     .filter((t) => words.every((w) => t.words.toLowerCase().includes(w) || t.label.toLowerCase().includes(w)))
     .sort((a, b) => !a.label.toLowerCase().startsWith(typed) - !b.label.toLowerCase().startsWith(typed))
     .slice(0, SHOWN);
@@ -180,12 +187,13 @@ function Bar({ over }) {
   const [text, setText] = useState("");
   const [picked, setPicked] = useState(0);
   const [focused, setFocused] = useState(Boolean(over));
-  const [data, setData] = useState({ commands: [], pages: [], modes: [] });
+  const [data, setData] = useState({ commands: [], pages: [], modes: [], settings: [] });
   const [result, setResult] = useState(null);          // {line, busy, output, error}: the last command run
   const back = useRef(-1);                             // where the arrows are in the history; -1: not in it
 
-  const read = () => Promise.all([readCommands(), pages(), call("approvals", "modes").catch(() => [])])
-    .then(([commands, found, modes]) => setData({ commands, pages: found, modes }), () => {});
+  const read = () => Promise.all([readCommands(), pages(), call("approvals", "modes").catch(() => []),
+    pageCall("http", "all_settings", {}).catch(() => [])])
+    .then(([commands, found, modes, settings]) => setData({ commands, pages: found, modes, settings }), () => {});
   useEffect(() => {
     read();
     if (over) {
