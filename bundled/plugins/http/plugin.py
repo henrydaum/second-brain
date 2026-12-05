@@ -1177,7 +1177,9 @@ class Http(Plugin):
 
     @capability("http", kind="dialog")
     def ask(self, sdk, dialog):
-        """Put a question from the kernel (an approval, a plugin's question) on every stream, and wait for POST /dialogs/<id>."""
+        """Put a question from the kernel (an approval, a plugin's question) on every stream, and wait for POST /dialogs/<id>.
+        With no browser connected it waits too: a browser that comes (the push plugin's notification, a tab opened)
+        is sent it in the snapshot, and the terminal, if one is held, may answer it meanwhile."""
         if dialog.get("kind") == "cancel":
             with self._lock:
                 entry = self._dialogs.pop(dialog.get("id"), None)
@@ -1185,10 +1187,6 @@ class Http(Plugin):
                 entry["done"].set()
                 self._emit(sdk, {"type": "dialog_closed", "id": dialog.get("id")})
             return None
-        with self._streams:
-            connected = bool(self._subs)
-        if not connected:                                 # nobody is connected: leave it to the other front ends
-            raise sdk.Failed("no browser is connected", "unavailable")
         entry = {"dialog": dialog, "done": Event(), "answer": None}
         with self._lock:
             self._dialogs[dialog["id"]] = entry

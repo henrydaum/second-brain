@@ -1,5 +1,5 @@
 // The file viewer: one file, at ?path=, shown as what it is. The kit draws it (/kit/v1/file.js, with this plugin's
-// describe, text and file members); this page adds its name and folder, View or Source, wrapping and reading again.
+// describe, text, file and chunk members); this page adds its name and folder, View or Source, wrapping and reading again.
 // It reads the file again when Second Brain changes it (the plugin's follow stream) and when the tab comes back into
 // view (an editor outside Second Brain).
 

@@ -1,10 +1,12 @@
 """Viewer: one file, shown in the web front end as what it is.
 
-Text and code (coloured), Markdown (drawn, or as its source), images, audio and video. Anything else gets its name,
-size and type, and a download. A folder is not shown: that is an explorer's job.
+Text and code (coloured), Markdown (drawn, or as its source), CSV and TSV (a table, or as their source), PDFs (their
+pages drawn, by pdf.js in the kit), images, audio and video. Anything else gets its name, size and type, and a
+download. A folder is not shown: that is an explorer's job.
 
 Its page draws the file with the kit's /kit/v1/file.js, which any page may use to show a file the same way, reading
-it through these page members (describe, text, file): a page of another plugin reaches them through its own plugin.
+it through these page members (describe, text, file, chunk): a page of another plugin reaches them through its own
+plugin.
 
 Its page is /viewer/view?path=<path>. Any page may open a file in it, with sb.open or as a popup with sb.panel:
 
@@ -15,6 +17,7 @@ it, moves it or deletes it (heard after the fact, with @observe), and when the t
 editor outside Second Brain). Reading is free, so viewing a file never asks.
 """
 
+import base64
 import codecs
 import mimetypes
 import posixpath
@@ -26,17 +29,19 @@ SNIFF = 8192                     # bytes read to tell text from binary
 TEXT = 2 * 1024 * 1024           # bytes of a text file shown at most; past them the page says it is cut
 HEARD = 256                      # changed paths remembered, for the pages following a file
 WAIT = 30                        # seconds a follower waits before it looks whether it was closed
+CHUNK = 4 * 1024 * 1024          # bytes of a file one chunk() hands a page at most
 
 MARKDOWN = {".md", ".markdown", ".mdown", ".mkd", ".mdx"}
 IMAGE = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp", ".ico", ".svg", ".apng"}
 AUDIO = {".mp3", ".wav", ".ogg", ".oga", ".m4a", ".aac", ".flac", ".opus", ".weba"}
 VIDEO = {".mp4", ".webm", ".ogv", ".mov", ".m4v"}
+TABLES = {".csv": ",", ".tsv": "\t", ".tab": "\t"}           # a table's file, and what parts its cells
 BOMS = ((codecs.BOM_UTF8, "utf-8-sig"), (codecs.BOM_UTF16_LE, "utf-16"), (codecs.BOM_UTF16_BE, "utf-16"))
 
 
 class Viewer(Plugin):
     name = "viewer"
-    description = "Shows one file in the web front end: text and code, Markdown, images, audio and video."
+    description = "Shows one file in the web front end: text and code, Markdown, tables, PDFs, images, audio and video."
 
     def on_load(self, sdk):
         self._heard = Condition()
@@ -54,7 +59,8 @@ class Viewer(Plugin):
     @capability("viewer", kind="page")
     def describe(self, sdk, path: str) -> dict:
         """What the file is, for the page to pick how to show it: {path, name, folder, size, modified, kind, type,
-        encoding}. kind is text, markdown, image, audio, video, binary or folder. Raises not_found."""
+        encoding}, and a table's delimiter. kind is text, markdown, table, pdf, image, audio, video, binary or folder.
+        Raises not_found."""
         info = sdk.fs.stat(path)
         full = info["path"]
         name = info["name"]
@@ -67,9 +73,13 @@ class Viewer(Plugin):
             return {**out, "kind": "image"}
         if ext in AUDIO or ext in VIDEO:
             return {**out, "kind": "audio" if ext in AUDIO else "video"}
+        if ext == ".pdf":
+            return {**out, "kind": "pdf", "type": "application/pdf"}
         encoding = _encoding(sdk.fs.read_bytes(full, 0, SNIFF), info["size"] > SNIFF) if info["size"] else "utf-8"
         if encoding is None:
             return {**out, "kind": "binary"}
+        if ext in TABLES:
+            return {**out, "kind": "table", "delimiter": TABLES[ext], "encoding": encoding, "type": out["type"] or "text/csv"}
         return {**out, "kind": "markdown" if ext in MARKDOWN else "text", "encoding": encoding,
                 "type": out["type"] or "text/plain"}
 
@@ -91,6 +101,15 @@ class Viewer(Plugin):
     def file(self, sdk, path: str, offset: int = 0, length: int = 0) -> dict:
         """The file's bytes, a window at a time, for sb.url: an image, a player, a download."""
         return {"size": sdk.fs.stat(path)["size"], "data": sdk.fs.read_bytes(path, offset, length)}
+
+    @capability("viewer", kind="page")
+    def chunk(self, sdk, path: str, offset: int = 0, length: int = 4194304) -> dict:
+        """A piece of the file's bytes, in base64, for a page that draws them itself (a PDF: a page has no network to
+        fetch them): {size, data}. length is 4 MiB at most; data is "" past the end."""
+        size = sdk.fs.stat(path)["size"]
+        offset, want = max(0, int(offset)), max(0, min(int(length), CHUNK))
+        data = sdk.fs.read_bytes(path, offset, want) if want and offset < size else b""
+        return {"size": size, "data": base64.b64encode(data).decode("ascii")}
 
     @capability("viewer", kind="page", shared=True)
     def follow(self, sdk, path: str):

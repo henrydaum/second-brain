@@ -443,6 +443,11 @@ class Chat(Plugin):
         """A file's bytes, a window at a time, for sb.url (viewer.file)."""
         return sdk.viewer.file(path, offset, length)
 
+    @capability("chat", kind="page")
+    def view_chunk(self, sdk, path: str, offset: int = 0, length: int = 4194304) -> dict:
+        """A piece of a file's bytes in base64, for a page that draws them itself, a PDF (viewer.chunk)."""
+        return sdk.viewer.chunk(path, offset, length)
+
     # --- tasks and schedules (the subagents and timekeeper plugins) -----------------------------------
 
     @capability("chat", kind="page")

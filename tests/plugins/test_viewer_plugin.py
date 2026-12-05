@@ -1,9 +1,10 @@
 """The bundled viewer plugin (bundled/plugins/viewer): one file, shown in the web front end as what it is.
 
 Plugin tests (see tests/README.md): the page's members tell a file's kind (text in any of its usual encodings,
-Markdown, a picture, bytes, a folder), read its text whole or its first part, hand sb.url its bytes a window at a
-time, and follow it: a write by Second Brain is heard at once, and closing the follow ends it at once.
+Markdown, a table, a PDF, a picture, bytes, a folder), read its text whole or its first part, hand sb.url its bytes a
+window at a time and a page its bytes in base64 (a PDF's), and follow it: a write by Second Brain is heard at once, and closing the follow ends it at once.
 """
+import base64
 import codecs
 import socket
 import threading
@@ -65,10 +66,16 @@ def test_a_file_is_described_by_kind_and_its_text_read_in_its_own_encoding(life)
     call(life, "fs.write_bytes", "notes/blob.bin", bytes(range(256)))
     call(life, "fs.write_bytes", "notes/pic.png", b"\x89PNG\r\n\x1a\n")
     call(life, "fs.write", "notes/empty.txt", "")
+    call(life, "fs.write", "notes/sums.csv", "name,total\nAnn,3\n")
+    call(life, "fs.write", "notes/sums.tsv", "name\ttotal\n")
+    call(life, "fs.write_bytes", "notes/paper.pdf", b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
     kinds = {name: call(life, "viewer.describe", f"notes/{name}")["kind"]
-             for name in ("a.py", "read me.md", "ps.txt", "old.txt", "blob.bin", "pic.png", "empty.txt")}
+             for name in ("a.py", "read me.md", "ps.txt", "old.txt", "blob.bin", "pic.png", "empty.txt", "sums.csv",
+                          "paper.pdf")}
     assert kinds == {"a.py": "text", "read me.md": "markdown", "ps.txt": "text", "old.txt": "text",
-                     "blob.bin": "binary", "pic.png": "image", "empty.txt": "text"}
+                     "blob.bin": "binary", "pic.png": "image", "empty.txt": "text", "sums.csv": "table",
+                     "paper.pdf": "pdf"}
+    assert call(life, "viewer.describe", "notes/sums.tsv")["delimiter"] == "\t"
     assert call(life, "viewer.describe", "notes")["kind"] == "folder"
     about = call(life, "viewer.describe", "notes/a.py")
     assert about["name"] == "a.py" and about["size"] == 12 and about["path"].endswith("a.py")
@@ -88,6 +95,9 @@ def test_a_long_text_is_cut_on_a_line_and_bytes_come_a_window_at_a_time(life):
     assert got["text"].endswith("\n") and set(got["text"].splitlines()) == {line[:-1]}
     window = call(life, "viewer.file", "big.log", offset=93, length=10)
     assert window == {"size": 93 * 30000, "data": b"0123456789"}
+    piece = call(life, "viewer.chunk", "big.log", offset=93, length=10)                # a page's, for a PDF
+    assert piece["size"] == 93 * 30000 and base64.b64decode(piece["data"]) == b"0123456789"
+    assert call(life, "viewer.chunk", "big.log", offset=93 * 30000)["data"] == ""     # past the end
 
 
 def test_follow_hears_a_write_at_once_and_ends_when_closed(life):

@@ -300,8 +300,8 @@ Things to know about this harness:
   `http.secret_token`: a request through the proxy must carry the token.
 - The bundled `viewer` plugin shows one file in the web front end, as
   what it is: text and code coloured, Markdown drawn (its links to other
-  files open in the viewer), images, audio and video, and a download for
-  anything else. Its page is `/viewer/view?path=<path>` (relative paths
+  files open in the viewer), CSV and TSV as a table, PDFs drawn page by
+  page, images, audio and video, and a download for anything else. Its page is `/viewer/view?path=<path>` (relative paths
   are in the workspace), so to show a file from a page of yours, link to
   it or open it over yours:
   `sb.panel("/viewer/view?path=" + encodeURIComponent(path))`. It reads

@@ -319,3 +319,14 @@ button.sb-row-main:active:not(:disabled) { scale: none; }
 .sb-file.sb-short video { max-height: 20rem; margin: 0; }
 .sb-file.sb-short.sb-file-markdown { max-height: 20rem; overflow: hidden; mask-image: linear-gradient(#000 75%, transparent); }
 .sb-file-more, .sb-file-about { margin: 0.25rem 0 0; color: var(--sb-muted); font-size: var(--sb-text-xs); }
+.sb-table-scroll { max-height: 75vh; overflow: auto; border: var(--sb-hairline) solid var(--sb-line); border-radius: var(--sb-radius-control); }
+.sb-file.sb-short .sb-table-scroll { max-height: 20rem; }
+.sb-table-file { width: max-content; min-width: 100%; }
+.sb-table-file th, .sb-table-file td { max-width: 24rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sb-table-file th { position: sticky; top: 0; z-index: 1; background: var(--sb-surface); }   /* the heads stay as it scrolls */
+.sb-table-file .sb-num { text-align: right; font-variant-numeric: tabular-nums; }
+.sb-table-file tbody tr:last-child td { border-bottom: 0; }
+.sb-pdf { display: flex; flex-direction: column; gap: 0.75rem; }
+.sb-pdf-page { width: 100%; min-height: 4rem; background: #fff; border: var(--sb-hairline) solid var(--sb-line); color: #555; font-size: var(--sb-text-sm); }
+.sb-pdf-page canvas { display: block; width: 100%; height: auto; }   /* paper is white, in the dark too */
+.sb-file.sb-short .sb-pdf-page { max-height: 20rem; overflow: hidden; }
