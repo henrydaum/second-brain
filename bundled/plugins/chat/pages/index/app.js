@@ -44,8 +44,6 @@ function App() {
   const [dragging, setDragging] = useState(null);           // {side, px} while a column's edge is dragged
   const [sheet, setSheet] = useState("");                  // "left" or "right": the sheet open over the centre
   const [tab, setTab] = useKept("tab", "tasks");
-  const [peek, setPeek] = useState(null);                  // the answer whose files are hovered
-  const [pinned, setPinned] = useState(null);              // the answer whose files were clicked
   const [tick, setTick] = useState(0);                     // something changed somewhere: read the lists again
   const [chats, setChats] = useState(null);
   const [taskList, setTaskList] = useState({ tasks: [], done: 0 });   // the open chat's: tasks() for its id
@@ -66,7 +64,7 @@ function App() {
     if (!id) return;
     sb.call("tasks", { conversation: id, done: doneCount }).then(setTaskList, () => setTaskList({ tasks: [], done: 0 }));
   }, [id, tick, doneCount]);
-  useEffect(() => { setPinned(null); setPeek(null); setFiles([]); setDoneCount(DONE); }, [id]);
+  useEffect(() => { setFiles([]); setDoneCount(DONE); }, [id]);
   const tasks = taskList.tasks;
 
   const leftSheet = phone;
@@ -93,11 +91,6 @@ function App() {
   const goChat = (c) => { go(address(c === mainId ? "" : c, "")); if (leftSheet) setSheet(""); };
   const openTask = (t) => { go(address(chosen, t)); showRight(true); };
   const closeTask = () => go(address(chosen, ""), { replace: true });
-  const onFiles = (item, how) => {
-    if (how === "peek") setPeek(item);
-    else if (how === "leave") setPeek(null);
-    else { setPeek(null); setPinned(item); setTab("files"); if (task) closeTask(); showRight(true); }
-  };
 
 
   const width = (side) => (dragging && dragging.side === side ? dragging.px : side === "left" ? leftWidth : rightWidth);
@@ -115,12 +108,12 @@ function App() {
   return html`<div style=${columns} class=${`chat-app${dragging ? " dragging" : ""}${leftSheet || !left ? " left-shut" : ""}${rightSheet || !right ? " right-shut" : ""}`}>
     <${Toggle} side="left" shown=${leftShown} show=${showLeft} />
     ${panel("left", leftSheet, leftShown, html`<${LeftPanel} chats=${chats} current=${id} go=${goChat} />`)}
-    ${id ? html`<${Centre} key=${id} id=${id} main=${id === mainId} tasks=${tasks} onTask=${openTask} onFiles=${onFiles}
+    ${id ? html`<${Centre} key=${id} id=${id} main=${id === mainId} tasks=${tasks} onTask=${openTask}
         gone=${() => goChat("")} setFiles=${setFiles} />`
       : html`<section class="centre"></section>`}
-    ${panel("right", rightSheet, rightShown, id ? html`<${RightPanel} tab=${tab} setTab=${(t) => { setTab(t); setPinned(null); }}
+    ${panel("right", rightSheet, rightShown, id ? html`<${RightPanel} tab=${tab} setTab=${setTab}
         task=${task} openTask=${openTask} closeTask=${closeTask} openChat=${(c) => go(address(c, ""))} tasks=${taskList} more=${() => setDoneCount((n) => n + DONE)} chat=${id} files=${files}
-        peek=${peek} pinned=${pinned} unpin=${() => setPinned(null)} tick=${tick} />` : null)}
+        tick=${tick} />` : null)}
     ${sheet ? html`<div class="scrim" onClick=${() => setSheet("")}></div>` : null}
     <${Toggle} side="right" shown=${rightShown} show=${showRight} count=${tasks.filter((t) => t.state === "running").length} />
   </div>`;
@@ -201,7 +194,7 @@ function Handle({ side, px, other, drag, keep }) {
     onPointerDown=${start} onDblClick=${() => keep(0)} onKeyDown=${key}></div>`;
 }
 
-function Centre({ id, main, tasks, onTask, onFiles, gone, setFiles }) {
+function Centre({ id, main, tasks, onTask, gone, setFiles }) {
   const conv = useConversation(id, { onGone: gone });
   const prefs = usePrefs();
   const scroller = useRef(null);
@@ -219,7 +212,7 @@ function Centre({ id, main, tasks, onTask, onFiles, gone, setFiles }) {
       ${conv.error ? html`<p class="problem pad">${conv.error.message}</p>` : null}
       ${!data ? html`<div class="loading"><span class="sb-spinner" aria-label="Loading"></span></div>`
         : empty ? html`<div class="hello"><div class="logotype" role="img" aria-label="Second Brain"></div></div>`
-        : html`<${Messages} conv=${conv} tasks=${tasks} onTask=${onTask} onFiles=${onFiles} scroller=${scroller} />`}
+        : html`<${Messages} conv=${conv} tasks=${tasks} onTask=${onTask} scroller=${scroller} />`}
       <div class="dock">
         <${Latest} end=${end} />
         <${Composer} conversation=${id} running=${data && data.running} autofocus

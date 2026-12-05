@@ -4,7 +4,7 @@
 // changes them, when asked) and its files.
 
 import { html, useState, useEffect, useRef, useKept, Icon } from "/kit/v1/ui.js";
-import { useConversation, Messages, Composer, Latest, useEnd, usePrefs, stateWord, plain, clock, ago, viewFile, openFolder } from "./chat.js";
+import { useConversation, Messages, Composer, Latest, useEnd, usePrefs, stateWord, plain, ago, viewFile, openFolder, CHANGES } from "./chat.js";
 
 // --- the left panel: chats ---------------------------------------------------------------------------------
 
@@ -76,19 +76,18 @@ export function LeftPanel({ chats, current, go }) {
 
 // tasks: what tasks() gave ({tasks, done}); more() asks for more of the done ones; chat: the open chat's id; files:
 // the files of its turns on screen, from its transcript (a changed list is also the cue to read the tab's again).
-export function RightPanel({ tab, setTab, task, openTask, closeTask, openChat, tasks, more, chat, files, peek, pinned, unpin, tick }) {
+export function RightPanel({ tab, setTab, task, openTask, closeTask, openChat, tasks, more, chat, files, tick }) {
   if (task) return html`<div class="panel-body"><${TaskView} id=${task} back=${closeTask} openChat=${openChat} tick=${tick} /></div>`;
-  const shown = peek ? "files" : tab;
   const tabs = [{ id: "tasks", label: "Tasks" }, { id: "scheduled", label: "Scheduled" }, { id: "files", label: "Files" }];
   return html`<div class="panel-body">
     <header class="panel-head tabs-head">
       <div class="tabs" role="tablist">
-        ${tabs.map((t) => html`<button type="button" role="tab" aria-selected=${shown === t.id} onClick=${() => setTab(t.id)}>${t.label}</button>`)}
+        ${tabs.map((t) => html`<button type="button" role="tab" aria-selected=${tab === t.id} onClick=${() => setTab(t.id)}>${t.label}</button>`)}
       </div>
     </header>
-    ${shown === "tasks" ? html`<${Tasks} tasks=${tasks.tasks} done=${tasks.done} more=${more} open=${openTask} />` : null}
-    ${shown === "scheduled" ? html`<${Scheduled} open=${openTask} tick=${tick} />` : null}
-    ${shown === "files" ? html`<${Files} chat=${chat} cue=${files} turn=${peek || pinned} unpin=${pinned && !peek ? unpin : null} />` : null}
+    ${tab === "tasks" ? html`<${Tasks} tasks=${tasks.tasks} done=${tasks.done} more=${more} open=${openTask} />` : null}
+    ${tab === "scheduled" ? html`<${Scheduled} open=${openTask} tick=${tick} />` : null}
+    ${tab === "files" ? html`<${Files} chat=${chat} cue=${files} />` : null}
   </div>`;
 }
 
@@ -121,15 +120,11 @@ function Tasks({ tasks, done, more, open }) {
       ${finished.length < done ? html`<button type="button" class="text-btn more" onClick=${more}>[ ${done - finished.length} more ]</button>` : null}` : null}
   </div>`;
 }
-
-// What happened to a file, as one mark at the end of its row (the panels are Blocky: text, not icons); the word is its
-// tooltip. The last thing that happened says it, except that an edit outranks a look (file_tracker's change).
-const CHANGES = { changed: ["E", "edited"], deleted: ["D", "deleted"], viewed: ["V", "viewed"] };
 const RECENT = 25;                                             // files shown before "Earlier files"
 
 // The chat's files, newest first: the last RECENT touched, then the rest folded under "Earlier files", read when it
-// opens. While an answer's files are hovered or pinned, only that answer's own, until its x.
-function Files({ chat, cue, turn, unpin }) {
+// opens.
+function Files({ chat, cue }) {
   const [all, setAll] = useKept("earlier-open", false);
   const [got, setGot] = useState(null);
   const [problem, setProblem] = useState("");
@@ -140,10 +135,6 @@ function Files({ chat, cue, turn, unpin }) {
     return () => { live = false; };
   }, [chat, cue, all]);
   const files = got ? got.files : [];
-  const mine = turn ? turn.files.map((t) => {                   // what this answer did to each, not the whole chat
-    const f = (cue || []).find((c) => c.path === t.path);
-    return f && { ...f, change: t.change };
-  }).filter(Boolean) : [];
   const row = (f) => {
     const [mark, word] = CHANGES[f.change] || ["?", f.change];
     return html`<li key=${f.path}>
@@ -155,13 +146,6 @@ function Files({ chat, cue, turn, unpin }) {
     </li>`;
   };
   const earlier = all ? files.length - Math.min(RECENT, files.length) : got ? got.more : 0;
-  if (turn) {
-    return html`<section class="files-turn">
-      <h3 class="eyebrow">This answer, ${clock(turn.at)}${unpin ? html`<button type="button" class="text-btn" onClick=${unpin}
-        aria-label="Show all the chat's files">x</button>` : null}</h3>
-      <ul class="rows">${mine.map(row)}</ul>
-    </section>`;
-  }
   return html`<div>
     ${problem ? html`<p class="problem" role="alert">${problem}</p>` : null}
     ${!got ? (problem ? null : html`<p class="quiet pad"><span class="sb-spinner"></span></p>`)

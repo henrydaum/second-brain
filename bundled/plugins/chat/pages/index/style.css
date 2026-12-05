@@ -152,9 +152,6 @@ button.row:hover, button.row:focus-visible, .rows > li.open > .row { background:
 .file-change.deleted { color: var(--sb-bad); }
 .file-folder { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sb-muted); font-size: var(--sb-text-xs); }
 .file-folder:hover { color: var(--sb-fg); }
-.files-turn { background: var(--sb-surface); padding-bottom: 0.25rem; border-bottom: 1px solid var(--sb-line); }
-.files-turn .eyebrow { display: flex; align-items: baseline; margin-top: 0.75rem; color: var(--sb-fg); }
-.files-turn .eyebrow .text-btn { margin-left: auto; padding: 0 0.25rem; }   /* the x, at the right */
 
 /* a task opened in the panel */
 .task-view { display: flex; flex-direction: column; min-height: 0; flex: 1; }
@@ -296,6 +293,7 @@ button.row:hover, button.row:focus-visible, .rows > li.open > .row { background:
 .msg.agent > .activity:first-child { margin-top: 0; }
 .turn-files { list-style: none; margin: 0.25rem 0 0; padding: 0.25rem 0; border-top: 1px solid var(--sb-divider); }
 .turn-files .file-name { font-family: var(--mono); font-size: var(--sb-text-xs); }
+.turn-files li { display: flex; align-items: baseline; gap: 0.5rem; }
 .foot {
   display: flex; align-items: center; gap: 0.75rem; min-height: 1.75rem; margin-top: 0.25rem;
   font-family: var(--mono); font-size: var(--sb-text-xs); color: var(--sb-muted);

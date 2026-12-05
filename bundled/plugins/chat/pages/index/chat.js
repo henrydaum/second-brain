@@ -54,6 +54,10 @@ export const openFolder = (folder) => sb.panel("/explorer/browse?path=" + encode
 const pad = (n) => String(n).padStart(2, "0");
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
+// What happened to a file, as one mark after it (Blocky: text, not icons); the word is its tooltip. The last thing
+// that happened says it, except that an edit outranks a look (file_tracker's change).
+export const CHANGES = { changed: ["E", "edited"], deleted: ["D", "deleted"], viewed: ["V", "viewed"] };
+
 // 14:02 today; 3 Dec 14:02 another day; 3 Dec 2025 14:02 another year.
 export function clock(ts) {
   const d = new Date(ts * 1000), now = new Date();
@@ -388,9 +392,8 @@ export function Latest({ end }) {
 // --- the messages ----------------------------------------------------------------------------------------
 
 // A chat's items, drawn. tasks: the chat's tasks, for their state beside "Task 3 started" (and, once its turn is
-// over, the tasks the chat waits on); onTask(id) opens one; onFiles(turnItem, how): how is "peek" (hovered),
-// "leave" or "pin" (clicked); without it a turn's files open under it.
-export function Messages({ conv, tasks = [], onTask, onFiles, scroller }) {
+// over, the tasks the chat waits on); onTask(id) opens one. A turn's files open under it.
+export function Messages({ conv, tasks = [], onTask, scroller }) {
   const { data, items, more, live, sent } = conv;
   const box = useRef(null);
   const files = data ? data.files : [];
@@ -480,7 +483,7 @@ export function Messages({ conv, tasks = [], onTask, onFiles, scroller }) {
       switch (item.type) {
         case "user": return html`<${UserSaid} key=${item.id} item=${item} folded=${item === brief} />`;
         case "turn": return html`<${Turn} key=${item.id} item=${item} last=${item === lastTurn} conv=${conv}
-          live=${item === runningTurn ? live : ""} link=${link} resolve=${resolve} onFiles=${onFiles} />`;
+          live=${item === runningTurn ? live : ""} link=${link} resolve=${resolve} />`;
         case "task": {
           const t = taskOf(item.task);
           return html`<button type="button" key=${item.id} class="line task-line" onClick=${() => onTask && onTask(item.task)}>
@@ -556,13 +559,9 @@ function UserSaid({ item, folded }) {
   </div>`;
 }
 
-function Turn({ item, last, live, conv, link, resolve, onFiles }) {
+function Turn({ item, last, live, conv, link, resolve }) {
   const n = item.files.length;
-  const [listed, setListed] = useState(false);                   // its files, open under it (no onFiles)
-  const files = onFiles
-    ? { onMouseEnter: () => onFiles(item, "peek"), onMouseLeave: () => onFiles(item, "leave"),
-        onFocus: () => onFiles(item, "peek"), onBlur: () => onFiles(item, "leave"), onClick: () => onFiles(item, "pin") }
-    : { onClick: () => setListed(!listed), "aria-expanded": listed };
+  const [listed, setListed] = useState(false);                   // its files, open under it
   const texts = [...item.parts, ...(live ? [{ id: "live", text: live }] : [])];
   const blocks = texts.flatMap((t) => (t.tool ? [html`<${ToolLine} key=${t.id} call=${t.tool} conv=${conv} />`] : pieces(t.text).map((piece, i) => {
     const key = `${t.id}:${i}`;
@@ -579,11 +578,13 @@ function Turn({ item, last, live, conv, link, resolve, onFiles }) {
     ${item.end ? html`<p class="end">-- ${item.end.reason === "cancelled" ? "stopped" : item.end.label + (item.end.detail ? `: ${item.end.detail}` : "")}</p>` : null}
     ${item.running ? null : html`<div class="foot">
       <time title=${new Date(item.at * 1000).toLocaleString()}>${clock(item.at)}</time>
-      ${n ? html`<button type="button" class="files-btn" title=${item.files.map((f) => f.path).join("\n")} ...${files}>
+      ${n ? html`<button type="button" class="files-btn" title=${item.files.map((f) => f.path).join("\n")}
+        onClick=${() => setListed(!listed)} aria-expanded=${listed}>
         <${Icon} name="file" /> ${n} ${n === 1 ? "file" : "files"}</button>` : null}
     </div>`}
-    ${listed && n ? html`<ul class="turn-files">${item.files.map(({ path: p }) => html`<li key=${p}>
-      <button type="button" class="file-name" onClick=${() => viewFile(p)} title=${p}>${p.replace(/^.*[\\/]/, "")}</button>
+    ${listed && n ? html`<ul class="turn-files">${item.files.map(({ path: p, change }) => html`<li key=${p}>
+      <button type="button" class="file-name" disabled=${change === "deleted"} onClick=${() => viewFile(p)} title=${p}>${p.replace(/^.*[\\/]/, "")}</button>
+      <abbr class=${`file-change ${change}`} title=${(CHANGES[change] || [])[1]}>${(CHANGES[change] || ["?"])[0]}</abbr>
     </li>`)}</ul>` : null}
   </div>`;
 }
