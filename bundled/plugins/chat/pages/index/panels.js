@@ -128,7 +128,7 @@ const CHANGES = { changed: ["E", "edited"], deleted: ["D", "deleted"], viewed: [
 const RECENT = 25;                                             // files shown before "Earlier files"
 
 // The chat's files, newest first: the last RECENT touched, then the rest folded under "Earlier files", read when it
-// opens. Above them, while an answer's files are hovered or pinned, that answer's own.
+// opens. While an answer's files are hovered or pinned, only that answer's own, until its x.
 function Files({ chat, cue, turn, unpin }) {
   const [all, setAll] = useKept("earlier-open", false);
   const [got, setGot] = useState(null);
@@ -155,11 +155,14 @@ function Files({ chat, cue, turn, unpin }) {
     </li>`;
   };
   const earlier = all ? files.length - Math.min(RECENT, files.length) : got ? got.more : 0;
-  return html`<div>
-    ${turn ? html`<section class="files-turn">
-      <h3 class="eyebrow">This answer, ${clock(turn.at)}${unpin ? html` <button type="button" class="text-btn" onClick=${unpin}>x</button>` : null}</h3>
+  if (turn) {
+    return html`<section class="files-turn">
+      <h3 class="eyebrow">This answer, ${clock(turn.at)}${unpin ? html`<button type="button" class="text-btn" onClick=${unpin}
+        aria-label="Show all the chat's files">x</button>` : null}</h3>
       <ul class="rows">${mine.map(row)}</ul>
-    </section>` : null}
+    </section>`;
+  }
+  return html`<div>
     ${problem ? html`<p class="problem" role="alert">${problem}</p>` : null}
     ${!got ? (problem ? null : html`<p class="quiet pad"><span class="sb-spinner"></span></p>`)
       : files.length ? html`<h3 class="eyebrow">Files in this chat</h3><ul class="rows">${files.slice(0, RECENT).map(row)}</ul>`

@@ -153,7 +153,8 @@ button.row:hover, button.row:focus-visible, .rows > li.open > .row { background:
 .file-folder { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sb-muted); font-size: var(--sb-text-xs); }
 .file-folder:hover { color: var(--sb-fg); }
 .files-turn { background: var(--sb-surface); padding-bottom: 0.25rem; border-bottom: 1px solid var(--sb-line); }
-.files-turn .eyebrow { margin-top: 0.75rem; color: var(--sb-fg); }
+.files-turn .eyebrow { display: flex; align-items: baseline; margin-top: 0.75rem; color: var(--sb-fg); }
+.files-turn .eyebrow .text-btn { margin-left: auto; padding: 0 0.25rem; }   /* the x, at the right */
 
 /* a task opened in the panel */
 .task-view { display: flex; flex-direction: column; min-height: 0; flex: 1; }
