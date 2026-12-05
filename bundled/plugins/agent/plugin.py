@@ -256,67 +256,6 @@ class Agent(Plugin):
         with self._lock:
             return sorted(c for c, run in self._runs.items() if run["live"] or not run["stop"])
 
-    @capability("agent", label="take a conversation back to an earlier point")
-    def undo(self, sdk, conversation: str, to: str) -> dict:
-        """Move a conversation back to an earlier node (to go back to before a message of the person's, the
-        node before it). Redo brings it back until the person says something new there.
-
-        In the main chat the files are put back too: those its undone turns changed (the file_tracker plugin
-        knows which), as they were at that point (the vcs plugin's checkpoints). Elsewhere the files
-        stay as they are: a side chat's or a task's work lands in the main chat's history.
-
-        Args:
-            conversation: The conversation's id.
-            to: The node to go back to; it must be on the conversation's path.
-
-        Returns:
-            {conversation, head, files}: files is None when no files were put back (not the main chat, or
-            nothing changed), else {restored, removed, left, problem}: the paths put back, removed (made
-            since) and left in place, and "" or why the files could not be put back.
-        """
-        main = self._is_main(sdk, conversation)
-        touched = self._touched(sdk, conversation, to) if main else []
-        sdk.conversations.undo(conversation, to)
-        return {"conversation": conversation, "head": to, "files": self._files_back(sdk, conversation, to, touched)}
-
-    @capability("agent", label="bring back what an undo took back")
-    def redo(self, sdk, conversation: str) -> dict:
-        """Undo the newest undo in a conversation (and, in the main chat, put the files forward again).
-
-        Args:
-            conversation: The conversation's id.
-
-        Returns:
-            {conversation, head, files}, as undo gives them.
-        """
-        phase = sdk.conversations.redo(conversation)
-        touched = self._touched(sdk, conversation, phase["undone_to"]) if self._is_main(sdk, conversation) else []
-        return {"conversation": conversation, "head": phase["head"],
-                "files": self._files_back(sdk, conversation, phase["head"], touched)}
-
-    def _is_main(self, sdk, conversation):
-        return sdk.conversations.info(conversation)["meta"].get("kind") == "main"
-
-    def _touched(self, sdk, conversation, after):
-        """The files the turns after a node changed (not those only shown or named); None without the file_tracker plugin."""
-        try:
-            return [f["path"] for f in sdk.file_tracker.list(conversation, after=after) if f["change"] in ("changed", "deleted")]
-        except sdk.Failed:
-            return None
-
-    def _files_back(self, sdk, conversation, node, touched):
-        """Put the files as they were at 'node' (only 'touched'; the whole workspace when None)."""
-        if touched == []:
-            return None
-        try:
-            done = sdk.vcs.revert(node, conversation, paths=touched)
-        except sdk.Failed as exc:
-            if exc.code in ("not_found", "unavailable"):        # no vcs, or no checkpoint yet: nothing to put back
-                return None
-            return {"restored": [], "removed": [], "left": [], "problem": str(exc)}
-        return {"restored": done.get("restored") or [], "removed": done.get("removed") or [],
-                "left": done.get("left") or [], "problem": ""}
-
     @capability("agent", label="find the main chat")
     def main(self, sdk) -> str:
         """The main chat: the one conversation whose meta kind is "main", made the first time it is asked for.

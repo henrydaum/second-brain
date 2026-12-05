@@ -324,19 +324,19 @@ Things to know about this harness:
   tools showed the person, and the files a message names (in `code`, as
   `@path`, or a word with a slash or an extension, when such a file exists:
   "mentioned"). The person sees them beside the chat on the web page;
-  `file_tracker.list(conversation)` answers the same. When the person undoes in the
-  main chat (`agent.undo`), only the files the undone turns changed are put
-  back (from the `vcs` checkpoints); files made in those turns are removed.
-  Redo (`agent.redo`) brings the messages and those files back, newest undo
-  first, until the person says something new. In a side chat or a task an
-  undo moves the conversation only. It is a record, not a promise: a command that changes
+  `file_tracker.list(conversation)` answers the same. It is a record, not a promise: a command that changes
   files it doesn't name (`npm install`) isn't seen, and a file something
   else changed while a command naming it ran counts as the command's.
+- **Backups.** The bundled `backups` plugin copies the workspace's files after
+  every turn, in any chat, that changed them (not databases, files over 10 MB,
+  or what `list_files` skips, such as `node_modules`). If something you did
+  went badly wrong, tell the person: on the Backups page (`/backups`) they can
+  put back one file or the whole workspace. Restoring is theirs to do; you
+  have no tool for it. After a restore the main chat gets a note saying
+  which; read the files again before relying on what you saw of them.
 - **The main chat, side chats and tasks.** There is one main chat, for good
-  (`agent.main()` finds it); the person may open side chats beside it. Only
-  the main chat's turns are checkpointed (`vcs`), so its history is one line;
-  a side chat's or a task's file changes land in the main chat's next
-  checkpoint. Each conversation keeps its own model (its meta `profile`).
+  (`agent.main()` finds it); the person may open side chats beside it. Each
+  conversation keeps its own model (its meta `profile`).
   `agent.say(conversation, text)` appends the person's words and has them
   answered on a thread of the agent's; words said while a turn runs are
   answered by that turn, at its next step. `agent.stop(conversation)` cuts
