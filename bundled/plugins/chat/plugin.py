@@ -146,11 +146,11 @@ class Chat(Plugin):
         items, more, before, files, task}. count is the items wanted: nodes are read back until that many show
         (a turn of many tool calls is many nodes and one item), or READ_MOST nodes are read.
 
-        items are view.items', each turn's last item with the files that turn changed, deleted, viewed or named
+        items are view.items', each turn's last item with the files that turn changed, deleted or viewed
         (files: [{path, change}], what that turn did to each),
         and a running turn's calling as the tools' labels ("read a file");
         before is what to give for the page before them (more says there is one); files are the files these
-        turns changed, viewed or named (file_tracker.list, as files() gives them; the Files tab reads the whole list
+        turns changed, deleted or viewed (file_tracker.list, as files() gives them; the Files tab reads the whole list
         there); task is, for a task, {number, state, why,
         plan, stopped_by, scheduled, asked_by, parent} (subagents.tasks), else None. conversation "" is the main chat."""
         conversation = conversation or sdk.agent.main()
@@ -228,7 +228,7 @@ class Chat(Plugin):
     @capability("chat", kind="page")
     def files(self, sdk, conversation: str, count: int = 25) -> dict:
         """A chat's files for the Files tab, newest first: {files, more}: files are the 'count' touched last
-        (0 for all), each file_tracker.list's entry with name, folder and where (the folder inside the
+        (0 for all; not the ones a message only named), each file_tracker.list's entry with name, folder and where (the folder inside the
         workspace, "" for its top, or the whole folder outside it); more is how many older ones were left out.
         Nothing without the file_tracker plugin."""
         found = sorted(self._files(sdk, conversation), key=lambda f: f["at"], reverse=True)
@@ -487,6 +487,7 @@ class Chat(Plugin):
             found = sdk.file_tracker.list(conversation, turns=turns)
         except sdk.Failed:                               # no file_tracker plugin: no files
             return []
+        found = [f for f in found if f["change"] != "mentioned"]    # what a message names, the person reads there
         root = str(sdk.paths.get("workspace")).replace("\\", "/").rstrip("/").lower() + "/"
         out = []
         for f in found:

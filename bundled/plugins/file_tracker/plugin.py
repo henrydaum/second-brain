@@ -13,13 +13,16 @@ naming them (npm install, make), a line with a redirection or $(...), what a lib
 inside run_python writes without sdk.fs, a program started in the background, the
 person's own calls outside a turn. Misread: a file something else changed while a
 command that names it ran (a server's log) counts as the command's. Not told apart: a
-file made from one changed, and a folder from a file. Left out on purpose: the agent's
-own bookkeeping, and anything inside .git or .secondbrain.
+file made from one changed, and a folder from a file. Left out on purpose: a plugin's
+bookkeeping (the agent's spill files, and what a plugin writes in its own storage folder,
+such as the backup a turn's end starts), and anything inside .git or .secondbrain.
 
-Files a tool showed the model are listed too, as "viewed": what read_file read, and any tool's
-attachments (images, a saved web page). So are files a message only names (the agent's answer or the person's words: `inline code`, @path, or a word with a
-slash or an extension, a Markdown link's target, when such a file exists), as "mentioned": one list is a whole files drawer. A
-mention in the person's words belongs to that message (its node id stands for the turn).
+Files a tool showed the model are listed too, as "viewed": what read_file read, and any
+tool's attachments (images, a saved web page). So are files a message only names (the
+agent's answer or the person's words: `inline code`, @path, or a word with a slash or an
+extension, a Markdown link's target, when such a file exists), as "mentioned", for a search
+of past chats; the chat page leaves those out. A mention in the person's words belongs to
+that message (its node id stands for the turn).
 """
 
 import re
@@ -53,6 +56,7 @@ class FileTracker(Plugin):
 
     def on_load(self, sdk):
         sdk.db.define(SCHEMA)
+        self._storage = _plain(sdk.paths.get("data")).rstrip("/") + "/storage/"     # a folder in it per plugin
 
     # --- hearing ---------------------------------------------------------------------------
 
@@ -92,8 +96,9 @@ class FileTracker(Plugin):
         else:
             changes = [(result["path"], "deleted" if method == "fs.delete" else "changed")]
         via = "command" if method == "proc.run" else "fs"
+        own = self._storage + event["caller"]["name"].lower() + "/"    # the caller's own storage: a backup, a record
         for path, change in changes:
-            if HIDDEN & set(re.split(r"[\\/]", path)):
+            if HIDDEN & set(re.split(r"[\\/]", path)) or _plain(path).startswith(own):
                 continue
             sdk.db.write("INSERT INTO file_tracker_changes (turn, call, conversation, path, change, via, at) "
                          "VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -201,6 +206,11 @@ class FileTracker(Plugin):
                     break
                 after = got[-1]["rowid"]
         return sorted(rows, key=lambda r: r["rowid"])
+
+def _plain(path):
+    """A path to compare: forward slashes, lower case."""
+    return str(path).replace("\\", "/").lower()
+
 
 def _merged(rows):
     """One entry per path, in the order first seen; the last change wins, a file only viewed says "viewed",

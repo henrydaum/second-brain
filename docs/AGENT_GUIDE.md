@@ -323,7 +323,7 @@ Things to know about this harness:
   changed (`run_command` says them on its `changed:` line), and the files you
   viewed (`read_file`, and any tool's attachments), and the files a message names (in `code`, as
   `@path`, or a word with a slash or an extension, when such a file exists:
-  "mentioned"). The person sees them beside the chat on the web page;
+  "mentioned"). The person sees the ones changed and viewed beside the chat on the web page;
   `file_tracker.list(conversation)` answers the same. It is a record, not a promise: a command that changes
   files it doesn't name (`npm install`) isn't seen, and a file something
   else changed while a command naming it ran counts as the command's.

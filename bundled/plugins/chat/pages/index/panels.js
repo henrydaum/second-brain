@@ -124,7 +124,7 @@ function Tasks({ tasks, done, more, open }) {
 
 // What happened to a file, as one mark at the end of its row (the panels are Blocky: text, not icons); the word is its
 // tooltip. The last thing that happened says it, except that an edit outranks a look (file_tracker's change).
-const CHANGES = { changed: ["E", "edited"], deleted: ["D", "deleted"], viewed: ["V", "viewed"], mentioned: ["@", "mentioned"] };
+const CHANGES = { changed: ["E", "edited"], deleted: ["D", "deleted"], viewed: ["V", "viewed"] };
 const RECENT = 25;                                             // files shown before "Earlier files"
 
 // The chat's files, newest first: the last RECENT touched, then the rest folded under "Earlier files", read when it
@@ -163,7 +163,7 @@ function Files({ chat, cue, turn, unpin }) {
     ${problem ? html`<p class="problem" role="alert">${problem}</p>` : null}
     ${!got ? (problem ? null : html`<p class="quiet pad"><span class="sb-spinner"></span></p>`)
       : files.length ? html`<h3 class="eyebrow">Files in this chat</h3><ul class="rows">${files.slice(0, RECENT).map(row)}</ul>`
-      : html`<p class="quiet pad">No files yet. Files the agent or its tasks change, open or name show here.</p>`}
+      : html`<p class="quiet pad">No files yet. Files the agent or its tasks change or read show here.</p>`}
     ${earlier ? html`<${Fold} open=${all} set=${setAll}>Earlier files (${earlier})</${Fold}>` : null}
     ${all && earlier ? html`<ul class="rows folded">${files.slice(RECENT).map(row)}</ul>` : null}
   </div>`;

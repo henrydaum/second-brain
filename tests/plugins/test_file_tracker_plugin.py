@@ -2,7 +2,8 @@
 
 Plugin tests (see tests/README.md): a write, a delete and a command inside a turn are listed under
 that turn and summed along the conversation's path, so a fork keeps only the turns it shares and an
-undone turn drops out; what is not the agent's work (no turn, the agent's own bookkeeping, .git) is not.
+undone turn drops out; what is not the agent's work (no turn, the agent's spill files, a plugin's own storage
+folder such as a backup, .git) is not.
 A file a tool showed the model (read_file) is listed as viewed, and one a message only names as mentioned.
 """
 import sys
@@ -68,6 +69,7 @@ def test_changes_are_listed_by_turn_and_summed_along_the_path(life):
     first = turn(life, c, "write a note",
                  ("tools", "fs.write", ["a.txt", "one"]),
                  ("agent", "fs.write", ["spill.txt", "the agent's bookkeeping"]),
+                 ("backups", "fs.write", [str(paths.STORAGE / "backups" / "index.json"), "[]"]),   # its own: a backup
                  ("tools", "fs.write", [".git/config", "machinery"]))
     second = turn(life, c, "clean up and build",
                   ("tools", "fs.delete", ["a.txt"]),
