@@ -26,8 +26,8 @@ SHOWN = {"png", "jpg", "jpeg", "gif", "webp", "pdf", "wav", "mp3"}   # an addres
 SHOWN_MOST = 10 * 1024 * 1024       # bytes of such a file kept at most (what llm.chat shows in all)
 REDIRECTS = (301, 302, 303, 307, 308)
 HEADERS = {
-    "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
-                  "Chrome/124.0 Safari/537.36 SecondBrain",
+    # Honest, not a browser's: Wikipedia answers 429 to a script dressed as Chrome.
+    "User-Agent": "Mozilla/5.0 (compatible; SecondBrain/1.0; +https://github.com/henrydaum/second-brain)",
     "Accept": "text/html,application/xhtml+xml,application/json;q=0.9,text/plain;q=0.8,*/*;q=0.5",
     "Accept-Language": "en;q=0.9, *;q=0.5",
     "Accept-Encoding": "gzip, deflate",
