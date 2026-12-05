@@ -72,10 +72,10 @@ button { font: inherit; color: inherit; }
 .side.sheet.open { visibility: visible; }
 .scrim { position: fixed; z-index: 2; inset: 0; background: rgb(0 0 0 / 40%); }
 
-.panel-body { display: flex; flex-direction: column; min-height: 0; flex: 1; overflow-y: auto; }
+.panel-body { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.panel-scroll { flex: 1; min-height: 0; overflow-y: auto; }   /* under the head: its scrollbar starts below it */
 .panel-head {
-  position: sticky; top: 0; z-index: 1;
-  display: flex; align-items: center; gap: 0.5rem;
+  flex: none; display: flex; align-items: center; gap: 0.5rem;
   min-height: 2.75rem; padding: 0 0.75rem;
   border-bottom: 1px solid var(--sb-line);
   background: var(--sb-bg);
@@ -155,7 +155,6 @@ button.row:hover, button.row:focus-visible, .rows > li.open > .row { background:
 
 /* a task opened in the panel */
 .task-view { display: flex; flex-direction: column; min-height: 0; flex: 1; }
-.task-view > .panel-head { position: static; }
 .task-back { display: flex; gap: 1ch; flex: 1; min-width: 0; margin-left: -0.375rem; color: var(--sb-fg); font-size: var(--sb-text-sm); }
 .task-back .num { flex: none; color: var(--sb-muted); }
 .task-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }

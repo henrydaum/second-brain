@@ -35,6 +35,7 @@ export function LeftPanel({ chats, current, go }) {
       <span class="gap"></span>
       <button type="button" class="text-btn" onClick=${fresh} title="Start a side chat">+ new</button>
     </header>
+    <div class="panel-scroll">
     ${problem ? html`<p class="problem" role="alert" onClick=${() => setProblem("")}>${problem}</p>` : null}
     ${main ? html`<button type="button" class=${`chat-row main${!current || current === main.conversation ? " on" : ""}`}
         aria-current=${!current || current === main.conversation ? "page" : null} onClick=${() => go("")}>
@@ -69,6 +70,7 @@ export function LeftPanel({ chats, current, go }) {
         </span>
       </div>`;
     })}
+    </div>
   </div>`;
 }
 
@@ -85,9 +87,11 @@ export function RightPanel({ tab, setTab, task, openTask, closeTask, openChat, t
         ${tabs.map((t) => html`<button type="button" role="tab" aria-selected=${tab === t.id} onClick=${() => setTab(t.id)}>${t.label}</button>`)}
       </div>
     </header>
-    ${tab === "tasks" ? html`<${Tasks} tasks=${tasks.tasks} done=${tasks.done} more=${more} open=${openTask} />` : null}
-    ${tab === "scheduled" ? html`<${Scheduled} open=${openTask} tick=${tick} />` : null}
-    ${tab === "files" ? html`<${Files} chat=${chat} cue=${files} />` : null}
+    <div class="panel-scroll">
+      ${tab === "tasks" ? html`<${Tasks} tasks=${tasks.tasks} done=${tasks.done} more=${more} open=${openTask} />` : null}
+      ${tab === "scheduled" ? html`<${Scheduled} open=${openTask} tick=${tick} />` : null}
+      ${tab === "files" ? html`<${Files} chat=${chat} cue=${files} />` : null}
+    </div>
   </div>`;
 }
 
