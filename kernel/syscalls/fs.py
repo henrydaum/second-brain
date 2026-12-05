@@ -272,8 +272,8 @@ class Fs:
         """As fs.write, judging a link itself rather than what it points at; the whole workspace, only you decide."""
         path = request["args"].get("path")
         if isinstance(path, str) and paths.fold(resolve_path(path, link=True)) == paths.fold(paths.WORKSPACE.path):
-            return Ask("Delete the whole workspace", f"{paths.WORKSPACE.path} and everything in it: your files, the "
-                       "plugins there (they are uninstalled) and the vcs history", person=True)
+            return Ask("Delete the whole workspace", f"{paths.WORKSPACE.path} and everything in it: your files and "
+                       "the plugins there (they are uninstalled)", person=True)
         return rules.writes(caller, request, link=True)
 
     @capability("fs", label="make a scratch folder")

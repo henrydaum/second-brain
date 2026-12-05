@@ -2,7 +2,8 @@
 and putting them back.
 
 Plugin tests (see tests/README.md): a turn of any chat that changed files leaves a backup, one that changed none
-does not, and a scheduled run's (in lockdown) is taken without a question; one file or the whole workspace is put
+does not, and a scheduled run's (in lockdown) is taken without a question; with the setting "automatic" off,
+only Back up now takes one; one file or the whole workspace is put
 back from any backup, the workspace backed up first so the restore can be undone, and the main chat is told. The
 backup is a member of the kind "hook" (tenet 8). Loads the real bundled tree on a scratch data folder.
 """
@@ -129,3 +130,17 @@ def test_turns_that_change_files_are_backed_up_and_any_backup_can_be_put_back(li
     call(life, "backups.restore", before["id"])                                      # and the restore undone
     assert (ws / "notes.md").read_text() == "the person's own edit\n" and (ws / "new.txt").read_text() == "made\n"
     assert not (ws / ".secondbrain").exists()                                        # kept outside the workspace
+
+
+def test_with_automatic_backups_off_only_back_up_now_takes_one(life):
+    life.stop()
+    store.write("settings", {"kernel.approval_mode": "yolo", "backups.automatic": False})
+    life.start()
+    before = call(life, "backups.backups")                                          # the first start's, if it finished
+    main = call(life, "conversations.create", "Main chat", meta={"kind": "main"})
+    write("notes.md", "one\n")
+    call(life, "driver.turn", main)                                                  # the hook returns at once
+    after = call(life, "backups.backups")
+    assert after["automatic"] is False and after["backups"] == before["backups"]
+    taken = call(life, "backups.back_up")
+    assert taken["label"] == "Backed up by hand" and taken["added"] >= 1

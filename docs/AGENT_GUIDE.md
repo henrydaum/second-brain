@@ -329,7 +329,8 @@ Things to know about this harness:
   else changed while a command naming it ran counts as the command's.
 - **Backups.** The bundled `backups` plugin copies the workspace's files after
   every turn, in any chat, that changed them (not databases, files over 10 MB,
-  or what `list_files` skips, such as `node_modules`). If something you did
+  or what `list_files` skips, such as `node_modules`), unless the person turned
+  that off (its setting `automatic`): then only when they press Back up now. If something you did
   went badly wrong, tell the person: on the Backups page (`/backups`) they can
   put back one file or the whole workspace. Restoring is theirs to do; you
   have no tool for it. After a restore the main chat gets a note saying

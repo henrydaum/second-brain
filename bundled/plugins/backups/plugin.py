@@ -2,7 +2,7 @@
 went badly wrong.
 
 When a turn of any conversation ends (the main chat, a side chat, a task, a scheduled run), the hook at TurnEnded
-looks for files changed since the last backup, on a thread of its own so that the turn does not wait, and when
+looks for files changed since the last backup (unless the setting "automatic" is off: then only by hand), on a thread of its own so that the turn does not wait, and when
 something changed it keeps a backup labelled with the conversation's title. One is looked for when the plugin
 loads too, so the first turn's changes have something to be compared with. The person takes one by hand on the
 page (/backups), with a name, and puts back one file or the whole workspace there. A restore first backs up the
@@ -50,19 +50,27 @@ class Backups(Plugin):
     description = "Copies of the workspace's files after every turn that changed them; put one file or all back."
     requires = ["conversations"]
     storage = True
+    settings = {
+        "automatic": {"type": "boolean", "default": True, "title": "Back up after every turn",
+                      "description": "Back up the workspace after every turn of a chat that changed files. Off: "
+                                     "only when you press Back up now on the Backups page."},
+    }
 
     def on_load(self, sdk):
         self._lock = Lock()                 # one backup or restore at a time
         self._pruned = 0.0
         self._kept = {}                     # storage folder -> the hashes of the contents kept there (read once)
-        sdk.threading.start("_take", {"label": "Second Brain started"})
+        if self.settings["automatic"]:
+            sdk.threading.start("_take", {"label": "Second Brain started"})
 
     # --- after every turn --------------------------------------------------------------------------------
 
     @capability("backups", kind="hook", points=["TurnEnded"], order=900, label="back up the workspace after a turn")
     def after_turn(self, sdk, event: dict) -> None:
         """A turn ended: back up the workspace if anything in it changed, labelled with the conversation's title.
-        On a thread: the turn does not wait for it."""
+        On a thread: the turn does not wait for it. Nothing while the setting "automatic" is off."""
+        if not self.settings["automatic"]:
+            return
         try:
             label = sdk.conversations.info((event or {}).get("conversation") or "")["title"] or "A chat"
         except sdk.Failed:
@@ -79,13 +87,14 @@ class Backups(Plugin):
         """The current workspace's backups.
 
         Returns:
-            {folder, backups: [{id, at, label, name, files, added, changed, removed, first, partial}], newest
+            {folder, automatic: the setting, backups: [{id, at, label, name, files, added, changed, removed, first, partial}], newest
             first}: label is what took it (a chat's title, "Before a restore"...), name the person's own or "";
             files how many it holds; added, changed, removed how many since the one before; first: none before
             it; partial: the workspace had more files than one look reaches.
         """
         workspace, store = self._where(sdk)
-        return {"folder": workspace, "backups": list(reversed(self._index(sdk, store)))}
+        return {"folder": workspace, "automatic": self.settings["automatic"],
+                "backups": list(reversed(self._index(sdk, store)))}
 
     @capability("backups", kind="page")
     def changes(self, sdk, backup: str) -> dict:
