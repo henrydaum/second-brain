@@ -54,15 +54,15 @@ Page on with OFFSET. A Compacted row's text is empty: read json_extract(body, '$
 
 ## 4. Which chat changed a file
 
-When the file_tracker plugin runs, file_tracker_changes has a row for every file a turn changed,
-and for every file a message named: conversation, turn, path (full), change ("changed",
-"deleted", or "mentioned" for a file a message only named), at.
+When the file_tracker plugin runs, file_tracker_changes has a row for every file a turn changed or
+viewed, and for every file a message named: conversation, turn, path (full), change ("changed",
+"deleted", "viewed" for a file a tool showed, or "mentioned" for one a message only named), at.
 
     sql_query("SELECT h.title, f.change, datetime(f.at, 'unixepoch', 'localtime') AS at, f.conversation
                FROM file_tracker_changes f JOIN conversations_heads h ON h.conversation = f.conversation
-               WHERE f.path LIKE ? AND f.change != 'mentioned' ORDER BY f.at DESC LIMIT 20", ["%budget.xlsx"])
+               WHERE f.path LIKE ? AND f.change IN ('changed', 'deleted') ORDER BY f.at DESC LIMIT 20", ["%budget.xlsx"])
 
-Drop the change filter to find the chats that only talked about the file.
+Drop the change filter to find the chats that only looked at or talked about the file.
 
 ## 5. Answer
 

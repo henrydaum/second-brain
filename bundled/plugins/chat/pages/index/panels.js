@@ -122,7 +122,9 @@ function Tasks({ tasks, done, more, open }) {
   </div>`;
 }
 
-const CHANGES = { changed: "edited", deleted: "deleted", shown: "opened", mentioned: "named" };   // said by color, and in the tooltip
+// What happened to a file, as one mark at the end of its row (the panels are Blocky: text, not icons); the word is its
+// tooltip. The last thing that happened says it, except that an edit outranks a look (file_tracker's change).
+const CHANGES = { changed: ["E", "edited"], deleted: ["D", "deleted"], viewed: ["V", "viewed"], mentioned: ["@", "mentioned"] };
 const RECENT = 25;                                             // files shown before "Earlier files"
 
 // The chat's files, newest first: the last RECENT touched, then the rest folded under "Earlier files", read when it
@@ -138,14 +140,20 @@ function Files({ chat, cue, turn, unpin }) {
     return () => { live = false; };
   }, [chat, cue, all]);
   const files = got ? got.files : [];
-  const mine = turn ? (cue || []).filter((f) => turn.files.includes(f.path)) : [];
-  const row = (f) => html`<li key=${f.path}>
-    <div class="row file-row">
-      <button type="button" class="file-name" data-change=${f.change} disabled=${f.change === "deleted"} onClick=${() => viewFile(f.path)}
-        title=${`${f.path} (${CHANGES[f.change] || f.change})`}>${f.name}</button>
-      <button type="button" class="file-folder" onClick=${() => openFolder(f.folder)} title=${`Open ${f.folder}`}>${f.where || "workspace"}</button>
-    </div>
-  </li>`;
+  const mine = turn ? turn.files.map((t) => {                   // what this answer did to each, not the whole chat
+    const f = (cue || []).find((c) => c.path === t.path);
+    return f && { ...f, change: t.change };
+  }).filter(Boolean) : [];
+  const row = (f) => {
+    const [mark, word] = CHANGES[f.change] || ["?", f.change];
+    return html`<li key=${f.path}>
+      <div class="row file-row">
+        <button type="button" class="file-name" disabled=${f.change === "deleted"} onClick=${() => viewFile(f.path)} title=${f.path}>${f.name}</button>
+        <button type="button" class="file-folder" onClick=${() => openFolder(f.folder)} title=${`Open ${f.folder}`}>${f.where || "workspace"}</button>
+        <abbr class=${`file-change ${f.change}`} title=${word} aria-label=${word}>${mark}</abbr>
+      </div>
+    </li>`;
+  };
   const earlier = all ? files.length - Math.min(RECENT, files.length) : got ? got.more : 0;
   return html`<div>
     ${turn ? html`<section class="files-turn">

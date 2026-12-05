@@ -16,8 +16,8 @@ command that names it ran (a server's log) counts as the command's. Not told apa
 file made from one changed, and a folder from a file. Left out on purpose: the agent's
 own bookkeeping, and anything inside .git or .secondbrain.
 
-Files a tool showed (a ToolAnswered's attachments) are listed too, as "shown", and so are files a
-message only names (the agent's answer or the person's words: `inline code`, @path, or a word with a
+Files a tool showed the model are listed too, as "viewed": what read_file read, and any tool's
+attachments (images, a saved web page). So are files a message only names (the agent's answer or the person's words: `inline code`, @path, or a word with a
 slash or an extension, a Markdown link's target, when such a file exists), as "mentioned": one list is a whole files drawer. A
 mention in the person's words belongs to that message (its node id stands for the turn).
 """
@@ -55,6 +55,25 @@ class FileTracker(Plugin):
         sdk.db.define(SCHEMA)
 
     # --- hearing ---------------------------------------------------------------------------
+
+    @observe("kinds.call")
+    def viewed(self, sdk, event):
+        """Write down the files a tool inside a turn showed the model: read_file's, and any tool's attachments."""
+        tags, args, result = event["context"], event["args"], event["result"]
+        if not event["ok"] or args.get("kind") != "tool" or not tags.get("turn") or not tags.get("conversation"):
+            return
+        paths = result.get("attachments") if isinstance(result, dict) else None
+        paths = [p for p in paths if isinstance(p, str) and p] if isinstance(paths, list) else []
+        if not paths and args.get("name") == "tools.read_file":
+            try:
+                paths = [sdk.fs.stat(str((args.get("args") or {}).get("path") or ""))["path"]]
+            except (sdk.Failed, sdk.Denied):
+                return
+        for path in paths:
+            if not HIDDEN & set(re.split(r"[\\/]", path)):
+                sdk.db.write("INSERT INTO file_tracker_changes (turn, call, conversation, path, change, via, at) "
+                             "VALUES (?, ?, ?, ?, 'viewed', '', ?)",
+                             [str(tags["turn"]), str(tags.get("call") or ""), str(tags["conversation"]), path, time.time()])
 
     @observe("fs.write", "fs.write_bytes", "fs.move", "fs.delete", "proc.run")
     def heard(self, sdk, event):
@@ -118,7 +137,7 @@ class FileTracker(Plugin):
 
     @capability("file_tracker", label="list the files a conversation changed")
     def list(self, sdk, conversation: str, turn: str = "", after: str = "", turns: list | None = None) -> list:
-        """The files a conversation's turns changed or showed, one entry per file, in the order first seen.
+        """The files a conversation's turns changed, viewed or named, one entry per file, in the order first seen.
 
         Its turns are the ones on its path now: a fork's include its parent's earlier turns, and an
         undone turn's are gone. Its helpers' (subagents') files are included.
@@ -127,56 +146,40 @@ class FileTracker(Plugin):
             conversation: The conversation's id.
             turn: Only this turn's files (the id of its TurnBegan node); "" for the whole conversation.
             after: Only the turns after this node on the path: what going back to it would undo.
-            turns: Only these turns (TurnBegan ids, and UserSaid ids for the person's words), read from the
-                record alone, without reading the conversation: what they changed and named, not what a tool
-                showed nor their helpers' files. Quick, for a page that shows a few turns of a long chat.
+            turns: Only these turns (TurnBegan ids, and UserSaid ids for the person's words), without reading
+                the conversation: not their helpers' files. Quick, for a page that shows a few turns of a long chat.
 
         Returns:
-            [{path, change, via, shown, mentioned, turns, calls, at}]: change is the last thing that
-            happened to it, "changed" or "deleted", or "shown" for a file a tool only showed (an
-            attachment), or "mentioned" for one a message only named; via is "command" when only a
-            command line is known to have changed it (a weaker claim than a write), "fs" for a
-            write, "" otherwise; shown and mentioned say a tool showed it, a message named it;
+            [{path, change, via, viewed, mentioned, turns, calls, at}]: change is the last thing that
+            happened to it, "changed" or "deleted", or "viewed" for a file a tool only showed the model
+            (read_file, an attachment), or "mentioned" for one a message only named; via is "command" when
+            only a command line is known to have changed it (a weaker claim than a write), "fs" for a
+            write, "" otherwise; viewed and mentioned say a tool showed it, a message named it;
             turns and calls are the TurnBegan (or, for the person's words, UserSaid) and ToolCalled
-            node ids that touched it, oldest first; at is when it last changed (or was shown or named).
+            node ids that touched it, oldest first; at is when it last changed (or was viewed or named).
         """
         if turns is not None:
             return _merged(self._rows(sdk, [str(t) for t in turns if t]))
         turns = self._turns(sdk, conversation, set(), after)
         if turn:
-            turns = [t for t in turns if t["turn"] == turn]
-        return _merged(self._rows(sdk, [t["turn"] for t in turns]) + [s for t in turns for s in t["shown"]])
+            turns = [t for t in turns if t == turn]
+        return _merged(self._rows(sdk, turns))
 
     def _turns(self, sdk, conversation, seen, after=""):
-        """[{turn, words, shown}] for the turns on the path (after the node 'after', if given), a helper's
-        after the turn that spawned it: words are the person's that began it, shown the files its tools
-        showed (as rows like the table's)."""
+        """The ids of the turns on the path (after the node 'after', if given), a helper's after the turn that
+        spawned it; the person's words (UserSaid) count as turns of their own, for the files they name."""
         seen.add(conversation)
-        temp = str(sdk.paths.get("temp"))
-        out, words, calls, current, started = [], "", {}, None, not after
+        out, started = [], not after
         for node in sdk.conversations.read(conversation, folded=False):
             kind, body = node["kind"], node["body"]
             if not started:
                 started = node["id"] == after
                 continue
-            if kind == "UserSaid":
-                words = str(body.get("text") or "")
-                if not body.get("hook") and node["id"] not in seen:     # what the person's words named
-                    seen.add(node["id"])
-                    out.append({"turn": node["id"], "words": words, "shown": []})
-            elif kind == "TurnBegan":
-                current = None
-                if node["id"] not in seen:                      # a forked helper shares its parent's earlier turns
-                    seen.add(node["id"])
-                    current = {"turn": node["id"], "words": words, "shown": []}
-                    out.append(current)
-            elif kind == "ToolCalled":
-                calls[body.get("call_id")] = node["id"]
-            elif kind == "ToolAnswered" and current is not None:
-                for path in body.get("attachments") or []:      # what a tool showed; not the agent's spill files
-                    if isinstance(path, str) and path and not path.startswith(temp):
-                        current["shown"].append({"turn": current["turn"], "call": calls.get(body.get("call_id"), ""),
-                                                 "path": path, "change": "shown", "via": "", "at": node["at"]})
+            if node["id"] in seen:                              # a forked helper shares its parent's earlier turns
+                continue
+            if (kind == "UserSaid" and not body.get("hook")) or kind == "TurnBegan":
+                seen.add(node["id"])
+                out.append(node["id"])
             elif kind == "SubagentSpawned" and body.get("child") not in seen:
                 try:
                     out += self._turns(sdk, body["child"], seen)
@@ -200,17 +203,17 @@ class FileTracker(Plugin):
         return sorted(rows, key=lambda r: r["rowid"])
 
 def _merged(rows):
-    """One entry per path, in the order first seen; the last change wins, a file only shown says "shown",
+    """One entry per path, in the order first seen; the last change wins, a file only viewed says "viewed",
     and one only named says "mentioned"."""
     out = {}
     for r in sorted(rows, key=lambda r: r["at"]):
-        e = out.setdefault(r["path"], {"path": r["path"], "change": "", "via": "", "shown": False, "mentioned": False,
+        e = out.setdefault(r["path"], {"path": r["path"], "change": "", "via": "", "viewed": False, "mentioned": False,
                                        "turns": [], "calls": [], "at": 0})
         if r["change"] == "mentioned":
             e["mentioned"], e["change"] = True, e["change"] or "mentioned"
-        elif r["change"] == "shown":
-            e["shown"] = True
-            e["change"] = "shown" if e["change"] in ("", "mentioned") else e["change"]
+        elif r["change"] == "viewed":
+            e["viewed"] = True
+            e["change"] = "viewed" if e["change"] in ("", "mentioned") else e["change"]
         else:
             e["change"] = r["change"]
             e["via"] = "fs" if "fs" in (e["via"], r["via"]) else "command"

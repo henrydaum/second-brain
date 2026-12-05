@@ -579,10 +579,10 @@ function Turn({ item, last, live, conv, link, resolve, onFiles }) {
     ${item.end ? html`<p class="end">-- ${item.end.reason === "cancelled" ? "stopped" : item.end.label + (item.end.detail ? `: ${item.end.detail}` : "")}</p>` : null}
     ${item.running ? null : html`<div class="foot">
       <time title=${new Date(item.at * 1000).toLocaleString()}>${clock(item.at)}</time>
-      ${n ? html`<button type="button" class="files-btn" title=${item.files.join("\n")} ...${files}>
+      ${n ? html`<button type="button" class="files-btn" title=${item.files.map((f) => f.path).join("\n")} ...${files}>
         <${Icon} name="file" /> ${n} ${n === 1 ? "file" : "files"}</button>` : null}
     </div>`}
-    ${listed && n ? html`<ul class="turn-files">${item.files.map((p) => html`<li key=${p}>
+    ${listed && n ? html`<ul class="turn-files">${item.files.map(({ path: p }) => html`<li key=${p}>
       <button type="button" class="file-name" onClick=${() => viewFile(p)} title=${p}>${p.replace(/^.*[\\/]/, "")}</button>
     </li>`)}</ul>` : null}
   </div>`;

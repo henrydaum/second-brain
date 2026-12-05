@@ -28,7 +28,6 @@ from . import view
 PART = 2 * 1024 * 1024                         # bytes of an attachment in one call (as base64 it fits a request)
 UPLOAD_LIFE = 3600                             # seconds an unfinished attachment's scratch file is kept
 UPLOADS = "uploads"                            # the workspace folder attachments land in
-EDITED = ("changed", "deleted")                # what a turn did to a file for its answer to show it
 QUIET = 0.5                                    # seconds watch waits after a change, so a burst is one event
 WAIT = 60                                      # seconds a watch waits before looking whether it should still
 READ_PAGE = 400                                # nodes a transcript reads back at a time
@@ -147,10 +146,11 @@ class Chat(Plugin):
         items, more, before, files, task}. count is the items wanted: nodes are read back until that many show
         (a turn of many tool calls is many nodes and one item), or READ_MOST nodes are read.
 
-        items are view.items', each turn's last item with the files that turn changed or deleted (files: paths),
+        items are view.items', each turn's last item with the files that turn changed, deleted, viewed or named
+        (files: [{path, change}], what that turn did to each),
         and a running turn's calling as the tools' labels ("read a file");
         before is what to give for the page before them (more says there is one); files are the files these
-        turns changed or named (file_tracker.list, as files() gives them; the Files tab reads the whole list
+        turns changed, viewed or named (file_tracker.list, as files() gives them; the Files tab reads the whole list
         there); task is, for a task, {number, state, why,
         plan, stopped_by, scheduled, asked_by, parent} (subagents.tasks), else None. conversation "" is the main chat."""
         conversation = conversation or sdk.agent.main()
@@ -177,8 +177,9 @@ class Chat(Plugin):
                 for part in item["parts"]:
                     if "tool" in part:
                         part["tool"]["label"] = _label(labels, part["tool"]["name"])
-        for turn, item in last.items():                  # what this turn itself left changed or deleted
-            item["files"] = [f["path"] for f in self._files(sdk, conversation, [turn]) if f["change"] in EDITED] if files else []
+        for turn, item in last.items():                  # the files this turn itself touched
+            item["files"] = [{"path": f["path"], "change": f["change"]}
+                             for f in self._files(sdk, conversation, [turn])] if files else []
             if item["calling"]:
                 labels = _labels(sdk)
                 item["calling"] = [_label(labels, name) for name in item["calling"]]

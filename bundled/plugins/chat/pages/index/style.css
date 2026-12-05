@@ -147,8 +147,9 @@ button.row:hover, button.row:focus-visible, .rows > li.open > .row { background:
 .file-name, .file-folder { border: 0; background: none; padding: 0; cursor: pointer; text-align: left; }
 .file-name { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-name:hover:not(:disabled) { text-decoration: underline; }
-.file-name[data-change="shown"], .file-name[data-change="mentioned"] { color: var(--sb-muted); }   /* only opened or named: quieter than an edit */
 .file-name:disabled { text-decoration: line-through; color: var(--sb-bad); cursor: default; }   /* deleted */
+.file-change { flex: none; width: 1ch; text-align: center; text-decoration: none; color: var(--sb-muted); font-size: var(--sb-text-xs); }
+.file-change.deleted { color: var(--sb-bad); }
 .file-folder { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sb-muted); font-size: var(--sb-text-xs); }
 .file-folder:hover { color: var(--sb-fg); }
 .files-turn { background: var(--sb-surface); padding-bottom: 0.25rem; border-bottom: 1px solid var(--sb-line); }

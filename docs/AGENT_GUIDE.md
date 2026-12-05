@@ -320,8 +320,8 @@ Things to know about this harness:
   yours, link to it or `sb.panel("/explorer/browse?path=" + encodeURIComponent(folder))`.
 - The bundled `file_tracker` plugin keeps which files each of your turns changed:
   every `fs` write, move and delete, and the files a command named and
-  changed (`run_command` says them on its `changed:` line), and the files your
-  tools showed the person, and the files a message names (in `code`, as
+  changed (`run_command` says them on its `changed:` line), and the files you
+  viewed (`read_file`, and any tool's attachments), and the files a message names (in `code`, as
   `@path`, or a word with a slash or an extension, when such a file exists:
   "mentioned"). The person sees them beside the chat on the web page;
   `file_tracker.list(conversation)` answers the same. It is a record, not a promise: a command that changes

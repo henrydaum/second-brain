@@ -3,7 +3,7 @@
 Plugin tests (see tests/README.md): a write, a delete and a command inside a turn are listed under
 that turn and summed along the conversation's path, so a fork keeps only the turns it shares and an
 undone turn drops out; what is not the agent's work (no turn, the agent's own bookkeeping, .git) is not.
-A file a message only names is listed as mentioned.
+A file a tool showed the model (read_file) is listed as viewed, and one a message only names as mentioned.
 """
 import sys
 import time
@@ -80,13 +80,16 @@ def test_changes_are_listed_by_turn_and_summed_along_the_path(life):
 
     (paths.WORKSPACE.path / "docs").mkdir()
     (paths.WORKSPACE.path / "docs" / "plan.md").write_text("the plan")
-    third = turn(life, c, "what is in @docs/plan.md?", answer="It says what `made.txt` is for; see docs/plan.md. "
-                 "Not `nothing-here.txt`, nor https://example.com/a.txt.")
-    got = listed(life, c, 3)
+    third = turn(life, c, "what is in @docs/plan.md?", ("agent", "kinds.call", ["tool", "tools.read_file", {"path": "docs/plan.md"}]),
+                 answer="It says what `made.txt` is for; see docs/plan.md. Not `nothing-here.txt`, nor https://example.com/a.txt.")
+    for _ in range(200):                                       # the read is heard after the fact
+        if names(got := call(life, "file_tracker.list", c)).get("plan.md", ("",))[0] == "viewed":
+            break
+        time.sleep(0.02)
     assert names(got) == {"a.txt": ("deleted", "fs"), "made.txt": ("changed", "command"),
-                          "plan.md": ("mentioned", "")}                   # named only: a change outranks it
+                          "plan.md": ("viewed", "")}                      # read and named: a look outranks a mention
     assert names(call(life, "file_tracker.list", c, turn=third[0])) == {"made.txt": ("mentioned", ""),
-                                                                 "plan.md": ("mentioned", "")}   # that turn named both
+                                                                 "plan.md": ("viewed", "")}   # that turn named one
 
     child = call(life, "conversations.fork", c, at=first[1])           # shares the first turn only
     assert names(call(life, "file_tracker.list", child)) == {"a.txt": ("changed", "fs")}
