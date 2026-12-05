@@ -245,6 +245,24 @@ class Chat(Plugin):
                              for n, p in found.items()], "chosen": chosen if chosen in found else ""}
 
     @capability("chat", kind="page")
+    def tokens(self, sdk, conversation: str) -> dict:
+        """How full a chat is, for the model menu: {used: its latest model call's input and output since its
+        latest compaction (llm.usage's context; 0 when there was none), limit: the most the model it is set to
+        use reads (0 when not known), compacted: it was compacted and no call has come since}."""
+        found = sdk.llm.usage(conversation)
+        profile = str(sdk.conversations.info(conversation)["meta"].get("profile") or "")
+        try:
+            limit = sdk.llm.context(profile)["context"]
+        except sdk.Failed:                                   # no such profile any more: the latest call's model
+            limit = found["limit"]
+        return {"used": found["context"], "limit": int(limit or 0), "compacted": bool(found["since"]) and not found["calls"]}
+
+    @capability("chat", kind="page")
+    def compact(self, sdk, conversation: str) -> dict:
+        """Summarize the older part of a chat now (agent.compact): {compacted}, False when there was too little."""
+        return {"compacted": bool(sdk.agent.compact(conversation)["compacted"])}
+
+    @capability("chat", kind="page")
     def prefs(self, sdk) -> dict:
         """The person's taste in how the page behaves (this plugin's settings): {after_sending, enter_sends,
         show_tool_calls}."""

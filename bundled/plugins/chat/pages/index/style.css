@@ -12,7 +12,7 @@ button { font: inherit; color: inherit; }
 /* The page's own buttons start from nothing: not the kit's filled, padded, centred button. Each rule below sets
    what its button needs. */
 .text-btn, .row, .chat-row, .chat-open, .file-name, .file-folder, .line, .toggle, .tool, .send, .files-btn, .done-key, .thumb, .latest, .plan-line, .fold,
-.chip, .chip > button, .pop-menu > button, .scheduled-head, .tabs > button {
+.chip, .chip > button, .pop-menu > button, .pick-act, .pick-foot > button, .scheduled-head, .tabs > button {
   min-height: 0; padding: 0; gap: 0; border-radius: 0; font-size: inherit; font-weight: inherit;
   justify-content: flex-start; align-items: center; text-align: left;
 }
@@ -436,7 +436,14 @@ button.line:hover, button.line:focus-visible { color: var(--sb-fg); }
 .pop-menu > button:hover, .pop-menu > button:focus-visible { background: var(--sb-surface); }
 .pick-name { white-space: pre; }
 .pick-detail { padding-left: 2ch; color: var(--sb-muted); font-size: var(--sb-text-xs); line-height: 1.5; }
-.pop-menu > .pick-more { border-top: 1px solid var(--sb-divider); color: var(--sb-muted); }
+/* under the model menu's profiles: how full the chat is, with "compact"; then the Models and Token usage links */
+.pick-usage { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 1ch; padding: 0.5rem 0.75rem; border-top: 1px solid var(--sb-divider); }
+.pick-fill { flex: 1; min-width: 0; }
+.pick-act, .pick-foot > button { border: 0; background: none; padding: 0; cursor: pointer; color: var(--sb-muted); font: inherit; }
+.pick-act { text-decoration: underline; text-underline-offset: 0.2em; }
+.pick-act:hover, .pick-act:focus-visible, .pick-foot > button:hover, .pick-foot > button:focus-visible { color: var(--sb-fg); }
+.pick-act:disabled { opacity: 0.5; cursor: default; text-decoration: none; }
+.pick-foot { display: flex; justify-content: space-between; gap: 1ch; padding: 0.5rem 0.75rem 0.25rem; border-top: 1px solid var(--sb-divider); }
 
 @media (max-width: 47.99rem) {
   .scroll { padding: 2.75rem 0.75rem 0; }

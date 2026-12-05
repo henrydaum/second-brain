@@ -804,7 +804,7 @@ export function Composer({ conversation, running, small, onSent, autofocus }) {
         <button type="button" class="tool" aria-label="Voice note (not yet)" title="Voice notes: not yet" disabled><${Icon} name="mic" /></button>
         <${ModePicker} />`}
       <span class="gap"></span>
-      ${small ? null : html`<${ModelPicker} conversation=${conversation} />`}
+      ${small ? null : html`<${ModelPicker} conversation=${conversation} running=${running} />`}
       ${action}
     </div>
   </div>`;
@@ -861,17 +861,47 @@ function ModePicker() {
   <//>`;
 }
 
-function ModelPicker({ conversation }) {
+// 950, 1.2K, 42K, 4.5M: a token count, short (whole units from 10 up).
+function short(n) {
+  for (const [size, unit] of [[1e9, "B"], [1e6, "M"], [1e3, "K"]]) {
+    if (n >= size) return `${(n / size).toFixed(n >= size * 10 ? 0 : 1).replace(/\.0$/, "")}${unit}`;
+  }
+  return String(n);
+}
+
+// The chat's model: its profiles to choose from; under them, how full this chat is for that model, and "compact",
+// which summarizes its older part now (the agent also does it by itself, near the limit); last, the Models and Token
+// usage pages, each a popup.
+function ModelPicker({ conversation, running }) {
   const [got, setGot] = useState(null);
+  const [tok, setTok] = useState(null);                    // {used, limit, compacted}
+  const [compacting, setCompacting] = useState(false);
+  const [said, setSaid] = useState("");                    // what the last compact answered, or its error
   const load = () => sb.call("models", { conversation }).then(setGot, () => {});
-  useEffect(() => { load(); }, [conversation]);
-  const manage = async () => { await sb.panel("/llm/models"); load(); };
+  const count = () => sb.call("tokens", { conversation }).then(setTok, () => setTok(null));
+  useEffect(() => { load(); setTok(null); setSaid(""); }, [conversation]);
+  const manage = async () => { await sb.panel("/llm/models"); load(); count(); };
   if (!got) return null;
   if (!got.profiles.length) return html`<button type="button" class="tool pick" onClick=${manage}>Add a model</button>`;
   const fallback = got.profiles.find((p) => p.default) || got.profiles[0];
   const shown = got.chosen || (fallback ? fallback.name : "");
-  const choose = (profile) => sb.call("choose_model", { conversation, profile }).then(load, load);
-  return html`<${Popover} class="models" onOpen=${load} title="The model this chat uses"
+  const choose = (profile) => sb.call("choose_model", { conversation, profile }).then(load, load).then(count);
+  const compact = async () => {
+    setCompacting(true);
+    setSaid("");
+    try {
+      const done = await sb.call("compact", { conversation });
+      if (!done.compacted) setSaid("too little to compact yet");
+    } catch (e) {
+      setSaid(e.message);
+    }
+    setCompacting(false);
+    count();
+  };
+  const fill = !tok ? "..." : tok.compacted ? "compacted"
+    : !tok.used ? "nothing sent yet"
+    : tok.limit ? `${short(tok.used)} of ${short(tok.limit)}` : short(tok.used);
+  return html`<${Popover} class="models" onOpen=${() => { load(); count(); setSaid(""); }} title="The model this chat uses"
     label=${html`<span>${shown}</span><${Icon} name="chevron-down" class="chev" />`}>
     ${(close) => [
       ...got.profiles.map((p) => {
@@ -882,7 +912,18 @@ function ModelPicker({ conversation }) {
           <span class="pick-detail">${p.model}</span>
         </button>`;
       }),
-      html`<button type="button" class="pick-more" onClick=${() => { close(); manage(); }}>Manage models...</button>`,
+      html`<div class="pick-usage">
+        <span class="muted">This chat</span>
+        <span class="pick-fill" title=${tok && tok.compacted ? "Its size shows after the next reply" : tok && tok.used ? `${tok.used.toLocaleString()} tokens in its latest model call${tok.limit
+          ? `, ${Math.round((100 * tok.used) / tok.limit)}% of what the model reads` : ""}` : ""}>${compacting ? "compacting..." : said || fill}</span>
+        ${tok && tok.used && !compacting && !said ? html`<button type="button" class="pick-act" disabled=${running}
+          title=${running ? "Once the agent stops working, it can compact" : "Summarize the older part of this chat now, so the model reads less of it (undo takes it back)"}
+          onClick=${compact}>compact</button>` : null}
+      </div>`,
+      html`<div class="pick-foot">
+        <button type="button" onClick=${() => { close(); manage(); }}>Manage models...</button>
+        <button type="button" onClick=${() => { close(); sb.panel("/llm/usage"); }}>Token usage...</button>
+      </div>`,
     ]}
   <//>`;
 }
