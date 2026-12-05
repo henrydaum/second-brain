@@ -1,5 +1,6 @@
 // Home: Second Brain's control panel, drawn with the kit (/kit/v1/ui.js) as a page is. The command bar first (always
-// here: a phone has no Ctrl+K), then every page, by plugin; light or dark, the approval mode (the kernel's three
+// here: a phone has no Ctrl+K), then every page, by plugin; light or dark, this device's notifications (with the push
+// plugin), the approval mode (the kernel's three
 // and any a plugin offers), and restarting or quitting Second Brain; and the plugins, each turned on or off here. (The sample
 // questions, to try the dialogs with, are on the diagnostic page.) Read again when the server says a plugin or a page changed (the event "pages": refresh).
 
@@ -10,6 +11,7 @@ import * as events from "./events.js";
 import { h } from "./dom.js";
 import { toast } from "./notices.js";
 import { HomeBar } from "./commands.js";
+import * as push from "./push.js";
 import * as scheme from "./scheme.js";
 
 const SCHEMES = [{ id: "system", label: "System" }, { id: "light", label: "Light" }, { id: "dark", label: "Dark" }];
@@ -74,6 +76,7 @@ function Controls() {
   return html`<${List} class="home-controls">
     <${Row} title="Appearance" detail="Light or dark, on this device. Every page follows it."
       actions=${html`<${Tabs} tabs=${SCHEMES} value=${choice} onChange=${scheme.choose} aria-label="Appearance" />`} />
+    <${DeviceNotifications} />
     <${ApprovalMode} />
     <${Power} />
   <//>`;
@@ -107,6 +110,36 @@ function Power() {
   return html`<${Row} title="Power"
     detail=${said ? html`<span class="home-said">${said}</span>` : "Update Second Brain's code, restart it, or quit."}
     actions=${busy ? html`<${Spinner} label="Working" />` : html`<${Menu} label="Power" icon="power" items=${items} />`} />`;
+}
+
+// This device's notifications, with the app closed (push.js): on or off, with a test. No row without the push plugin,
+// or in a browser without push.
+// Turn on subscribes straight from the tap (iOS asks only then): nothing is awaited before it.
+function DeviceNotifications() {
+  const [s, setS] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState("");
+  const read = () => push.state().then(setS, () => setS({ available: false, why: "browser" }));
+  useEffect(() => { read(); }, []);
+  const words = s && push.describe(s);
+  if (!words) return null;
+  const act = async (run) => {
+    setBusy(true);
+    try {
+      setSaid(await run());
+    } catch (error) {
+      setSaid(`Could not: ${error.message || error}`);
+    }
+    setBusy(false);
+    read();
+  };
+  const buttons = !s.available || s.permission === "denied" ? null
+    : s.subscribed ? html`<${Button} variant="secondary" size="sm" disabled=${busy} onClick=${() => act(() => push.test(s.endpoint).then(push.said))}>Test<//>
+        <${Button} variant="secondary" size="sm" disabled=${busy} onClick=${() => act(() => push.turnOff().then(() => "Turned off."))}>Turn off<//>`
+    : html`<${Button} size="sm" disabled=${busy} onClick=${() => act(() => push.turnOn().then(push.said))}>Turn on<//>`;
+  return html`<${Row} title="Notifications"
+    detail=${html`${words}${said ? html` <span class="home-said">${said}</span>` : ""}`}
+    actions=${buttons} />`;
 }
 
 // The approval mode: what happens when a plugin or the agent does something that needs approval. Tightening is

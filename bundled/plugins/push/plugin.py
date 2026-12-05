@@ -1,6 +1,6 @@
 """Push: notices that reach the person's phone and computer as system notifications, even with the web app closed.
 
-The person turns it on once per device, in the web app (Notifications, then "Notify this device"): the shell's
+The person turns it on once per device, in the web app (Home's Notifications row: Turn on): the shell's
 push.js asks the browser's permission, subscribes it with this plugin's key (key) and hands the subscription here
 (subscribe), and a first notification says it works. From then on, a notice marked "push": true reaches every
 device subscribed: any notice, from any plugin (conversations.notify, which hands it to every front end's show,

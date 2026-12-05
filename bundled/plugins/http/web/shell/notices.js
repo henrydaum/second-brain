@@ -2,12 +2,9 @@
 // wide screen, in its place on a narrow one (shell.css).
 // Notices are kept on this device, so a reload keeps them. A notice marked quiet (a new page) comes with no toast: the
 // count on "Notifications" says it came. This device's own (the web app was updated) are added with note().
-// At the top of the list, when the push plugin runs: whether this device gets notifications with the app closed, and
-// the buttons to turn them on, test them or turn them off (push.js).
 
 import * as events from "./events.js";
 import * as keep from "./keep.js";
-import * as push from "./push.js";
 import { h } from "./dom.js";
 
 const MAX = 50;
@@ -17,8 +14,6 @@ const panel = document.getElementById("notices");
 const bell = document.getElementById("bell");
 const slot = document.getElementById("toast");
 const up = [];                        // the toasts not yet gone, oldest first; the newest is shown
-const device = h("div", { class: "notice-device" });   // this device's notifications (drawDevice)
-device.hidden = true;
 
 // A message in the bar, by "Notifications", for a few seconds; a tap closes it (or does 'open', if given).
 // With actions ([{label, run}]) it stays until one is chosen or it is dismissed, both after it in brackets ("This page
@@ -117,7 +112,6 @@ export function note(text, { reload = false } = {}) {
 
 function openList(open) {
   panel.hidden = !open;
-  if (open) drawDevice();
   bell.setAttribute("aria-expanded", String(open));
   if (open) {
     keep.set("notices.unread", 0);
@@ -139,7 +133,6 @@ function list() {
   bell.classList.toggle("unread", unread > 0);
   if (panel.hidden) return;
   panel.replaceChildren(
-    device,
     kept.length
       ? h("ul", {}, kept.map((n) => h("li", {},
         h("span", { class: "notice-time" }, when(n.time)),
@@ -171,45 +164,4 @@ function when(time) {
   const d = new Date(time);
   const clock = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   return d.toDateString() === new Date().toDateString() ? clock : `${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${clock}`;
-}
-
-// This device's line at the top of the list: nothing without the push plugin (or in a browser with no push); in
-// Safari on an iPhone, how to get the Home Screen app; else on or off, with its buttons. 'said' is what the last
-// button press came to.
-async function drawDevice(said = "") {
-  let s;
-  try {
-    s = await push.state();
-  } catch (error) {
-    s = { available: false, why: "browser" };
-  }
-  const button = (label, run) => h("button", { type: "button", class: "bar-text notice-act", onclick: () => act(run) }, label);
-  const parts = !s.available && s.why === "home"
-    ? [h("span", {}, "For notifications on this device, open Second Brain from the Home Screen (Share, then Add to Home Screen).")]
-    : !s.available ? null
-    : s.permission === "denied"
-      ? [h("span", {}, "Notifications are blocked for Second Brain on this device: allow them in its settings.")]
-      : s.subscribed
-        ? [h("span", {}, "This device gets notifications."), button("Test", () => push.test(s.endpoint).then(sent)),
-          button("Turn off", () => push.turnOff().then(() => "Turned off."))]
-        : [h("span", {}, "Notifications on this device are off."), button("Turn on", () => push.turnOn().then(sent))];
-  device.hidden = !parts;
-  if (parts) device.replaceChildren(...parts, ...(said ? [h("span", { class: "notice-said" }, said)] : []));
-}
-
-async function act(run) {
-  let said;
-  try {
-    said = await run();
-  } catch (error) {
-    said = `Could not: ${error.message || error}`;
-  }
-  drawDevice(said);
-}
-
-// What a send came to, in words: "Sent." or why not.
-function sent(results) {
-  const all = Array.isArray(results) ? results : [results];
-  const bad = all.filter((r) => r && !r.ok);
-  return !all.length ? "No device to send to." : bad.length ? `Not sent: ${bad.map((r) => r.text).join("; ")}` : "Sent.";
 }

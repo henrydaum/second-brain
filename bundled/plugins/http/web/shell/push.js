@@ -86,6 +86,21 @@ export function test(endpoint) {
   return api.pageCall("push", "test", { endpoint });
 }
 
+// What a send came to, in words: "Sent." or why not (results: one {ok, text}, or a list of them).
+export function said(results) {
+  const all = Array.isArray(results) ? results : [results];
+  const bad = all.filter((r) => r && !r.ok);
+  return !all.length ? "No device to send to." : bad.length ? `Not sent: ${bad.map((r) => r.text).join("; ")}` : "Sent.";
+}
+
+// A state (state()) in words, for Home; "" when there is nothing to say (no push plugin,
+// or a browser without push).
+export function describe(s) {
+  if (!s.available) return s.why === "home" ? "For notifications on this device, open Second Brain from the Home Screen (Share, then Add to Home Screen)." : "";
+  if (s.permission === "denied") return "Notifications are blocked for Second Brain on this device: allow them in its settings.";
+  return s.subscribed ? "This device gets notifications." : "Notifications on this device are off.";
+}
+
 // At every start: a device the person said yes on keeps a subscription, and the push plugin knows it. Quiet: a
 // subscription the plugin knows already is not told of again.
 export async function check() {

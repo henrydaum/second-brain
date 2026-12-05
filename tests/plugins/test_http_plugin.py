@@ -229,7 +229,8 @@ def test_a_question_reaches_every_device_closes_on_all_and_a_reconnect_catches_u
     assert ask(f"{base}/api/dialogs")[1] == [] and ask(f"{base}/api/dialogs/{id}", {"answer": "Ann"})[0] == 404
     back = Stream(f"{base}/api/events?after={seen}")                                       # what it missed, no snapshot
     back.sees(lambda e: e["type"] == "dialog_closed" and e["id"] == id)
-    assert [e["type"] for _, e in back.events if not e.get("live")] == ["dialog_closed"]
+    missed = [e["type"] for _, e in back.events if not e.get("live")]       # (a start-up "pages" may come late too)
+    assert "snapshot" not in missed and missed.count("dialog_closed") == 1
     request = urllib.request.Request(f"{base}/api/events", headers={"Last-Event-ID": "another.1"})
     stale = Stream(request)                                                                # another series: a snapshot
     assert stale.sees(lambda e: not e.get("live"))[1] == {"type": "snapshot", "dialogs": []}
