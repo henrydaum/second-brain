@@ -14,7 +14,7 @@
   :root { --bar: calc(1.75rem + env(safe-area-inset-top)); }
 }
 
-/* The bar: where the person is (the breadcrumbs, which scroll sideways but always show "Home >"), and at the right
+/* The bar: where the person is (the breadcrumbs, cut short when they do not fit but always showing "Home >"), and at the right
    "Notifications", or a toast in its place for a moment. Its own row: nothing a page draws goes under it. */
 .bar {
   position: fixed;
@@ -34,19 +34,21 @@
 .crumbs {
   flex: 1 1 0;                          /* what the right end leaves, but never less than "Home >" */
   min-width: 7ch;
-  overflow-x: auto;
-  scrollbar-width: none;
+  overflow: hidden;
 }
-.crumbs::-webkit-scrollbar { display: none; }
-.crumbs ol { display: flex; width: max-content; height: 100%; margin: 0; padding: 0; list-style: none; }
-.crumbs li { display: flex; align-items: center; }
-.crumbs li:not(:last-child)::after { content: ">"; padding: 0 1ch; color: var(--bar-muted); }
-.crumbs li:first-child { position: sticky; left: 0; z-index: 1; background: var(--bar-bg); }   /* the rest scrolls under "Home >" */
-.crumbs a, .crumbs span { display: flex; align-items: center; height: 100%; color: var(--bar-muted); text-decoration: none; }
+.crumbs ol { display: flex; height: 100%; min-width: 0; margin: 0; padding: 0; list-style: none; }
+/* Too long for the bar: the crumbs between Home and here are cut short ("Back…") first, then where the person is;
+   "Home >" never is. */
+.crumbs li { display: flex; align-items: center; flex: 0 100 auto; min-width: 7ch; }
+.crumbs li:first-child { flex-shrink: 0; min-width: auto; }
+.crumbs li:last-child { flex-shrink: 1; min-width: 4ch; }
+.crumbs li:not(:last-child)::after { content: ">"; flex: none; padding: 0 1ch; color: var(--bar-muted); }
+.crumbs a, .crumbs span { display: flex; align-items: center; height: 100%; min-width: 0; color: var(--bar-muted); text-decoration: none; }
+.crumbs .crumb-text { display: block; height: auto; overflow: hidden; text-overflow: ellipsis; }
 .crumbs a:hover { color: var(--bar-fg); text-decoration: underline; text-underline-offset: 3px; }
 .crumbs [aria-current] { color: var(--bar-fg); }
 .bar-end { display: flex; align-items: stretch; flex: 0 1 auto; min-width: 0; }
-.bar.crowded .bar-end::before { content: "|"; align-self: center; padding-right: 1ch; color: var(--bar-muted); }   /* only when the crumbs scroll */
+.bar.crowded .bar-end::before { content: "|"; align-self: center; padding-right: 1ch; color: var(--bar-muted); }   /* only when a crumb is cut short */
 .bar-text {
   font: inherit;
   min-height: 0;
@@ -295,6 +297,7 @@ a.home-page:hover { border-color: color-mix(in srgb, var(--sb-fg) 35%, transpare
 .home-page-plugin { font-family: var(--sb-font-mono); font-size: var(--sb-text-xs); color: var(--sb-muted); }
 .home-page.off { opacity: 0.55; }
 .home-controls .sb-row-main { cursor: default; }
+.home-more { display: block; width: fit-content; margin-top: 0.25rem; }   /* a link on a line of its own, under a row's words */
 .home-said { white-space: pre-wrap; }   /* what Power's choice answered: /update lists the changes it took, a line each */
 @media (max-width: 30rem) {
   .home-controls .sb-row { flex-wrap: wrap; }
@@ -307,7 +310,7 @@ a.home-page:hover { border-color: color-mix(in srgb, var(--sb-fg) 35%, transpare
    letter: the same box, its text hidden up to where the ghost's own starts. */
 .cmd-home { margin: 0 0 2rem; }
 .cmd-box, .cmd-field { position: relative; }
-.cmd-field input { padding-right: 4.5rem; font-family: var(--sb-font-mono); }
+.cmd-field input { padding-right: 4.5rem; font-family: var(--sb-font-mono); text-overflow: ellipsis; }
 .cmd-ghost {
   position: absolute;
   inset: 0;
@@ -325,8 +328,9 @@ a.home-page:hover { border-color: color-mix(in srgb, var(--sb-fg) 35%, transpare
 .cmd-ghost > span { visibility: hidden; }
 .cmd-key { position: absolute; top: 50%; right: 0.5rem; translate: 0 -50%; color: var(--sb-muted); font-size: var(--sb-text-xs); pointer-events: none; }
 @media (pointer: coarse) {
-  .cmd-ghost { font-size: 16px; }                      /* as the field's own: iOS zooms in under 16px */
-  .cmd-key { display: none; }                          /* no keyboard to press it on */
+  .cmd-ghost { font-size: 16px; padding-right: 0.625rem; }   /* as the field's own: iOS zooms in under 16px */
+  .cmd-key { display: none; }                          /* no keyboard to press it on, */
+  .cmd-field input { padding-right: 0.625rem; }        /* so no room kept for it */
 }
 .cmd-list {
   margin: 0.25rem 0 0;

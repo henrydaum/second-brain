@@ -6,6 +6,7 @@
 .sb-page.sb-wide { max-width: none; }
 .sb-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; margin: 0 0 1.5rem; }
 .sb-header h1 { margin: 0; }
+.sb-header-text { min-width: 0; overflow-wrap: anywhere; }      /* a long path in a title wraps, the actions stay on screen */
 .sb-subtitle { margin: 0.25rem 0 0; color: var(--sb-muted); }
 .sb-actions { display: flex; align-items: center; gap: 0.375rem; flex: none; }
 .sb-section { margin: 0 0 2rem; }
@@ -66,7 +67,7 @@ button.sb-row-main { justify-content: flex-start; font-weight: inherit; font-siz
 button.sb-row-main:active:not(:disabled) { scale: none; }
 .sb-row-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
 .sb-row-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sb-row-detail { color: var(--sb-muted); font-size: var(--sb-text-sm); }
+.sb-row-detail { color: var(--sb-muted); font-size: var(--sb-text-sm); overflow-wrap: anywhere; }   /* a path or a link wraps */
 .sb-row-meta { flex: none; font-family: var(--sb-font-mono); font-size: var(--sb-text-xs); color: var(--sb-muted); }
 
 /* Buttons: the same as a bare <button> (base.css), for anything drawn as one (a summary, a link). */
@@ -101,7 +102,9 @@ button.sb-row-main:active:not(:disabled) { scale: none; }
 /* Fields: form.css has .sb-field, .sb-label and .sb-hint; a Field's error goes under it. */
 .sb-field > .sb-problem { font-size: var(--sb-text-sm); }
 
-.sb-switch { display: inline-flex; align-items: center; gap: 0.5rem; cursor: pointer; font-size: var(--sb-text-sm); }
+.sb-switch { position: relative; display: inline-flex; align-items: center; gap: 0.5rem; cursor: pointer; font-size: var(--sb-text-sm); }
+/* position: relative, so a page's own "input { width: 100% }" (which wins over this layer) is 100% of the switch,
+   not of the screen: the hidden box made a phone's page scroll sideways. */
 .sb-switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
 .sb-switch-track {
   position: relative;
@@ -167,7 +170,10 @@ button.sb-row-main:active:not(:disabled) { scale: none; }
   background: transparent;
   color: var(--sb-fg);
   font-weight: 400;
+  text-align: left;
+  white-space: nowrap;                    /* one line each: the menu is as wide as its longest item */
 }
+.sb-menu-items.sb-menu-right { right: auto; left: 0; }   /* no room to its left: ui.js's Menu opens it rightwards */
 .sb-menu-items > button:hover { background: var(--sb-surface); }
 .sb-menu-items > button.sb-danger-text { color: var(--sb-bad); }
 

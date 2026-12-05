@@ -162,9 +162,23 @@ export function Menu({ label = "More", icon = "more", items = [], class: c, ...r
       box.current.open = false;
       box.current.querySelector("summary").focus();
     };
+    // It opens leftwards from its button; a button near the left edge (a phone's, under its row's words) opens it
+    // rightwards, so it stays on screen.
+    const place = () => {
+      const menu = box.current && box.current.querySelector(".sb-menu-items");
+      if (!menu || !box.current.open) return;
+      menu.classList.remove("sb-menu-right");
+      if (menu.getBoundingClientRect().left < 0) menu.classList.add("sb-menu-right");
+    };
+    const details = box.current;
+    details.addEventListener("toggle", place);
     document.addEventListener("click", away);
     document.addEventListener("keydown", key);
-    return () => { document.removeEventListener("click", away); document.removeEventListener("keydown", key); };
+    return () => {
+      details.removeEventListener("toggle", place);
+      document.removeEventListener("click", away);
+      document.removeEventListener("keydown", key);
+    };
   }, []);
   return html`<details class=${cls("sb-menu", c)} ref=${box} ...${rest}>
     <summary class="sb-btn sb-ghost sb-icon-btn" aria-label=${label} title=${label}><${Icon} name=${icon} /></summary>

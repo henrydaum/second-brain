@@ -1,4 +1,5 @@
 .mcp-muted { color: var(--sb-muted); font-size: var(--sb-text-sm); }
+.sb-row-title .sb-pill { margin-left: 0.5rem; vertical-align: 0.1em; }   /* a server's state beside its name: its address has the row's width */
 .mcp-problem { color: var(--sb-bad); font-size: var(--sb-text-sm); }
 .mcp-facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.375rem 1rem; margin: 0.75rem 0 0; }
 .mcp-facts dt { color: var(--sb-muted); }

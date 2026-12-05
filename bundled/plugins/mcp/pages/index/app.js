@@ -62,8 +62,9 @@ function App() {
         disabled=${refreshing.busy} onClick=${() => refresh().then(() => { tried.current.clear(); servers.reload(); })} />` : null}>
       ${!list.length ? html`<${Empty} title="No servers yet"
           action=${html`<${Button} size="sm" onClick=${() => go("?find=")}>Find one to add<//>`}>Gmail, Drive, GitHub, Notion and many more.<//>`
-        : html`<${List}>${list.map((s) => html`<${Row} key=${s.name} title=${s.name} detail=${s.address || s.command}
-            meta=${html`<${Pill} tone=${STATES[s.state]}>${stateWord(s)}<//>`} onClick=${() => go(`?s=${encodeURIComponent(s.name)}`)} />`)}<//>`}
+        : html`<${List}>${list.map((s) => html`<${Row} key=${s.name}
+            title=${html`${s.name}<${Pill} tone=${STATES[s.state]}>${stateWord(s)}<//>`} detail=${s.address || s.command}
+            onClick=${() => go(`?s=${encodeURIComponent(s.name)}`)} />`)}<//>`}
     <//>
     <${Clients} />
   <//>`;
@@ -75,7 +76,7 @@ function Back({ to, go }) {
 }
 
 // One server: what to do about it first (sign in, try again, start), then its tools, how it signs in, and its secrets.
-// Its address or program is under its name.
+// Under its name, where it is in a few words; its whole address or command is in "How it is reached", at the end.
 function Server({ s, go, reload }) {
   const [connect, connecting] = useAction("connect");
   const [signOut] = useAction("sign_out");
@@ -83,7 +84,7 @@ function Server({ s, go, reload }) {
   const [sure, setSure] = useState(false);
   const items = [{ label: "Edit", icon: "pencil", onClick: () => go(`?edit=${encodeURIComponent(s.name)}`) },
     { label: "Remove", icon: "trash", danger: true, onClick: () => setSure(true) }];
-  return html`<${Page} title=${s.name} subtitle=${s.address || s.command}
+  return html`<${Page} title=${s.name} subtitle=${s.address ? `On the web: ${host(s.address)}` : "A program on this computer"}
       actions=${html`<${Cluster} gap="0.25rem"><${Back} to="" go=${go} /><${Menu} label="More" items=${items} /><//>`}>
     ${sure ? html`<${Callout} tone="caution" title=${`Remove ${s.name}?`}>
         <p>Its tools are no longer offered, and its token, environment and sign-in are forgotten.</p>
@@ -119,7 +120,21 @@ function Server({ s, go, reload }) {
         </dl>
       <//>` : null}
     <${Secrets} s=${s} />
+    <${Section} title="How it is reached">
+      <dl class="mcp-facts">
+        ${s.address ? html`<dt>Address</dt><dd><code>${s.address}</code></dd>` : html`<dt>Runs</dt><dd><code>${s.command}</code></dd>`}
+      </dl>
+    <//>
   <//>`;
+}
+
+// A web address's host, or the address itself when it is not one.
+function host(address) {
+  try {
+    return new URL(address).host || address;
+  } catch {
+    return address;
+  }
 }
 
 // What a server needs and has not got: the required secrets its listing named (wants), unset.

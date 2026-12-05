@@ -85,7 +85,8 @@ function Backup({ backup, back, reload }) {
   }, (e) => setSaid(e.message));
   const all = html`<${Button} variant="secondary" size="sm" onClick=${back}>All backups<//>`;
   const c = changes.data;
-  const file = (path, status, from) => html`<${Row} key=${status + path} title=${path}
+  const file = (path, status, from) => html`<${Row} key=${status + path} title=${path.split("/").pop()}
+    detail=${path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : null}
     meta=${html`<${Pill} tone=${status === "deleted" ? "caution" : null}>${status}<//>`}
     actions=${html`<${Button} variant="secondary" size="sm" disabled=${restoring.busy}
       onClick=${() => put({ backup: from, path })}>${status === "deleted" ? "Bring back" : "Restore"}<//>`} />`;

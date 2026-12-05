@@ -280,7 +280,7 @@ function Bar({ over }) {
       <input ref=${input} value=${text} role="combobox" aria-label="Command bar" aria-autocomplete="list"
         aria-expanded=${String(list.length > 0)} aria-controls=${`${id}-list`}
         aria-activedescendant=${list.length ? `${id}-${shown}` : undefined}
-        placeholder="Type / for commands, or a page to open" autocomplete="off" autocapitalize="off" spellcheck="false"
+        placeholder="Type a page, or / for a command" autocomplete="off" autocapitalize="off" spellcheck="false"
         enterkeyhint="go" onInput=${(event) => type(event.currentTarget.value)} onKeyDown=${keys}
         onFocus=${() => { setFocused(true); read(); }} onBlur=${() => setFocused(false)} />
       ${ghost ? html`<div class="cmd-ghost" aria-hidden="true"><span>${text}</span>${ghost.rest}</div>` : null}

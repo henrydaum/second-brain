@@ -78,7 +78,7 @@ All are under `bundled/plugins/http/`.
 | `web/kit/v1/fonts/`, `licenses/` | JetBrains Mono, 400 and 600, Latin; the licences of the font (OFL), Preact (MIT), HTM (Apache-2.0) and Lucide's icons (ISC). |
 | `pages/settings/` | `/settings`: every plugin's settings, through the members `all_settings` and `change_setting`, with an index of the plugins (beside them, or above them on a phone) and a search. |
 | `pages/permissions/` | `/http/permissions`: the person's standing answers ("Always allow" and "Always deny"), allowed then denied, each named by its method's label, and each taken back with a button (the members `permissions` and `take_back`; the kernel asks first, as for `/permissions remove`). Home's Approval mode row links here. |
-| `pages/diagnostic/` | `/http/diagnostic`: checks each link (script, `sb.ready`, a call, a stream, a tap, `keep` across a reload, a popup, no network) and shows how the device stands. Open it first when a page misbehaves on a phone. Below, a question of every kind, put through the member `try_question`, to try the dialogs with. |
+| `pages/diagnostic/` | `/http/diagnostic` (hidden from Home and the command bar, like `/http/kit`: for developers): checks each link (script, `sb.ready`, a call, a stream, a tap, `keep` across a reload, a popup, no network) and shows how the device stands. Open it first when a page misbehaves on a phone. Below, a question of every kind, put through the member `try_question`, to try the dialogs with. |
 
 ## 3. Writing a page
 
@@ -138,7 +138,7 @@ Home lists a new page at once. A person viewing a page whose files change is off
 
 ### The kit
 
-The kit (`/kit/v1/`) is the baseline look and the parts a page is built from. It is three layers, each optional, each built on the one under it. `/http/kit` shows every part, in both of the kit's looks, with tokens on sliders.
+The kit (`/kit/v1/`) is the baseline look and the parts a page is built from. It is three layers, each optional, each built on the one under it. `/http/kit` (hidden: open it by its address) shows every part, in both of the kit's looks, with tokens on sliders.
 
 **1. Tokens** (`tokens.css`, given to every page). Every colour, font, size, corner and duration, as a CSS variable: `--sb-bg`, `--sb-fg`, `--sb-card`, `--sb-surface`, `--sb-muted`, `--sb-line`, `--sb-accent`, `--sb-bad`, `--sb-caution`, `--sb-notice`, `--sb-highlight` (selected text and `<mark>`), `--sb-font`, `--sb-font-mono`, `--sb-text`, `--sb-space`, the radii, control heights and motion. The values are the old UI's (V3's `theme.js`): achromatic `oklch` and only three hues, each with a meaning, plus a highlighter yellow for selected text. Each colour is `light-dark(light, dark)`: the person picks System, Light or Dark on Home, the shell sets `<html data-scheme>` on every page, and the tokens follow at once, with no reload (a page that sets `color-scheme` itself wins). A page drawing its own colours (a canvas) hears the change in `sb.on("scheme")`. Nothing else in the kit writes a raw value. A few tokens exist to be turned: `--sb-round` (scales every corner; 0 is square), `--sb-font-display` (headings' face), `--sb-heading-weight`, `--sb-heading-case`, `--sb-heading-tracking`, `--sb-hairline`, `--sb-measure` (the reading column). A page's flair (its own colours, faces and effects) is its own: the kit gives it none.
 
@@ -340,8 +340,8 @@ A page member that yields becomes a kernel `Stream`. The http plugin reads it an
 - `POST /api/ask` puts a sample question, so the dialogs can be tried with no other plugin (the tests use it; the diagnostic page uses the member `try_question`, which waits for the answer).
 
 **The bar.** The one thing the shell draws on every page: a thin row of its own at the top (2 rem, 2.25 on a touch screen, plus the notch), so nothing a page draws goes under it. Plain black on white, white on black in the dark, in JetBrains Mono.
-- **At the left, the breadcrumbs:** Home > the page's title > its own (`sb.crumbs`). Only places one can go are crumbs, so a plugin is not one. On a narrow screen they scroll sideways with the last in view, and "Home >" stays pinned at the left.
-- **At the right, "Notifications"**, with the unread count (a "|" before it only while the breadcrumbs scroll), opens the list of notices under the bar (the width of the screen on a phone). A tap elsewhere or Escape closes it.
+- **At the left, the breadcrumbs:** Home > the page's title > its own (`sb.crumbs`). Only places one can go are crumbs, so a plugin is not one. On a narrow screen they are cut short ("MC…"): the ones between Home and here first, then the last; "Home >" never is.
+- **At the right, "Notifications"**, with the unread count (a "|" before it only while a breadcrumb is cut short), opens the list of notices under the bar (the width of the screen on a phone). A tap elsewhere or Escape closes it.
 - **A toast shows by "Notifications" for a moment**, a slash between them (in its place on a screen under 40rem wide), with a flash: 5 s (an error 8 s), or until it is answered when it asks something ("This page was updated (reload, dismiss)"). The breadcrumbs keep at least "Home >". The shell's toasts: a page was updated, a page's first error, a failed shell call, and each notice as it comes that is not quiet (a tap opens the list).
 - **The connection** shows before "Notifications" only when it is not online ("offline /").
 - Dialogs and popups are drawn over the bar.
