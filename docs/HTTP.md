@@ -88,7 +88,7 @@ my_plugin/
   plugin.py                 the members its pages call
   pages/
     notes/
-      index.html            required; its <title> names it on Home
+      index.html            required; its <title> names it on Home (<meta name="robots" content="noindex"> leaves it off Home and the command bar)
       app.js                anything else beside it: scripts, styles, images
 ```
 

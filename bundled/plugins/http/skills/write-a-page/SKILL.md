@@ -18,7 +18,10 @@ there is none (the write-a-plugin skill), as a folder: plugins/<name>/plugin.py.
 
 It opens at /<name>/<page>; a page named "index" also opens at /<name>. Home lists it as soon as
 index.html is written, and the person gets a notification linking to it. Folder and file names:
-letters, digits, "-", "_" and ".", nothing hidden.
+letters, digits, "-", "_" and ".", nothing hidden. A page people should not open from Home (one a
+sign-in comes back to, or one only another page links to) says <meta name="robots" content="noindex">
+in its index.html: Home and the command bar leave it out, no notification comes, and it still opens
+at its address.
 
 ## 2. The methods the page calls
 

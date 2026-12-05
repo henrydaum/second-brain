@@ -95,7 +95,7 @@ function things(commands, found, modes) {
   }));
   return [
     { id: "page:/", label: "Home", detail: "page", words: "home", run: () => go("/") },
-    ...found.map((p) => ({
+    ...found.filter((p) => !p.hidden).map((p) => ({
       id: `page:${p.path}`, label: p.title, detail: p.running ? `${p.plugin}, page` : `${p.plugin}, stopped`,
       words: `${p.title} ${p.plugin} ${p.page}`, run: () => go(p.path),
     })),

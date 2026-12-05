@@ -1,0 +1,17 @@
+/* The Token usage page: four figures, then two tables. Blocky: square, no colour of its own. */
+
+.tok-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.75rem; margin: 0 0 2rem; }
+@media (max-width: 40rem) { .tok-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.tok-figure { font-family: var(--sb-font-mono); font-size: 1.5rem; line-height: 1.2; margin: 0.25rem 0 0; }
+.tok-label { color: var(--sb-muted); font-size: var(--sb-text-xs); text-transform: uppercase; letter-spacing: 0.08em; margin: 0; }
+.tok-sub { color: var(--sb-muted); font-size: var(--sb-text-xs); margin: 0.25rem 0 0; }
+.tok-table { width: 100%; font-variant-numeric: tabular-nums; }
+.tok-table th, .tok-table td { text-align: right; white-space: nowrap; padding: 0.375rem 0.5rem; }
+.tok-table th:first-child, .tok-table td:first-child { text-align: left; white-space: normal; padding-left: 0; }
+.tok-table .tok-provider { display: block; color: var(--sb-muted); font-size: var(--sb-text-xs); }
+.tok-wrap { overflow-x: auto; }
+.tok-bar-cell { width: 30%; }
+.tok-bar { height: 0.625rem; background: var(--sb-fg); min-width: 1px; }
+.tok-note { color: var(--sb-muted); font-size: var(--sb-text-sm); margin: 0 0 1.5rem; }
+.tok-period { margin: 0 0 1rem; }
+.tok-model { white-space: nowrap; }

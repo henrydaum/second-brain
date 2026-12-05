@@ -5,12 +5,17 @@ parameters) and the kind `llm_backend`; a backend plugin (the bundled
 openai_compat or anthropic) is a member of that kind and talks to one
 provider. Callers write `sdk.llm.chat(messages, tools)` and read a stream of
 events; which provider answers is the person's settings, not the caller's code.
+
+Every call that ends is counted in the database (ledger.py): llm.usage(conversation)
+gives a conversation's tokens since its latest compaction, llm.usage_report(days)
+every model's, and the Token usage page (pages/usage, at /llm/usage) shows them.
 """
 
 import time
 
-from kernel import Plugin, capability
+from kernel import Plugin, capability, observe
 
+from . import ledger
 from .router import BadRequest, Relay, check_messages, check_tools, inline, pick_profile, wait_for
 
 RETRIES = 2                                    # tries again after a retryable failure, this many times
@@ -57,7 +62,8 @@ def _put_param(params, name, value):
 
 class Llm(Plugin):
     name = "llm"
-    description = "Routes chat requests to the language-model backend a profile names."
+    description = "Routes chat requests to the language-model backend a profile names, and counts their tokens."
+    requires = ["db"]
     settings = {
         "profiles": {"type": "object", 
             "default": {},
@@ -78,7 +84,9 @@ class Llm(Plugin):
                 "Talks to one model provider. chat(request) is a generator: request is "
                 "{model, messages, tools, params, provider, base_url}; it yields {type: 'text', delta}, "
                 "{type: 'reasoning', delta}, {type: 'tool_call', id, name, args} and finally "
-                "{type: 'done', text, reasoning, tool_calls, usage, model, stop}. A message may carry "
+                "{type: 'done', text, reasoning, tool_calls, usage, model, stop}; usage holds what the provider "
+                "counted of input_tokens (all of it, cached included), cached_tokens, output_tokens (reasoning "
+                "included) and cache_write_tokens, and llm counts them (a done with none is guessed at). A message may carry "
                 "attachments: [{name, media_type, data (base64)}], files to show the model (images, PDFs, audio): put "
                 "each where the provider takes it, or say in the text that it is not shown. Errors are sdk.Failed with code "
                 "auth, rate_limited, context_limit, bad_request, unreachable, timeout or unavailable. "
@@ -94,6 +102,11 @@ class Llm(Plugin):
 
     def on_load(self, sdk):
         self.blind = set()        # (backend, provider, model) that refused files: sent their paths only, until a restart
+        self.uncounted = False    # a call's row could not be written: said once in the log, until one is again
+        sdk.db.define(ledger.SCHEMA)
+
+    def on_uninstall(self, sdk):
+        sdk.db.define(ledger.DROP)
 
     # --- the capability ---------------------------------------------------------------------
 
@@ -133,6 +146,8 @@ class Llm(Plugin):
             raise sdk.Failed(f"profile {name!r} needs the backend {backend!r}, and no running plugin offers "
                              f"{member} as an llm_backend", "unavailable", retryable=True)
         model = (backend, prof["provider"], prof["model"])
+        counted = {"profile": name, "backend": backend, "provider": prof["provider"] or backend,
+                   "conversation": str(sdk.context.get("conversation") or "")}
         sent = self._inline(sdk, messages, model not in self.blind)
         request = {"model": prof["model"], "messages": sent, "tools": tools, "params": prof["params"],
                    "provider": prof["provider"], "base_url": prof["base_url"]}
@@ -142,8 +157,11 @@ class Llm(Plugin):
             try:
                 for event in sdk.kinds.call("llm_backend", member, {"request": request}):
                     for out in relay.take(event):
+                        if out["type"] == "done":            # counted first: a reader may stop at the done event
+                            self._count(sdk, counted, out, messages, tools)
                         yield out
                 for out in relay.finish():
+                    self._count(sdk, counted, out, messages, tools)
                     yield out
                 if trying_blind:
                     self.blind.add(model)
@@ -164,6 +182,73 @@ class Llm(Plugin):
                                 + (f" in {pause:g} s" if pause else ""))
                 if pause:
                     time.sleep(pause)
+
+    def _count(self, sdk, counted, done, messages, tools):
+        """Write one finished call's tokens down; a database that fails is logged once, and the call goes on."""
+        try:
+            ledger.record(sdk, {**counted, "model": done.get("model") or "", **ledger.counts(done, messages, tools)})
+            self.uncounted = False
+        except sdk.Failed as exc:
+            if not self.uncounted:
+                sdk.log.warning(f"llm: could not count a call's tokens: {exc}")
+            self.uncounted = True
+
+    @observe("conversations.act")
+    def heard_act(self, sdk, event):
+        """A compaction starts its conversation's count again."""
+        args = event.get("args") or {}
+        if event.get("ok") and args.get("kind") == "Compacted" and args.get("conversation"):
+            ledger.compacted(sdk, str(args["conversation"]))
+
+    # --- token use ----------------------------------------------------------------------------
+
+    @capability("llm", label="read a conversation's token use")
+    def usage(self, sdk, conversation: str = "") -> dict:
+        """The tokens a conversation's model calls used since its latest compaction, and how full its model is now.
+
+        Each call sends the conversation again, so the sums grow faster than the conversation does; context, the
+        latest call's input and output, is about what the next call sends. Counts are the provider's own, or a
+        guess (estimated) where it gave none; a call cut off before its end is not counted.
+
+        Args:
+            conversation: The conversation's id; "" for the one this call is tagged with.
+
+        Returns:
+            {"conversation", "since": when its latest compaction was (seconds since 1970), 0 for none,
+            "calls", "input" (all of it, cached included), "cached" (the part read from the provider's cache),
+            "output" (reasoning included), "cache_write" (input written to the cache, where the provider counts it),
+            "estimated": True when a count in the sums was guessed, "context": the latest call's input and
+            output, "limit": the most its model reads (0 when not known), "model" and "profile": the latest
+            call's ("" when there was none)}.
+        """
+        conversation = conversation or str(sdk.context.get("conversation") or "")
+        if not conversation:
+            raise sdk.Failed("name a conversation: this call is tagged with none", "invalid_argument")
+        out = ledger.conversation(sdk, conversation)
+        limit = 0
+        if out["profile"]:
+            try:
+                limit = self.context(sdk, out["profile"])["context"]
+            except sdk.Failed:                                       # the profile is gone, or its backend
+                pass
+        return {**out, "limit": limit}
+
+    @capability("llm", label="read every model's token use")
+    def usage_report(self, sdk, days: int = 30) -> dict:
+        """Every model call's tokens over the last days: in all, by model, and by day.
+
+        Args:
+            days: How many days back, counted from now; 0 for all of them.
+
+        Returns:
+            {"days", "total": {calls, input, cached, output, cache_write, estimated}, "models": [{model, backend,
+            provider, last (its latest call, seconds since 1970), and the same sums}], most tokens first,
+            "by_day": [{day ("2026-12-05", local), and the same sums}], newest first}. The counts mean what
+            llm.usage's do.
+        """
+        if not isinstance(days, int) or isinstance(days, bool) or days < 0:
+            raise sdk.Failed("days is a whole number, 0 or more", "invalid_argument")
+        return ledger.report(sdk, days)
 
     def _inline(self, sdk, messages, shown):
         """The messages with their attachments read in (router.inline), or noted as not shown."""
@@ -460,6 +545,11 @@ class Llm(Plugin):
         """Make a profile the default. The overview after."""
         self.use(sdk, name)
         return self.overview(sdk)
+
+    @capability("llm", kind="page")
+    def tokens(self, sdk, days: int = 30) -> dict:
+        """What the Token usage page (pages/usage, at /llm/usage) shows: llm.usage_report."""
+        return self.usage_report(sdk, days)
 
     @capability("llm", kind="page")
     def key(self, sdk, backend: str, provider: str, key: str) -> dict:

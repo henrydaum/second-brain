@@ -68,7 +68,7 @@ own first; registry.py turns a listing into what the form fills in, with the sec
 changing and removing one, with its token or environment (asked for in the shell's own question);
 signing in and out; and uploading OAuth clients (a provider's credentials file). Its members are kind
 "page"; servers reads without reaching any server, and connect reaches one. pages/signed-in is where a
-sign-in comes back to.
+sign-in comes back to; it is hidden from Home (its index.html says noindex), since no one opens it by hand.
 
 Command: /mcp lists the servers, whether each is reachable and its tools; /mcp refresh reconnects.
 """

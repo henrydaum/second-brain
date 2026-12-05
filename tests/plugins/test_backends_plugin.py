@@ -317,7 +317,7 @@ def test_anthropic_text_streams_with_cache_breakpoints_and_usage(life):
     assert [e["delta"] for e in events if e["type"] == "text"] == ["hi", " there"]
     done = events[-1]
     assert done["text"] == "hi there" and done["stop"] == "end" and done["model"] == "claude-a"
-    assert done["usage"] == {"input_tokens": 50, "output_tokens": 9, "cached_tokens": 40}
+    assert done["usage"] == {"input_tokens": 50, "output_tokens": 9, "cached_tokens": 40, "cache_write_tokens": 0}
     path, headers, body = SEEN[-1]
     assert path == "/v1/messages"
     assert headers["x-api-key"] == "sk-ant-456" and headers["anthropic-version"] == "2023-06-01"

@@ -165,18 +165,25 @@ function Handle({ side, px, other, drag, keep }) {
     const handle = e.currentTarget;
     const column = handle.parentElement.getBoundingClientRect();
     handle.setPointerCapture(e.pointerId);
-    let last = px || USUAL[side];
-    const move = (m) => { last = clamp(side === "left" ? m.clientX - column.left : column.right - m.clientX); drag(last); };
-    const stop = () => {
-      handle.removeEventListener("pointermove", move);
-      handle.removeEventListener("pointerup", stop);
-      handle.removeEventListener("pointercancel", stop);
-      drag(null);
-      keep(last);
+    let last = px || USUAL[side], moved = false, over = false;
+    // The drag ends on the release, or at the first move with the button up: a release the page never hears (over
+    // another frame, outside the window, a capture the browser dropped) must not leave the edge stuck to the pointer.
+    const move = (m) => {
+      if (!(m.buttons & 1)) return stop();
+      moved = true;
+      last = clamp(side === "left" ? m.clientX - column.left : column.right - m.clientX);
+      drag(last);
     };
-    handle.addEventListener("pointermove", move);
-    handle.addEventListener("pointerup", stop);
-    handle.addEventListener("pointercancel", stop);
+    const stop = () => {
+      if (over) return;
+      over = true;
+      for (const [name, fn] of HEARD) { handle.removeEventListener(name, fn); window.removeEventListener(name, fn); }
+      drag(null);
+      if (moved) keep(last);                                 // a click alone leaves the width as it was
+    };
+    const HEARD = [["pointermove", move], ["pointerup", stop], ["pointercancel", stop], ["lostpointercapture", stop], ["blur", stop]];
+    for (const [name, fn] of HEARD) (name === "blur" ? window : handle).addEventListener(name, fn);
+    window.addEventListener("pointerup", stop);
   };
   const key = (e) => {
     const step = e.shiftKey ? 64 : 16, now = px || USUAL[side];

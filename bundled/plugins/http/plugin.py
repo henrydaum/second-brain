@@ -37,7 +37,9 @@ The API, JSON in and JSON out:
     POST /api/ask   {title, body?, schema?, approve?}   202: put a question to the person (sdk.dialog.ask, or
                                                 dialog.approve), to try the dialogs; the answer goes to the log
     GET  /api/pages                             every page of every plugin on disk, running or not:
-                                                [{plugin, page, path, title, running, state, error}]
+                                                [{plugin, page, path, title, hidden, running, state, error}];
+                                                hidden: its index.html says <meta name="robots" content="noindex">,
+                                                so Home and the palette leave it out (it still opens at its address)
     GET  /api/pages/<plugin>/<page>             {stamp}: changes whenever one of the page's files does, however it
                                                 changed (the shell asks when it comes back into view)
     POST /api/frames  {plugin, page}            a key for one page's files: {key, base, stamp}; 409 if its plugin is
@@ -193,6 +195,7 @@ MAX_WHOLE = 64 * 1024 * 1024     # bytes sent for a request with no range (a pla
 RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")
 SCRIPTED = ("text/html", "application/xhtml+xml", "image/svg+xml", "text/xml", "application/xml")   # sandboxed when served
 TITLE = re.compile(r"<title[^>]*>([^<]*)</title>", re.IGNORECASE)
+NOINDEX = re.compile(r"<meta(?=[^>]*\bname\s*=\s*[\"']?robots\b)(?=[^>]*\bnoindex\b)[^>]*>", re.IGNORECASE)   # a page kept off Home
 
 
 class Refused(Exception):
@@ -497,10 +500,12 @@ class Http(Plugin):
                 index = f"{folder}/pages/{page}/index.html"
                 if not SEGMENT.match(page) or not sdk.fs.exists(index):
                     continue
-                title = TITLE.search(sdk.fs.read_bytes(index, 0, 8192).decode("utf-8", "replace"))
+                head = sdk.fs.read_bytes(index, 0, 8192).decode("utf-8", "replace")
+                title = TITLE.search(head)
                 found.append({"plugin": p["name"], "page": page,
                               "path": f"/{p['name']}" if page == "index" else f"/{p['name']}/{page}",
                               "title": title.group(1).strip() if title and title.group(1).strip() else page,
+                              "hidden": bool(NOINDEX.search(head)),
                               "running": p["state"] == "active", "state": p["state"], "error": p.get("error") or ""})
         return found
 
@@ -594,7 +599,7 @@ class Http(Plugin):
         found = {(p["plugin"], p["page"]): p for p in self._pages(sdk)}
         with self._lock:
             new, self._known = [found[k] for k in found if k not in self._known], set(found)
-        for p in new:
+        for p in (p for p in new if not p["hidden"]):
             title = p["title"].replace("[", "(").replace("]", ")")
             self._emit(sdk, {"type": "notice", "text": f"New page: [{title}]({p['path']})", "quiet": True})
 

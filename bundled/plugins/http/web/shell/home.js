@@ -56,8 +56,10 @@ function Home() {
     <${Section} title="Plugins">${plugins ? html`<${Plugins} plugins=${plugins} reread=${() => reread && reread()} />` : html`<${Spinner} />`}<//>`;
 }
 
-// Every page, as a tile: its title, and its plugin under it. A stopped plugin's page is shown, dimmed, not linked.
-function PageGrid({ pages: list }) {
+// Every page, as a tile: its title, and its plugin under it. A stopped plugin's page is shown, dimmed, not linked; a
+// hidden one (a page only other pages or a sign-in lead to) is left out.
+function PageGrid({ pages: all }) {
+  const list = all.filter((p) => !p.hidden);
   if (!list.length) return html`<p class="sb-muted">No plugin has a page yet.</p>`;
   return html`<div class="home-pages">
     ${list.map((p) => (p.running

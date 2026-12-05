@@ -389,6 +389,9 @@ So a model backend is an ordinary plugin: a member of the kind `llm_backend`
 whose `chat` yields a stream of chunks, whose `models` lists what it
 offers, and whose `providers` and `set_key` (both optional) list the
 providers it reaches and store their keys, for the llm plugin's Models page.
+The usage on its last chunk (input, cached, output, cache-write tokens) is
+counted by the llm plugin, a row a call in its own tables; `llm.usage` and
+`llm.usage_report` read them, and so does its Token usage page (`/llm/usage`).
 
 ### Scripts
 

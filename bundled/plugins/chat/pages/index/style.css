@@ -41,11 +41,12 @@ button { font: inherit; color: inherit; }
 .centre { grid-column: 2; }
 
 /* a panel's show/hide button: a square at the window's corner on its side, the same place open or not; while its
-   panel is open it is a cell of the panel's header, cut off from the rest by a line */
+   panel is open it is a cell of the panel's header, cut off from the rest by a line. It has no fill of its own (on a
+   phone it sits over the chat), only on hover */
 .toggle {
   position: absolute; z-index: 4; top: 0;
   display: grid; place-items: center; place-content: center; width: var(--toggle); height: calc(var(--toggle) - 1px); padding: 0;
-  border: 0; background: var(--sb-bg); color: var(--sb-muted); cursor: pointer;
+  border: 0; background: transparent; color: var(--sb-muted); cursor: pointer;
 }
 .toggle.left { left: 0; }
 .toggle.right { right: 0; }

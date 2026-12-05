@@ -372,7 +372,8 @@ Things to know about this harness:
   or a model that takes no files); work on it with a script then. The person sets up models and their API keys at `/llm/models` (the
   Models page); each chat picks one, and new chats start on the default
   (none is set up at first; the first one added is the default until another
-  is chosen). They see every tool you are offered at `/agent/tools`, and every
+  is chosen); the tokens the models used are on the Token usage page (`/llm/usage`),
+  and `sdk.llm.usage()` gives a conversation's since its latest compaction. They see every tool you are offered at `/agent/tools`, and every
   skill at `/skills`.
 - **Skills.** A skill is a folder `<name>/` with a `SKILL.md` (a
   `description:` first line, then the procedure); the context note lists

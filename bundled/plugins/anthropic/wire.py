@@ -152,7 +152,7 @@ class Reader:
         self.text, self.reasoning, self.calls = [], [], []
         self.blocks = {}                          # index -> the open block {"type", "id", "name", "json"}
         self.thinking = []                        # the signed thinking blocks, as the API wants them back
-        self.usage = {"input_tokens": 0, "output_tokens": 0, "cached_tokens": 0}
+        self.usage = {"input_tokens": 0, "output_tokens": 0, "cached_tokens": 0, "cache_write_tokens": 0}
         self.stop = "end"
 
     def line(self, line):
@@ -226,10 +226,10 @@ class Reader:
 
     def _usage(self, u):
         if "input_tokens" in u or "cache_read_input_tokens" in u:
-            cached = int(u.get("cache_read_input_tokens") or 0)
-            self.usage["input_tokens"] = int(u.get("input_tokens") or 0) + cached + \
-                int(u.get("cache_creation_input_tokens") or 0)
+            cached, written = int(u.get("cache_read_input_tokens") or 0), int(u.get("cache_creation_input_tokens") or 0)
+            self.usage["input_tokens"] = int(u.get("input_tokens") or 0) + cached + written
             self.usage["cached_tokens"] = cached
+            self.usage["cache_write_tokens"] = written
         if "output_tokens" in u:
             self.usage["output_tokens"] = int(u.get("output_tokens") or 0)
 
