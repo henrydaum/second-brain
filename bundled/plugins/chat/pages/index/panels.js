@@ -122,7 +122,7 @@ function Tasks({ tasks, done, more, open }) {
   </div>`;
 }
 
-const CHANGES = { changed: "edited", deleted: "deleted", shown: "opened", mentioned: "named" };
+const CHANGES = { changed: "edited", deleted: "deleted", shown: "opened", mentioned: "named" };   // said by color, and in the tooltip
 const RECENT = 25;                                             // files shown before "Earlier files"
 
 // The chat's files, newest first: the last RECENT touched, then the rest folded under "Earlier files", read when it
@@ -141,9 +141,9 @@ function Files({ chat, cue, turn, unpin }) {
   const mine = turn ? (cue || []).filter((f) => turn.files.includes(f.path)) : [];
   const row = (f) => html`<li key=${f.path}>
     <div class="row file-row">
-      <button type="button" class="file-name" disabled=${f.change === "deleted"} onClick=${() => viewFile(f.path)} title=${f.path}>${f.name}</button>
+      <button type="button" class="file-name" data-change=${f.change} disabled=${f.change === "deleted"} onClick=${() => viewFile(f.path)}
+        title=${`${f.path} (${CHANGES[f.change] || f.change})`}>${f.name}</button>
       <button type="button" class="file-folder" onClick=${() => openFolder(f.folder)} title=${`Open ${f.folder}`}>${f.where || "workspace"}</button>
-      <span class=${`state ${f.change}`}>${CHANGES[f.change] || f.change}</span>
     </div>
   </li>`;
   const earlier = all ? files.length - Math.min(RECENT, files.length) : got ? got.more : 0;
