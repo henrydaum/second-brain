@@ -5,7 +5,7 @@
 // and neither is a page's frame (an opaque origin this worker does not serve).
 // Push notifications are push-sw.js's (with push.js, the only code that knows how a browser takes a push).
 importScripts("/shell/push-sw.js");
-const VERSION = "sb-shell-20";
+const VERSION = "sb-shell-21";
 const KIT_SETTLED = false;
 const SHELL = [
   "/", "/manifest.webmanifest", "/favicon.ico", "/icon.png", "/kit/v1/fonts/jetbrains-mono-400.woff2",

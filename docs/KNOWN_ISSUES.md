@@ -210,7 +210,7 @@ Small things, not worth an ID each. Give one an ID when it starts to matter.
     |---|---|---|
     | Elicitation | A server asks the person a question in the middle of a call | Maps directly onto the kernel's dialogs. Small. |
     | OAuth | The sign-in flow MCP specifies for remote servers | Many hosted servers require it, so bearer-only shuts them out. Medium, plus a browser step during setup. |
-    | MCP Apps | A tool result points to an HTML page (`_meta.ui.resourceUri`) | The adapter in `docs/WEB_PLAN.md`: fetch it with `resources/read` and the shell shows it as a popup frame. Medium, after web step 4. |
+    | MCP Apps | A tool result points to an HTML page (`_meta.ui.resourceUri`) | **Built 2026-12-05** (`docs/MCP_APPS_PLAN.md`): drawn under the chat's answer by the kit's `app.js`. Not yet: views that reach the internet, `ui/update-model-context`, fullscreen. |
     | Second Brain as a server | Other hosts (Claude Desktop, Claude Code, Cursor) use Second Brain's tools and memory | A separate plugin offering the `tool` kind's members over MCP; calls from outside count as the person's own, as over HTTP. Medium. |
     | Tool-list changes, rich results | `notifications/tools/list_changed`; images and `structuredContent` in results | Results are flattened to text today. Small each. |
     | Resources, prompts, sampling | Files and data, prompt templates, a server asking the person's model to think | Secondary. Sampling raises cost and approval questions. |

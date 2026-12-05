@@ -330,3 +330,10 @@ button.sb-row-main:active:not(:disabled) { scale: none; }
 .sb-pdf-page { width: 100%; min-height: 4rem; background: #fff; border: var(--sb-hairline) solid var(--sb-line); color: #555; font-size: var(--sb-text-sm); }
 .sb-pdf-page canvas { display: block; width: 100%; height: auto; }   /* paper is white, in the dark too */
 .sb-file.sb-short .sb-pdf-page { max-height: 20rem; overflow: hidden; }
+
+/* --- a view an MCP server ships with a tool (app.js) ------------------------------------------- */
+.sb-app { display: flex; flex-direction: column; gap: 0.5rem; }
+.sb-app iframe { display: block; width: 100%; border: 0; background: transparent; }
+.sb-app-border iframe { border: var(--sb-hairline) solid var(--sb-line); border-radius: var(--sb-radius-surface); }
+.sb-app-note { margin: 0; color: var(--sb-muted); font-size: var(--sb-text-xs); }
+.sb-app-wait { margin: 0; min-height: 2rem; }

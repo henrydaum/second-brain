@@ -6,7 +6,8 @@ to search the servers' tools and one to call them; the tools of each kind of ser
 server is started in the background by the context note's listing, gets its API key through env, is answered
 when it pings, lets go of a call that is stopped, is started again after it exits, and ends when
 the plugin stops. A question a server asks during a call is put to the person, even when every
-approval is free.
+approval is free. A tool with a view (MCP Apps) is kept with its call, for the chat to draw, and the view may call
+only the tools its server offers views; a tool only views may call is never offered to the model.
 """
 import base64
 import hashlib
@@ -117,6 +118,31 @@ OAUTH = {"valid": set(), "forms": []}           # the access tokens /secure/mcp 
 ANSWERS = queue.Queue()                         # what the client answered the server's questions
 
 
+APPS_ASKED = []                                 # what the client said it can do, at /apps/mcp's initialize
+
+
+def apps(m):
+    """A server whose tool 'chart' has a view; 'poll' is for that view only, 'plain' has none and is the model's only."""
+    if m["method"] == "initialize":
+        APPS_ASKED.append(m["params"]["capabilities"])
+        return {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}, "resources": {}}}
+    if m["method"] == "tools/list":
+        view = "ui://apps/chart.html"
+        return {"tools": [
+            {"name": "chart", "title": "A chart", "description": "Draw it.", "_meta": {"ui": {"resourceUri": view}},
+             "inputSchema": {"type": "object", "properties": {"n": {"type": "integer"}}}},
+            {"name": "poll", "description": "For the chart.", "inputSchema": {"type": "object", "properties": {}},
+             "_meta": {"ui": {"resourceUri": view, "visibility": ["app"]}}},
+            {"name": "plain", "description": "No view.", "inputSchema": {"type": "object", "properties": {}},
+             "_meta": {"ui": {"visibility": ["model"]}}}]}
+    if m["method"] == "resources/read":
+        return {"contents": [{"uri": m["params"]["uri"], "mimeType": "text/html;profile=mcp-app",
+                              "text": "<p>chart</p>", "_meta": {"ui": {"prefersBorder": False}}}]}
+    name = m["params"]["name"]
+    return {"content": [{"type": "text", "text": f"{name} done"}],
+            "structuredContent": {"tool": name, "args": m["params"]["arguments"]}}
+
+
 class Handler(BaseHTTPRequestHandler):
     """A Streamable HTTP server with one tool, echo, and a session; at /secure/mcp the same behind a sign-in,
     with the documents that say where it is, a registration endpoint and a token endpoint."""
@@ -171,6 +197,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(202)
             self.end_headers()
             return
+        if self.path == "/apps/mcp":
+            return self.send(200, {"jsonrpc": "2.0", "id": m["id"], "result": apps(m)})
         result = {"initialize": {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}},
                   "tools/list": {"tools": [{"name": "echo", "description": "Say it back.",
                                             "inputSchema": {"type": "object", "properties": {}}}]}}.get(m["method"])
@@ -234,7 +262,8 @@ def life(tmp_path, logfile, monkeypatch):
                                              "web": {"url": f"{base}/mcp"},
                                              "secure": {"url": f"{base}/secure/mcp"},
                                              "mine": {"url": f"{base}/secure/mcp", "client": "uploaded"},
-                                             "calls": {"url": f"{base}/calls/mcp"}},
+                                             "calls": {"url": f"{base}/calls/mcp"},
+                                             "apps": {"url": f"{base}/apps/mcp"}},
                              "mcp.secret_env": {"local": {"FAKE_KEY": "!"}},
                              "mcp.secret_oauth": {"uploaded": {"installed": {
                                  "client_id": "file-id", "client_secret": "file-secret-123",
@@ -399,3 +428,35 @@ def test_a_stopped_call_lets_go_of_a_stdio_server_that_never_answers(life):
     assert life.dispatcher.dispatch(Chain("user"), "stopper.stop_a_hang", [], {}) == "cancelled"
     assert time.monotonic() - started < 8                                      # not the 300 s wait
     assert tools(life, "local/echo", text="still here") == "still here!"  # the server is fine
+
+
+def test_a_tool_with_a_view_is_kept_for_the_chat_and_its_view_reaches_only_what_is_offered_to_views(life):
+    assert "apps/chart" in listed(life) and "apps/plain" in listed(life)
+    assert APPS_ASKED[-1]["extensions"]["io.modelcontextprotocol/ui"] == {"mimeTypes": ["text/html;profile=mcp-app"]}
+    assert "apps/poll" not in listed(life)                                       # for the view only: not the model's
+    with pytest.raises(Failed):
+        tools(life, "apps/poll")
+    in_turn = Chain("user", ("agent",)).tagged({"conversation": "c1", "turn": "t1"})
+    def agent(tool, **args):
+        return life.dispatcher.dispatch(in_turn, "kinds.call", ["tool", "mcp.mcp_call", {"tool": tool, "args": args}], {})
+    assert agent("apps/chart", n=3) == "chart done\n[The person is shown this tool's view (an MCP App) under your answer.]"
+    assert agent("apps/plain") == "plain done"                                   # no view: nothing kept
+    [kept] = page(life, "views", turns=["t1"])
+    assert (kept["tool"], kept["title"], kept["turn"]) == ("chart", "A chart", "t1")
+    drawn = page(life, "app", view=kept["view"])
+    assert drawn["html"] == "<p>chart</p>" and drawn["prefers_border"] is False and drawn["arguments"] == {"n": 3}
+    assert drawn["result"]["structuredContent"] == {"tool": "chart", "args": {"n": 3}}
+    def view_calls(name):                                                        # as the web app makes a page's call
+        return life.dispatcher.dispatch(Chain("user", ("http",)), "kinds.call",
+                                        ["page", "mcp.app_call", {"view": kept["view"], "name": name}], {})
+    settings = store.read("settings")
+    store.write("settings", {**settings, "kernel.approval_mode": "ask"})       # the screen plugin answers "always"
+    assert view_calls("poll")["structuredContent"]["tool"] == "poll"             # for views only: free
+    assert view_calls("chart")["structuredContent"]["tool"] == "chart"           # the model's too: asked
+    assert store.read("settings")["kernel.standing"]["mcp.app_call"]["allow"] == ["apps/chart"]
+    with pytest.raises(Failed) as plain:
+        view_calls("plain")                                                      # the model's only
+    assert "offers its views no tool" in str(plain.value)
+    with pytest.raises(Failed) as gone:
+        page(life, "app", view="nothing")
+    assert gone.value.code == "not_found"
