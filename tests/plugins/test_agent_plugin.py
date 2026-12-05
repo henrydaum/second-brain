@@ -23,7 +23,8 @@ from kernel.security import Chain
 # start a task that reports once, asks a question and then finishes, or asks forever; tools' answers are
 # acknowledged; anything else is echoed. The context note (the date, the mode) is not what was said.
 # It reads at most READS tokens (the system text and the tools too, about 8000), counted as characters / 4,
-# and says so as Anthropic does; "LONG" messages are answered "noted"; a summary request is answered at once.
+# and says so as Anthropic does; "LONG" messages are answered "noted"; a summary request is answered at once, asked
+# for either way: at the end of the chat's own request (the cache's way), or as the transcript alone.
 SCRIPTED = '''
     import json
     import time
@@ -42,10 +43,15 @@ SCRIPTED = '''
 
         def on_load(self, sdk):
             self.too_long = 0
+            self.forked = 0
 
         @capability("scripted")
         def errors(self, sdk):
             return self.too_long
+
+        @capability("scripted")
+        def forks(self, sdk):
+            return self.forked
 
         @capability("scripted", kind="llm_backend", display_name="Scripted")
         def chat(self, sdk, request):
@@ -61,6 +67,10 @@ SCRIPTED = '''
             last = [m for m in request["messages"] if m["role"] != "assistant"
                     and not str(m.get("content") or "").startswith("<context>")][-1]
             said = str(last.get("content") or "")
+            if said.startswith("[From Second Brain, not the person.] Stop here"):     # a summary, asked for at the
+                self.forked += 1                                                     # end of the chat's own request
+                yield {"type": "done", "text": "SUMMARY of what came before", "tool_calls": [], "usage": {}}
+                return
             calls, stop = [], "end"
             if last["role"] == "tool" and "checked by the hook" in said:
                 text = "saw the note"
@@ -190,7 +200,8 @@ def test_words_said_while_a_turn_runs_are_answered(life):
     settle(life, lambda: call(life, "agent.status", c)["running"])
     call(life, "agent.say", c, "and this")                    # mid-turn: taken in, not dropped
     settle(life, lambda: "re: and this" in said(life, c) and not call(life, "agent.status", c)["running"])
-    assert said(life, c)[0] == "re: slow" and said(life, c)[-1] == "re: and this"
+    # in before the model call is made, both are answered at once; in while it streams, the turn answers it next
+    assert said(life, c) in (["re: slow", "re: and this"], ["re: and this"])
 
 
 def test_a_stopped_turn_goes_on_at_the_next_message(life):
@@ -313,6 +324,7 @@ def test_the_person_can_compact_a_conversation(life):
         settle(life, lambda: ("re: " + text) in said(life, c) and not call(life, "agent.status", c)["running"])
     done = call(life, "agent.compact", c)
     assert done == {"compacted": True, "summary": "SUMMARY of what came before"}
+    assert call(life, "scripted.forks") == 1          # asked at the end of the chat's own request: the cache reads it
     assert call(life, "conversations.read", c)[0]["kind"] == "Compacted"
     assert [n["body"]["text"] for n in call(life, "conversations.read", c) if n["kind"] == "UserSaid"] == ["two"]
     every = call(life, "conversations.read", c, folded=False)

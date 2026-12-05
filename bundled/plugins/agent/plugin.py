@@ -29,7 +29,10 @@ of context" error taught this run); past COMPACT_AT of it, the oldest part is su
 Compacted node. A model that says the transcript is too long is believed: the limit is learned, the
 transcript compacted and the call made again. Nothing is deleted: Compacted only says which span its
 summary stands for (conversations.read folds it; read(folded=False) shows every node), and it lands
-only once the summary is written. compact() does the same when the person asks.
+only once the summary is written. compact() does the same when the person asks. The summary is asked for
+as one more message at the end of the chat's own request (FORK, naming where the older part ends), so the
+provider's prompt cache reads the transcript again rather than a fresh copy of it; after an "out of context"
+error, or when that request would not fit, it is asked for the old way: the older part alone, as text.
 
 The main chat is the conversation whose meta kind is "main" (main() makes it); a conversation's
 meta "profile" is the llm profile its turns use.
@@ -66,6 +69,20 @@ SUMMARY = ("You are writing the memory of a conversation that is too long to kee
            "was found; what is still open or was in progress, and the next step. Quote anything exact that "
            "cannot be paraphrased safely. If the conversation opens with an earlier summary, carry what still "
            "matters from it into yours.")
+# The same, as the last message of the chat's own request (_fold): the request before it is the one the chat's turns
+# send, so the provider's cache reads it again. {part} says where the older part ends.
+FORK = ("[From Second Brain, not the person.] Stop here: call no tool, and answer in text only. This conversation is "
+        "too long to keep whole, so its older part is being replaced by a summary that you write now. {part} Whoever "
+        "continues the conversation will read your summary in place of that part, so leave out nothing they need. "
+        "Write, in short plain sections: what the person asked for and still wants; their preferences and decisions; "
+        "what was done, with the exact file paths, names, numbers, commands and results that matter; what was found; "
+        "what is still open or was in progress, and the next step. Quote anything exact that cannot be paraphrased "
+        "safely. If that part opens with an earlier summary, carry what still matters from it into yours. Write only "
+        "the summary.")
+FORK_PART = ("Summarize the conversation from its start up to, and not including, the message quoted here; that message "
+             "and everything after it stay as they are, so leave them out of the summary. Counting back from the last "
+             "message above (tool results count), it is message number {back}, a {role} message that begins:\n> {quote}\n")
+QUOTE = 300                                    # characters of the first kept message the FORK request quotes
 
 
 class Agent(Plugin):
@@ -502,12 +519,12 @@ class Agent(Plugin):
         tools, names = self._offer(sdk)
         built = sdk.prompt.build(conversation)
         nodes = sdk.conversations.read(conversation)
-        noted = None
+        seen = nodes[-1]["id"] if nodes else None        # what was read: words landing before the note is added are
+        noted = None                                     # after it, so _new_input finds them
         context = str(built.get("context") or "")
         if context != compose.last_context(nodes):
             noted = sdk.conversations.act(conversation, "ContextNoted", {"text": context})
             nodes = nodes + [noted]
-        seen = nodes[-1]["id"] if nodes else None
         messages = [{"role": "system", "content": str(built.get("system") or "")}] + compose.messages(nodes)
         return messages, tools, names, seen, nodes, noted
 
@@ -865,7 +882,7 @@ class Agent(Plugin):
             profile = str(sdk.conversations.info(conversation)["meta"].get("profile") or "")
         except sdk.Failed:
             profile = ""
-        node = self._fold(sdk, conversation, None, None, profile)
+        node = self._fold(sdk, conversation, None, None, profile, fork=True)
         if node is None:
             return {"compacted": False, "summary": ""}
         self._publish(sdk, conversation, {"type": "node", "node": node})
@@ -926,7 +943,9 @@ class Agent(Plugin):
         if ahead:
             upto = max((i for i, n in enumerate(nodes) if compose.wants_answer(n)), default=None)
         try:
-            node = self._fold(sdk, conversation, nodes, keep, state["profile"], state, upto)
+            fits = ahead and compose.size(nodes, messages, tools) + compose.SUMMARY_ROOM < limit   # with the summary
+            node = self._fold(sdk, conversation, nodes, keep, state["profile"], state, upto,
+                              fork=(messages, tools) if fits else False)
         except sdk.Failed as exc:                        # the summary failed: go on without; the call may still fit
             sdk.log.warning(f"agent: could not compact {conversation}: {exc}")
             return False
@@ -935,10 +954,15 @@ class Agent(Plugin):
         yield self._publish(sdk, conversation, {"type": "node", "node": node})
         return True
 
-    def _fold(self, sdk, conversation, nodes, keep, profile, state=None, upto=None):
+    def _fold(self, sdk, conversation, nodes, keep, profile, state=None, upto=None, fork=False):
         """Summarize nodes[:p] (compose.fold_point; p at most upto) and append the Compacted node; None when
         nothing can be folded, or stop() came meanwhile. Only a whole summary is appended, so a failure or a
-        stop changes nothing."""
+        stop changes nothing.
+
+        fork: (messages, tools), the request the chat's turns send now, or True to make it here: the summary is
+        asked for at its end (_forked), so the provider's cache reads the transcript again instead of a fresh
+        copy. Too long for the model, or answered with a tool call, it is asked for the old way: the older
+        part alone, as plain text (_summarize). False: the old way at once (the transcript does not fit)."""
         with self._lock:
             lock = self._compacting.setdefault(conversation, Lock())
         with lock:
@@ -946,13 +970,82 @@ class Agent(Plugin):
             p = compose.fold_point(nodes, keep, upto)
             if p is None:
                 return None
-            summary = self._summarize(sdk, compose.transcript(nodes[:p]), profile, "", state).strip()
+            summary = None
+            if fork:
+                asked = fork if isinstance(fork, tuple) else self._request(sdk, conversation, nodes)
+                summary = self._forked(sdk, asked, nodes, p, profile, state)
+            if summary is None:
+                summary = self._summarize(sdk, compose.transcript(nodes[:p]), profile, "", state)
+            summary = summary.strip()
             if state is not None and state["stop"]:
                 return None
             if not summary:
                 raise sdk.Failed("the model wrote an empty summary", "failed")
             return sdk.conversations.act(conversation, "Compacted", {"summary": summary,
                                                                      "covers": compose.covers(nodes, p)})
+
+    def _request(self, sdk, conversation, nodes):
+        """(messages, tools): what a turn would send now, made without appending anything (a context note that
+        changed is not added), so it is what the chat's last call sent, and the provider's cache holds."""
+        tools, _ = self._offer(sdk)
+        built = sdk.prompt.build(conversation)
+        return [{"role": "system", "content": str(built.get("system") or "")}] + compose.messages(nodes), tools
+
+    def _forked(self, sdk, asked, nodes, p, profile, state=None):
+        """The summary of nodes[:p], asked for as one more message at the end of the chat's own request (FORK):
+        nothing is appended to the conversation. "" when stop() came; None when it must be asked for the old way
+        (too long for the model, a tool called instead, or no text)."""
+        messages, tools = asked
+        kept = compose.messages(nodes[p:])
+        first = next((m for m in kept if str(m.get("content") or "").strip()), kept[0] if kept else None)
+        if first is None:
+            return None
+        quote = " ".join(str(first.get("content") or "").split())
+        quote = quote[:QUOTE] + ("..." if len(quote) > QUOTE else "")
+        part = FORK_PART.format(back=len(kept) - kept.index(first), role=first["role"], quote=quote)
+        ask = messages + [{"role": "user", "content": FORK.format(part=part)}]
+        try:
+            said, done = self._read(sdk, ask, tools, profile, state)
+        except sdk.Failed as exc:
+            if state is not None and state["stop"]:
+                return ""
+            if exc.code != "context_limit":
+                raise
+            return None
+        if state is not None and state["stop"]:
+            return ""
+        if done is None or done.get("tool_calls") or not str(done.get("text") or said).strip():
+            sdk.log.info("agent: a forked summary came back without text; summarizing the old way")
+            return None
+        return self._finished(str(done.get("text") or said), done)
+
+    def _read(self, sdk, ask, tools, profile, state=None):
+        """(text, done): one model call read to its end, for a summary; a turn's stop() cuts it short (its state's
+        "model" is the stream while it is read), and the text so far comes back with done None."""
+        said, done = [], None
+        try:
+            stream = sdk.llm.chat(ask, tools, profile)
+            if state is not None:
+                state["model"] = stream
+            for ev in stream:
+                if state is not None and state["stop"]:
+                    break
+                if ev.get("type") == "done":
+                    done = ev
+                    break
+                if ev.get("type") == "text":
+                    said.append(str(ev.get("delta") or ""))
+        finally:
+            if state is not None:
+                state["model"] = None
+        return "".join(said), done
+
+    @staticmethod
+    def _finished(summary, done):
+        """A summary, marked when it was cut off at the most the model may write."""
+        if (done or {}).get("stop") == "max_tokens":
+            summary += "\n[This summary was cut off: it reached the most the model may write at once.]"
+        return summary
 
     def _summarize(self, sdk, lines, profile, earlier, state=None):
         """A summary of the transcript's lines, by the conversation's own model; a turn's stop() cuts it short
@@ -961,19 +1054,8 @@ class Agent(Plugin):
         and marked so."""
         text = ("[A summary of what came before]\n" + earlier + "\n\n" if earlier else "") + "\n\n".join(lines)
         ask = [{"role": "system", "content": SUMMARY}, {"role": "user", "content": text}]
-        said, done = [], None
         try:
-            stream = sdk.llm.chat(ask, [], profile)
-            if state is not None:
-                state["model"] = stream
-            for ev in stream:
-                if state is not None and state["stop"]:
-                    return ""
-                if ev.get("type") == "done":
-                    done = ev
-                    break
-                if ev.get("type") == "text":
-                    said.append(str(ev.get("delta") or ""))
+            said, done = self._read(sdk, ask, [], profile, state)
         except sdk.Failed as exc:
             if state is not None and state["stop"]:
                 return ""
@@ -982,12 +1064,6 @@ class Agent(Plugin):
             half = len(lines) // 2
             first = self._summarize(sdk, lines[:half], profile, earlier, state)
             return self._summarize(sdk, lines[half:], profile, first, state) if first else ""
-        finally:
-            if state is not None:
-                state["model"] = None
         if state is not None and state["stop"]:
             return ""
-        summary = str((done or {}).get("text") or "".join(said))
-        if (done or {}).get("stop") == "max_tokens":
-            summary += "\n[This summary was cut off: it reached the most the model may write at once.]"
-        return summary
+        return self._finished(str((done or {}).get("text") or said), done)
