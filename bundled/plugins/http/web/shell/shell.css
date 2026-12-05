@@ -14,7 +14,7 @@
   :root { --bar: calc(1.75rem + env(safe-area-inset-top)); }
 }
 
-/* The bar: where the person is (the breadcrumbs, cut short when they do not fit but always showing "Home >"), and at the right
+/* The bar: where the person is (the breadcrumbs, which scroll sideways when they do not fit), and at the right
    "Notifications", or a toast in its place for a moment. Its own row: nothing a page draws goes under it. */
 .bar {
   position: fixed;
@@ -34,21 +34,18 @@
 .crumbs {
   flex: 1 1 0;                          /* what the right end leaves, but never less than "Home >" */
   min-width: 7ch;
-  overflow: hidden;
+  overflow-x: auto;                     /* too long: it scrolls, starting at Home (bar.js) */
+  scrollbar-width: none;
 }
-.crumbs ol { display: flex; height: 100%; min-width: 0; margin: 0; padding: 0; list-style: none; }
-/* Too long for the bar: the crumbs between Home and here are cut short ("Back…") first, then where the person is;
-   "Home >" never is. */
-.crumbs li { display: flex; align-items: center; flex: 0 100 auto; min-width: 7ch; }
-.crumbs li:first-child { flex-shrink: 0; min-width: auto; }
-.crumbs li:last-child { flex-shrink: 1; min-width: 4ch; }
-.crumbs li:not(:last-child)::after { content: ">"; flex: none; padding: 0 1ch; color: var(--bar-muted); }
-.crumbs a, .crumbs span { display: flex; align-items: center; height: 100%; min-width: 0; color: var(--bar-muted); text-decoration: none; }
-.crumbs .crumb-text { display: block; height: auto; overflow: hidden; text-overflow: ellipsis; }
+.crumbs::-webkit-scrollbar { display: none; }
+.crumbs ol { display: flex; width: max-content; height: 100%; margin: 0; padding: 0; list-style: none; }
+.crumbs li { display: flex; align-items: center; }
+.crumbs li:not(:last-child)::after { content: ">"; padding: 0 1ch; color: var(--bar-muted); }
+.crumbs a, .crumbs span { display: flex; align-items: center; height: 100%; color: var(--bar-muted); text-decoration: none; }
 .crumbs a:hover { color: var(--bar-fg); text-decoration: underline; text-underline-offset: 3px; }
 .crumbs [aria-current] { color: var(--bar-fg); }
 .bar-end { display: flex; align-items: stretch; flex: 0 1 auto; min-width: 0; }
-.bar.crowded .bar-end::before { content: "|"; align-self: center; padding-right: 1ch; color: var(--bar-muted); }   /* only when a crumb is cut short */
+.bar.crowded .bar-end::before { content: "|"; align-self: center; padding-right: 1ch; color: var(--bar-muted); }   /* only when the crumbs scroll */
 .bar-text {
   font: inherit;
   min-height: 0;

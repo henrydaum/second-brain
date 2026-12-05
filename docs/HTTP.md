@@ -340,8 +340,8 @@ A page member that yields becomes a kernel `Stream`. The http plugin reads it an
 - `POST /api/ask` puts a sample question, so the dialogs can be tried with no other plugin (the tests use it; the diagnostic page uses the member `try_question`, which waits for the answer).
 
 **The bar.** The one thing the shell draws on every page: a thin row of its own at the top (2 rem, 2.25 on a touch screen, plus the notch), so nothing a page draws goes under it. Plain black on white, white on black in the dark, in JetBrains Mono.
-- **At the left, the breadcrumbs:** Home > the page's title > its own (`sb.crumbs`). Only places one can go are crumbs, so a plugin is not one. On a narrow screen they are cut short ("MC…"): the ones between Home and here first, then the last; "Home >" never is.
-- **At the right, "Notifications"**, with the unread count (a "|" before it only while a breadcrumb is cut short), opens the list of notices under the bar (the width of the screen on a phone). A tap elsewhere or Escape closes it.
+- **At the left, the breadcrumbs:** Home > the page's title > its own (`sb.crumbs`). Only places one can go are crumbs, so a plugin is not one. On a narrow screen they scroll sideways, and each page's trail starts at "Home".
+- **At the right, "Notifications"**, with the unread count (a "|" before it only while the breadcrumbs scroll), opens the list of notices under the bar (the width of the screen on a phone). A tap elsewhere or Escape closes it.
 - **A toast shows by "Notifications" for a moment**, a slash between them (in its place on a screen under 40rem wide), with a flash: 5 s (an error 8 s), or until it is answered when it asks something ("This page was updated (reload, dismiss)"). The breadcrumbs keep at least "Home >". The shell's toasts: a page was updated, a page's first error, a failed shell call, and each notice as it comes that is not quiet (a tap opens the list).
 - **The connection** shows before "Notifications" only when it is not online ("offline /").
 - Dialogs and popups are drawn over the bar.
