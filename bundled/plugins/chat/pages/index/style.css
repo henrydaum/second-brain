@@ -436,8 +436,8 @@ button.line:hover, button.line:focus-visible { color: var(--sb-fg); }
 .pop-menu > button:hover, .pop-menu > button:focus-visible { background: var(--sb-surface); }
 .pick-name { white-space: pre; }
 .pick-detail { padding-left: 2ch; color: var(--sb-muted); font-size: var(--sb-text-xs); line-height: 1.5; }
-/* under the model menu's profiles: how full the chat is, with "compact"; then the Models and Token usage links */
-.pick-usage { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 1ch; padding: 0.5rem 0.75rem; border-top: 1px solid var(--sb-divider); }
+/* the model menu: above its profiles, how full the chat is, with "compact"; below them, the Models and Token usage links */
+.pick-usage { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 1ch; padding: 0.25rem 0.75rem 0.5rem; border-bottom: 1px solid var(--sb-divider); }
 .pick-fill { flex: 1; min-width: 0; }
 .pick-act, .pick-foot > button { border: 0; background: none; padding: 0; cursor: pointer; color: var(--sb-muted); font: inherit; }
 .pick-act { text-decoration: underline; text-underline-offset: 0.2em; }

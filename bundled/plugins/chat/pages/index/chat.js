@@ -869,9 +869,9 @@ function short(n) {
   return String(n);
 }
 
-// The chat's model: its profiles to choose from; under them, how full this chat is for that model, and "compact",
-// which summarizes its older part now (the agent also does it by itself, near the limit); last, the Models and Token
-// usage pages, each a popup.
+// The chat's model. Its menu: first how full this chat is for that model, and "compact", which summarizes its older
+// part now (the agent also does it by itself, near the limit); then the profiles to choose from; last, the Models and
+// Token usage pages, each a popup.
 function ModelPicker({ conversation, running }) {
   const [got, setGot] = useState(null);
   const [tok, setTok] = useState(null);                    // {used, limit, compacted}
@@ -904,14 +904,6 @@ function ModelPicker({ conversation, running }) {
   return html`<${Popover} class="models" onOpen=${() => { load(); count(); setSaid(""); }} title="The model this chat uses"
     label=${html`<span>${shown}</span><${Icon} name="chevron-down" class="chev" />`}>
     ${(close) => [
-      ...got.profiles.map((p) => {
-        const on = got.chosen ? got.chosen === p.name : p.default;
-        return html`<button type="button" role="menuitemradio" aria-checked=${on}
-          onClick=${() => { close(); choose(p.default ? "" : p.name); }}>
-          <span class="pick-name">${on ? "* " : "  "}${p.name}${p.default ? html` <span class="muted">(default)</span>` : null}</span>
-          <span class="pick-detail">${p.model}</span>
-        </button>`;
-      }),
       html`<div class="pick-usage">
         <span class="muted">This chat</span>
         <span class="pick-fill" title=${tok && tok.compacted ? "Its size shows after the next reply" : tok && tok.used ? `${tok.used.toLocaleString()} tokens in its latest model call${tok.limit
@@ -920,6 +912,14 @@ function ModelPicker({ conversation, running }) {
           title=${running ? "Once the agent stops working, it can compact" : "Summarize the older part of this chat now, so the model reads less of it (undo takes it back)"}
           onClick=${compact}>compact</button>` : null}
       </div>`,
+      ...got.profiles.map((p) => {
+        const on = got.chosen ? got.chosen === p.name : p.default;
+        return html`<button type="button" role="menuitemradio" aria-checked=${on}
+          onClick=${() => { close(); choose(p.default ? "" : p.name); }}>
+          <span class="pick-name">${on ? "* " : "  "}${p.name}${p.default ? html` <span class="muted">(default)</span>` : null}</span>
+          <span class="pick-detail">${p.model}</span>
+        </button>`;
+      }),
       html`<div class="pick-foot">
         <button type="button" onClick=${() => { close(); manage(); }}>Manage models...</button>
         <button type="button" onClick=${() => { close(); sb.panel("/llm/usage"); }}>Token usage...</button>
