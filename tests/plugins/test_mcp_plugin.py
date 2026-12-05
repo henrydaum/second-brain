@@ -1,9 +1,9 @@
-"""The mcp plugin (bundled/plugins/mcp): MCP servers' tools as the agent's toolbox, over both
+"""The mcp plugin (bundled/plugins/mcp): MCP servers' tools offered to the agent through two tools, over both
 transports, against fakes on this computer: a Python script for stdio, a server on 127.0.0.1 for HTTP.
 
 Plugin tests (see tests/README.md): the agent is offered two tools however many servers there are, one
 to search the servers' tools and one to call them; the tools of each kind of server are found and called; a stdio
-server is started in the background by the tool list, gets its API key through env, is answered
+server is started in the background by the context note's listing, gets its API key through env, is answered
 when it pings, lets go of a call that is stopped, is started again after it exits, and ends when
 the plugin stops. A question a server asks during a call is put to the person, even when every
 approval is free.
@@ -84,10 +84,10 @@ STOPPER = textwrap.dedent('''
         @capability("stopper")
         def call_tool(self, sdk, tool: str, args: dict):
             """A call as the agent makes one: through a plugin, so it is judged (the person's own are not)."""
-            return sdk.kinds.call("toolbox", "mcp.tools", {"name": "mcp_call", "args": {"tool": tool, "args": args}})
+            return sdk.kinds.call("tool", "mcp.mcp_call", {"tool": tool, "args": args})
 
         def _hang(self, sdk):
-            return sdk.kinds.call("toolbox", "mcp.tools", {"name": "mcp_call", "args": {"tool": "local/hang", "args": {}}})
+            return sdk.kinds.call("tool", "mcp.mcp_call", {"tool": "local/hang", "args": {}})
 ''')
 
 
@@ -247,16 +247,15 @@ def life(tmp_path, logfile, monkeypatch):
     http.shutdown()
 
 
-def tools(life, name="", **args):
-    """The toolbox's list, or a call of the tool <server>/<tool> through mcp_call."""
-    return life.dispatcher.dispatch(Chain("user"), "mcp.tools",
-                                    ["mcp_call", {"tool": name, "args": args}] if name else [], {})
+def tools(life, name, **args):
+    """A call of the tool <server>/<tool> through mcp_call."""
+    return life.dispatcher.dispatch(Chain("user"), "mcp.mcp_call", [name], {"args": args})
 
 
 def listed(life):
-    """The server tools mcp_search's description names, as <server>/<tool>."""
-    search = next((t for t in tools(life) if t["name"] == "mcp_search"), {"description": ""})
-    return {f"{server}/{tool}" for line in search["description"].splitlines() if line.startswith("- ")
+    """The server tools the context note names, as <server>/<tool>."""
+    index = life.dispatcher.dispatch(Chain("user"), "mcp.index", [""], {})
+    return {f"{server}/{tool}" for line in index.splitlines() if line.startswith("- ")
             for server, _, names in [line[2:].partition(": ")] for tool in names.split(", ")}
 
 
@@ -266,8 +265,7 @@ def test_both_kinds_of_server_list_and_call_their_tools(life):
     while "local/echo" not in listed(life) and time.monotonic() < deadline:
         time.sleep(0.1)
     assert {"local/echo", "local/quit", "web/echo"} <= listed(life)
-    assert [t["name"] for t in tools(life)] == ["mcp_search", "mcp_call"]     # two, however many servers
-    found = life.dispatcher.dispatch(Chain("user"), "mcp.tools", ["mcp_search", {"query": "local echo, say it back"}], {})
+    found = life.dispatcher.dispatch(Chain("user"), "mcp.mcp_search", ["local echo, say it back"], {})
     assert found.startswith("local/echo\nSay it back.\nargs: ") and '"text"' in found.split("\n\n")[0]
     with pytest.raises(Failed) as wrong:
         tools(life, "local/echo", txt="hi")                                   # a mistake is shown the schema
@@ -298,7 +296,7 @@ def test_always_allowing_one_tool_leaves_the_others_asking(life):
         agent("calls/echo", text="three")                                      # another tool: asked again
     asked = life.dispatcher.dispatch(Chain("user"), "screen.asked", [], {})
     assert len(asked) == 2 and "echo on 'web'" in asked[0] and "echo on 'calls'" in asked[1]
-    assert store.read("settings")["kernel.standing"]["mcp.tools"]["allow"] == ["web/echo", "calls/echo"]
+    assert store.read("settings")["kernel.standing"]["mcp.mcp_call"]["allow"] == ["web/echo", "calls/echo"]
 
 
 def mcp(life, args):

@@ -247,15 +247,24 @@ class Chat(Plugin):
     @capability("chat", kind="page")
     def tokens(self, sdk, conversation: str) -> dict:
         """How full a chat is, for the model menu: {used: its latest model call's input and output since its
-        latest compaction (llm.usage's context; 0 when there was none), limit: the most the model it is set to
-        use reads (0 when not known), compacted: it was compacted and no call has come since}."""
-        found = sdk.llm.usage(conversation)
+        latest compaction (0 when there was none), limit: the most the model it is set to use reads (0 when not
+        known), compacted: it was compacted and no call has come since}. Read from the chat's own path, so an
+        undo that takes a compaction back brings the count back too."""
+        used, compacted = 0, False
+        for node in reversed(sdk.conversations.tail(conversation, 200)["nodes"]):
+            if node["kind"] == "Compacted":
+                compacted = True
+                break
+            usage = (node.get("body") or {}).get("usage") if node["kind"] == "ModelSaid" else None
+            if usage and (usage.get("input_tokens") or usage.get("output_tokens")):
+                used = int(usage.get("input_tokens") or 0) + int(usage.get("output_tokens") or 0)
+                break
         profile = str(sdk.conversations.info(conversation)["meta"].get("profile") or "")
         try:
             limit = sdk.llm.context(profile)["context"]
-        except sdk.Failed:                                   # no such profile any more: the latest call's model
-            limit = found["limit"]
-        return {"used": found["context"], "limit": int(limit or 0), "compacted": bool(found["since"]) and not found["calls"]}
+        except sdk.Failed:                                   # no such profile any more
+            limit = 0
+        return {"used": used, "limit": int(limit or 0), "compacted": compacted}
 
     @capability("chat", kind="page")
     def compact(self, sdk, conversation: str) -> dict:
@@ -353,10 +362,10 @@ class Chat(Plugin):
 
     @capability("chat", kind="page")
     def halt(self, sdk, conversation: str) -> bool:
-        """Stop the turn running in a chat (agent.stop); a message sets it going again. A task stopped so is paused
-        (subagents.pause): nothing goes back to the chat that started it."""
+        """Stop the turn running in a chat (agent.stop); a message sets it going again. A task stopped so is closed
+        (subagents.end): nothing goes back to the chat that started it."""
         if sdk.conversations.info(conversation)["meta"].get("kind") == "task":
-            sdk.subagents.pause(conversation)
+            sdk.subagents.end(conversation)
             return True
         return sdk.agent.stop(conversation)
 

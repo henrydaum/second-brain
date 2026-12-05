@@ -16,7 +16,7 @@ def items(nodes, tools=False):
         calling names the tools a running turn has started and not heard back from (the tool as the model called
         it), [] for the rest. A turn something else broke into (the person's words, a task) goes on in a new item.
     {type: "task", id, task, title, number, at}: the agent started a task (a schedule's runs are not shown here).
-    {type: "report", id, task, title, number, text, failed, final, quiet, at}: a task sent its answer back; quiet is
+    {type: "report", id, task, title, number, text, failed, quiet, at}: a task sent its answer back; quiet is
         a scheduled run's, for the person, which wakes no one.
     {type: "task_end", id, which, reason, at}: the agent stopped a task ('which' as it named it: a number or title).
     {type: "compacted", id, at}: what came before was summarized for the model (the person still sees it all).
@@ -40,7 +40,7 @@ def items(nodes, tools=False):
             current = _put(out, {"type": "report", "id": node["id"], "task": body.get("child"),
                                  "title": str(body.get("title") or ""), "number": body.get("number"),
                                  "text": str(body.get("report") or ""), "failed": str(body.get("failed") or ""),
-                                 "final": bool(body.get("final")), "quiet": bool(body.get("quiet")), "at": node["at"]})
+                                 "quiet": bool(body.get("quiet")), "at": node["at"]})
         elif kind == "Compacted":
             current = _put(out, {"type": "compacted", "id": node["id"], "at": node["at"]})
         elif kind == "ToolAnswered":

@@ -1,22 +1,24 @@
 """The agent: the loop that turns a conversation's transcript into a model call, its tool calls into
 actions, and its answer into a reply — one step at a time, through conversations.act.
 
-The loop keeps nothing in memory but the step it is in: every message it sends the model is
-read back from the conversation, and every outcome is a node. Cancel (stop) is a flag checked
-between steps and between tools; a turn is never left open (TurnEnded always lands).
+The loop keeps nothing in memory but the step it is in: every message it sends the model is read back
+from the conversation, and every outcome is a node, which conversations.act hands to the conversation's
+followers. What is not a node is published (conversations.publish) as it happens: {"type": "text" |
+"reasoning", "delta"} while the model writes, and {"type": "done", "reason", "detail"} when a turn ends.
+Cancel (stop) is a flag checked between steps and between tools; a turn is never left open (TurnEnded
+always lands).
 
-The prompt comes from the prompt plugin: its system text is the system message at every step,
-and its context text (the date, the approval mode...) lands as a ContextNoted node when it changes.
+The prompt comes from the prompt plugin: its system text is the system message at every step, and its
+context text (the date, the approval mode...) lands as a ContextNoted node when it changes.
 
-Who runs the turns: turn() is a stream its reader drives, and stops when the reader lets go. say()
-and wake() drive turns on a thread of the agent's instead, which outlives the call: say() appends
-the person's words and wakes the conversation; wake() runs turns there until nothing in it is left
-unanswered (the person's words, or a task's report that is not quiet, after the last answer). Words
-that arrive while a turn runs are taken in by that turn at its next step. A woken turn runs on the
-chain of whoever woke it: the person's may ask them; one woken through a plugin that declares lockdown
-(unattended, timekeeper) is in lockdown. stop() cuts a turn short, or keeps a woken one from starting;
-nothing restarts it but something new to answer (a message), and the model then reads that it was
-stopped (compose: a TurnEnded that did not complete becomes a note).
+Who runs the turns: a thread of the agent's, one per conversation at a time. say() appends the person's
+words and wakes the conversation; wake() runs turns there until nothing in it is left unanswered (the
+person's words, or a task's report that is not quiet, after the last answer). Words that arrive while a
+turn runs are taken in by that turn at its next step. A woken turn runs on the chain of whoever woke it:
+the person's may ask them; one woken through a plugin that declares lockdown (unattended, timekeeper) is in
+lockdown. stop() cuts a turn short, or keeps a woken one from starting; nothing restarts it but something
+new to answer (a message), and the model then reads that it was stopped (compose: a TurnEnded that did not
+complete becomes a note).
 
 Hooks the loop fires and the replies it reads: before_tool {deny, args}, after_tool {result, note},
 turn_ending {send_back}. A hook changes what happens next and never rewrites what was sent before, so
@@ -24,65 +26,55 @@ the provider's prompt cache keeps its prefix.
 
 Compaction is a step of the loop, not a hook. Before each model call the transcript's size (the last
 model call's input tokens, plus a guess for what came after) is held against what the model can read
-(llm.context: the profile's own "context" parameter, else the model's listed size, else what an "out
-of context" error taught this run); past COMPACT_AT of it, the oldest part is summarized into a
-Compacted node. A model that says the transcript is too long is believed: the limit is learned, the
-transcript compacted and the call made again. Nothing is deleted: Compacted only says which span its
-summary stands for (conversations.read folds it; read(folded=False) shows every node), and it lands
-only once the summary is written. compact() does the same when the person asks. The summary is asked for
-as one more message at the end of the chat's own request (FORK, naming where the older part ends), so the
-provider's prompt cache reads the transcript again rather than a fresh copy of it; after an "out of context"
-error, or when that request would not fit, it is asked for the old way: the older part alone, as text.
+(llm.context: the profile's own "context" parameter, else what the model is listed at, or what an "out of
+context" error taught); past COMPACT_AT of it, the oldest part is summarized into a Compacted node. The
+summary is asked for as one more message (SUMMARY) at the end of the chat's own request, which names where
+the older part ends, so the provider's prompt cache reads the transcript again rather than a fresh copy.
+When that request would not fit (it is too near the limit, or the model said the transcript is too long),
+it is cut at the fold point instead and the summary asked for at the end of what is left; still too long,
+the cut moves earlier. A model that says the transcript is too long is believed: the transcript is
+compacted and the call made again. Nothing is deleted: Compacted only says which span its summary stands
+for (conversations.read folds it; read(folded=False) shows every node), and it lands only once the summary
+is written. compact() does the same when the person asks.
 
 The main chat is the conversation whose meta kind is "main" (main() makes it); a conversation's
 meta "profile" is the llm profile its turns use.
 
 Kind defined here:
   tool   Any capability method the model may call. Its docstring and Args: become the schema;
-         meta: exclusive (run alone, never alongside another tool), prompt (static text added to
-         the system prompt), schema (a JSON schema of its own, when the annotations cannot say).
-  toolbox  Tools known only at run time (an MCP server's). A member called with no arguments answers
-           [{name, description, parameters}]; called with {name, args} it runs that tool. Its tools
-           join the list each step under their own names; a fixed tool keeps a name both offer.
+         meta: exclusive (run alone, never alongside another tool), schema (a JSON schema of its own,
+         when the annotations cannot say).
 """
 
-import re
 import time
 from threading import Lock
 
-from kernel import Plugin, capability, when_closed
+from kernel import Plugin, capability
 
 from . import compose
 
 SEND_BACKS = 3                                 # how often turn_ending may send the model back in one turn
+CUT_OFFS = 3                                   # how often a reply cut off at its length may be carried on in one turn
 COMPACT_AT = 0.8                               # compact when the transcript fills this share of what the model reads
 COMPACT_TO = 0.4                               # ...folding the oldest part, until about this share is left
 TOO_LONG_TRIES = 2                             # model calls made again after "out of context", each after compacting
-LIMIT_SAID = (r"maximum context length is (\d+)", r">\s*(\d+)\s*maximum",           # how providers say their limit
-              r"context (?:window|length|size|limit) (?:of|is) (\d+)")
 CUT_OFF = ("[Your reply was cut off: it reached the most it may write at once. Its tool calls were not run. "
            "Carry on from where it stopped, in shorter pieces.]")
-SUMMARY = ("You are writing the memory of a conversation that is too long to keep whole. Whoever continues it "
-           "will read your summary in place of everything below, so leave out nothing they need. Write, in "
-           "short plain sections: what the person asked for and still wants; their preferences and decisions; "
-           "what was done, with the exact file paths, names, numbers, commands and results that matter; what "
-           "was found; what is still open or was in progress, and the next step. Quote anything exact that "
-           "cannot be paraphrased safely. If the conversation opens with an earlier summary, carry what still "
-           "matters from it into yours.")
-# The same, as the last message of the chat's own request (_fold): the request before it is the one the chat's turns
-# send, so the provider's cache reads it again. {part} says where the older part ends.
-FORK = ("[From Second Brain, not the person.] Stop here: call no tool, and answer in text only. This conversation is "
-        "too long to keep whole, so its older part is being replaced by a summary that you write now. {part} Whoever "
-        "continues the conversation will read your summary in place of that part, so leave out nothing they need. "
-        "Write, in short plain sections: what the person asked for and still wants; their preferences and decisions; "
-        "what was done, with the exact file paths, names, numbers, commands and results that matter; what was found; "
-        "what is still open or was in progress, and the next step. Quote anything exact that cannot be paraphrased "
-        "safely. If that part opens with an earlier summary, carry what still matters from it into yours. Write only "
-        "the summary.")
-FORK_PART = ("Summarize the conversation from its start up to, and not including, the message quoted here; that message "
-             "and everything after it stay as they are, so leave them out of the summary. Counting back from the last "
-             "message above (tool results count), it is message number {back}, a {role} message that begins:\n> {quote}\n")
-QUOTE = 300                                    # characters of the first kept message the FORK request quotes
+# The summary request: the last message of a request whose messages are the chat's own (all of them, so the
+# provider's cache reads them again; or, when that would not fit, the older part alone). {part} says what to cover.
+SUMMARY = ("[From Second Brain, not the person.] Stop here: call no tool, and answer in text only. This conversation "
+           "is too long to keep whole, so its older part is being replaced by a summary that you write now. {part} "
+           "Whoever continues the conversation will read your summary in place of that part, so leave out nothing "
+           "they need. Write, in short plain sections: what the person asked for and still wants; their preferences "
+           "and decisions; what was done, with the exact file paths, names, numbers, commands and results that "
+           "matter; what was found; what is still open or was in progress, and the next step. Quote anything exact "
+           "that cannot be paraphrased safely. If that part opens with an earlier summary, carry what still matters "
+           "from it into yours. Write only the summary.")
+PART = ("Summarize the conversation from its start up to, and not including, the message quoted here; that message "
+        "and everything after it stay as they are, so leave them out of the summary. Counting back from the last "
+        "message above (tool results count), it is message number {back}, a {role} message that begins:\n> {quote}\n")
+ALL = "Summarize the whole conversation above."
+QUOTE = 300                                    # characters of the first kept message PART quotes
 
 
 class Agent(Plugin):
@@ -98,76 +90,22 @@ class Agent(Plugin):
             "description": "A function the model may call. Any parameters; describe each under Args:. "
                            "Return a JSON value, or {text, attachments}: attachments are paths, and the "
                            "images, PDFs and audio among them are shown to the model. Raise Failed to fail.",
-            "meta": {"exclusive": False, "prompt": "", "schema": None},
-        },
-        "toolbox": {
-            "description": "Tools known only at run time (an MCP server's): def x(self, sdk, name='', args=None). "
-                           "Called with no arguments it answers [{name, description, parameters}]; called with "
-                           "{name, args} it runs that tool and returns its result. Raise Failed to fail.",
+            "meta": {"exclusive": False, "schema": None},
         },
     }
 
     def on_load(self, sdk):
         self._lock = Lock()
-        self._turns = {}                         # conversation -> {"stop", "step", "turn": node id, "profile"}
-        self._driving = set()                    # conversations a thread of ours is running turns on (wake)
-        self._wanted = set()                     # woken while a turn ran there: look again when it ends
-        self._halted = set()                     # stopped before a woken turn began: it does not begin
+        self._runs = {}                          # conversation -> its run (_fresh): a thread of ours drives turns there
         self._main = Lock()                      # one maker of the main chat at a time
-        self._learned = {}                       # profile -> tokens: what "out of context" errors taught this run
         self._compacting = {}                    # conversation -> Lock: one compaction at a time on each
 
-    # --- the turn ---------------------------------------------------------------------------
-
-    @capability("agent", label="run one turn of a conversation")
-    def turn(self, sdk, conversation: str, profile: str = ""):
-        """Run one turn: call the model, run what it calls, until it answers in text; a stream of events.
-
-        The stream yields {"type": "node", "node"} for every node the turn appends,
-        {"type": "text", "delta"}, {"type": "reasoning", "delta"} (the model's visible thinking, when
-        it shows any) and {"type": "tool_call", ...} as the model streams,
-        {"type": "tool_result", "call_id", "tool", "result" | "error"} per tool, and last
-        {"type": "done", "reason", "detail"} with reason completed, cancelled, error or blocked.
-        The same events go to conversations.publish for followers.
-
-        Args:
-            conversation: The conversation to take a turn on; the person's latest words are already in it.
-            profile: The llm profile to use; "" means the default.
-
-        Returns:
-            A stream of event dicts. Raises Failed "busy" at its first read when a turn is already open.
-        """
-        yield from self._turn(sdk, conversation, profile)
-
-    def _turn(self, sdk, conversation, profile):
-        """The turn itself: open, loop, close — whatever happens."""
-        if not profile:                                  # the conversation's own model, else the default
-            try:
-                profile = str(sdk.conversations.info(conversation)["meta"].get("profile") or "")
-            except sdk.Failed:
-                profile = ""
-        state = self._open(sdk, conversation, profile)
-        when_closed(lambda: self.stop(sdk, conversation))     # the reader let go mid-step: what has not started does not
-        try:
-            with sdk.scope(conversation=conversation):
-                began = self._begin(sdk, conversation)
-            state["turn"] = began["id"]
-            with sdk.scope(conversation=conversation, turn=began["id"]):
-                yield {"type": "node", "node": began}
-                try:
-                    reason, detail = yield from self._loop(sdk, conversation, profile, state)
-                except GeneratorExit:                     # the reader let go: close the turn, quietly
-                    self._end(sdk, conversation, "cancelled", "the reader stopped listening")
-                    raise
-                except Exception as exc:  # noqa: BLE001 — whatever went wrong, the turn must end
-                    reason, detail = "error", f"{type(exc).__name__}: {exc}"
-                ended = self._end(sdk, conversation, reason, detail,
-                                  state.get("stopped_at") if reason == "cancelled" else None)
-                yield {"type": "node", "node": ended}
-                yield self._publish(sdk, conversation, {"type": "done", "reason": reason, "detail": detail,
-                                                        "usage": self._usage(sdk, conversation, began["id"])})
-        finally:
-            self._close(sdk, conversation)
+    @staticmethod
+    def _fresh():
+        """A run's state for its next turn. live: a turn runs (or is about to look for something to answer);
+        again: woken meanwhile, so look again after it; stop: stop() was asked (stopped_at: when)."""
+        return {"live": False, "again": False, "stop": False, "stopped_at": None, "step": 0, "turn": None,
+                "profile": "", "limit": None, "model": None, "threads": set()}
 
     # --- driving turns --------------------------------------------------------------------------
 
@@ -206,51 +144,46 @@ class Agent(Plugin):
             conversation: The conversation's id.
 
         Returns:
-            True if turns were started; False if a turn runs there already (it will look again when it ends).
+            True if a thread was started; False if one drives the conversation already (it will look again).
         """
         with self._lock:
-            if conversation in self._turns or conversation in self._driving:
-                self._wanted.add(conversation)
-                self._halted.discard(conversation)       # woken again after a stop: that wins
+            run = self._runs.get(conversation)
+            if run is not None:
+                run["again"] = True
+                if not run["live"]:
+                    run["stop"] = False              # woken again after a stop that came before its turn began: that wins
                 return False
-            self._driving.add(conversation)
+            self._runs[conversation] = self._fresh()
         try:
             sdk.threading.start("_drive", {"conversation": conversation})
         except sdk.Failed:
             with self._lock:
-                self._driving.discard(conversation)
+                self._runs.pop(conversation, None)
             raise
         return True
 
     def _drive(self, sdk, conversation):
         """Turns, one after another, while something is left unanswered or a wake came meanwhile."""
-        done = False
         try:
             while True:
                 with self._lock:
-                    halted = conversation in self._halted
-                    self._halted.discard(conversation)
-                if not halted and self._unanswered(sdk, conversation):
+                    run = self._runs[conversation]
+                    go = not run["stop"]                 # stopped before it began: it does not begin
+                    run.update(self._fresh(), live=go)   # again is cleared: a wake from now on looks again
+                if go and self._unanswered(sdk, conversation):
                     try:
-                        for _ in sdk.agent.turn(conversation):
-                            pass
-                    except sdk.Failed as exc:            # it could not start (a turn of another plugin's runs there)
-                        if exc.code != "halted":         # (or stop() came just before it began: so be it)
-                            sdk.log.warning(f"agent: no turn on {conversation}: {exc}")
-                        with self._lock:
-                            self._wanted.discard(conversation)
+                        self._turn(sdk, conversation, run)
+                    except sdk.Failed as exc:            # it could not begin (a turn of another plugin's runs there)
+                        sdk.log.warning(f"agent: no turn on {conversation}: {exc}")
                 with self._lock:                         # decided and let go as one step, so no wake falls between
-                    if conversation not in self._wanted:
-                        self._driving.discard(conversation)
-                        self._halted.discard(conversation)   # a stop that came too late to halt anything
-                        done = True
+                    run["live"] = run["stop"] = False    # a stop asked for that turn ended with it
+                    if not run["again"]:
+                        del self._runs[conversation]
                         return
-                    self._wanted.discard(conversation)
-        finally:
-            if not done:                                 # something unexpected: let the next wake try
-                with self._lock:
-                    self._driving.discard(conversation)
-                    self._halted.discard(conversation)
+        except BaseException:                            # something unexpected: let the next wake try
+            with self._lock:
+                self._runs.pop(conversation, None)
+            raise
 
     def _unanswered(self, sdk, conversation):
         """Does the conversation end with something not yet answered (compose.unanswered)? A stopped or
@@ -261,6 +194,67 @@ class Agent(Plugin):
             sdk.log.warning(f"agent: could not read {conversation} to answer it: {exc}")
             return False
         return compose.unanswered(nodes)
+
+    @capability("agent", label="stop a running turn")
+    def stop(self, sdk, conversation: str) -> bool:
+        """Stop the turn running on a conversation, now, or keep one that was woken from starting.
+
+        The model call in flight is cut short (ModelSaid is marked interrupted), even while the
+        model is quiet; a tool in flight has what it waits in cancelled (a command is killed, a
+        question withdrawn) and is answered with that error; tools not yet started are answered
+        "cancelled"; and the turn ends with reason "cancelled".
+
+        Args:
+            conversation: The conversation whose turn should stop.
+
+        Returns:
+            True if a turn was running or about to, False if none was.
+        """
+        with self._lock:
+            run = self._runs.get(conversation)
+            if run is not None:
+                run["stop"], run["again"] = True, False
+                if run["live"] and not run["stopped_at"]:
+                    run["stopped_at"] = time.time()
+                model, threads = run["model"], list(run["threads"])
+        if run is not None:                              # cut what it waits in now: the model's reply, the tools' commands
+            if model is not None:
+                model.close()
+            self._cancel(sdk, threads)
+            return True
+        try:
+            return self._end_orphan(sdk, conversation)   # one a dead run left open is closed
+        except sdk.Failed:
+            return False
+
+    @capability("agent", label="ask whether a turn is running")
+    def status(self, sdk, conversation: str) -> dict:
+        """Whether a turn is running on a conversation, and at which step.
+
+        Args:
+            conversation: The conversation to ask about.
+
+        Returns:
+            {"running": bool, "queued": bool, "step": the model calls made so far in this turn (0 when none
+            runs), "turn": the TurnBegan node's id or None, "stopping": whether stop() was asked}: queued says
+            no turn runs, but one is about to (it was woken, and has not begun).
+        """
+        with self._lock:
+            run = self._runs.get(conversation)
+            if run is None:
+                return {"running": False, "queued": False, "step": 0, "turn": None, "stopping": False}
+            return {"running": run["live"], "queued": not run["live"] and not run["stop"], "step": run["step"],
+                    "turn": run["turn"], "stopping": run["live"] and run["stop"]}
+
+    @capability("agent", label="list the conversations being worked on")
+    def active(self, sdk) -> list:
+        """The conversations a turn runs on now, or is about to (woken, not begun).
+
+        Returns:
+            Their ids.
+        """
+        with self._lock:
+            return sorted(c for c, run in self._runs.items() if run["live"] or not run["stop"])
 
     @capability("agent", label="take a conversation back to an earlier point")
     def undo(self, sdk, conversation: str, to: str) -> dict:
@@ -336,77 +330,28 @@ class Agent(Plugin):
                 return found[0]["conversation"]
             return sdk.conversations.create("Main chat", meta={"kind": "main"})
 
-    @capability("agent", label="stop a running turn")
-    def stop(self, sdk, conversation: str) -> bool:
-        """Stop the turn running on a conversation, now.
+    # --- the turn, one function a step -----------------------------------------------------------
 
-        The model call in flight is cut short (ModelSaid is marked interrupted), even while the
-        model is quiet; a tool in flight has what it waits in cancelled (a command is killed, a
-        question withdrawn) and is answered with that error; tools not yet started are answered
-        "cancelled"; and the turn ends with reason "cancelled".
-
-        Args:
-            conversation: The conversation whose turn should stop.
-
-        Returns:
-            True if a turn was running there, False if none was.
-        """
-        with self._lock:
-            state = self._turns.get(conversation)
-            if state is not None:
-                state["stop"] = True
-                state.setdefault("stopped_at", time.time())
-                model, threads = state["model"], list(state["threads"])
-        if state is not None:                            # cut what it waits in now: the model's reply, the tools' commands
-            if model is not None:
-                model.close()
-            self._cancel(sdk, threads)
-            return True
-        with self._lock:
-            queued = conversation in self._driving       # woken, its turn not begun yet: it does not begin
-            if queued:
-                self._halted.add(conversation)
-                self._wanted.discard(conversation)
-        try:
-            return self._end_orphan(sdk, conversation) or queued   # one a dead run left open is closed
+    def _turn(self, sdk, conversation, run):
+        """One turn: open it, loop, close it, whatever happens."""
+        try:                                             # the conversation's own model, else the default
+            run["profile"] = str(sdk.conversations.info(conversation)["meta"].get("profile") or "")
         except sdk.Failed:
-            return queued
-
-    @capability("agent", label="ask whether a turn is running")
-    def status(self, sdk, conversation: str) -> dict:
-        """Whether a turn is running on a conversation, and at which step.
-
-        Args:
-            conversation: The conversation to ask about.
-
-        Returns:
-            {"running": bool, "queued": bool, "step": the model calls made so far in this turn (0 when none
-            runs), "turn": the TurnBegan node's id or None, "stopping": whether stop() was asked}: queued says
-            no turn runs, but one is about to (it was woken, and has not begun).
-        """
-        with self._lock:
-            state = self._turns.get(conversation)
-            queued = state is None and conversation in self._driving and conversation not in self._halted
-            if state is None:
-                return {"running": False, "queued": queued, "step": 0, "turn": None, "stopping": False}
-            return {"running": True, "queued": queued, "step": state["step"], "turn": state["turn"],
-                    "stopping": state["stop"]}
-
-    @capability("agent", label="list the conversations being worked on")
-    def active(self, sdk) -> list:
-        """The conversations a turn runs on now, or is about to (woken, not begun).
-
-        Returns:
-            Their ids.
-        """
-        with self._lock:
-            return sorted(set(self._turns) | (self._driving - self._halted))
-
-    # --- the steps, one function each ------------------------------------------------------------
+            pass
+        with sdk.scope(conversation=conversation):
+            began = self._begin(sdk, conversation)
+        run["turn"] = began["id"]
+        with sdk.scope(conversation=conversation, turn=began["id"]):
+            try:
+                reason, detail = self._loop(sdk, conversation, run)
+            except Exception as exc:  # noqa: BLE001 — whatever went wrong, the turn must end
+                reason, detail = "error", f"{type(exc).__name__}: {exc}"
+            self._end(sdk, conversation, reason, detail, run["stopped_at"] if reason == "cancelled" else None)
+            self._publish(sdk, conversation, {"type": "done", "reason": reason, "detail": detail})
 
     def _begin(self, sdk, conversation):
-        """Step 1: open the turn. This agent runs no turn here (_open saw to that), so a turn found open
-        was left by a run that died mid-turn (a quit, a crash, a closed window): it is ended first."""
+        """Step 1: open the turn. This agent runs no turn here (one thread drives a conversation), so a turn
+        found open was left by a run that died mid-turn (a quit, a crash, a closed window): it is ended first."""
         try:
             return sdk.conversations.act(conversation, "TurnBegan", {})
         except sdk.Failed as exc:
@@ -432,30 +377,30 @@ class Agent(Plugin):
                                                           "detail": "Second Brain stopped during this turn"})
         return True
 
-    def _loop(self, sdk, conversation, profile, state):
+    def _loop(self, sdk, conversation, run):
         """Steps 2-5 until the model answers in text, the step budget (if there is one) runs out, or stop() is seen."""
         max_steps = self.settings["max_steps"]
-        send_backs = 0
-        step = 0
+        send_backs = cut_offs = step = 0
         while not max_steps or step < max_steps:
             step += 1
-            with self._lock:
-                state["step"] = step
-            if state["stop"]:
+            run["step"] = step
+            if run["stop"]:
                 return "cancelled", "stopped before step %d" % step
-            said, names, seen = yield from self._ask(sdk, conversation, profile, state)
+            said, names, seen = self._ask(sdk, conversation, run)
             if said is None:
                 return "cancelled", "stopped while the transcript was being summarized"
             if said["body"]["interrupted"]:
                 return "cancelled", "stopped while the model was answering"
             if said["body"]["stop"] == "max_tokens":     # cut off mid-reply: its calls were not run; it carries on
-                node = sdk.conversations.act(conversation, "UserSaid", {"text": CUT_OFF, "hook": True})
-                yield self._publish(sdk, conversation, {"type": "node", "node": node})
+                cut_offs += 1
+                if cut_offs > CUT_OFFS:
+                    return "blocked", f"the reply was cut off at its length {cut_offs} times"
+                sdk.conversations.act(conversation, "UserSaid", {"text": CUT_OFF, "hook": True})
                 continue
             calls = said["body"]["tool_calls"]
             if calls:
-                yield from self._tools(sdk, conversation, calls, names, state)
-                if state["stop"]:
+                self._tools(sdk, conversation, calls, names, run)
+                if run["stop"]:
                     return "cancelled", "stopped after the tools"
                 continue
             if self._new_input(sdk, conversation, seen):
@@ -463,13 +408,12 @@ class Agent(Plugin):
             note = self._turn_ending(sdk, conversation, said)
             if note is not None and send_backs < SEND_BACKS:
                 send_backs += 1
-                node = sdk.conversations.act(conversation, "UserSaid", {"text": note, "hook": True})
-                yield self._publish(sdk, conversation, {"type": "node", "node": node})
+                sdk.conversations.act(conversation, "UserSaid", {"text": note, "hook": True})
                 continue
             return "completed", ""
         return "blocked", f"{max_steps} model calls without a final answer"
 
-    def _ask(self, sdk, conversation, profile, state):
+    def _ask(self, sdk, conversation, run):
         """Steps 2-3: assemble the call and make it, compacting first when the transcript nears what the
         model can read, and again (then asking once more) when the model says it is too long.
 
@@ -479,27 +423,24 @@ class Agent(Plugin):
         """
         checked, tries = False, 0
         while True:
-            messages, tools, names, seen, nodes, noted = self._assemble(sdk, conversation)
-            if noted is not None:
-                yield {"type": "node", "node": noted}
+            messages, tools, names, seen, nodes = self._assemble(sdk, conversation)
             if not checked:                              # once a step: a compaction that could not help is not retried
                 checked = True
-                limit = self._limit(sdk, state)
-                if limit and self._near(nodes, messages, tools, limit):
-                    if (yield from self._compact_step(sdk, conversation, state, nodes, messages, tools, limit, True)):
+                limit = self._limit(sdk, run)
+                if limit and self._budget(nodes, messages, tools, limit)[0]:
+                    if self._compact_step(sdk, conversation, run, nodes, messages, tools, limit, True):
                         continue
-                    if state["stop"]:
+                    if run["stop"]:
                         return None, names, seen
             try:
-                said = yield from self._model(sdk, conversation, messages, tools, profile, state)
-                return said, names, seen
+                return self._model(sdk, conversation, messages, tools, run), names, seen
             except sdk.Failed as exc:
                 if exc.code != "context_limit" or tries >= TOO_LONG_TRIES:
                     raise
                 tries += 1
-                limit = self._learn(sdk, state, exc, compose.size(nodes, messages, tools))
-                if not (yield from self._compact_step(sdk, conversation, state, nodes, messages, tools, limit, False)):
-                    if state["stop"]:
+                limit = self._limit(sdk, run, again=True)     # what the error taught llm.context
+                if not self._compact_step(sdk, conversation, run, nodes, messages, tools, limit, False):
+                    if run["stop"]:
                         return None, names, seen
                     raise sdk.Failed("the conversation is too long for the model, and nothing more of it can be "
                                      f"summarized ({exc})", "context_limit") from None
@@ -512,52 +453,36 @@ class Agent(Plugin):
         from the last ContextNoted on the path, so what came before never changes.
 
         Returns:
-            (messages, tools, names, seen, nodes, noted): seen is the id of the last node read, so the
-            loop can tell what landed after it; nodes are the conversation's (folded) the messages were
-            made from; noted is the ContextNoted node appended, or None.
+            (messages, tools, names, seen, nodes): seen is the id of the last node read, so the loop can
+            tell what landed after it; nodes are the conversation's (folded) the messages were made from.
         """
         tools, names = self._offer(sdk)
         built = sdk.prompt.build(conversation)
         nodes = sdk.conversations.read(conversation)
         seen = nodes[-1]["id"] if nodes else None        # what was read: words landing before the note is added are
-        noted = None                                     # after it, so _new_input finds them
-        context = str(built.get("context") or "")
+        context = str(built.get("context") or "")        # after it, so _new_input finds them
         if context != compose.last_context(nodes):
-            noted = sdk.conversations.act(conversation, "ContextNoted", {"text": context})
-            nodes = nodes + [noted]
+            nodes = nodes + [sdk.conversations.act(conversation, "ContextNoted", {"text": context})]
         messages = [{"role": "system", "content": str(built.get("system") or "")}] + compose.messages(nodes)
-        return messages, tools, names, seen, nodes, noted
+        return messages, tools, names, seen, nodes
 
     def _offer(self, sdk):
-        """(tools, names): the tools the model is offered, the members of the kind 'tool' (compose.tool_list) and what
-        each toolbox lists now, and the map from each model-facing name to its address ("tools.read_file", or
-        "<toolbox>#<name>")."""
-        tools, names = compose.tool_list(sdk.kinds.list("tool"))
-        for box in sdk.kinds.list("toolbox"):
-            try:
-                offered = sdk.kinds.call("toolbox", box["name"])
-            except sdk.Failed as exc:                    # a toolbox that cannot list offers nothing this step
-                sdk.log.warning(f"agent: {box['name']} listed no tools: {exc}")
-                continue
-            for tool in offered if isinstance(offered, list) else []:
-                if tool["name"] not in names:            # a fixed tool keeps its name
-                    names[tool["name"]] = f"{box['name']}#{tool['name']}"
-                    tools.append(tool)
-        return tools, names
+        """(tools, names): the tools the model is offered, the members of the kind 'tool' (compose.tool_list), and the
+        map from each model-facing name to its address ("tools.read_file")."""
+        return compose.tool_list(sdk.kinds.list("tool"))
 
     @capability("agent", kind="page")
     def offered(self, sdk) -> list:
         """The tools the agent is offered now, as the model sees them, for the page /agent/tools: [{name, plugin,
-        label, description, parameters}] by plugin, then name; plugin is the plugin a tool comes from (for a
-        toolbox's, an MCP server's say, the toolbox's), label its few words for people ("" for a toolbox's)."""
+        label, description, parameters}] by plugin, then name; plugin is the plugin a tool comes from, label its
+        few words for people."""
         tools, names = self._offer(sdk)
         labels = {m["name"]: m.get("label") or "" for m in sdk.kinds.list("tool")}
         out = []
         for t in tools:
             address = names.get(t["name"], "")
-            out.append({"name": t["name"], "plugin": address.replace("#", ".").partition(".")[0],
-                        "label": labels.get(address, ""), "description": str(t.get("description") or ""),
-                        "parameters": t.get("parameters") or {}})
+            out.append({"name": t["name"], "plugin": address.partition(".")[0], "label": labels.get(address, ""),
+                        "description": str(t.get("description") or ""), "parameters": t.get("parameters") or {}})
         return sorted(out, key=lambda t: (t["plugin"], t["name"]))
 
     def _new_input(self, sdk, conversation, seen):
@@ -575,8 +500,8 @@ class Agent(Plugin):
                 return True                              # news to the model, though alone it asks for nothing
         return False
 
-    def _model(self, sdk, conversation, messages, tools, profile, state):
-        """Step 3: stream the model's reply, publish it, and append ModelSaid.
+    def _model(self, sdk, conversation, messages, tools, run):
+        """Step 3: stream the model's reply, publish its text as it comes, and append ModelSaid.
 
         ModelSaid keeps the model's reasoning (body "reasoning") for the person to see; it is never
         sent back to the model. A backend's opaque "replay" (e.g. signed thinking blocks) is kept as
@@ -584,25 +509,21 @@ class Agent(Plugin):
         ("" when it said nothing). A reply cut off at the most it may write (stop "max_tokens") keeps its
         text but not its tool calls, which may be half written."""
         text, thought, calls, usage, done, interrupted = [], [], [], {}, None, False
-        stream = state["model"] = sdk.llm.chat(messages, tools, profile)    # stop() closes it: a quiet model is cut too
+        stream = run["model"] = sdk.llm.chat(messages, tools, run["profile"])   # stop() closes it: a quiet model too
         for event in stream:
-            if state["stop"]:
+            if run["stop"]:
                 interrupted = True
                 break
             kind = event.get("type")
-            if kind == "text":
-                text.append(str(event.get("delta") or ""))
-                yield self._publish(sdk, conversation, {"type": "text", "delta": event["delta"]})
-            elif kind == "reasoning":
-                thought.append(str(event.get("delta") or ""))
-                yield self._publish(sdk, conversation, {"type": "reasoning", "delta": str(event.get("delta") or "")})
+            if kind in ("text", "reasoning"):
+                delta = str(event.get("delta") or "")
+                (text if kind == "text" else thought).append(delta)
+                self._publish(sdk, conversation, {"type": kind, "delta": delta})
             elif kind == "tool_call":
-                call = {"id": str(event["id"]), "name": str(event["name"]), "args": event.get("args") or {}}
-                calls.append(call)
-                yield self._publish(sdk, conversation, dict(call, type="tool_call"))
+                calls.append({"id": str(event["id"]), "name": str(event["name"]), "args": event.get("args") or {}})
             elif kind == "done":
                 done = event
-        state["model"] = None
+        run["model"] = None
         if interrupted:
             stream.close()
         interrupted = interrupted or done is None      # no last word: the stream was closed under us, with the turn
@@ -616,11 +537,9 @@ class Agent(Plugin):
                 "interrupted": interrupted, "reasoning": reasoning, "model": model, "stop": stop}
         if done is not None and not interrupted and not cut and done.get("replay") is not None:
             body["replay"] = done["replay"]              # the backend's opaque data for this turn (signed thinking)
-        node = sdk.conversations.act(conversation, "ModelSaid", body)
-        yield self._publish(sdk, conversation, {"type": "node", "node": node})
-        return node
+        return sdk.conversations.act(conversation, "ModelSaid", body)
 
-    def _tools(self, sdk, conversation, calls, names, state):
+    def _tools(self, sdk, conversation, calls, names, run):
         """Step 4: append ToolCalled for each call, veto through before_tool, run the batch, let after_tool
         see each answer, append ToolAnswered."""
         planned = []                                   # (call, address or None, args, error or None)
@@ -630,19 +549,15 @@ class Agent(Plugin):
                 node = sdk.conversations.act(conversation, "ToolCalled",
                                              {"call_id": call["id"], "tool": call["name"], "args": call["args"]})
                 called += 1
-                yield {"type": "node", "node": node}
                 call = {**call, "node": node["id"]}      # the ToolCalled node: what the call's work is tagged with
                 planned.append(self._vet(sdk, conversation, call, names))
-            exclusive = self._exclusive(sdk)
-            answers = self._run_batch(sdk, conversation, planned, exclusive, state)
+            answers = self._run_batch(sdk, conversation, planned, self._exclusive(sdk), run)
             for plan, answer in zip(planned, answers):
                 answers[answered] = answer = self._after(sdk, conversation, plan, answer)
-                node, event = self._answer(sdk, conversation, plan[0], answer)
+                self._answer(sdk, conversation, plan[0], answer)
                 answered += 1
-                yield {"type": "node", "node": node}
-                yield event
-        finally:                                       # ending early (the reader left, or something failed):
-            for i in range(answered, called):          # no call is left in the log without its answer
+        finally:                                       # ending early (something failed): no call is left in the log
+            for i in range(answered, called):          # without its answer
                 self._answer(sdk, conversation, calls[i], answers[i] if i < len(answers) else
                              {"error": "cancelled: the turn ended before this tool ran"})
 
@@ -651,9 +566,9 @@ class Agent(Plugin):
         address = names.get(call["name"]) or compose.resolve(call["name"], names)
         if address is None:
             return call, None, call["args"], f"no tool named {call['name']!r}; the tools are: " + ", ".join(sorted(names))
-        args = call["args"] if isinstance(call["args"], dict) else {}
         if not isinstance(call["args"], dict):
             return call, address, {}, "the arguments must be a JSON object"
+        args = call["args"]
         verdicts = sdk.conversations.fire("before_tool", {"conversation": conversation, "call_id": call["id"],
                                                            "tool": call["name"], "address": address, "args": args})
         for verdict in verdicts:
@@ -682,7 +597,7 @@ class Agent(Plugin):
                 notes.append(reply["note"].strip())
         return dict(answer, notes=notes) if notes else answer
 
-    def _run_batch(self, sdk, conversation, planned, exclusive, state):
+    def _run_batch(self, sdk, conversation, planned, exclusive, run):
         """Run the vetted calls: non-exclusive ones together on threads, exclusive ones alone, in order.
 
         Returns one answer per call, in the model's order: {"result": ...} or {"error": str}.
@@ -690,11 +605,11 @@ class Agent(Plugin):
         answers = [None] * len(planned)
         turn = sdk.context.get("turn")
 
-        def run(i):
+        def run_here(i):
             call, address, args, error = planned[i]
             if error is not None:
                 answers[i] = {"error": error}
-            elif state["stop"]:
+            elif run["stop"]:
                 answers[i] = {"error": "cancelled: the turn was stopped before this tool ran"}
             else:
                 answers[i] = self._call_tool(sdk, conversation, turn, address, args, call["node"])
@@ -702,7 +617,7 @@ class Agent(Plugin):
         def on_threads(indices):                     # each on a thread of its own, so stop() can cancel what it waits in
             ids = {}
             for i in indices:
-                if planned[i][3] is None and not state["stop"]:
+                if planned[i][3] is None and not run["stop"]:
                     try:
                         ids[i] = sdk.threading.start("_call_tool", {"conversation": conversation, "turn": turn,
                                                                     "address": planned[i][1], "args": planned[i][2],
@@ -710,8 +625,8 @@ class Agent(Plugin):
                     except sdk.Failed:               # no thread to be had (too many at once): it runs here, below
                         continue
                     with self._lock:
-                        state["threads"].add(ids[i])
-                        stopping = state["stop"]
+                        run["threads"].add(ids[i])
+                        stopping = run["stop"]
                     if stopping:                     # stop() came between the start and the line above
                         self._cancel(sdk, [ids[i]])
             for i, thread in ids.items():
@@ -720,10 +635,10 @@ class Agent(Plugin):
                 except sdk.Failed as exc:            # the answer could not be carried back: that tool's error, not the turn's
                     answers[i] = {"error": f"failed ({exc.code}): {exc}"}
                 with self._lock:
-                    state["threads"].discard(thread)
+                    run["threads"].discard(thread)
             for i in indices:
                 if answers[i] is None:
-                    run(i)
+                    run_here(i)
 
         on_threads([i for i, p in enumerate(planned) if p[1] not in exclusive])
         for i in [i for i, p in enumerate(planned) if p[1] in exclusive]:
@@ -742,9 +657,7 @@ class Agent(Plugin):
         """One tool call under the turn's scope, tagged with its ToolCalled node too; a failure becomes an error text."""
         try:
             with sdk.scope(conversation=conversation, turn=turn, call=call_node):
-                box, sep, name = address.partition("#")   # "mcp.tools#mcp_call": a toolbox's tool
-                result = sdk.kinds.call("toolbox", box, {"name": name, "args": args}) if sep else \
-                    sdk.kinds.call("tool", address, args)
+                result = sdk.kinds.call("tool", address, args)
                 if hasattr(result, "handle") and hasattr(result, "__iter__"):
                     result = list(result)                # a tool that yields: its items (reading to the end closes it)
                 return {"result": result}
@@ -756,7 +669,7 @@ class Agent(Plugin):
             return {"error": f"failed: {type(exc).__name__}: {exc}"}
 
     def _answer(self, sdk, conversation, call, answer):
-        """Append ToolAnswered for one call, spilling a large result to a temp file; the node and the published event."""
+        """Append ToolAnswered for one call, spilling a large result to a temp file."""
         body = {"call_id": call["id"], "result": None, "error": None, "attachments": []}
         if answer.get("notes"):
             body["notes"] = list(answer["notes"])
@@ -773,10 +686,7 @@ class Agent(Plugin):
                 body["attachments"].append(path)
             else:
                 body["result"] = result if isinstance(result, (str, int, float, bool, list, dict)) or result is None else text
-        node = sdk.conversations.act(conversation, "ToolAnswered", body)
-        event = {"type": "tool_result", "call_id": call["id"], "tool": call["name"]}
-        event["error" if body["error"] is not None else "result"] = body["error"] if body["error"] is not None else body["result"]
-        return node, self._publish(sdk, conversation, event)
+        return sdk.conversations.act(conversation, "ToolAnswered", body)
 
     def _turn_ending(self, sdk, conversation, said):
         """Step 5: fire turn_ending; the first {"send_back": note} wins, or None."""
@@ -796,57 +706,9 @@ class Agent(Plugin):
         if stopped_at:
             body["stopped_at"] = stopped_at
         try:
-            return sdk.conversations.act(conversation, "TurnEnded", body)
+            sdk.conversations.act(conversation, "TurnEnded", body)
         except sdk.Failed as exc:
             sdk.log.error(f"agent: could not end the turn on {conversation}: {exc}")
-            return {"kind": "TurnEnded", "body": body, "id": None, "conversation": conversation}
-
-    # --- bookkeeping -------------------------------------------------------------------------------
-
-    @staticmethod
-    def _usage(sdk, conversation, began):
-        """The tokens this turn used, summed over its model calls: {input, output, cached, calls}."""
-        total, seen = {"input": 0, "output": 0, "cached": 0, "calls": 0}, False
-        try:
-            nodes = sdk.conversations.read(conversation, folded=False)   # a compaction may have folded the turn's start
-        except sdk.Failed:
-            return total
-        for node in nodes:
-            seen = seen or node["id"] == began
-            if seen and node["kind"] == "ModelSaid":
-                u = node["body"].get("usage") or {}
-                total["input"] += int(u.get("input_tokens") or 0)
-                total["output"] += int(u.get("output_tokens") or 0)
-                total["cached"] += int(u.get("cached_tokens") or 0)
-                total["calls"] += 1
-        return total
-
-    def _open(self, sdk, conversation, profile):
-        """Take the conversation for one turn; Failed "busy" when this agent already runs one on it, "halted"
-        when stop() came for a woken turn that had not begun."""
-        state = {"stop": False, "step": 0, "turn": None, "profile": profile, "model": None, "threads": set()}
-        with self._lock:
-            if conversation in self._turns:
-                raise sdk.Failed("a turn is already running in this conversation", "busy", retryable=True)
-            if conversation in self._halted:
-                self._halted.discard(conversation)
-                raise sdk.Failed("stopped before it began", "halted")
-            self._turns[conversation] = state
-        return state
-
-    def _close(self, sdk, conversation):
-        """The turn is over: free the conversation, and look again if it was woken meanwhile and no
-        thread of ours drives it (a turn someone else read, a task's first)."""
-        with self._lock:
-            self._turns.pop(conversation, None)
-            again = conversation in self._wanted and conversation not in self._driving
-            if again:
-                self._wanted.discard(conversation)
-        if again:
-            try:
-                self.wake(sdk, conversation)
-            except sdk.Failed as exc:
-                sdk.log.warning(f"agent: could not look again at {conversation}: {exc}")
 
     def _exclusive(self, sdk):
         """The addresses of the tool members marked exclusive."""
@@ -857,7 +719,6 @@ class Agent(Plugin):
             sdk.conversations.publish(conversation, event)
         except sdk.Failed as exc:
             sdk.log.warning(f"agent: could not publish {event.get('type')}: {exc}")
-        return event
 
     # --- compaction --------------------------------------------------------------------------------
 
@@ -878,192 +739,139 @@ class Agent(Plugin):
         if self.status(sdk, conversation)["running"]:
             raise sdk.Failed("a turn is running in this conversation; compact it when the turn is over", "busy",
                              retryable=True)
+        run = self._fresh()
         try:
-            profile = str(sdk.conversations.info(conversation)["meta"].get("profile") or "")
+            run["profile"] = str(sdk.conversations.info(conversation)["meta"].get("profile") or "")
         except sdk.Failed:
-            profile = ""
-        node = self._fold(sdk, conversation, None, None, profile, fork=True)
+            pass
+        nodes = sdk.conversations.read(conversation)
+        tools, _ = self._offer(sdk)
+        request = ([self._system(sdk, conversation)] + compose.messages(nodes), tools)
+        node = self._fold(sdk, conversation, nodes, None, run, request=request)
         if node is None:
             return {"compacted": False, "summary": ""}
-        self._publish(sdk, conversation, {"type": "node", "node": node})
         return {"compacted": True, "summary": node["body"]["summary"]}
 
-    def _limit(self, sdk, state):
-        """How many tokens the turn's model reads: the least of llm.context and what an "out of context"
-        error taught this run; 0 when neither is known. llm.context is asked once a turn (a backend may
-        go to its provider for it)."""
-        if "context" not in state:                       # what it learned holds for this profile as it is now: another
-            try:                                         # model, or the person's own figure changed, and it is forgotten
-                found = sdk.llm.context(state["profile"])
-                state["context"] = int(found["context"] or 0)
-                state["limit_of"] = (str(found["profile"]), str(found.get("model") or ""), found.get("source"),
-                                     state["context"])
-            except (sdk.Failed, KeyError, TypeError, ValueError):
-                state["limit_of"], state["context"] = (state["profile"],), 0
-        known = [n for n in (state["context"], self._learned.get(state["limit_of"])) if n]
-        return min(known) if known else 0
-
-    def _learn(self, sdk, state, exc, size):
-        """The model said the transcript is too long: what it can read is the number its error gives,
-        else a tenth less than what was sent. Kept for this run, for the profile. The new limit."""
-        self._limit(sdk, state)
-        said = next((int(m.group(1)) for pattern in LIMIT_SAID for m in [re.search(pattern, str(exc), re.I)] if m), 0)
-        learned = said if said > 1000 else int(size * 0.9)
-        with self._lock:
-            before = self._learned.get(state["limit_of"])
-            self._learned[state["limit_of"]] = min(before, learned) if before else learned
-        sdk.log.info(f"agent: the model of profile {state['limit_of'][0] or 'default'!r} reads at most about "
-                     f"{self._learned[state['limit_of']]} tokens")
-        return self._limit(sdk, state)
+    @staticmethod
+    def _system(sdk, conversation):
+        return {"role": "system", "content": str(sdk.prompt.build(conversation).get("system") or "")}
 
     @staticmethod
-    def _fixed(nodes, messages, tools):
-        """(fixed, ratio): the guessed tokens of the system text and the tools, which no compaction makes
-        smaller, and how much more the provider counted than the guess (at least 1)."""
+    def _limit(sdk, run, again=False):
+        """How many tokens the turn's model reads (llm.context, which learns from "out of context" errors); 0
+        when not known. Asked once a turn (a backend may go to its provider for it), and again after such an error."""
+        if run["limit"] is None or again:
+            try:
+                run["limit"] = int(sdk.llm.context(run["profile"])["context"] or 0)
+            except (sdk.Failed, KeyError, TypeError, ValueError):
+                run["limit"] = 0
+        return run["limit"]
+
+    @staticmethod
+    def _budget(nodes, messages, tools, limit):
+        """(near, keep): whether the transcript is past COMPACT_AT of the room the system text and the tools
+        (which no compaction makes smaller) leave it, and how many tokens to keep when it is folded, counted as
+        fold_point guesses them. The guess is scaled by how much more the provider counted (at least 1)."""
         fixed = compose.tokens(messages[:1]) + compose.size([], [], tools)
-        ratio = max(1.0, compose.size(nodes, messages, tools) / max(1, compose.size([], messages, tools)))
-        return fixed, ratio
-
-    def _near(self, nodes, messages, tools, limit):
-        """Is the transcript past COMPACT_AT of the room the system text and tools leave it? (False when they
-        leave none: summarizing would not help.)"""
-        fixed, ratio = self._fixed(nodes, messages, tools)
+        size = compose.size(nodes, messages, tools)
+        ratio = max(1.0, size / max(1, compose.size([], messages, tools)))
         room = limit - fixed * ratio
-        return room > 0 and compose.size(nodes, messages, tools) - fixed * ratio > room * COMPACT_AT
+        near = room > 0 and size - fixed * ratio > room * COMPACT_AT
+        room = max(0.0, limit / ratio - fixed)
+        return near, max(0, int(room * COMPACT_TO - min(compose.SUMMARY_ROOM, room * 0.15)))
 
-    def _compact_step(self, sdk, conversation, state, nodes, messages, tools, limit, ahead):
+    def _compact_step(self, sdk, conversation, run, nodes, messages, tools, limit, ahead):
         """Fold the oldest part of a turn's transcript, leaving about COMPACT_TO of the room the system text
-        and tools leave; publish the Compacted node. Ahead of a call (not after an "out of context" error),
-        what the turn answers stays whole. Whether anything was folded."""
-        keep, upto = None, None
-        if limit:
-            fixed, ratio = self._fixed(nodes, messages, tools)
-            room = max(0.0, limit / ratio - fixed)                  # in the guess's units, as fold_point counts
-            keep = max(0, int(room * COMPACT_TO - min(compose.SUMMARY_ROOM, room * 0.15)))
-        if ahead:
-            upto = max((i for i, n in enumerate(nodes) if compose.wants_answer(n)), default=None)
+        and tools leave. Ahead of a call (not after an "out of context" error), what the turn answers stays
+        whole, and the summary is asked for at the end of the chat's own request when that fits. Whether
+        anything was folded."""
+        keep = self._budget(nodes, messages, tools, limit)[1] if limit else None
+        upto = max((i for i, n in enumerate(nodes) if compose.wants_answer(n)), default=None) if ahead else None
+        whole = ahead and compose.size(nodes, messages, tools) + compose.SUMMARY_ROOM < limit   # with the summary
         try:
-            fits = ahead and compose.size(nodes, messages, tools) + compose.SUMMARY_ROOM < limit   # with the summary
-            node = self._fold(sdk, conversation, nodes, keep, state["profile"], state, upto,
-                              fork=(messages, tools) if fits else False)
+            return self._fold(sdk, conversation, nodes, keep, run, upto, (messages, tools) if whole else None) is not None
         except sdk.Failed as exc:                        # the summary failed: go on without; the call may still fit
             sdk.log.warning(f"agent: could not compact {conversation}: {exc}")
             return False
-        if node is None:
-            return False
-        yield self._publish(sdk, conversation, {"type": "node", "node": node})
-        return True
 
-    def _fold(self, sdk, conversation, nodes, keep, profile, state=None, upto=None, fork=False):
+    def _fold(self, sdk, conversation, nodes, keep, run, upto=None, request=None):
         """Summarize nodes[:p] (compose.fold_point; p at most upto) and append the Compacted node; None when
         nothing can be folded, or stop() came meanwhile. Only a whole summary is appended, so a failure or a
         stop changes nothing.
 
-        fork: (messages, tools), the request the chat's turns send now, or True to make it here: the summary is
-        asked for at its end (_forked), so the provider's cache reads the transcript again instead of a fresh
-        copy. Too long for the model, or answered with a tool call, it is asked for the old way: the older
-        part alone, as plain text (_summarize). False: the old way at once (the transcript does not fit)."""
+        request: (messages, tools), the chat's request now: the summary is asked for at its end, naming where
+        the older part ends (PART), so the provider's cache reads it again. None, or that request too long for
+        the model or answered without text: the request is cut at the fold point (compose.cut) and the summary
+        asked for at the end of what is left; still too long, the cut moves earlier (less is folded)."""
         with self._lock:
             lock = self._compacting.setdefault(conversation, Lock())
         with lock:
-            nodes = nodes if nodes is not None else sdk.conversations.read(conversation)
             p = compose.fold_point(nodes, keep, upto)
             if p is None:
                 return None
+            tools = request[1] if request else self._offer(sdk)[0]
             summary = None
-            if fork:
-                asked = fork if isinstance(fork, tuple) else self._request(sdk, conversation, nodes)
-                summary = self._forked(sdk, asked, nodes, p, profile, state)
+            if request is not None and (part := self._part(nodes, p)):
+                try:
+                    summary = self._summary(sdk, request[0], tools, part, run)
+                except sdk.Failed as exc:
+                    if exc.code != "context_limit":
+                        raise
             if summary is None:
-                summary = self._summarize(sdk, compose.transcript(nodes[:p]), profile, "", state)
-            summary = summary.strip()
-            if state is not None and state["stop"]:
+                system = request[0][:1] if request else [self._system(sdk, conversation)]
+                while summary is None:
+                    try:
+                        summary = self._summary(sdk, system + compose.cut(nodes[:p]), tools, ALL, run)
+                    except sdk.Failed as exc:
+                        if exc.code != "context_limit" or (p := compose.fold_point(nodes[:p])) is None:
+                            raise
+                        continue
+                    if summary is None:
+                        raise sdk.Failed("the model wrote no summary", "failed")
+            if run["stop"]:
                 return None
-            if not summary:
-                raise sdk.Failed("the model wrote an empty summary", "failed")
             return sdk.conversations.act(conversation, "Compacted", {"summary": summary,
                                                                      "covers": compose.covers(nodes, p)})
 
-    def _request(self, sdk, conversation, nodes):
-        """(messages, tools): what a turn would send now, made without appending anything (a context note that
-        changed is not added), so it is what the chat's last call sent, and the provider's cache holds."""
-        tools, _ = self._offer(sdk)
-        built = sdk.prompt.build(conversation)
-        return [{"role": "system", "content": str(built.get("system") or "")}] + compose.messages(nodes), tools
-
-    def _forked(self, sdk, asked, nodes, p, profile, state=None):
-        """The summary of nodes[:p], asked for as one more message at the end of the chat's own request (FORK):
-        nothing is appended to the conversation. "" when stop() came; None when it must be asked for the old way
-        (too long for the model, a tool called instead, or no text)."""
-        messages, tools = asked
+    @staticmethod
+    def _part(nodes, p):
+        """PART for folding nodes[:p]: where the kept part starts, quoted; "" when it has no message."""
         kept = compose.messages(nodes[p:])
         first = next((m for m in kept if str(m.get("content") or "").strip()), kept[0] if kept else None)
         if first is None:
-            return None
+            return ""
         quote = " ".join(str(first.get("content") or "").split())
         quote = quote[:QUOTE] + ("..." if len(quote) > QUOTE else "")
-        part = FORK_PART.format(back=len(kept) - kept.index(first), role=first["role"], quote=quote)
-        ask = messages + [{"role": "user", "content": FORK.format(part=part)}]
-        try:
-            said, done = self._read(sdk, ask, tools, profile, state)
-        except sdk.Failed as exc:
-            if state is not None and state["stop"]:
-                return ""
-            if exc.code != "context_limit":
-                raise
-            return None
-        if state is not None and state["stop"]:
-            return ""
-        if done is None or done.get("tool_calls") or not str(done.get("text") or said).strip():
-            sdk.log.info("agent: a forked summary came back without text; summarizing the old way")
-            return None
-        return self._finished(str(done.get("text") or said), done)
+        return PART.format(back=len(kept) - kept.index(first), role=first["role"], quote=quote)
 
-    def _read(self, sdk, ask, tools, profile, state=None):
-        """(text, done): one model call read to its end, for a summary; a turn's stop() cuts it short (its state's
-        "model" is the stream while it is read), and the text so far comes back with done None."""
+    def _summary(self, sdk, messages, tools, part, run):
+        """The summary the model writes at the end of these messages (SUMMARY, saying what to cover). A turn's
+        stop() cuts it short (the run's "model" is the stream while it is read): "" then. None when the model
+        answered without text (a tool call). Cut off at the most the model may write: kept, and marked so."""
         said, done = [], None
         try:
-            stream = sdk.llm.chat(ask, tools, profile)
-            if state is not None:
-                state["model"] = stream
-            for ev in stream:
-                if state is not None and state["stop"]:
+            stream = run["model"] = sdk.llm.chat(messages + [{"role": "user", "content": SUMMARY.format(part=part)}],
+                                                 tools, run["profile"])
+            for event in stream:
+                if run["stop"]:
                     break
-                if ev.get("type") == "done":
-                    done = ev
+                if event.get("type") == "done":
+                    done = event
                     break
-                if ev.get("type") == "text":
-                    said.append(str(ev.get("delta") or ""))
-        finally:
-            if state is not None:
-                state["model"] = None
-        return "".join(said), done
-
-    @staticmethod
-    def _finished(summary, done):
-        """A summary, marked when it was cut off at the most the model may write."""
-        if (done or {}).get("stop") == "max_tokens":
-            summary += "\n[This summary was cut off: it reached the most the model may write at once.]"
-        return summary
-
-    def _summarize(self, sdk, lines, profile, earlier, state=None):
-        """A summary of the transcript's lines, by the conversation's own model; a turn's stop() cuts it short
-        (its state's "model" is the stream while it is read). Too long for the model: the first half is
-        summarized, then that summary and the second half. Cut off at the most the model may write: kept,
-        and marked so."""
-        text = ("[A summary of what came before]\n" + earlier + "\n\n" if earlier else "") + "\n\n".join(lines)
-        ask = [{"role": "system", "content": SUMMARY}, {"role": "user", "content": text}]
-        try:
-            said, done = self._read(sdk, ask, [], profile, state)
-        except sdk.Failed as exc:
-            if state is not None and state["stop"]:
+                if event.get("type") == "text":
+                    said.append(str(event.get("delta") or ""))
+        except sdk.Failed:
+            if run["stop"]:
                 return ""
-            if exc.code != "context_limit" or len(lines) < 2:
-                raise
-            half = len(lines) // 2
-            first = self._summarize(sdk, lines[:half], profile, earlier, state)
-            return self._summarize(sdk, lines[half:], profile, first, state) if first else ""
-        if state is not None and state["stop"]:
+            raise
+        finally:
+            run["model"] = None
+        if run["stop"]:
             return ""
-        return self._finished(str((done or {}).get("text") or said), done)
+        text = str((done or {}).get("text") or "".join(said)).strip()
+        if done is None or done.get("tool_calls") or not text:
+            sdk.log.info("agent: a summary request came back without text")
+            return None
+        if done.get("stop") == "max_tokens":
+            text += "\n[This summary was cut off: it reached the most the model may write at once.]"
+        return text

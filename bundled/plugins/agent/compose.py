@@ -11,7 +11,7 @@ RESULT_CAP = 8 * 1024                          # characters a tool result may ca
 PREVIEW = 1024                                 # characters of a spilled result shown to the model
 CHARS_PER_TOKEN = 4                            # the rough token estimate compaction uses where no count is known
 SUMMARY_ROOM = 2000                            # tokens a summary is allowed for, when deciding how much to fold
-TRANSCRIPT_CAP = 4000                          # characters of one message a summary request carries
+MESSAGE_CAP = 16000                            # characters of one message a cut summary request carries (cut)
 ENDED = {"cancelled": "[Your turn was stopped here.]",       # a turn that did not complete, as the model reads it
          "blocked": "[Your turn stopped here: it took too many steps.]",
          "error": "[Your turn stopped here: something went wrong.]"}
@@ -106,12 +106,14 @@ def messages(nodes):
     words to a task (UserSaid "from" agent or schedule) carry their preface, or a label; ContextNoted -> a
     user-role "<context>" note; a TurnEnded that did not complete -> a user-role note saying the turn
     stopped there (so a message after a stop reads as "go on"); everything else is skipped. A ModelSaid's reasoning text is never
-    sent back; its "replay" (a backend's opaque data, e.g. signed thinking) rides on its message.
+    sent back; its "replay" (a backend's opaque data, e.g. signed thinking) rides on its message, unless it was said before
+    the latest compaction: signed thinking stands for the whole conversation before it, which a summary has replaced since.
 
     Args:
         nodes: The node dicts, root first.
     """
     out = []
+    compacted = max((n.get("at") or 0 for n in nodes if n["kind"] == "Compacted"), default=0)
     for node in nodes:
         kind, body = node["kind"], node["body"]
         if kind == "UserSaid":
@@ -128,7 +130,7 @@ def messages(nodes):
             m = {"role": "assistant", "content": body["text"]}
             if body.get("tool_calls"):
                 m["tool_calls"] = body["tool_calls"]
-            if body.get("replay") is not None:
+            if body.get("replay") is not None and (not compacted or (node.get("at") or 0) > compacted):
                 m["replay"] = body["replay"]                # opaque, for the backend that made it
             out.append(m)
         elif kind == "ToolAnswered":
@@ -165,17 +167,12 @@ def report_note(body):
     """The user-role message a task's report becomes: framed as information, not the person's words."""
     name = " ".join(f"task {body.get('number') or ''}".split()) + f" \"{body.get('title') or ''}\""
     if body.get("quiet"):
-        how = "finished" if body.get("final") else f"paused: {body['failed']}" if body.get("failed") else "paused"
+        how = f"stopped: {body['failed']}" if body.get("failed") else "finished"
         return (f"[Scheduled {name} {how}, and the person was shown this report. It is for them; it needs nothing "
                 f"from you unless they ask.]\n{body['report']}")
-    if body.get("final"):
-        how = "finished, and this is its final report"
-    elif body.get("failed"):
-        how = f"paused: {body['failed']}"
-    else:
-        how = "paused and reported; if it asked you something, answer with message_task"
-    return (f"[{name} {how}. This is information for you, not the person's words; it needs no reply to the "
-            f"task unless it asked for one.]\n{body['report']}")
+    how = f"stopped: {body['failed']}" if body.get("failed") else "reported"
+    return (f"[{name} {how}. This is information for you, not the person's words. If it asked you something, "
+            f"answer with message_task; if its work is done, close it with end_task.]\n{body['report']}")
 
 
 def summary_note(summary):
@@ -207,18 +204,17 @@ def tokens(msgs):
     return total // CHARS_PER_TOKEN
 
 
-def transcript(nodes, cap=TRANSCRIPT_CAP):
-    """The nodes as plain text for a summary request, one entry per message (context notes left out),
-    each cut to cap characters (its start and end kept)."""
-    lines = []
-    for m in messages([n for n in nodes if n["kind"] != "ContextNoted"]):
-        text = str(m["content"] or "")
-        if m.get("tool_calls"):
-            text += " [calls: " + json.dumps(m["tool_calls"], ensure_ascii=False) + "]"
+def cut(nodes, cap=MESSAGE_CAP):
+    """The messages for the older part of a conversation, as a summary request carries them when the chat's
+    whole request would not fit: no files, and each message cut to cap characters (its start and end kept)."""
+    out = []
+    for m in messages(nodes):
+        m = {k: v for k, v in m.items() if k != "attachments"}
+        text = str(m.get("content") or "")
         if len(text) > cap:
-            text = text[: cap * 3 // 4] + f"\n... [{len(text) - cap} characters left out] ...\n" + text[-cap // 4:]
-        lines.append(f"{m['role']}: {text}")
-    return lines
+            m["content"] = text[: cap * 3 // 4] + f"\n... [{len(text) - cap} characters left out] ...\n" + text[-cap // 4:]
+        out.append(m)
+    return out
 
 
 # --- compaction ----------------------------------------------------------------------------------

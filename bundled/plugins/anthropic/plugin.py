@@ -24,7 +24,7 @@ class Anthropic(Plugin):
     settings = {
         "secret_api_key": {"type": "string", "writeOnly": True, "default": "", "description": "Your Anthropic API key."},
         "base_url": {"type": "string", "default": "https://api.anthropic.com", "description": "Where the Anthropic API lives."},
-        "max_output_tokens": {"type": "integer", "default": 8192, "description": "max_tokens for a reply when the profile sets none."},
+        "max_output_tokens": {"type": "integer", "default": 32000, "description": "max_tokens for a reply when the profile sets none (thinking counts in it)."},
         "timeout": {"type": "integer", "default": 120, "description": "Seconds to wait for a reply to start, and between streamed lines."},
     }
 
@@ -60,7 +60,7 @@ class Anthropic(Plugin):
         if not isinstance(request, dict) or not isinstance(request.get("messages"), list):
             raise sdk.Failed("request must be {model, messages, tools, params}", "bad_request")
         url = self._base(sdk, request.get("base_url") or "") + "/v1/messages"
-        body = build_body(request, int(self._number(sdk, "max_output_tokens", 8192)))
+        body = build_body(request, int(self._number(sdk, "max_output_tokens", 32000)))
         reader = Reader(str(request.get("model") or ""))
         status, rest, retry_after = 0, [], ""
         try:

@@ -33,11 +33,7 @@ class Code(Plugin):
         self.lock = Lock()
         self.states = {}                 # conversation -> the state dict, as the last run left it
 
-    @capability("code", kind="tool", label="run Python code",
-                prompt="run_python is your most general tool: for anything that takes more than one step "
-                       "(reading several files, counting, comparing, calling tools in a loop, checking your "
-                       "work), write a few lines of Python instead of many tool calls. `sdk` is in scope; "
-                       "print what you want to see; keep what you need next time in the dict `state`.")
+    @capability("code", kind="tool", label="run Python code")
     def run_python(self, sdk, code: str, timeout: int = 0) -> dict:
         """Run Python code with the Second Brain SDK and return what it printed and its last value.
 

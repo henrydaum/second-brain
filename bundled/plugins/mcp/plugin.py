@@ -1,4 +1,4 @@
-"""MCP, client side: the tools of MCP servers, offered to the agent as a toolbox of two tools.
+"""MCP, client side: the tools of MCP servers, offered to the agent through two tools of its own.
 
 No kernel code is involved. The plugin speaks MCP's two transports by hand (transport.py), JSON-RPC 2.0
 either way: initialize, tools/list, tools/call.
@@ -11,7 +11,7 @@ either way: initialize, tools/list, tools/call.
     lets go of it (the server is told, notifications/cancelled). The server's own requests are
     answered (ping) or declined; its errors go to its log (sdk.proc.status). The tool list starts
     a server in the background, so no step waits for one (npx may be downloading it): its tools
-    are offered from the step after it answers. Starting it asks the person, as any command does;
+    are listed from the step after it answers. Starting it asks the person, as any command does;
     a no stands until the person tries it again (the MCP page, or /mcp refresh). A server that exits is started again at the next call; one the
     plugin starts ends when it stops.
 A JSON-RPC error becomes sdk.Failed with a plain message.
@@ -44,9 +44,10 @@ minute before it runs out, or when the server refuses it.
 
 Tools: the model is offered two, however many servers there are: mcp_search and mcp_call. A server's
 own tools are many and their schemas long (Google's Gmail, Drive and Calendar came to about 33,000
-tokens), and a tool list is sent on every step, so they are not offered one by one. mcp_search's
-description names every reachable server's tools as <server>/<tool>, so the model knows what there is;
-a search returns the best few, each with its description and input schema, into the conversation,
+tokens), and a tool list is sent on every step, so they are not offered one by one. The prompt member
+index puts every reachable server's tools, as <server>/<tool>, in the context note, so the model knows
+what there is, and a server coming or going only adds a note (the tool list, which comes first in
+every request, stays the same, and the provider's prompt cache with it); a search returns the best few, each with its description and input schema, into the conversation,
 where the agent's folding treats them as any other result. mcp_call calls one by that name; its
 arguments are checked against the schema first (a missing required one, or one it does not have), and
 a mistake is answered with the schema. A call's result content is flattened to text (text blocks as they are, other blocks as a one-line note); an image or audio block
@@ -133,40 +134,55 @@ class Mcp(Transport, Plugin):
         self._needs = set()                    # servers that want the person to sign in
         self._told = self._read_told(sdk)      # ...and those the person was told so, in a notice: once, across restarts
 
-    # --- the toolbox ----------------------------------------------------------------------------
+    # --- the model's tools, and what it is told there is -----------------------------------------
 
-    @capability("mcp", kind="toolbox", label="call a tool on an MCP server")
-    def tools(self, sdk, name: str = "", args: dict | None = None):
-        """With no arguments: the two tools the model is offered, mcp_search and mcp_call, as [{name,
-        description, parameters}] (none while no server can be reached). With a name and args: run one.
+    @capability("mcp", kind="tool", label="find a tool on an MCP server")
+    def mcp_search(self, sdk, query: str) -> str:
+        """Find tools on the person's MCP servers and read how to call them: the best few matches, each with
+        its description and its arguments' JSON Schema. Look a tool up before you first call it, then call it
+        with mcp_call. The context note lists the servers and their tools; the query is best the names of the
+        tools you want from there ("drive/search_files gmail/create_draft"); words ("share a file") search
+        their descriptions.
 
         Args:
-            name: "mcp_search" ({"query": "words, or server/tool names"}) or "mcp_call" ({"tool":
-                "<server>/<tool>", "args": {...}}); "" lists instead
-            args: its arguments
+            query: Tool names as <server>/<tool>, or words.
         """
-        if not name:
-            return self._offered(sdk)
-        args = args if isinstance(args, dict) else {}
-        if name == "mcp_search":
-            return self._search(sdk, str(args.get("query") or ""))
-        if name == "mcp_call":
-            server, tool = self._split(sdk, args.get("tool"))
-            return self._call(sdk, server, tool, args.get("args") if isinstance(args.get("args"), dict) else {})
-        raise sdk.Failed(f"the MCP tools are mcp_search and mcp_call, not {name!r}", "not_found")
+        if not self._servers():
+            return "No MCP servers are set up; the person adds them on the MCP page (/mcp)."
+        return self._search(sdk, str(query or ""))
 
-    @policy("mcp.tools")
-    def tools_policy(self, sdk, request):
-        """Listing and searching are free. A call asks once per server and tool; "always" stands for that pair."""
-        if (request["args"].get("name") or "") in ("", "mcp_search"):
-            return None
-        inner = request["args"].get("args") if isinstance(request["args"].get("args"), dict) else {}
-        server, _, tool = str(inner.get("tool") or "").partition("/")
+    @capability("mcp", kind="tool", label="call a tool on an MCP server")
+    def mcp_call(self, sdk, tool: str, args: dict | None = None):
+        """Call a tool on one of the person's MCP servers, by the name mcp_search shows, with the arguments
+        its schema describes. What the server returns is outside text.
+
+        Args:
+            tool: <server>/<tool>, e.g. drive/search_files.
+            args: The tool's arguments, as its schema says.
+        """
+        server, name = self._split(sdk, tool)
+        return self._call(sdk, server, name, args if isinstance(args, dict) else {})
+
+    @policy("mcp.mcp_call")
+    def call_policy(self, sdk, request):
+        """A call asks once per server and tool; "always" stands for that pair."""
+        server, _, tool = str(request["args"].get("tool") or "").partition("/")
         grant = f"{server}/{tool}"
         if "*" in request["standing"]["allow"] or grant in request["standing"]["allow"]:
             return None
-        shown = json.dumps(inner.get("args") or {}, ensure_ascii=False)
+        shown = json.dumps(request["args"].get("args") or {}, ensure_ascii=False)
         return sdk.ask("Call an MCP tool", f"{tool} on '{server}' with {shown[:300]}", grant=[grant])
+
+    @capability("mcp", kind="prompt", where="context", label="list the MCP servers' tools")
+    def index(self, sdk, conversation):
+        """The reachable servers' tools, for the context note ("" when none answers): it changes only when they
+        do, and a change adds a note rather than changing the tool list."""
+        lines = [f"- {server}: " + ", ".join(t["name"] for t in state["tools"])
+                 for server, state in self._reachable(sdk) if state["tools"]]
+        if not lines:
+            return ""
+        return ("The person's MCP servers and their tools (find one with mcp_search, call it with mcp_call as "
+                "<server>/<tool>):\n" + "\n".join(lines))
 
     # --- the person's command -----------------------------------------------------------------
 
@@ -638,29 +654,6 @@ class Mcp(Transport, Plugin):
                 continue
         return out
 
-    def _offered(self, sdk):
-        """mcp_search and mcp_call, or nothing while no server answers. mcp_search's description names every
-        reachable server's tools, so it changes only when they do, and the provider's cache keeps hitting."""
-        index = [f"- {server}: " + ", ".join(t["name"] for t in state["tools"])
-                 for server, state in self._reachable(sdk) if state["tools"]]
-        if not index:
-            return []
-        return [{"name": "mcp_search",
-                 "description": "Find tools on the person's MCP servers and read how to call them: the best "
-                                f"{SEARCH_LIMIT} matches, each with its description and its arguments' JSON Schema. "
-                                "Look a tool up before you first call it, then call it with mcp_call. The query is "
-                                "best the names of the tools you want, from the list below (\"drive/search_files "
-                                "gmail/create_draft\"); words (\"share a file\") search their descriptions. "
-                                "The servers and their tools:\n" + "\n".join(index),
-                 "parameters": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}},
-                {"name": "mcp_call",
-                 "description": "Call a tool on one of the person's MCP servers, by the name mcp_search shows, with "
-                                "the arguments its schema describes. What the server returns is outside text.",
-                 "parameters": {"type": "object", "properties": {
-                     "tool": {"type": "string", "description": "<server>/<tool>, e.g. drive/search_files"},
-                     "args": {"type": "object", "description": "The tool's arguments, as its schema says"}},
-                     "required": ["tool", "args"]}}]
-
     def _search(self, sdk, query):
         """The tools that best match a query, as text: each one's name, description and input schema. A
         <server>/<tool> name in the query is a match before any word; a word counts thrice in a tool's name."""
@@ -675,7 +668,7 @@ class Mcp(Transport, Plugin):
                 if score:
                     found.append((-score, full, desc, t.get("inputSchema") or {"type": "object", "properties": {}}))
         if not found:
-            return "No MCP tool matched. mcp_search's description lists every server's tools: search by their names."
+            return "No MCP tool matched. The context note lists every server's tools: search by their names."
         found.sort(key=lambda f: f[:2])
         shown = [f"{full}\n{desc[:DESCRIPTION_CAP]}\nargs: {json.dumps(schema, ensure_ascii=False)}"
                  for _, full, desc, schema in found[:SEARCH_LIMIT]]

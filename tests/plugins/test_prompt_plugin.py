@@ -15,7 +15,7 @@ from kernel.dispatch import Dispatcher
 from kernel.lifecycle import Lifecycle
 from kernel.security import Chain
 
-# Drives turns and offers prompt members of both kinds.
+# Starts conversations and offers prompt members of both kinds.
 DRIVER = '''
     from kernel import Plugin, capability
 
@@ -31,10 +31,6 @@ DRIVER = '''
             c = sdk.conversations.create(title)
             sdk.conversations.act(c, "UserSaid", {"text": text})
             return c
-
-        @capability("driver")
-        def run(self, sdk, conversation):
-            return list(sdk.agent.turn(conversation))
 
         @capability("driver")
         def set_mood(self, sdk, mood):
@@ -65,41 +61,6 @@ DRIVER = '''
             return "MISPLACED"
 '''
 
-# Two tool plugins whose prompt keywords must come out sorted by tool name and de-duplicated.
-ZULU = '''
-    from kernel import Plugin, capability
-
-    class Zulu(Plugin):
-        name = "zulu"
-
-        @capability("zulu", kind="tool", prompt="KEYWORD-ZULU: last by name.")
-        def ping(self, sdk):
-            """Answer pong."""
-            return "pong"
-
-        @capability("zulu", kind="tool", prompt="KEYWORD-ALPHA: first by name.")
-        def echo(self, sdk, text: str):
-            """Echo.
-
-            Args:
-                text: What to echo.
-            """
-            return text
-'''
-
-ALPHA = '''
-    from kernel import Plugin, capability
-
-    class Alpha(Plugin):
-        name = "alpha"
-
-        @capability("alpha", kind="tool", prompt="KEYWORD-ALPHA: first by name.")
-        def look(self, sdk):
-            """Look around."""
-            return "nothing here"
-'''
-
-
 def put(name, text):
     folder = paths.WORKSPACE.path / "plugins"
     folder.mkdir(parents=True, exist_ok=True)
@@ -114,8 +75,6 @@ def start(tmp_path, monkeypatch, settings=None):
     monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
     store.write("settings", {"kernel.approval_mode": "yolo", "agent.max_steps": 4, **(settings or {})})
     put("driver", DRIVER)
-    put("zulu", ZULU)
-    put("alpha", ALPHA)
     (paths.WORKSPACE.path / "hello.txt").write_text("hi\n")
     d = Dispatcher()
     life = Lifecycle(d)
@@ -159,9 +118,8 @@ def test_build_gives_a_stable_system_and_the_facts_as_context(life):
     assert today.strftime("%A") not in system and str(today.year) not in system  # nothing that changes per day
     context = first["context"].splitlines()
     assert context[0] == "Mood: calm"                                           # members first, then the plugin's facts
-    assert context[-3] == f"Today: {today:%A} {today.day} {today:%B} {today.year}"
-    assert context[-2].startswith("Approval mode: yolo")
-    assert context[-1] == "Conversation title: Weekend plans"
+    assert context[-2] == f"Today: {today:%A} {today.day} {today:%B} {today.year}"
+    assert context[-1].startswith("Approval mode: yolo")
     indexes = ("Memory: you have no notes", "Skills you can use")              # the notes and skills change: not here
     assert not any(i in system for i in indexes) and all(i in first["context"] for i in indexes)
     assert not any("broken" in line for line in context)                        # the broken member left nothing
@@ -171,11 +129,6 @@ def test_build_gives_a_stable_system_and_the_facts_as_context(life):
     assert states["prompt"] == "active" and states["driver"] == "active", states
     kind = {k["name"]: k for k in call(life, "kinds.defined")}["prompt"]
     assert kind["definer"] == "prompt" and kind["meta"] == {"where": "system", "order": 500}
-    # tool prompt keywords are sorted by tool name and said once
-    system = call(life, "prompt.build", call(life, "driver.say", "say hi"))["system"]
-    assert system.count("KEYWORD-ALPHA") == 1                                   # alpha.look and zulu.echo share it
-    assert system.index("KEYWORD-ALPHA") < system.index("KEYWORD-ZULU")         # alpha.look < zulu.ping
-    assert system.index("KEYWORD-ZULU") < system.index("SYSTEM-A")              # tools before prompt members
 
 
 def test_the_system_text_setting_replaces_system_md(tmp_path, logfile, monkeypatch):
@@ -187,9 +140,6 @@ def test_the_system_text_setting_replaces_system_md(tmp_path, logfile, monkeypat
     finally:
         life.stop()
         d.close()
-
-
-# --- the agent: one system text, a note only when the facts change ---------------------------------
 
 
 # --- reasoning ------------------------------------------------------------------------------------
@@ -207,3 +157,6 @@ def test_reasoning_is_kept_but_never_sent_back():
     assert compose.last_context([noted, said]) == "Today: Monday" and compose.last_context([said]) == ""
     replayed = {"kind": "ModelSaid", "body": {"text": "", "tool_calls": [], "reasoning": "secret", "replay": [{"sig": "x"}]}}
     assert compose.messages([replayed]) == [{"role": "assistant", "content": "", "replay": [{"sig": "x"}]}]
+    summary = {"kind": "Compacted", "at": 5, "body": {"summary": "s", "covers": ["a", "b"]}}
+    kept = compose.messages([summary, dict(replayed, at=4)])            # said before the summary: its thinking stays out
+    assert kept[1] == {"role": "assistant", "content": ""}

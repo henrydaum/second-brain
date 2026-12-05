@@ -373,7 +373,7 @@ Things to know about this harness:
   Models page); each chat picks one, and new chats start on the default
   (none is set up at first; the first one added is the default until another
   is chosen); the tokens the models used are on the Token usage page (`/llm/usage`),
-  and `sdk.llm.usage()` gives a conversation's since its latest compaction. They see every tool you are offered at `/agent/tools`, and every
+  and `sdk.llm.usage()` gives a conversation's. They see every tool you are offered at `/agent/tools`, and every
   skill at `/skills`.
 - **Skills.** A skill is a folder `<name>/` with a `SKILL.md` (a
   `description:` first line, then the procedure); the context note lists
@@ -382,31 +382,29 @@ Things to know about this harness:
   its own (the http plugin's `write-a-page`), which counts while the plugin
   runs and is read where it is. Saving a skill under a plugin's skill's name
   writes your copy, which is used instead.
-- **Tasks.** `start_task(title, prompt, fork=True, steps=[])` hands a piece
+- **Tasks.** `start_task(title, prompt, fork=True)` hands a piece
   of work to a helper that works in the background; it returns at once.
   Start several in one step for independent pieces (six may run at once).
   The main chat and side chats start tasks; a task cannot. A forked task
   starts knowing the conversation as it stood before this turn (and reads
   its cached prefix cheaply); `fork=False` starts it from its brief alone.
-  `steps` is its plan: it keeps it with `todo` like you keep yours, adding
-  steps as it goes, and `finish_task` is refused while a step is not done.
-  A task is running, paused or stopped. It pauses by ending its turn (no
+  A task is running, paused or stopped. It reports by ending its turn (no
   tool needed): what it said last comes back to you as a report, and you are
   woken to read it, even if your own turn ended meanwhile. A report is
-  information, not the person's words, and needs no answer. Answer a task's
-  question, or give it more, with `message_task` (a running task reads it at
-  its next step; a paused or stopped one starts again); stop it for good
-  with `end_task`. A task stops itself with `finish_task(report)`.
-  `list_tasks` shows each one's state, plan and what it is doing or said
-  last. Tasks have your permissions; the setting `subagents.lockdown` runs
+  information, not the person's words. Answer a task's question, or give it
+  more, with `message_task` (a running task reads it at its next step; a
+  paused or stopped one starts again); close it with `end_task` once its
+  work is done. `list_tasks` shows each one's state, its `todo` plan while
+  it runs, and what it is doing or said last. Tasks have your permissions; the setting `subagents.lockdown` runs
   them in lockdown instead (anything that would ask is refused). The person
   can open a task and talk with it in their own time: those turns are theirs,
-  and their answers stay in the task, even a `finish_task` report (so a
-  later report may mention things you were never told). They can also stop
-  its turn (nothing comes back to you), mark it done or not done (done is
-  stopped; a message opens it again), or make it a side chat of its own. The setting `subagents.max_rounds` caps how many
-  times one task may report back before you must ask the person (0, the
-  default, for no cap).
+  and their answers stay in the task (so a later report may mention things
+  you were never told); words they add while a turn you asked for runs join
+  that turn, whose answer still comes to you. They can also stop it (it is
+  closed, and nothing comes back to you), mark it done or not done (done is
+  stopped; a message opens it again), or make it a side chat of its own.
+  After five reports from one task since the person last spoke,
+  `message_task` refuses it: tell the person where it stands.
 - **Scheduled tasks.** `schedule(prompt, when, title)` (the `timekeeper`
   plugin) starts a fresh task under the main chat at those times ("every day
   at 08:00"; turn the person's words, "tomorrow at noon", into one of its
@@ -499,7 +497,7 @@ The full reference, with every parameter, is **docs/SDK.md**. In short:
 | `sdk.dialog` | ask, approve, check | ask the person something: `ask(title, body, schema={"type": "string"})`, the schema as a setting's (§8) → the answer, or None if they closed it; it waits until answered, with no time limit; `approve(reason)` → True/False, answered as the approval mode says; `check(dialog, answer)` (for a front end) → "" if it fits, else what is wrong |
 | `sdk.app` | shutdown, restart | always asks |
 | any plugin's capability | `sdk.<capability>.<method>(...)` | `sdk.available()` lists what can be called right now |
-| an MCP server's tools | `mcp_search`, `mcp_call` | the bundled `mcp` plugin offers the tools of the servers in `mcp.servers` (over HTTP, or a program it starts) through two tools, so a server's many tools cost nothing until you need one. `mcp_search`'s description lists every server's tools as `<server>/<tool>`; search by those names (or by words) to read a tool's description and arguments, then call it with `mcp_call` (`{"tool": "drive/search_files", "args": {...}}`). Wrong arguments are refused with the tool's schema. Each server/tool pair asks the person once. A server may also ask the person to confirm a sensitive action while the call runs (Google's do, before sending mail, for example); if they say no, the server is told so and its result says what it did. A server that needs the person to sign in offers no tools, or refuses their calls, until they do; the person sets servers up and signs in on the MCP page (`/mcp`), and is sent a notice when one needs it. They are for the model to call, not for plugin code; a plugin calls one through `sdk.kinds.call("toolbox", "mcp.tools", {"name": "mcp_call", "args": {"tool": "<server>/<tool>", "args": {...}}})` |
+| an MCP server's tools | `mcp_search`, `mcp_call` | the bundled `mcp` plugin offers the tools of the servers in `mcp.servers` (over HTTP, or a program it starts) through two tools, so a server's many tools cost nothing until you need one. Your context note lists every reachable server's tools as `<server>/<tool>`; search by those names (or by words) to read a tool's description and arguments, then call it with `mcp_call` (`{"tool": "drive/search_files", "args": {...}}`). Wrong arguments are refused with the tool's schema. Each server/tool pair asks the person once. A server may also ask the person to confirm a sensitive action while the call runs (Google's do, before sending mail, for example); if they say no, the server is told so and its result says what it did. A server that needs the person to sign in offers no tools, or refuses their calls, until they do; the person sets servers up and signs in on the MCP page (`/mcp`), and is sent a notice when one needs it. They are for the model to call, not for plugin code; a plugin calls one through `sdk.kinds.call("tool", "mcp.mcp_call", {"tool": "<server>/<tool>", "args": {...}})` |
 
 Write every call out in full, `sdk.fs.read(...)`. Don't keep `sdk.fs` in a
 variable or build method names at run time: the kernel reads your code to see

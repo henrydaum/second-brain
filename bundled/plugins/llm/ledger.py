@@ -5,8 +5,7 @@ of the input read from the provider's cache), output (reasoning included) and ca
 which only some providers count, Anthropic among them). A backend that says nothing is guessed at four characters a
 token, and the row is marked estimated. A call cut off before its end (a stop, a failure) is not counted.
 
-A conversation's count starts again at its latest compaction (the Compacted node the agent appends, heard by the
-plugin's observer); a compaction taken back with undo is not noticed, so its count stays started again.
+It also keeps what "out of context" errors taught: the most tokens a model reads, when it said so (limits).
 """
 
 import json
@@ -19,10 +18,12 @@ CREATE TABLE IF NOT EXISTS llm_usage (
     cache_write INTEGER NOT NULL, estimated INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS llm_usage_by_conversation ON llm_usage (conversation, at);
 CREATE INDEX IF NOT EXISTS llm_usage_by_time ON llm_usage (at);
-CREATE TABLE IF NOT EXISTS llm_compactions (conversation TEXT PRIMARY KEY, at REAL NOT NULL)
+CREATE TABLE IF NOT EXISTS llm_limits (
+    backend TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, tokens INTEGER NOT NULL,
+    PRIMARY KEY (backend, provider, model))
 """
 DROP = ("DROP INDEX IF EXISTS llm_usage_by_conversation; DROP INDEX IF EXISTS llm_usage_by_time; "
-        "DROP TABLE IF EXISTS llm_usage; DROP TABLE IF EXISTS llm_compactions")
+        "DROP TABLE IF EXISTS llm_usage; DROP TABLE IF EXISTS llm_limits")
 
 COUNTS = ("input", "cached", "output", "cache_write")
 SUMS = "COUNT(*) AS calls, " + ", ".join(f"COALESCE(SUM({c}), 0) AS {c}" for c in COUNTS) + \
@@ -44,11 +45,8 @@ def counts(done, messages, tools):
     if row["input"] or row["output"]:
         row["cached"] = min(row["cached"], row["input"])
         return row
-    sent = sum(len(m.get("content") if isinstance(m.get("content"), str) else json.dumps(m.get("content"), default=str))
-               + len(json.dumps(m.get("tool_calls") or "", default=str)) for m in messages)
-    sent += len(json.dumps(tools, default=str)) if tools else 0
     said = len(done.get("text") or "") + len(done.get("reasoning") or "") + len(json.dumps(done.get("tool_calls") or ""))
-    return {"input": sent // CHARS_PER_TOKEN, "cached": 0, "output": said // CHARS_PER_TOKEN, "cache_write": 0,
+    return {"input": guess(messages, tools), "cached": 0, "output": said // CHARS_PER_TOKEN, "cache_write": 0,
             "estimated": 1}
 
 
@@ -60,10 +58,25 @@ def record(sdk, row):
                   row["input"], row["cached"], row["output"], row["cache_write"], row["estimated"]])
 
 
-def compacted(sdk, conversation):
-    """Start a conversation's count again from now."""
-    sdk.db.write("INSERT INTO llm_compactions (conversation, at) VALUES (?, ?) "
-                 "ON CONFLICT (conversation) DO UPDATE SET at = excluded.at", [conversation, time.time()])
+def limit(sdk, backend, provider, model):
+    """The most tokens a model reads, as an "out of context" error taught; 0 when none has."""
+    rows = sdk.db.query("SELECT tokens FROM llm_limits WHERE backend = ? AND provider = ? AND model = ?",
+                        [backend, provider, model])
+    return int(rows[0]["tokens"]) if rows else 0
+
+
+def learned(sdk, backend, provider, model, tokens):
+    """Keep what an "out of context" error taught: the least figure wins."""
+    sdk.db.write("INSERT INTO llm_limits (backend, provider, model, tokens) VALUES (?, ?, ?, ?) "
+                 "ON CONFLICT (backend, provider, model) DO UPDATE SET tokens = MIN(tokens, excluded.tokens)",
+                 [backend, provider, model, int(tokens)])
+
+
+def guess(messages, tools):
+    """About how many tokens the messages and tools are: characters over four (files left out)."""
+    sent = sum(len(m.get("content") if isinstance(m.get("content"), str) else json.dumps(m.get("content"), default=str))
+               + len(json.dumps(m.get("tool_calls") or "", default=str)) for m in messages)
+    return (sent + (len(json.dumps(tools, default=str)) if tools else 0)) // CHARS_PER_TOKEN
 
 
 def _totals(row):
@@ -73,14 +86,12 @@ def _totals(row):
 
 
 def conversation(sdk, conversation):
-    """A conversation's sums since its latest compaction, and its latest call."""
-    since = sdk.db.query("SELECT at FROM llm_compactions WHERE conversation = ?", [conversation])
-    since = float(since[0]["at"]) if since else 0.0
-    sums = sdk.db.query(f"SELECT {SUMS} FROM llm_usage WHERE conversation = ? AND at > ?", [conversation, since])
-    last = sdk.db.query("SELECT model, profile, input, output FROM llm_usage WHERE conversation = ? AND at > ? "
-                        "ORDER BY at DESC LIMIT 1", [conversation, since])
+    """A conversation's sums, and its latest call."""
+    sums = sdk.db.query(f"SELECT {SUMS} FROM llm_usage WHERE conversation = ?", [conversation])
+    last = sdk.db.query("SELECT model, profile, input, output FROM llm_usage WHERE conversation = ? "
+                        "ORDER BY at DESC LIMIT 1", [conversation])
     last = last[0] if last else {}
-    return {"conversation": conversation, "since": since, **_totals(sums[0] if sums else {}),
+    return {"conversation": conversation, **_totals(sums[0] if sums else {}),
             "context": int(last.get("input") or 0) + int(last.get("output") or 0),
             "model": last.get("model") or "", "profile": last.get("profile") or ""}
 

@@ -66,6 +66,8 @@ def check_messages(messages):
 MEDIA = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
          ".webp": "image/webp", ".pdf": "application/pdf", ".wav": "audio/wav", ".mp3": "audio/mpeg"}
 SHOWN_MOST = 20                        # files shown in one request at most, the newest
+SHOWN_STEP = 10                        # ...and the oldest stop being shown this many at a time, so the request's
+                                       # start (the provider's prompt cache) changes once in that many new files
 SHOWN_BYTES = 10 * 1024 * 1024         # their bytes together at most: as base64 the request still fits one message
                                        # to a backend in its own box (16 MB), and each file one read_bytes
 IMAGE_BYTES = 3_750_000                # one image at most: 5 MB as base64, what the providers take
@@ -75,8 +77,8 @@ def inline(messages, size_of, read, shown=True):
     """The messages with each one's "attachments" paths turned into the files the model is shown.
 
     A file of a kind in MEDIA becomes {"name", "media_type", "data" (base64)}, the newest first, up to SHOWN_MOST
-    files and SHOWN_BYTES in all; one past a limit, or gone, or every one when not shown (a model that takes no
-    files), is left out with a note in its message's text. Other files (a text file, a spilled result) are only
+    files and SHOWN_BYTES in all; past SHOWN_MOST, the oldest are left out SHOWN_STEP at a time. One left out, or
+    gone, or every one when not shown (a model that takes no files), gets a note in its message's text instead. Other files (a text file, a spilled result) are only
     named in the text already, and are dropped without a note.
 
     Args:
@@ -88,25 +90,36 @@ def inline(messages, size_of, read, shown=True):
     Returns:
         New message dicts; "attachments" is kept only where files are shown.
     """
-    out, count, total = [dict(m) for m in messages], 0, 0
+    def media_of(path):
+        name = path.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+        return name, MEDIA.get("." + name.rsplit(".", 1)[-1].lower()) if "." in name else None
+
+    sizes = {}
+    for m in messages:                                   # each file that could be shown, oldest first
+        for path in m.get("attachments") or []:
+            if shown and media_of(path)[1] and path not in sizes:
+                sizes[path] = size_of(path)
+    fit = [p for p, n in sizes.items() if n is not None and n <= (IMAGE_BYTES if media_of(p)[1].startswith("image/")
+                                                                    else SHOWN_BYTES)]
+    old = set(fit[:max(0, -(-(len(fit) - SHOWN_MOST) // SHOWN_STEP) * SHOWN_STEP)])
+    out, total = [dict(m) for m in messages], 0
     for m in reversed(out):
         files, notes = [], []
         for path in m.pop("attachments", None) or []:
-            name = path.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
-            media = MEDIA.get("." + name.rsplit(".", 1)[-1].lower()) if "." in name else None
+            name, media = media_of(path)
             if not media:
                 continue
-            size = size_of(path) if shown else 0
+            size = sizes.get(path) if shown else 0
             cap = IMAGE_BYTES if media.startswith("image/") else SHOWN_BYTES
             why = ("the model in use takes no files" if not shown else "it is gone" if size is None
                    else f"it is too large ({size / 1e6:.1f} MB)" if size > cap
-                   else "more files are shown already" if count >= SHOWN_MOST or total + size > SHOWN_BYTES else "")
+                   else "more files are shown already" if path in old or total + size > SHOWN_BYTES else "")
             data = None if why else read(path)
             if data is None:
                 notes.append(f"[not shown to you: {name}; {why or 'it is gone'}]")
                 continue
             files.append({"name": name, "media_type": media, "data": base64.b64encode(data).decode("ascii")})
-            count, total = count + 1, total + size
+            total += size
         if files:
             m["attachments"] = files
         if notes:

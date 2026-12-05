@@ -21,7 +21,7 @@ from kernel import Failed
 
 WHEN = Path(__file__).resolve().parents[2] / "bundled" / "plugins" / "timekeeper" / "when.py"
 
-# A front end that records the notices it is sent, and drives turns the way the console does.
+# A front end that records the notices it is sent.
 DRIVER = '''
     from kernel import Plugin, capability
 
@@ -31,12 +31,6 @@ DRIVER = '''
 
         def on_load(self, sdk):
             self.shown = []
-
-        @capability("driver")
-        def ask(self, sdk, text):
-            c = sdk.conversations.create("")
-            sdk.conversations.act(c, "UserSaid", {"text": text})
-            return [e for e in sdk.agent.turn(c)]
 
         @capability("driver", kind="frontend")
         def show(self, sdk, event):

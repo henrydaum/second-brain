@@ -356,8 +356,8 @@ def test_anthropic_thinking_and_its_replay(life):
     assert [e["delta"] for e in events if e["type"] == "reasoning"] == ["Hmm, ", "yes."]
     assert events[-1]["reasoning"] == "Hmm, yes." and events[-1]["text"] == "hello from claude"
     body = SEEN[-1][2]
-    assert body["thinking"] == {"type": "enabled", "budget_tokens": 2048} and body["max_tokens"] > 2048
-    # signed thinking is replayed on the last assistant message only
+    assert body["thinking"] == {"type": "adaptive"} and body["output_config"] == {"effort": "low"}
+    # every assistant message's signed thinking goes back as it came, so the prefix stays the same
     first = call(life, "client.chat", user("think, then use a tool"), TOOLS, profile="claude_thinks")[-1]
     assert first["replay"] == {"anthropic_thinking": [{"type": "thinking", "thinking": "Hmm, yes.", "signature": "sig"}]}
     old = {"anthropic_thinking": [{"type": "thinking", "thinking": "old", "signature": "old-sig"}]}
@@ -368,11 +368,12 @@ def test_anthropic_thinking_and_its_replay(life):
         {"role": "tool", "tool_call_id": "toolu_1", "content": "file text"}]
     call(life, "client.chat", history, TOOLS, profile="claude_thinks")
     sent = SEEN[-1][2]["messages"]
-    assert sent[1]["content"] == [{"type": "text", "text": "earlier"}]                    # an older one is not sent
+    assert sent[1]["content"] == [{"type": "thinking", "thinking": "old", "signature": "old-sig"},
+                                  {"type": "text", "text": "earlier"}]
     assert sent[3]["content"][0] == {"type": "thinking", "thinking": "Hmm, yes.", "signature": "sig"}
     assert sent[3]["content"][1]["type"] == "tool_use"
-    call(life, "client.chat", history, TOOLS, profile="claude")                        # thinking off: nothing replayed
-    assert all(b["type"] != "thinking" for m in SEEN[-1][2]["messages"] for b in m["content"])
+    call(life, "client.chat", history, TOOLS, profile="claude")                        # no effort set: sent back too
+    assert "thinking" not in SEEN[-1][2] and SEEN[-1][2]["messages"][3]["content"][0]["type"] == "thinking"
     # openai_compat ignores replay
     history = user("hi") + [{"role": "assistant", "content": "yo", "replay": {"anthropic_thinking": []}},
                             {"role": "user", "content": "say ok"}]

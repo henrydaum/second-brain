@@ -6,7 +6,9 @@ answers as tool_result blocks in a user message, same-role neighbours merged, a 
 image and document blocks: a tool's images inside its tool_result, its PDFs after the answers)
 and marks two cache breakpoints: the system prompt (with the tools before it; kept an hour) and the
 last message's last block (five minutes), so the whole prefix is reused on the next step. The longer
-one comes first, as the API requires. A Reader turns the SSE
+one comes first, as the API requires. Every assistant message's signed thinking (its "replay") goes back
+as it came, so what was sent before is sent again byte for byte. A profile's reasoning_effort asks for
+adaptive thinking at that effort (output_config); without one the model thinks as it does by default. A Reader turns the SSE
 stream into the shared events:
 
     {"type": "text", "delta"}, {"type": "reasoning", "delta"},
@@ -19,7 +21,6 @@ import json
 EPHEMERAL = {"type": "ephemeral"}                    # the conversation's tail: 5 minutes, refreshed by every step
 LASTING = {"type": "ephemeral", "ttl": "1h"}         # tools + system, shared by every conversation: an hour, so a
                                                      # chat woken after a long task still finds them (2x to write, rarely)
-THINKING_BUDGET = {"low": 2048, "medium": 8192, "high": 24576}
 STOPS = {"end_turn": "end", "stop_sequence": "end", "tool_use": "tool_calls", "max_tokens": "max_tokens"}
 ERRORS = {"authentication_error": ("auth", False), "permission_error": ("auth", False),
           "rate_limit_error": ("rate_limited", True), "overloaded_error": ("unavailable", True),
@@ -27,23 +28,19 @@ ERRORS = {"authentication_error": ("auth", False), "permission_error": ("auth", 
           "not_found_error": ("bad_request", False), "request_too_large": ("context_limit", False)}
 
 
-def to_anthropic(messages, replay=False):
+def to_anthropic(messages):
     """Split the router's messages into Anthropic's system text and message list.
 
     Args:
         messages: [{"role": "system"|"user"|"assistant"|"tool", "content", "tool_calls"?, "tool_call_id"?,
             "replay"?, "attachments"?: [{"name", "media_type", "data"}]}].
-        replay: Whether to send back the signed thinking blocks of the LAST assistant message
-            (its "replay", as this backend's "done" gave it): the API needs them when thinking
-            is on and a tool loop goes on. Older ones are never sent.
 
     Returns:
         (system, messages): the system messages' text joined, and the rest as
         [{"role": "user"|"assistant", "content": [blocks]}] with same-role neighbours merged.
     """
     system, out = [], []
-    last_said = max((i for i, m in enumerate(messages) if m["role"] == "assistant"), default=-1)
-    for i, m in enumerate(messages):
+    for m in messages:
         role, text = m["role"], m.get("content") or ""
         if role == "system":
             if text:
@@ -66,7 +63,7 @@ def to_anthropic(messages, replay=False):
             blocks.extend(after)
         else:
             blocks.extend(shown)
-            kept = m.get("replay") if replay and i == last_said and isinstance(m.get("replay"), dict) else {}
+            kept = m.get("replay") if isinstance(m.get("replay"), dict) else {}        # signed thinking, as it came
             blocks.extend(dict(b) for b in kept.get("anthropic_thinking") or [] if isinstance(b, dict))
             if text:
                 blocks.append({"type": "text", "text": text})
@@ -92,7 +89,7 @@ def to_anthropic(messages, replay=False):
     return "\n\n".join(system), out
 
 
-def build_body(request, default_max_tokens=8192):
+def build_body(request, default_max_tokens=32000):
     """The JSON body of one streamed Messages request, with two cache breakpoints.
 
     Args:
@@ -103,8 +100,7 @@ def build_body(request, default_max_tokens=8192):
         The body dict.
     """
     params = request.get("params") or {}
-    budget = THINKING_BUDGET.get(params.get("reasoning_effort") or "")
-    system, messages = to_anthropic(request.get("messages") or [], replay=bool(budget))
+    system, messages = to_anthropic(request.get("messages") or [])
     if messages:
         last = messages[-1]["content"][-1]
         last["cache_control"] = dict(EPHEMERAL)
@@ -116,14 +112,12 @@ def build_body(request, default_max_tokens=8192):
     if tools:
         body["tools"] = [{"name": t["name"], "description": t.get("description", ""),
                           "input_schema": t.get("parameters") or {"type": "object", "properties": {}}} for t in tools]
-    if budget:
-        body["thinking"] = {"type": "enabled", "budget_tokens": budget}
-        if body["max_tokens"] <= budget:
-            body["max_tokens"] = budget + default_max_tokens
-    else:                                       # thinking allows neither temperature nor top_p
-        for key in ("temperature", "top_p"):
-            if params.get(key) is not None:
-                body[key] = params[key]
+    if params.get("reasoning_effort"):
+        body["thinking"] = {"type": "adaptive"}
+        body["output_config"] = {"effort": params["reasoning_effort"]}
+    for key in ("temperature", "top_p"):        # current models refuse both: sent only when the profile sets them
+        if params.get(key) is not None:
+            body[key] = params[key]
     stop = params.get("stop")
     if stop:
         body["stop_sequences"] = [stop] if isinstance(stop, str) else list(stop)

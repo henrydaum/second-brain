@@ -662,7 +662,7 @@ function Report({ item, onTask, link }) {
       <${Markdown} text=${item.text} link=${link} />
     </div>`;
   }
-  const what = item.failed ? `stopped (${item.failed})` : item.final ? "finished" : "sent back";
+  const what = item.failed ? `stopped (${item.failed})` : "sent back";
   return html`<button type="button" class="line task-line" onClick=${open} title=${item.text.slice(0, 600)}>
     <span class="glyph">${"<-"}</span> task ${item.number || ""} ${what}: <b>${item.title}</b>
   </button>`;

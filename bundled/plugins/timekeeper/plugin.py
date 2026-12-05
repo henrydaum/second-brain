@@ -8,8 +8,7 @@ report lands in the main chat for the person, quietly: it wakes no one, the main
 Nobody is there while a job's task runs, so this plugin declares lockdown = True: it is in the chain of the
 task's first turn, and whatever that would need approval for is refused, never asked (what the person has
 always allowed still runs). Jobs live in the table timekeeper_jobs (created on install, dropped on
-uninstall); a job's conversation is its latest run's task, and every run's task carries the job's id as
-meta "job". The agent and its tasks schedule, change (reschedule) and remove jobs; a page pauses them, runs one
+uninstall); every run's task carries the job's id as meta "job", and the newest is the job's latest run. The agent and its tasks schedule, change (reschedule) and remove jobs; a page pauses them, runs one
 at once (run_now: a one-time job run so has had its run) and removes them. Times are the computer's local time;
 when.py reads schedules. Each run's task is told which job it is and whether the person started it by hand.
 
@@ -35,11 +34,11 @@ RUNS = 10                                        # a job's latest runs jobs_list
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS timekeeper_jobs (
     id INTEGER PRIMARY KEY, title TEXT NOT NULL, prompt TEXT NOT NULL, schedule TEXT NOT NULL,
-    rule TEXT NOT NULL, next_run REAL, conversation TEXT, enabled INTEGER NOT NULL DEFAULT 1,
+    rule TEXT NOT NULL, next_run REAL, enabled INTEGER NOT NULL DEFAULT 1,
     last_run REAL, created REAL NOT NULL)
 """
 DROP = "DROP TABLE IF EXISTS timekeeper_jobs"
-COLUMNS = "id, title, prompt, schedule, rule, next_run, conversation, enabled, last_run, created"
+COLUMNS = "id, title, prompt, schedule, rule, next_run, enabled, last_run, created"
 
 
 class Timekeeper(Plugin):
@@ -186,7 +185,7 @@ class Timekeeper(Plugin):
         """
         jobs, now = self._jobs(sdk), time.time()
         tasks, made = {}, {}
-        if any(j["conversation"] for j in jobs):
+        if jobs:
             try:
                 main = sdk.agent.main()
                 tasks = {t["task"]: t for t in sdk.subagents.tasks(main, scheduled=True)}
@@ -196,7 +195,8 @@ class Timekeeper(Plugin):
                 tasks, made = {}, {}
         out = []
         for i, job in enumerate(jobs, 1):
-            task = tasks.get(job["conversation"] or "") or {}
+            latest = made.get(job["id"]) or []
+            task = tasks.get(latest[-1]["conversation"] if latest else "") or {}
             if task.get("state") == "stopped":                   # its last words, read for this one alone
                 task = next(iter(sdk.subagents.tasks(main, scheduled=True, task=task["task"])), task)
             running = job["enabled"] and job["next_run"] is not None
@@ -343,13 +343,10 @@ class Timekeeper(Plugin):
         return f"started as task {made['number']}"
 
     def _start(self, sdk, job, how):
-        """Start a job's task, and mark it as the job's run (meta "job") and its latest. how: what the task is told
-        of this run, after which job it is."""
-        made = sdk.subagents.start(job["title"], job["prompt"],
+        """Start a job's task, marked as the job's run (meta "job"). how: what the task is told of this run, after
+        which job it is."""
+        return sdk.subagents.start(job["title"], job["prompt"], job=job["id"],
                                    note=f"This is a run of the scheduled job {job['title']!r} ({job['schedule']}). {how}")
-        sdk.conversations.set(made["task"], "job", job["id"])
-        sdk.db.write("UPDATE timekeeper_jobs SET conversation = ? WHERE id = ?", params=[made["task"], job["id"]])
-        return made
 
     # --- the table ---------------------------------------------------------------------------------
 

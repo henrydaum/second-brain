@@ -7,18 +7,22 @@ provider. Callers write `sdk.llm.chat(messages, tools)` and read a stream of
 events; which provider answers is the person's settings, not the caller's code.
 
 Every call that ends is counted in the database (ledger.py): llm.usage(conversation)
-gives a conversation's tokens since its latest compaction, llm.usage_report(days)
-every model's, and the Token usage page (pages/usage, at /llm/usage) shows them.
+gives a conversation's tokens, llm.usage_report(days) every model's, and the Token
+usage page (pages/usage, at /llm/usage) shows them. A call the provider refuses as
+too long teaches how much its model reads (llm.context), kept there too.
 """
 
+import re
 import time
 
-from kernel import Plugin, capability, observe
+from kernel import Plugin, capability
 
 from . import ledger
 from .router import BadRequest, Relay, check_messages, check_tools, inline, pick_profile, wait_for
 
 RETRIES = 2                                    # tries again after a retryable failure, this many times
+LIMIT_SAID = (r"maximum context length is (\d+)", r">\s*(\d+)\s*maximum",           # how providers say their limit
+              r"context (?:window|length|size|limit) (?:of|is) (\d+)")
 
 
 PARAMS = ("temperature", "top_p", "max_output_tokens", "reasoning_effort", "stop", "context")   # kept in params itself
@@ -126,7 +130,7 @@ class Llm(Plugin):
                 "content": str, "tool_calls"?: [...], "tool_call_id"?: str, "attachments"?: [path]}].
                 A user or tool message's attachments are shown to the model when they are images
                 (png, jpg, gif, webp), PDFs or audio (wav, mp3), and the backend and model take them:
-                read here, the newest 20 (10 MB in all), and sent as files. One the model is not shown
+                read here, the newest 20 (10 MB in all; past 20 the oldest drop out ten at a time), and sent as files. One the model is not shown
                 gets a note in the text saying so. A model that refuses a request with files is sent
                 the request again without them, and gets none from then on, until a restart.
             tools: Tools the model may call, [{"name", "description", "parameters": JSON schema}].
@@ -174,6 +178,8 @@ class Llm(Plugin):
                     sdk.log.warning(f"llm: {prof['model']} refused a request with files ({exc}); trying it without")
                     trying_blind, request["messages"] = True, self._inline(sdk, messages, False)
                     continue
+                if exc.code == "context_limit" and not relay.count:
+                    self._learn(sdk, model, exc, messages, tools)
                 if not exc.retryable or relay.count or attempt >= RETRIES:
                     raise
                 attempt += 1
@@ -193,18 +199,22 @@ class Llm(Plugin):
                 sdk.log.warning(f"llm: could not count a call's tokens: {exc}")
             self.uncounted = True
 
-    @observe("conversations.act")
-    def heard_act(self, sdk, event):
-        """A compaction starts its conversation's count again."""
-        args = event.get("args") or {}
-        if event.get("ok") and args.get("kind") == "Compacted" and args.get("conversation"):
-            ledger.compacted(sdk, str(args["conversation"]))
+    def _learn(self, sdk, model, exc, messages, tools):
+        """The provider said the request is too long: its model reads at most the number its error gives, else a
+        tenth less than what was sent. Kept in the database (the least figure wins), for llm.context."""
+        said = next((int(m.group(1)) for pattern in LIMIT_SAID for m in [re.search(pattern, str(exc), re.I)] if m), 0)
+        tokens = said if said > 1000 else int(ledger.guess(messages, tools) * 0.9)
+        try:
+            ledger.learned(sdk, model[0], model[1] or model[0], model[2], tokens)
+            sdk.log.info(f"llm: {model[2]} reads at most about {ledger.limit(sdk, model[0], model[1] or model[0], model[2])} tokens")
+        except sdk.Failed as exc2:
+            sdk.log.warning(f"llm: could not keep what {model[2]} reads: {exc2}")
 
     # --- token use ----------------------------------------------------------------------------
 
     @capability("llm", label="read a conversation's token use")
     def usage(self, sdk, conversation: str = "") -> dict:
-        """The tokens a conversation's model calls used since its latest compaction, and how full its model is now.
+        """The tokens a conversation's model calls used, and how full its model was at the latest.
 
         Each call sends the conversation again, so the sums grow faster than the conversation does; context, the
         latest call's input and output, is about what the next call sends. Counts are the provider's own, or a
@@ -214,8 +224,7 @@ class Llm(Plugin):
             conversation: The conversation's id; "" for the one this call is tagged with.
 
         Returns:
-            {"conversation", "since": when its latest compaction was (seconds since 1970), 0 for none,
-            "calls", "input" (all of it, cached included), "cached" (the part read from the provider's cache),
+            {"conversation", "calls", "input" (all of it, cached included), "cached" (the part read from the provider's cache),
             "output" (reasoning included), "cache_write" (input written to the cache, where the provider counts it),
             "estimated": True when a count in the sums was guessed, "context": the latest call's input and
             output, "limit": the most its model reads (0 when not known), "model" and "profile": the latest
@@ -295,30 +304,40 @@ class Llm(Plugin):
     @capability("llm", label="find how much a model reads")
     def context(self, sdk, profile: str = "") -> dict:
         """The most tokens a profile's model reads at once: the profile's own "context" parameter when the
-        person set one, else what its backend lists for the model.
+        person set one, else what its backend lists for the model; and less, when a call the provider refused as
+        too long taught less (kept from then on).
 
         Args:
             profile: The profile's name; "" for the default.
 
         Returns:
             {"profile": its name, "model": its model, "context": the tokens, 0 when not known, "source": "profile",
-            "model" or ""}.
+            "model", "learned" or ""}.
         """
         try:
             name, prof = pick_profile(sdk.config.read("profiles"), profile, self._default(sdk))
         except BadRequest as exc:
             raise sdk.Failed(str(exc), "invalid_argument") from None
-        if isinstance(prof["params"].get("context"), int) and prof["params"]["context"] > 0:
-            return {"profile": name, "model": prof["model"], "context": prof["params"]["context"], "source": "profile"}
         want = prof["provider"] or prof["backend"]
-        rows = [r for r in self.models(sdk) if r["backend"] == prof["backend"] and r["id"] == prof["model"]]
-        for r in sorted(rows, key=lambda r: r["provider"] != want):     # the profile's own provider first
-            try:
-                if int(r.get("context") or 0) > 0:
-                    return {"profile": name, "model": prof["model"], "context": int(r["context"]), "source": "model"}
-            except (TypeError, ValueError):
-                continue
-        return {"profile": name, "model": prof["model"], "context": 0, "source": ""}
+        found = {"profile": name, "model": prof["model"], "context": 0, "source": ""}
+        if isinstance(prof["params"].get("context"), int) and prof["params"]["context"] > 0:
+            found.update(context=prof["params"]["context"], source="profile")
+        else:
+            rows = [r for r in self.models(sdk) if r["backend"] == prof["backend"] and r["id"] == prof["model"]]
+            for r in sorted(rows, key=lambda r: r["provider"] != want):     # the profile's own provider first
+                try:
+                    if int(r.get("context") or 0) > 0:
+                        found.update(context=int(r["context"]), source="model")
+                        break
+                except (TypeError, ValueError):
+                    continue
+        try:
+            taught = ledger.limit(sdk, prof["backend"], want, prof["model"])
+        except sdk.Failed:
+            taught = 0
+        if taught and (not found["context"] or taught < found["context"]):
+            found.update(context=taught, source="learned")
+        return found
 
     @capability("llm", label="list the model profiles")
     def profiles(self, sdk) -> dict:

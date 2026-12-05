@@ -114,9 +114,9 @@ class Conversations(Plugin):
         """Keep one value in a conversation's meta, or drop it.
 
         By convention: "kind" ("main", "side" or "task"), "parent" (a task's conversation of origin),
-        "profile" (the llm profile its turns use), "plan" (a task's starting steps); the subagents
-        plugin keeps a task's "stopped", "held", "scheduled", "number" and a side chat's "from"; the
-        timekeeper a scheduled run's "job".
+        "profile" (the llm profile its turns use); the subagents plugin keeps a task's "number", "asked",
+        "ended", "stopped", "scheduled" and "job" (a schedule's run: the timekeeper's job id) and a side
+        chat's "from".
 
         Args:
             conversation: The conversation's id.

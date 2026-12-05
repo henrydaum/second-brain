@@ -287,9 +287,7 @@ class Tools(Plugin):
 
     # --- looking things up ----------------------------------------------------------------
 
-    @capability("tools", kind="tool", label="look up the SDK, docs, plugins and tools",
-                prompt="Before saying something is not installed, not possible or unknown, look it up "
-                       "with the info tool (topics: sdk, docs, plugins, kinds, tools, methods).")
+    @capability("tools", kind="tool", label="look up the SDK, docs, plugins and tools")
     def info(self, sdk, topic: str = "", name: str = "", section: str = "") -> str:
         """Look up how Second Brain works, from the running system: the SDK guide, the docs,
         the plugins and their state, the kinds, the tools, the callable methods.
@@ -425,8 +423,7 @@ class Tools(Plugin):
     @capability("tools", label="read a conversation's plan")
     def plan(self, sdk, conversation: str) -> list:
         """A conversation's plan as its last todo call on its path kept it, so an undo takes it back and a
-        copy keeps it. Before any todo there: the plan it began with (its meta "plan": a task's steps). A
-        task forked from a chat does not take that chat's plan.
+        copy keeps it. A task forked from a chat does not take that chat's plan.
 
         Args:
             conversation: The conversation's id.
@@ -454,10 +451,7 @@ class Tools(Plugin):
                 return _plan_items((body.get("args") or {}).get("items"))
             except ValueError:
                 continue
-        try:
-            return _plan_items(info["meta"].get("plan") or [])
-        except ValueError:
-            return []
+        return []
 
     @capability("tools", kind="tool", label="read from the database")
     def sql_query(self, sdk, sql: str, params: list | None = None) -> str:

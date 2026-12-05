@@ -4,11 +4,10 @@ build(conversation) answers {"system", "context"}:
 
   system   The stable part, sent as the system message at every step. The static text
            (system.md, or the system_text setting when it is not empty), the workspace and the
-           platform, every tool member's prompt keyword, and every prompt member with
-           where="system". The same inputs give byte-identical text - no dates, no counters -
+           platform, and every prompt member with where="system". The same inputs give byte-identical text - no dates, no counters -
            so a provider's prompt cache keeps hitting.
-  context  The facts that change: prompt members with where="context", then today's date,
-           the approval mode and the conversation's title. The agent appends it to the
+  context  The facts that change: prompt members with where="context", then today's date
+           and the approval mode. The agent appends it to the
            conversation as a ContextNoted node only when it differs from the last one, so the
            history before it never changes.
 
@@ -63,7 +62,6 @@ class Prompt(Plugin):
         """
         members = self._members(sdk)
         system = [self._static(sdk), self._place(sdk)]
-        system += tool_prompts(sdk.kinds.list("tool"))
         system += self._texts(sdk, members["system"], conversation)
         context = self._texts(sdk, members["context"], conversation)
         context += self._facts(sdk, conversation)
@@ -131,13 +129,8 @@ class Prompt(Plugin):
         return out
 
     def _facts(self, sdk, conversation):
-        """The prompt plugin's own context lines: the date, the approval mode, the title."""
-        lines = [f"Today: {day(datetime.date.today())}"]
-        lines.append(f"Approval mode: {self._mode(sdk)}")
-        title = self._title(sdk, conversation)
-        if title:
-            lines.append(f"Conversation title: {title}")
-        return lines
+        """The prompt plugin's own context lines: the date and the approval mode."""
+        return [f"Today: {day(datetime.date.today())}", f"Approval mode: {self._mode(sdk)}"]
 
     def _mode(self, sdk):
         """The approval mode's name and what it means, in one line."""
@@ -152,29 +145,6 @@ class Prompt(Plugin):
         except sdk.Failed:
             pass
         return str(name)
-
-    def _title(self, sdk, conversation):
-        try:
-            for row in sdk.conversations.list():
-                if row.get("conversation") == conversation:
-                    return " ".join(str(row.get("title") or "").split())
-        except sdk.Failed:
-            pass
-        return ""
-
-
-def tool_prompts(members):
-    """The tool members' prompt keywords: non-empty, stripped, de-duplicated, by tool name.
-
-    Args:
-        members: What sdk.kinds.list("tool") answered.
-    """
-    out = []
-    for m in sorted(members, key=lambda m: m["name"]):
-        text = str((m.get("meta") or {}).get("prompt") or "").strip()
-        if text and text not in out:
-            out.append(text)
-    return out
 
 
 def day(date):
