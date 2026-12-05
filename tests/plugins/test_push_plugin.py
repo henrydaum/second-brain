@@ -3,11 +3,10 @@
 Plugin tests (see tests/README.md): the cryptography is the standards' own, checked byte for byte against their
 examples (a push no browser can read fails without a word on the device); a device that subscribes is sent a first
 notification it can decrypt; a notice marked "push" reaches the devices and an unmarked one does not; a device its
-push service no longer has is dropped; a question nobody answers in time reaches the devices, and is still answered. The push service is a fake behind net.http's opener: nothing leaves.
+push service no longer has is dropped. The push service is a fake behind net.http's opener: nothing leaves.
 """
 import importlib.util
 import json
-import threading
 import time
 from pathlib import Path
 
@@ -94,8 +93,7 @@ def life(tmp_path, logfile, monkeypatch):
     service = Service()
     monkeypatch.setattr(net, "_open", service.open)
     store.write("settings", {"kernel.approval_mode": "yolo"})
-    life = Lifecycle(Dispatcher(answerer=lambda dialog: life.answer(dialog)))
-    life.answer = lambda dialog: "no"
+    life = Lifecycle(Dispatcher(answerer=lambda dialog: "no"))
     life.service = service
     life.start()
     yield life
@@ -149,19 +147,3 @@ def test_a_device_gets_what_is_marked_to_push_and_is_dropped_when_gone(life):
     [gone] = call(life, "push.test")
     assert gone["status"] == 410 and not gone["ok"]
     assert call(life, "push.devices") == []
-
-
-def test_a_question_nobody_answers_reaches_the_devices(life):
-    phone = Browser("https://push.example.test/sub/2")
-    call(life, "push.subscribe", phone.subscription, "iPhone", "https://brain.example.test")
-    call(life, "config.write", "push.remind_after", 0)                                # at once, for the test
-    answered, got = threading.Event(), []
-    life.answer = lambda dialog: "Ann" if answered.wait(10) else None                 # nobody at the screen, yet
-    asking = threading.Thread(target=lambda: got.append(call(life, "dialog.ask", "Your name?", "For the form")))
-    asking.start()
-    settle(lambda: len(life.service.sent) == 2)
-    note = phone.read(life.service.sent[1]["body"])["notification"]
-    assert (note["title"], note["body"]) == ("Second Brain has a question", "Your name?: For the form")
-    answered.set()                                                                    # the person came back
-    asking.join(10)
-    assert got == ["Ann"]

@@ -335,7 +335,7 @@ A page member that yields becomes a kernel `Stream`. The http plugin reads it an
 - `ask` is a member of the kernel's `dialog` kind. It puts the question on every stream and waits for `POST /api/dialogs/<id>` (`{answer}`, or `{dismiss: true}` for the X).
 - The answer is checked with `sdk.dialog.check`; one that doesn't fit is a 400 shown under the field, and the dialog stays open.
 - An answer closes the dialog on every device (`dialog_closed`), and so does the kernel's cancel.
-- With no browser connected, `ask` waits all the same: a browser that connects is sent the question in its snapshot (the push plugin's notification brings one back), and the terminal, if the console holds one, may answer it meanwhile.
+- With no browser connected, `ask` raises `unavailable` and the kernel asks another front end.
 - The kernel asks one question at a time.
 - `POST /api/ask` puts a sample question, so the dialogs can be tried with no other plugin (the tests use it; the diagnostic page uses the member `try_question`, which waits for the answer).
 
@@ -381,7 +381,7 @@ A page member that yields becomes a kernel `Stream`. The http plugin reads it an
 | 409 | busy, not running, or not connected |
 | 503 | unavailable, or too many |
 
-**Push.** A notice marked `"push": true` also reaches the person's devices as a system notification, with the app closed: the push plugin (`bundled/plugins/push`) is a member of the kind `frontend`, so it hears every notice, and sends on those. Today only a schedule's runs mark theirs (the subagents plugin, unless the job is silent). Any plugin may mark one (`conversations.notify`), or call `push.send(title, body, url)`. **A question waiting** (an approval, or a plugin's question) is pushed too, once nobody has answered it for `push.remind_after` minutes (2; 0 is at once): the push plugin is also a member of the kind `dialog`, which hears every question and its end, waits, notifies ("Second Brain needs your OK", the question's title and the request's first line; a tap opens Home, where the question is drawn), and then steps aside without answering. Someone at the web app answers before then, since a question blocks the screen. The plugin is optional; without it Home has no Notifications row.
+**Push.** A notice marked `"push": true` also reaches the person's devices as a system notification, with the app closed: the push plugin (`bundled/plugins/push`) is a member of the kind `frontend`, so it hears every notice, and sends on those. Today only a schedule's runs mark theirs (the subagents plugin, unless the job is silent). Any plugin may mark one (`conversations.notify`), or call `push.send(title, body, url)`. The plugin is optional; without it Home has no Notifications row.
 
 - **Turning it on** is per device and from the device: the Notifications row on Home, then Turn on (Test and Turn off once it is on). `push.js` subscribes the browser with the plugin's key (`push.key`, through `/api/call`, as all of this does) straight from the tap (iOS asks only then), hands the subscription to `push.subscribe`, and the plugin sends a first notification. That first send asks to reach the push service (`net.http`, from the person's own tap): answer **Always**, because a schedule's run is in lockdown and cannot ask.
 - **What is sent** is Declarative Web Push's JSON, `{web_push: 8030, notification: {title, body, navigate}}`, encrypted (RFC 8291) and signed (VAPID, RFC 8292) in plain Python (`push/webpush.py`, checked against the RFCs' examples). Safari 18.4 and later can show it with no service worker; `push-sw.js` shows it the same way on every browser (a notification the worker shows replaces Safari's own), and a tap opens `navigate`, in the open window if there is one.
@@ -463,5 +463,5 @@ See `docs/WEB_PLAN.md`, "Steps" and "Plugin gaps found in review", for the full 
 - **Pairing,** and a token per device.
 - **The rest of the sync work:** `sb.keep` on the server, the read cache, and queued offline writes.
 - **Kept-alive page frames** (only popups are kept today), and drawers and sheets.
-- **Push notifications** reach the devices for the notices marked `push` (today, a schedule's runs) and for a question left waiting: §10, "Push". Not yet: leaving out a device that has the app open (KI-155).
+- **Push notifications** reach the devices for the notices marked `push` (today, a schedule's runs): §10, "Push". Not yet: leaving out a device that has the app open (KI-155).
 - **KI-103 and KI-104**, the gaps in "used".

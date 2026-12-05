@@ -212,17 +212,10 @@ def test_the_bridge_offers_only_the_kernel_calls_it_shows(base):
 
 
 def test_a_question_reaches_every_device_closes_on_all_and_a_reconnect_catches_up(base):
-    assert ask(f"{base}/api/ask", {"title": "Name?"})[0] == 202           # nobody connected: it waits for one
-    end = time.monotonic() + 10
-    while not ask(f"{base}/api/dialogs")[1] and time.monotonic() < end:
-        time.sleep(0.05)
+    assert ask(f"{base}/api/ask", {"title": "Name?"})[0] == 202           # nobody connected: it is not put here
     phone, desk = Stream(f"{base}/api/events"), Stream(f"{base}/api/events")
-    for device in (phone, desk):                                           # a browser that comes is sent it
-        [waiting] = device.sees(lambda e: e["type"] == "snapshot")[1]["dialogs"]
-        assert waiting["title"] == "Name?"
-    assert ask(f"{base}/api/dialogs/{waiting['id']}", {"answer": "Bo"})[0] == 200
     for device in (phone, desk):
-        device.sees(lambda e: e["type"] == "dialog_closed" and e["id"] == waiting["id"])
+        assert device.sees(lambda e: e["type"] == "snapshot")[1]["dialogs"] == []
     assert ask(f"{base}/api/ask", {"title": "Your name?", "schema": {"type": "string"}})[0] == 202
     seen, dialog = phone.sees(lambda e: e["type"] == "dialog" and e["dialog"]["title"] == "Your name?")
     assert desk.sees(lambda e: e["type"] == "dialog")[1]["dialog"]["id"] == dialog["dialog"]["id"]

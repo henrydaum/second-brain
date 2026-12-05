@@ -7,12 +7,6 @@ device subscribed: any notice, from any plugin (conversations.notify, which hand
 this plugin's among them); or send(), called directly. A tap on one opens its "url" in the web app. Today only a
 schedule's runs mark theirs (the subagents plugin); the rest stay in the web app's Notifications list.
 
-A question waiting for the person (an approval, or a plugin's question) reaches the devices too, once it has gone
-unanswered for the setting remind_after's minutes: someone at the web app answers it before then, since it blocks
-the screen, so a notification means nobody was there. This plugin hears each question as a member of the kernel's
-kind "dialog" (as the front ends that draw them do), but never answers one: once it has told the devices, it steps
-aside (raises), and the web app, which keeps the question until a browser comes back to answer it, takes the answer.
-
 Where to look when an iOS or Chrome update breaks it (docs/HTTP.md, "Push", says how to check a device):
   - message() below: the JSON sent. It is Declarative Web Push's shape (Safari 18.4 and later shows it by itself,
     without the service worker), which the service worker also reads on the other browsers.
@@ -34,7 +28,7 @@ Kept in its storage folder: keys.json (the signing key: a new one would void eve
 
 import json
 import time
-from threading import Event, Lock
+from threading import Lock
 from urllib.parse import urlsplit
 
 from kernel import Plugin, capability
@@ -55,16 +49,10 @@ class Push(Plugin):
     description = "Notifications on the person's phone and computer (Web Push), for notices marked to push."
     requires = ["conversations"]
     storage = True
-    settings = {
-        "remind_after": {"type": "integer", "minimum": 0, "default": 2, "title": "Tell me about a waiting question after",
-                         "description": "Minutes a question (an approval, or something the agent asks) waits unanswered "
-                                        "before your devices are notified. 0: at once."},
-    }
 
     def on_load(self, sdk):
         self._lock = Lock()
         self._tokens = {}                        # push service origin -> (Authorization header, made at)
-        self._asked = {}                         # dialog id -> Event, set once it is answered (or withdrawn)
         folder = sdk.paths.get("storage")
         self._keys, self._devices = f"{folder}/keys.json", f"{folder}/devices.json"
         try:
@@ -99,32 +87,6 @@ class Push(Plugin):
         title = str(event.get("title") or event.get("text") or "Second Brain")
         body = str(event.get("text") or "") if event.get("title") else ""
         sdk.threading.start("_deliver", {"title": title, "body": body, "url": str(event.get("url") or "/")})
-
-    @capability("push", kind="dialog")
-    def remind(self, sdk, dialog: dict) -> None:
-        """A question for the person: if nobody has answered it after remind_after minutes, tell the devices (a tap
-        opens the web app, where it waits). Never an answer: it raises once done, so the front ends answer."""
-        if dialog.get("kind") == "cancel":                # answered elsewhere, or withdrawn
-            with self._lock:
-                asked = self._asked.pop(dialog.get("id"), None)
-            if asked:
-                asked.set()
-            return None
-        asked = Event()
-        with self._lock:
-            self._asked[dialog["id"]] = asked
-            devices = self._read(sdk)
-        try:
-            if devices and not asked.wait(max(0, int(self.settings["remind_after"])) * 60):
-                said = [str(dialog.get("title") or "").strip(), (str(dialog.get("body") or "").splitlines() or [""])[0].strip()]
-                sdk.threading.start("_deliver", {                 # the request's first line: not who started it
-                    "title": "Second Brain needs your OK" if dialog.get("kind") == "approval" else "Second Brain has a question",
-                    "body": ": ".join(s for s in said if s), "url": "/"})
-        finally:
-            with self._lock:
-                self._asked.pop(dialog["id"], None)
-        raise sdk.Failed("push only tells the person about a question; the web app or the terminal takes the answer",
-                         "unavailable")
 
     # --- for the web app (the shell's push.js and this plugin's page) ------------------------------------
 
@@ -170,8 +132,7 @@ class Push(Plugin):
         if was and (was["p256dh"], was["auth"]) == (entry["p256dh"], entry["auth"]):
             return {"device": entry["device"], "ok": True, "status": 0, "text": "kept"}
         [result] = self._deliver(sdk, "Notifications are on",
-                                 f"Second Brain will tell {entry['device']} here when a scheduled task reports "
-                                 "or a question waits for you.",
+                                 f"Second Brain will tell {entry['device']} here when a scheduled task reports.",
                                  "/", only=endpoint) or [{"device": entry["device"], "ok": False, "status": 0,
                                                           "text": "the subscription was not kept"}]
         return result
