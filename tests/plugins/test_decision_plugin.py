@@ -1,4 +1,4 @@
-"""System One models (bundled/plugins/system_one, typesafe_compat) and the auto approval mode
+"""Decision models (bundled/plugins/decision, typesafe_compat) and the auto approval mode
 (bundled/plugins/auto_approve), against a fake server on 127.0.0.1 that speaks TypeSafe's System One API.
 Nothing here reaches the internet.
 
@@ -115,11 +115,11 @@ def life(tmp_path, logfile, monkeypatch, server):
         "kernel.approval_mode": "yolo",
         "kernel.standing": {"net.http": {"allow": ["127.0.0.1"], "deny": []}},     # the model's server: always allowed
         "typesafe_compat.secret_typesafe_key": "ts-key-123456",
-        "system_one.profiles": {"jev": {"backend": "typesafe_compat", "provider": "typesafe", "model": "jev-latest",
+        "decision.profiles": {"jev": {"backend": "typesafe_compat", "provider": "typesafe", "model": "jev-latest",
                                         "base_url": server},
                                 "wrong": {"backend": "typesafe_compat", "provider": "typesafe", "model": "refused-key",
                                           "base_url": server}},
-        "system_one.default_profile": "jev",
+        "decision.default_profile": "jev",
     })
     life = Lifecycle(Dispatcher())
     life.start()
@@ -165,15 +165,15 @@ def turn(life):
 
 
 def test_a_profile_s_questions_reach_its_server_and_come_back_answered(life, server):
-    got = call(life, "system_one.answer", {"message": "hi"}, {"greets": {"type": "noul", "instructions": "Does `message` greet?"}})
+    got = call(life, "decision.answer", {"message": "hi"}, {"greets": {"type": "noul", "instructions": "Does `message` greet?"}})
     assert got["model"] == "jev-1.14.0" and got["profile"] == "jev" and got["answers"]["greets"]["noul"] == 0.5
     headers, body = SEEN[-1]
     assert headers["authorization"] == "Bearer ts-key-123456" and body["model"] == "jev-latest"
     assert body["state"] == {"message": "hi"} and body["questions"]["greets"]["type"] == "noul"
     with pytest.raises(Failed) as refused:
-        call(life, "system_one.answer", "x", {"q": {"type": "noul", "instructions": "?"}}, "wrong")
+        call(life, "decision.answer", "x", {"q": {"type": "noul", "instructions": "?"}}, "wrong")
     assert refused.value.code == "auth" and "invalid API key" in str(refused.value)
-    assert {"id": "jev-latest", "label": "TypeSafe"} in call(life, "system_one.catalog", "typesafe_compat", "typesafe")
+    assert {"id": "jev-latest", "label": "TypeSafe"} in call(life, "decision.catalog", "typesafe_compat", "typesafe")
 
 
 def test_auto_approves_when_every_phrasing_is_sure_and_otherwise_asks_never_refusing(life, server):

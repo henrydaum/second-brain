@@ -1,6 +1,6 @@
 """The bundled typesafe_compat backend: every server that speaks TypeSafe's System One API.
 
-A member of the kind `system_one_backend` (the system_one plugin defines it). A System One model reads a
+A member of the kind `decision_backend` (the decision plugin defines it). A decision model reads a
 state (a JSON object, or text) and answers typed questions about it with probabilities; TypeSafe's Jev
 answers at api.typesafe.ai, and Kev (github.com/jaredpalmer/kev) serves the same API from a computer of
 your own with `python -m kev.serve`. Which server a request goes to is its "provider", a preset below,
@@ -16,7 +16,7 @@ from threading import Lock
 from kernel import Plugin, capability, policy
 
 CACHE_SECONDS = 3600                           # how long a models() listing is kept
-WAIT = 10                                      # seconds to wait for an answer: a System One call takes about 0.1
+WAIT = 10                                      # seconds to wait for an answer: a decision model's answer takes about 0.1
 PRESETS = {
     "typesafe": {"label": "TypeSafe", "base_url": "https://api.typesafe.ai", "key_setting": "secret_typesafe_key",
                  "needs_key": True},
@@ -29,7 +29,7 @@ LOCAL = ("kev", "custom")                      # asked for models only when a pr
 
 class TypesafeCompat(Plugin):
     name = "typesafe_compat"
-    description = "Talks to System One models over TypeSafe's API: TypeSafe's Jev, or Kev on a server of your own."
+    description = "Talks to decision models over TypeSafe's API: TypeSafe's Jev, or Kev on a server of your own."
     settings = {
         "secret_typesafe_key": {"type": "string", "writeOnly": True, "default": "", "description": "The API key for TypeSafe."},
         "secret_kev_key": {"type": "string", "writeOnly": True, "default": "",
@@ -65,11 +65,11 @@ class TypesafeCompat(Plugin):
         return headers
 
     def _to_list(self, sdk):
-        """(name, preset, base_url) for each server models() asks: each server a profile of the system_one plugin
+        """(name, preset, base_url) for each server models() asks: each server a profile of the decision plugin
         uses (at its address), and TypeSafe's own when its key is set and no profile names it; a local server
         no profile uses is never probed."""
         try:
-            profiles = sdk.config.read("system_one.profiles") or {}
+            profiles = sdk.config.read("decision.profiles") or {}
         except sdk.Failed:
             profiles = {}
         out, seen = [], set()
@@ -86,13 +86,13 @@ class TypesafeCompat(Plugin):
 
     # --- the backend -------------------------------------------------------------------------
 
-    @capability("typesafe_compat", kind="system_one_backend", display_name="TypeSafe-compatible",
-                label="ask a System One model")
+    @capability("typesafe_compat", kind="decision_backend", display_name="TypeSafe-compatible",
+                label="ask a decision model")
     def answer(self, sdk, request: dict) -> dict:
         """Send one request to a server that speaks TypeSafe's System One API.
 
         Args:
-            request: {"model", "state", "questions", "provider", "base_url"} as the system_one router sends it;
+            request: {"model", "state", "questions", "provider", "base_url"} as the decision router sends it;
                 provider is a preset name ("" means typesafe).
 
         Returns:
@@ -102,8 +102,8 @@ class TypesafeCompat(Plugin):
             raise sdk.Failed("request must be {model, state, questions}", "bad_request")
         name, preset = self._preset(sdk, request.get("provider") or "")
         if preset["needs_key"] and not self._has_key(sdk, preset):
-            raise sdk.Failed(f"no API key for {preset['label']}: set it on the System One models page "
-                             "(/system_one/models)", "auth")
+            raise sdk.Failed(f"no API key for {preset['label']}: set it on the Decision models page "
+                             "(/decision/models)", "auth")
         url = self._base_url(sdk, preset, request.get("base_url") or "") + "/v1/systemone"
         body = {"model": str(request.get("model") or ""), "state": request.get("state"), "questions": request["questions"]}
         for attempt in (1, 2):
@@ -127,7 +127,7 @@ class TypesafeCompat(Plugin):
             status, "bad_request" if status in (400, 404, 413, 415, 422) else "unavailable")
         raise sdk.Failed(f"{preset['label']} answered {status}: {said}", code, retryable=code in ("rate_limited", "unavailable"))
 
-    @capability("typesafe_compat", kind="system_one_backend", label="list System One models")
+    @capability("typesafe_compat", kind="decision_backend", label="list decision models")
     def models(self, sdk) -> list:
         """The models of TypeSafe (when its key is set) and of the local servers a profile uses, from each one's
         GET /v1/models, asked when called and kept for an hour; a server that fails is skipped with a note.
@@ -160,7 +160,7 @@ class TypesafeCompat(Plugin):
 
     # --- the keys (this plugin's own secret settings) ----------------------------------------------
 
-    @capability("typesafe_compat", kind="system_one_backend", label="list the System One servers")
+    @capability("typesafe_compat", kind="decision_backend", label="list the decision model servers")
     def providers(self, sdk) -> list:
         """The server presets this backend knows, and whether each one's key is set.
 
@@ -171,7 +171,7 @@ class TypesafeCompat(Plugin):
         return [{"provider": name, "label": p["label"], "base_url": p["base_url"], "needs_key": p["needs_key"],
                  "key": self._has_key(sdk, p)} for name, p in PRESETS.items()]
 
-    @capability("typesafe_compat", kind="system_one_backend", label="change a System One API key")
+    @capability("typesafe_compat", kind="decision_backend", label="change a decision model API key")
     def set_key(self, sdk, provider: str, key: str) -> bool:
         """Store the key for a server preset (its secret setting).
 

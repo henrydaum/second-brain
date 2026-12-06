@@ -1,5 +1,5 @@
-"""The one question a System One model answers about an approval's state (state.py): may this go ahead
-without asking the person? It is a noul, asked in a few phrasings that mean the same thing (System One models
+"""The one question a decision model answers about an approval's state (state.py): may this go ahead
+without asking the person? It is a noul, asked in a few phrasings that mean the same thing (decision models
 answer each on its own and in parallel, so more of them cost no time), each with the same criteria saying what
 yes and no mean (TypeSafe's tool-call safety gate cookbook does the same). The answers make one number, by the
 combine setting: the lowest of them (every phrasing must clear the confidence setting) or their average. auto

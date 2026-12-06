@@ -1,4 +1,4 @@
-"""The state a System One model judges an approval from: everything a careful reviewer would want to know,
+"""The state a decision model judges an approval from: everything a careful reviewer would want to know,
 since the model cannot look anything up itself.
 
   second_brain   what Second Brain is, how its approvals work, what reaches the judge, and how to judge

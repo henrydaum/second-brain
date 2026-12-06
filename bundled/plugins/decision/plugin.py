@@ -1,16 +1,16 @@
-"""The bundled system_one plugin: one door to every System One model.
+"""The bundled decision plugin: one door to every decision model.
 
-A System One model (TypeSafe's name for them) reads a *state*, a JSON object or text, and answers typed
+A decision model (TypeSafe calls them decision models) reads a *state*, a JSON object or text, and answers typed
 questions about it, all at once and in about a tenth of a second: a noul is a probability of yes, a choice
 picks one of the options given, a score places it on levels given. It never writes text, so it is for fast
 judgments, not conversation.
 
 As the llm plugin does for language models, this one owns the *profiles* (a name -> which backend, which
-server preset, which model) and the kind `system_one_backend`; a backend plugin (the bundled
+server preset, which model) and the kind `decision_backend`; a backend plugin (the bundled
 typesafe_compat) is a member of it and talks to one kind of server. Callers write
-`sdk.system_one.answer(state, questions)`; which model answers is the person's settings.
+`sdk.decision.answer(state, questions)`; which model answers is the person's settings.
 
-The page (pages/models, at /system_one/models) sets up profiles and keys. Its "Try it" sends a sample
+The page (pages/models, at /decision/models) sets up profiles and keys. Its "Try it" sends a sample
 question through a profile as the person's own request, so the "Reach a site" question for the model's
 server comes to them there, to be answered "Always allow": a caller that may not ask the person (an
 approval mode) can then reach it too.
@@ -23,9 +23,9 @@ from kernel import Plugin, capability
 TYPES = ("noul", "choice", "score", "box")
 
 
-class SystemOne(Plugin):
-    name = "system_one"
-    description = "Routes questions to the System One model a profile names (TypeSafe's Jev, or Kev)."
+class Decision(Plugin):
+    name = "decision"
+    description = "Routes questions to the decision model a profile names (TypeSafe's Jev, or Kev)."
     settings = {
         "profiles": {"type": "object", "default": {},
                      "description": ("Profiles by name: {backend: the backend plugin's capability (typesafe_compat), "
@@ -35,9 +35,9 @@ class SystemOne(Plugin):
                             "description": "The profile answer() uses when the caller names none; while it names none, the first one."},
     }
     kinds = {
-        "system_one_backend": {
+        "decision_backend": {
             "description": (
-                "Talks to one kind of System One server. answer(request): request is {model, state, questions, "
+                "Talks to one kind of decision model server. answer(request): request is {model, state, questions, "
                 "provider, base_url}, questions as TypeSafe's API takes them ({id: {type: noul|choice|score, "
                 "instructions, criteria?}}); it returns {answers, usage, model}, answers keyed by question id as "
                 "TypeSafe gives them (noul: {type, noul}; choice: {type, choice, confidence, probabilities}; score: "
@@ -54,9 +54,9 @@ class SystemOne(Plugin):
 
     # --- the capability ---------------------------------------------------------------------
 
-    @capability("system_one", label="ask a System One model")
+    @capability("decision", label="ask a decision model")
     def answer(self, sdk, state, questions: dict, profile: str = "") -> dict:
-        """Ask a System One model questions about a state, all at once.
+        """Ask a decision model questions about a state, all at once.
 
         Args:
             state: What the questions are about: a JSON object (named parts, which questions can point at with
@@ -78,12 +78,12 @@ class SystemOne(Plugin):
                 raise sdk.Failed(f"question {qid!r} needs a type ({', '.join(TYPES)}) and its instructions", "invalid_argument")
         name, prof = self._pick(sdk, profile)
         member = f"{prof['backend']}.answer"
-        if member not in {m["name"] for m in sdk.kinds.list("system_one_backend")}:
+        if member not in {m["name"] for m in sdk.kinds.list("decision_backend")}:
             raise sdk.Failed(f"profile {name!r} uses the backend {prof['backend']!r}, which is not running", "unavailable",
                              retryable=True)
         request = {"model": prof["model"], "state": state, "questions": questions, "provider": prof["provider"],
                    "base_url": prof["base_url"]}
-        got = sdk.kinds.call("system_one_backend", member, {"request": request})
+        got = sdk.kinds.call("decision_backend", member, {"request": request})
         answers = got.get("answers") if isinstance(got, dict) else None
         if not isinstance(answers, dict):
             raise sdk.Failed(f"{prof['backend']} answered without answers", "unavailable")
@@ -94,7 +94,7 @@ class SystemOne(Plugin):
         return {"answers": {qid: answers[qid] for qid in questions}, "usage": got.get("usage") or {},
                 "model": str(got.get("model") or prof["model"]), "profile": name}
 
-    @capability("system_one", label="list the System One profiles")
+    @capability("decision", label="list the decision model profiles")
     def profiles(self, sdk) -> dict:
         """The profiles the person has set up, and which one is the default.
 
@@ -107,18 +107,18 @@ class SystemOne(Plugin):
                        "default": name == chosen}
                 for name, p in (sdk.config.read("profiles") or {}).items() if isinstance(p, dict)}
 
-    @capability("system_one", label="list the System One models on offer")
+    @capability("decision", label="list the decision models on offer")
     def models(self, sdk) -> list:
         """Every model every running backend can reach: [{"backend", "provider", "id", "label"}]; a backend whose
         listing fails is logged and skipped."""
         out = []
-        for member in sdk.kinds.list("system_one_backend"):
+        for member in sdk.kinds.list("decision_backend"):
             if member["method"] != "models":
                 continue
             try:
-                rows = sdk.kinds.call("system_one_backend", member["name"])
+                rows = sdk.kinds.call("decision_backend", member["name"])
             except sdk.Failed as exc:
-                sdk.log.warning(f"system_one: {member['name']} failed: {exc}")
+                sdk.log.warning(f"decision: {member['name']} failed: {exc}")
                 continue
             out += [{"backend": member["capability"], "provider": str(r.get("provider") or member["capability"]),
                      "id": str(r.get("id") or ""), "label": str(r.get("label") or "")}
@@ -137,8 +137,8 @@ class SystemOne(Plugin):
         profiles = sdk.config.read("profiles") or {}
         name = name or self._default(sdk)
         if not name:
-            raise sdk.Failed("no System One model is set up yet: add one on the System One models page "
-                             "(/system_one/models)", "invalid_argument")
+            raise sdk.Failed("no decision model is set up yet: add one on the Decision models page "
+                             "(/decision/models)", "invalid_argument")
         p = profiles.get(name) if isinstance(profiles, dict) else None
         if not isinstance(p, dict) or not p.get("backend"):
             known = ", ".join(sorted(profiles)) if isinstance(profiles, dict) and profiles else "none"
@@ -146,20 +146,20 @@ class SystemOne(Plugin):
         return name, {"backend": str(p["backend"]), "provider": str(p.get("provider") or ""),
                       "model": str(p.get("model") or ""), "base_url": str(p.get("base_url") or "")}
 
-    # --- the page (pages/models, at /system_one/models) ------------------------------------------
+    # --- the page (pages/models, at /decision/models) ------------------------------------------
 
-    @capability("system_one", kind="page")
+    @capability("decision", kind="page")
     def overview(self, sdk) -> dict:
         """What the page shows: {profiles: [{name, backend, provider, label, model, base_url, default}], providers:
         [{backend, provider, label, base_url, needs_key, key}]}; key says whether one is stored, never what it is."""
         providers = []
-        for member in sdk.kinds.list("system_one_backend"):
+        for member in sdk.kinds.list("decision_backend"):
             if member["method"] != "providers":
                 continue
             try:
-                rows = sdk.kinds.call("system_one_backend", member["name"]) or []
+                rows = sdk.kinds.call("decision_backend", member["name"]) or []
             except sdk.Failed as exc:
-                sdk.log.warning(f"system_one: {member['name']} failed: {exc}")
+                sdk.log.warning(f"decision: {member['name']} failed: {exc}")
                 continue
             providers += [{"backend": member["capability"], "provider": str(r.get("provider") or ""),
                            "label": str(r.get("label") or r.get("provider") or ""), "base_url": str(r.get("base_url") or ""),
@@ -170,13 +170,13 @@ class SystemOne(Plugin):
                     for name, p in self.profiles(sdk).items()]
         return {"profiles": profiles, "providers": providers}
 
-    @capability("system_one", kind="page")
+    @capability("decision", kind="page")
     def catalog(self, sdk, backend: str, provider: str = "") -> list:
         """The models one server offers, for the page's model field: [{id, label}]; [] when it cannot say."""
         return [{"id": r["id"], "label": r["label"]} for r in self.models(sdk)
                 if r["backend"] == backend and r["provider"] == (provider or backend)]
 
-    @capability("system_one", kind="page")
+    @capability("decision", kind="page")
     def save(self, sdk, name: str, backend: str, provider: str, model: str, base_url: str = "", was: str = "",
              default: bool = False) -> dict:
         """Add a profile, or change one (was: its name before; a new name renames it); default makes it the
@@ -206,7 +206,7 @@ class SystemOne(Plugin):
             sdk.config.write("default_profile", name)
         return self.overview(sdk)
 
-    @capability("system_one", kind="page")
+    @capability("decision", kind="page")
     def drop(self, sdk, name: str) -> dict:
         """Remove a profile (not the default one). The overview after."""
         profiles = dict(sdk.config.read("profiles") or {})
@@ -218,7 +218,7 @@ class SystemOne(Plugin):
         sdk.config.write("profiles", profiles)
         return self.overview(sdk)
 
-    @capability("system_one", kind="page")
+    @capability("decision", kind="page")
     def choose(self, sdk, name: str) -> dict:
         """Make a profile the default. The overview after."""
         if name not in (sdk.config.read("profiles") or {}):
@@ -226,18 +226,18 @@ class SystemOne(Plugin):
         sdk.config.write("default_profile", name)
         return self.overview(sdk)
 
-    @capability("system_one", kind="page")
+    @capability("decision", kind="page")
     def key(self, sdk, backend: str, provider: str, key: str) -> dict:
         """Store a server's key through its backend. The person typed it on this page, so the call goes as their
         own front end's (the backends' set_key policy lets that through unasked). The overview after."""
         member = f"{backend}.set_key"
-        if member not in {m["name"] for m in sdk.kinds.list("system_one_backend")}:
+        if member not in {m["name"] for m in sdk.kinds.list("decision_backend")}:
             raise sdk.Failed(f"the backend {backend!r} takes no keys", "not_found")
-        with sdk.scope(by="user", frontend="system_one"):
-            sdk.kinds.call("system_one_backend", member, {"provider": provider, "key": key})
+        with sdk.scope(by="user", frontend="decision"):
+            sdk.kinds.call("decision_backend", member, {"provider": provider, "key": key})
         return self.overview(sdk)
 
-    @capability("system_one", kind="page")
+    @capability("decision", kind="page")
     def try_profile(self, sdk, name: str) -> dict:
         """Ask a profile's model one sample question, as the person: {model, noul, ms}. Reaching its server
         the first time asks them, here, where they can answer "Always allow"."""

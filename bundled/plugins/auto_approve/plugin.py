@@ -1,4 +1,4 @@
-"""The bundled auto_approve plugin: the approval mode auto, in which a System One model approves what is safe.
+"""The bundled auto_approve plugin: the approval mode auto, in which a decision model approves what is safe.
 
 auto (a member of the kernel's kind approval_mode; docs/POLICY.md section 6) has two answers: approve, when
 the model is sure enough that the request can go ahead without the person; otherwise ask the person, as in
@@ -8,11 +8,11 @@ questions only the person may answer are settled before a mode is asked.
 
 Each judgment builds a state (state.py: a briefing on Second Brain, the request, where it came from, the
 conversation, and how the person answered requests like it before), asks the question in questions.py of the
-System One profile the profile setting names (or the default one; the system_one plugin's page,
-/system_one/models, sets them up), and approves when its answers, made one number by the combine setting (the
+decision model profile the profile setting names (or the default one; the decision plugin's page,
+/decision/models, sets them up), and approves when its answers, made one number by the combine setting (the
 lowest, or the average), are at least the confidence setting. Anything that goes wrong (no profile, the server
 out of reach, a slow answer) asks the person. The mode runs where nobody can be asked, so the model's server
-must already be on the person's allowed sites: the System One page's "Try it" asks them that once.
+must already be on the person's allowed sites: the Decision models page's "Try it" asks them that once.
 
 Every judgment is kept in the database (the newest 1,000), with the probabilities, the state, and what then
 happened: auto approved it, the person allowed or refused it, or nobody answered. For the kernel's own calls
@@ -26,7 +26,7 @@ Settings:
               default). Higher asks you more often; /judgments replay shows what a change would do.
   combine     how the answers to the question's phrasings make the one number compared with confidence:
               "lowest" (every phrasing must clear it; asks more) or "average" (the default is lowest).
-  profile     the System One profile to ask; empty for the default one.
+  profile     the decision model profile to ask; empty for the default one.
 """
 
 import json
@@ -54,17 +54,17 @@ SHOWN = {True: "allow", None: "ask"}
 
 class AutoApprove(Plugin):
     name = "auto_approve"
-    description = "The approval mode auto: a System One model approves what is safe to let through, and asks you about the rest."
-    requires = ["db", "system_one", "conversations"]
+    description = "The approval mode auto: a decision model approves what is safe to let through, and asks you about the rest."
+    requires = ["db", "decision", "conversations"]
     settings = {
         "confidence": {"type": "integer", "minimum": 0, "maximum": 100, "default": 70,
-                       "description": ("How sure the System One model must be, in percent, before auto approves a "
+                       "description": ("How sure the decision model must be, in percent, before auto approves a "
                                        "request on its own; anything less asks you. Higher asks more often.")},
         "combine": {"type": "string", "enum": ["lowest", "average"], "default": "lowest",
                     "description": ("How the model's answers to the question's phrasings make the one number compared "
                                     "with confidence: lowest (every phrasing must clear it; asks more) or average.")},
         "profile": {"type": "string", "default": "",
-                    "description": "The System One profile that judges (/system_one/models); empty for the default one."},
+                    "description": "The decision model profile that judges (/decision/models); empty for the default one."},
     }
 
     def on_load(self, sdk):
@@ -80,8 +80,8 @@ class AutoApprove(Plugin):
 
     @capability("auto_approve", kind="approval_mode")
     def auto(self, sdk, question):
-        """Rarely asks: a System One model approves what is safe to let through, and asks you about the rest.
-        Set it up on the System One models page (/system_one/models) first."""
+        """Rarely asks: a decision model approves what is safe to let through, and asks you about the rest.
+        Set it up on the Decision models page (/decision/models) first."""
         began = time.monotonic()
         context = question.get("context") or {}
         like = state.kind(question)
@@ -90,7 +90,7 @@ class AutoApprove(Plugin):
             if context.get("conversation"):
                 self._settle(sdk, str(context["conversation"]))
             judged = state.build(sdk, question, self._history(sdk, like, str(question.get("text") or "")))
-            got = sdk.system_one.answer(judged, questions.QUESTIONS, str(sdk.config.read("profile") or ""))
+            got = sdk.decision.answer(judged, questions.QUESTIONS, str(sdk.config.read("profile") or ""))
             answers, model = got["answers"], got["model"]
             answer, why = questions.decide(answers, _sure(sdk), _combine(sdk))
         except sdk.Failed as exc:
@@ -209,8 +209,8 @@ class AutoApprove(Plugin):
             lines.append(f"{when}  {r['verdict']:<5} -> {r['outcome'] or 'not known':<12} {r['text'][:100]}  ({r['ms']} ms)")
             lines.append(f"    sure: {r['why'][:300]}")
         if not lines:
-            return ("Nothing judged yet. Choose auto with /mode auto (a System One model must be set up first, at "
-                    "/system_one/models).")
+            return ("Nothing judged yet. Choose auto with /mode auto (a decision model must be set up first, at "
+                    "/decision/models).")
         tally = sdk.db.query("SELECT outcome, COUNT(*) AS n FROM auto_approve_log WHERE outcome != '' "
                              "GROUP BY outcome", max_rows=20)
         n = {t["outcome"]: t["n"] for t in tally}
@@ -246,7 +246,7 @@ class AutoApprove(Plugin):
                 continue
             judged["second_brain"] = state.SECOND_BRAIN                      # today's briefing
             try:
-                got = sdk.system_one.answer(judged, questions.QUESTIONS, str(sdk.config.read("profile") or ""))
+                got = sdk.decision.answer(judged, questions.QUESTIONS, str(sdk.config.read("profile") or ""))
                 answer, why = questions.decide(got["answers"], sure, combine)
             except sdk.Failed as exc:
                 answer, why = None, f"could not judge: {exc}"

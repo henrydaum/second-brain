@@ -1,4 +1,4 @@
-/* The System One models page: the kit's page, with a form that opens in place (as the Models page's). */
+/* The Decision models page: the kit's page, with a form that opens in place (as the Models page's). */
 
 .model-form { display: grid; gap: 0.75rem; margin-bottom: 1.5rem; }
 .model-form .two { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }

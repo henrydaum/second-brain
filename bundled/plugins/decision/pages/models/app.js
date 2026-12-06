@@ -1,4 +1,4 @@
-// The System One models page, at /system_one/models: the profiles fast judgments are asked of (one is the default),
+// The Decision models page, at /decision/models: the profiles fast judgments are asked of (one is the default),
 // and the keys that reach their servers. Built as the Models page is (/llm/models), without a language model's
 // parameters. "Try it" asks a profile one sample question as you: the first time, reaching its server asks you
 // here, and "Always allow" lets callers that may not ask you (an approval mode) reach it too.
@@ -29,10 +29,10 @@ function App() {
     }
   };
   if (!got.data) {
-    return html`<${Page} title="System One models">${got.error ? html`<${Callout} tone="bad">${got.error.message}<//>` : html`<${Spinner} />`}<//>`;
+    return html`<${Page} title="Decision models">${got.error ? html`<${Callout} tone="bad">${got.error.message}<//>` : html`<${Spinner} />`}<//>`;
   }
   const { profiles, providers } = got.data;
-  return html`<${Page} title="System One models"
+  return html`<${Page} title="Decision models"
       subtitle="Fast models that answer questions about a situation with probabilities, used for quick judgments such as the auto approval mode. Try a profile once to let it reach its server."
       actions=${form ? null : html`<${Button} icon="plus" onClick=${() => setForm({})}>Add a model<//>`}>
     ${problem ? html`<${Callout} tone="bad">${problem.message}<//>` : null}
@@ -49,7 +49,7 @@ function App() {
               { label: "Edit", icon: "pencil", onClick: () => setForm(p) },
               ...(p.default && profiles.length > 1 ? [] : [{ label: "Remove", icon: "trash", danger: true, onClick: () => act("drop", { name: p.name }) }]),
             ]} />`} />`)}<//>`
-        : html`<${Empty} title="No System One models yet">Add one, such as TypeSafe's jev-latest, or Kev on a server of your own.<//>`}
+        : html`<${Empty} title="No decision models yet">Add one, such as TypeSafe's jev-latest, or Kev on a server of your own.<//>`}
     <//>
     <${Section} title="Keys">
       <${List}>${providers.map((p) => html`<${KeyRow} key=${where(p)} provider=${p} saved=${got.reload} />`)}<//>

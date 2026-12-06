@@ -244,7 +244,7 @@ running plugin per mode name (the second to load fails). The method gets
 `Question.data()` and nothing it does itself may ask the person. The kind is
 closed: only the kernel calls these methods (`Denied`, code `closed`, for anyone else), and
 `approvals.modes()` lists them from the running members. The bundled
-`auto_approve` plugin offers one, `auto`, where a System One model approves a
+`auto_approve` plugin offers one, `auto`, where a decision model approves a
 request when it is sure the request is safe to let through and asks the person
 otherwise; it never refuses.
 
