@@ -1,5 +1,6 @@
 """What the info tool answers: the SDK guide and the docs by section, the plugins, the kinds,
-the tools and the callable methods. Each function takes the sdk of the call and answers text."""
+the tools, the callable methods and the person's permissions. Each function takes the sdk of the
+call and answers text."""
 
 import json
 import posixpath
@@ -14,13 +15,15 @@ TOPICS = {
     "KINDS": "the kinds of member (tool, llm_backend, ...); name = one kind and its members",
     "TOOLS": "the tools you can call and their parameters; name = one tool in detail",
     "METHODS": "every method callable now (SDK and plugins); name = one method, or a capability like \"fs\"",
+    "PERMISSIONS": "the approval mode, and what the person always allowed or always denied",
 }
+STANDING_WORDS = {"code": "run code that uses", "pip": "install Python packages"}   # keys that are not methods
 
 
 def menu() -> str:
     """The list of topics, with how to ask for each."""
     lines = ["info topics - call info(topic=..., name=...):"]
-    lines += [f"  {t.lower():<8} {what}" for t, what in TOPICS.items()]
+    lines += [f"  {t.lower():<11} {what}" for t, what in TOPICS.items()]
     lines.append("Check here before saying something is not installed, not possible or unknown.")
     return "\n".join(lines)
 
@@ -205,6 +208,33 @@ def tools(sdk, name: str) -> str:
         need = "required" if p.get("required") else f"default {json.dumps(p.get('default'), default=str)}"
         lines.append(f"  {p['name']}: {p.get('type') or 'any'} ({need}) - {p.get('doc', '')}")
     return "\n".join(lines)
+
+
+def permissions(sdk) -> str:
+    """The approval mode and the person's standing answers, each in the method's own words."""
+    mode = next((m for m in sdk.approvals.modes() if m["current"]), None)
+    lines = [f"Approval mode: {mode['name']} - {first_line(mode['description'])}" if mode else "Approval mode: ask"]
+    table = sdk.config.read("kernel.standing") or {}
+    for kind, head in (("allow", "Always allowed"), ("deny", "Always denied")):
+        found = [f"  {_said(sdk, key)}: {'all of it' if entry == '*' else entry}   [{key}]"
+                 for key in sorted(table) if isinstance(table[key], dict) for entry in table[key].get(kind) or []]
+        lines += [f"{head}:", *(found or ["  nothing"])]
+    lines += ["What needs no approval is free everywhere. A scheduled run, or anything else in lockdown, may also "
+              "do what is always allowed above, and nothing else that needs approval: the rest is refused, not "
+              "asked. The person adds to these by answering \"Always allow\" to a question, and sees or takes "
+              "them back on the Permissions page (/http/permissions)."]
+    return "\n".join(lines)
+
+
+def _said(sdk, key: str) -> str:
+    """What a standing answer's key is about, for people: the method's label, else its name."""
+    if key in STANDING_WORDS:
+        return STANDING_WORDS[key]
+    try:
+        found = sdk.info.describe(key)
+    except sdk.Failed:                                    # its plugin is not running now
+        return key
+    return next((m["label"] for m in found if m["name"] == key and m.get("label")), key)
 
 
 def _without_args(doc: str) -> str:

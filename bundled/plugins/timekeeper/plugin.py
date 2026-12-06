@@ -73,8 +73,11 @@ class Timekeeper(Plugin):
         conversation. Its report is shown to the person in the main chat, with a notification on their
         devices; it does not come to you. Nobody
         is there during a run: anything that needs approval (writing outside the workspace, new sites,
-        most commands) is refused, so plan work that can be done without it. Times are the computer's
-        local time.
+        most commands) is refused, unless the person always allowed it (info(topic="permissions") lists
+        what they did). When a job needs more than that, offer a trial run first: with their yes, start a
+        task (fork=False) with the same brief while they are here, and they answer "Always allow" to what
+        it asks. It does the work for real. A reminder, or work that needs no approval, needs no trial.
+        Times are the computer's local time.
 
         Args:
             prompt: The brief, complete in itself: say exactly what to do, where, and what to report,

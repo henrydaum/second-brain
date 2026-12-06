@@ -54,9 +54,11 @@ button { font: inherit; color: inherit; }
 .toggle.on.right { border-left: 1px solid var(--sb-line); }
 .toggle:hover, .toggle:focus-visible { color: var(--sb-fg); background: var(--sb-surface); }
 .toggle svg { width: 1.125rem; height: 1.125rem; fill: currentColor; }
-/* closed, over the chat: a fill just behind the icon, 3px past its edges, so words under it don't run into it */
-.toggle:not(.on) svg { border-radius: 2px; background: color-mix(in srgb, var(--sb-bg) 85%, transparent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--sb-bg) 85%, transparent); }
+/* Where a button sits over the chat (the right one below 70rem, both on a phone), the chat fades out under them: its
+   words dissolve on the way up instead of running into the buttons */
+@media (max-width: 69.99rem) {
+  .scroll { mask-image: linear-gradient(to bottom, transparent 1.875rem, #000 var(--toggle)); }   /* solid by the gap a message is taken up to */
+}
 .toggle-count { position: absolute; top: 0.375rem; right: 0.25rem; font-family: var(--mono); font-size: 0.625rem; line-height: 1; color: var(--sb-fg); }
 .side.left .panel-head { padding-left: calc(var(--toggle) + 0.75rem); }
 .side.right .panel-head { padding-right: calc(var(--toggle) + 0.5rem); }

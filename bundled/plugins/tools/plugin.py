@@ -290,13 +290,15 @@ class Tools(Plugin):
     @capability("tools", kind="tool", label="look up the SDK, docs, plugins and tools")
     def info(self, sdk, topic: str = "", name: str = "", section: str = "") -> str:
         """Look up how Second Brain works, from the running system: the SDK guide, the docs,
-        the plugins and their state, the kinds, the tools, the callable methods.
+        the plugins and their state, the kinds, the tools, the callable methods, and what the
+        person always allowed or denied (permissions).
 
         With no topic: the list of topics. With a topic and no name: an overview,
         one line per entry. With a name: that one entry in full.
 
         Args:
-            topic: "sdk", "docs", "plugins", "kinds", "tools" or "methods"; "" for the list of topics.
+            topic: "sdk", "docs", "plugins", "kinds", "tools", "methods" or "permissions"; "" for the list
+                of topics.
             name: One entry of the topic: a section number or title (sdk), a file (docs), a plugin,
                 a kind, a tool, or a method ("fs.read") or capability ("fs").
             section: For topic "docs": a section of the file given as name, by number or title.
@@ -318,6 +320,8 @@ class Tools(Plugin):
             answer = topics.tools(sdk, name)
         elif topic == "METHODS":
             answer = topics.methods(sdk, name)
+        elif topic == "PERMISSIONS":
+            answer = topics.permissions(sdk)
         else:
             raise sdk.Failed(f"no topic '{topic.lower()}'.\n" + topics.menu(), "invalid_argument")
         hint = "pass name= for one entry" if not name else "ask for a smaller part (a subsection, or one method)"
