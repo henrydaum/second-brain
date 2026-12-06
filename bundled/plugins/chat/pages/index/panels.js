@@ -217,7 +217,7 @@ function TaskView({ id, back, openChat, tick }) {
     </div>
     <div class="task-composer" data-look="round">
       <${Latest} end=${end} />
-      <${Composer} conversation=${id} running=${data && data.running} small onSent=${() => { end.sent(); conv.setSent(true); }} />
+      <${Composer} conversation=${id} running=${data && data.running} waiting=${conv.sent} compacting=${conv.compacting} small onSent=${() => { end.sent(); conv.setSent(true); }} />
     </div>
   </div>`;
 }
@@ -267,7 +267,7 @@ function Scheduled({ open, tick }) {
           <button type="button" class="row run" onClick=${() => open(r.task)}>
             <span class="row-top"><span class="row-title">${r.at_text}</span>
             ${r.state === "running" ? html`<span class="sb-spinner" aria-hidden="true"></span>` : null}
-            <span class=${`state ${r.state}`}>${stateWord(r)}</span></span>
+            <span class=${`state ${r.state}`}>${stateWord(r)}</span><span class="run-open" aria-hidden="true">[ open ]</span></span>
           </button></li>`)}</ul>` : html`<p class="quiet">It hasn't run yet.</p>`}
       </div>` : null}
     </li>`;

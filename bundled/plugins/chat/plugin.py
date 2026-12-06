@@ -142,7 +142,7 @@ class Chat(Plugin):
 
     @capability("chat", kind="page")
     def transcript(self, sdk, conversation: str = "", before: str = "", count: int = 30) -> dict:
-        """A chat as the page shows it, read from its end: {conversation, title, kind, main, profile, running,
+        """A chat as the page shows it, read from its end: {conversation, title, kind, main, profile, running, compacting,
         items, more, before, files, task}. count is the items wanted: nodes are read back until that many show
         (a turn of many tool calls is many nodes and one item), or READ_MOST nodes are read.
 
@@ -191,6 +191,7 @@ class Chat(Plugin):
             task["parent"] = parent
         return {"conversation": conversation, "title": info["title"], "kind": kind, "main": kind == "main",
                 "profile": str(info["meta"].get("profile") or ""), "running": conversation in sdk.agent.active(),
+                "compacting": bool(sdk.agent.status(conversation).get("compacting")),
                 "items": items, "more": more, "before": nodes[0]["id"] if nodes and more else "",
                 "files": files, "task": task}
 
@@ -199,7 +200,7 @@ class Chat(Plugin):
         """What happens in a chat as it happens, for its page: {type: "ready"} first; then "changed" (a node landed,
         or the chat moved back or forward: read again), "text" and "reasoning" {delta} as the model writes,
         "tool" {label} when a tool starts (the transcript's calling says which still run), "done" when a turn
-        ends."""
+        ends, "compacting" {on} when its older part starts and stops being summarized."""
         yield {"type": "ready"}
         labels = None
         for item in sdk.conversations.follow(conversation):
@@ -214,6 +215,8 @@ class Chat(Plugin):
                 yield {"type": kind, "delta": str(item.get("delta") or "")}
             elif kind == "done":
                 yield {"type": "done", "reason": item.get("reason")}
+            elif kind == "compacting":
+                yield {"type": "compacting", "on": bool(item.get("on"))}
 
     @capability("chat", kind="page")
     def tasks(self, sdk, conversation: str, done: int = 20) -> dict:

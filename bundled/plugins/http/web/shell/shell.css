@@ -294,6 +294,7 @@ a.home-page:hover { border-color: color-mix(in srgb, var(--sb-fg) 35%, transpare
 .home-page-plugin { font-family: var(--sb-font-mono); font-size: var(--sb-text-xs); color: var(--sb-muted); }
 .home-page.off { opacity: 0.55; }
 .home-controls .sb-row-main { cursor: default; }
+.home-controls .sb-row + .sb-row { margin-top: 0; border-top: var(--sb-hairline) solid var(--sb-divider); border-radius: 0; }   /* which buttons are whose */
 .home-more { display: block; width: fit-content; margin-top: 0.25rem; }   /* a link on a line of its own, under a row's words */
 .home-said { white-space: pre-wrap; }   /* what Power's choice answered: /update lists the changes it took, a line each */
 @media (max-width: 30rem) {

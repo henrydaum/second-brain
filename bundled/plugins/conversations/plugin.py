@@ -566,7 +566,9 @@ class Conversations(Plugin):
         return node
 
     def _notice(self, sdk, conversation, row, path, node):
-        """One notice to every front end for a turn that ended where none is showing it.
+        """One notice to every front end for a turn that ended where none is showing it: the chat's
+        title, the start of the answer (or that it ended without one), and the chat's address on the
+        web page (/chat, ?c= a side chat, ?t= a task).
 
         None for a task's turn the agent or a schedule asked for: the subagents plugin reports
         it (to the agent; or, for a schedule's run, with a notice of its own, or none for a
@@ -582,8 +584,12 @@ class Conversations(Plugin):
                 break
         if len(text) > NOTICE_TEXT:
             text = text[:NOTICE_TEXT - 3].rstrip() + "..."
+        reason = node["body"].get("reason")
+        text = text or ("It was stopped before it answered." if reason == "cancelled" else "It finished, with no answer.")
+        kind = (row.get("meta") or {}).get("kind")
+        url = "/chat" if kind == "main" else f"/chat?t={conversation}" if kind == "task" else f"/chat?c={conversation}"
         self._notify(sdk, conversation, {"type": "notice", "conversation": conversation, "title": _shown(row.get("title")),
-                                         "text": text, "reason": node["body"].get("reason"),
+                                         "text": text, "reason": reason, "url": url,
                                          "origin": sdk.context.get("by") or node["by"]})
 
     def _is_frontend(self, sdk, caller):

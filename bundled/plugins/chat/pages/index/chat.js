@@ -13,7 +13,7 @@ import { FileView, useFile, useFileUrl } from "/kit/v1/file.js";
 
 icons.mic = ["M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z", "M19 10v2a7 7 0 0 1-14 0v-2", "M12 19v3"];
 icons.shield = ["M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z", "m9 12 2 2 4-4"];
-icons.stop = ["M7 7h10v10H7z"];
+icons.stop = ["M7.5 6h9A1.5 1.5 0 0 1 18 7.5v9a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 16.5v-9A1.5 1.5 0 0 1 7.5 6Z"];
 icons["arrow-down"] = ["M12 5v14", "m19 12-7 7-7-7"];
 
 const PAGE = 30;                         // items read from a chat's end at first, and more each time
@@ -22,8 +22,8 @@ const AHEAD = 3;                         // screens above the reader at which ol
 const SETTLED = 150;                     // ms without scrolling before older items are put in above the reader
 const PART = 2 * 1024 * 1024;            // bytes of an attachment sent in one call
 const LINGER = 1200;                     // ms a tool stays named after it starts, so a quick one is seen too
-const ELAPSED = 3;
-const KEEP_AFTER = 700;                  // ms after the last key a draft is kept on the server                       // seconds before the activity line says how long it has been
+const ELAPSED = 3;                       // seconds before the activity line says how long it has been
+const KEEP_AFTER = 700;                  // ms after the last key a draft is kept on the server
 
 // --- small helpers --------------------------------------------------------------------------------------
 
@@ -130,9 +130,10 @@ function pieces(text) {
 // --- reading a conversation -------------------------------------------------------------------------------
 
 // A chat's transcript, read again whenever something lands in it, and what the model does now.
-// {data, items, more, live, writing, recent, error, sent, setSent, loadEarlier, reload, count}: live is the words
-// it is writing (shown until a read has them), writing whether words are coming now, recent the tool it last
-// started ({label, at}), sent that the person's words went and no turn has picked them up yet.
+// {data, items, more, live, writing, recent, error, sent, setSent, compacting, loadEarlier, reload, count}: live is
+// the words it is writing (shown until a read has them), writing whether words are coming now, recent the tool it
+// last started ({label, at}), sent that the person's words went and no turn has picked them up yet, compacting that
+// its older part is being summarized now.
 export function useConversation(id, { onGone } = {}) {
   const [data, setData] = useState(null);
   const [older, setOlder] = useState({ items: [], before: "" });   // pages read past the newest MOST nodes
@@ -142,6 +143,7 @@ export function useConversation(id, { onGone } = {}) {
   const [recent, setRecent] = useState(null);
   const [error, setError] = useState(null);
   const [sent, setSent] = useState(false);
+  const [compacting, setCompacting] = useState(false);
   const seq = useRef(0), heldFrom = useRef(0), words = useRef(""), held = useRef(""), soon = useRef(0);
   const countRef = useRef(PAGE);
   const gone = useRef(onGone);
@@ -164,6 +166,7 @@ export function useConversation(id, { onGone } = {}) {
         setLive(words.current);
       }
       if (d.running) setSent(false);
+      setCompacting(Boolean(d.compacting));
     }, (e) => {
       if (mine !== seq.current) return;
       if (e.code === "not_found" && gone.current) gone.current();
@@ -173,7 +176,7 @@ export function useConversation(id, { onGone } = {}) {
 
   useEffect(() => {
     setData(null); setOlder({ items: [], before: "" }); setLive(""); setError(null); setSent(false);
-    setWriting(false); setRecent(null);
+    setWriting(false); setRecent(null); setCompacting(false);
     words.current = ""; held.current = ""; countRef.current = PAGE; setCount(PAGE);
     load();
     let alive = true, stop = null;
@@ -198,6 +201,8 @@ export function useConversation(id, { onGone } = {}) {
       } else if (item.type === "tool") {
         setWriting(false);
         setRecent({ label: item.label, at: Date.now() });
+      } else if (item.type === "compacting") {
+        setCompacting(Boolean(item.on));
       } else if (item.type === "done") {                         // a turn ended: whatever was sent is answered,
         words.current = "";                                      // even if no read saw it running
         setWriting(false);
@@ -241,7 +246,7 @@ export function useConversation(id, { onGone } = {}) {
 
   const items = data ? [...older.items.filter((i) => !data.items.some((j) => j.id === i.id)), ...data.items] : [];
   const more = data ? (older.items.length ? Boolean(older.before) : data.more) : false;
-  return { data, items, more, live, writing, recent, error, sent, setSent, loadEarlier, reload: load, count };
+  return { data, items, more, live, writing, recent, error, sent, setSent, compacting, loadEarlier, reload: load, count };
 }
 
 // The person's taste in how the page behaves (the plugin's settings): {after_sending: "top" or "follow", enter_sends},
@@ -271,7 +276,10 @@ const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 // up, it stays where they left it, and Latest offers the way back (saying so when something new came meanwhile).
 // When they send something (sent()), it goes as they like it (after: the after_sending setting): "top" takes their
 // message up near the top of the column and keeps still while the answer is written under it, room being made below
-// so there is somewhere to go (scrolled to the end by hand, it follows again); "follow" keeps it at its end.
+// so there is somewhere to go (scrolled to the end by hand, it follows again); "follow" keeps it at its end. A message
+// taken up stays exactly there until the person scrolls (a touch, the wheel, a key): the room under it is only just
+// enough, so anything under it that shrinks, or a column that grows (the box written in, a phone's keyboard), would
+// otherwise cut the scroll back and drop the view to something earlier.
 // scroller: the element that scrolls (its top padding is the gap left above a message taken up); key: the chat (a new
 // one starts at its end); last: what changes when something lands at the end.
 // {away, missed, onScroll, jump, sent}.
@@ -283,6 +291,7 @@ export function useEnd(scroller, key, last, after = "top") {
   const waiting = useRef(null);           // after sent(), "top": {after: the person's last message then}, until the new one shows
   const held = useRef(null);              // the person's message taken up near the top, the room under it made for it
   const room = useRef(0);
+  const pinned = useRef(false);           // the held message is where it was put, and is kept there
   const [away, setAway] = useState(false);
   const [missed, setMissed] = useState(false);
 
@@ -324,29 +333,46 @@ export function useEnd(scroller, key, last, after = "top") {
     atEnd.current = false;
     const top = fit(el);
     if (top !== null) glide(el, top);
+    pinned.current = true;
     return true;
+  };
+  // The held message back where it was put, if something moved it and the person did not.
+  const pin = (el) => {
+    const top = fit(el);
+    if (top !== null && pinned.current && ours.current === null && Math.abs(el.scrollTop - top) >= 1) {
+      el.scrollTo({ top, behavior: "instant" });
+    }
   };
 
   useEffect(() => {
-    atEnd.current = true; waiting.current = null; held.current = null; ours.current = null;
+    atEnd.current = true; waiting.current = null; held.current = null; ours.current = null; pinned.current = false;
     if (scroller.current) setRoom(scroller.current, 0);
     setAway(false); setMissed(false);
   }, [key]);
-  useEffect(() => {                                              // what grows later (words, a picture loading)
-    const el = scroller.current;
+  useEffect(() => {                                              // what grows later (words, a picture loading), and
+    const el = scroller.current;                                 // the column itself (the box under it, a keyboard)
     if (!el || typeof ResizeObserver === "undefined") return undefined;
     const grew = new ResizeObserver(() => {
-      if (held.current) fit(el);
+      if (held.current) pin(el);
       if (atEnd.current) toEnd(el);
       else measure(el);
     });
+    grew.observe(el);
     for (const child of el.children) grew.observe(child);
     return () => grew.disconnect();
   }, [key, scroller.current && scroller.current.children.length]);
+  useEffect(() => {                                              // the person scrolls: a held message is theirs now
+    const el = scroller.current;
+    if (!el) return undefined;
+    const theirs = (e) => { if (!(e.target.closest && e.target.closest(".composer"))) pinned.current = false; };   // not writing
+    const on = ["wheel", "touchstart", "keydown", "pointerdown"];
+    for (const name of on) el.addEventListener(name, theirs, { passive: true });
+    return () => { for (const name of on) el.removeEventListener(name, theirs); };
+  }, [scroller.current]);
   useEffect(() => {                                              // something landed
     const el = scroller.current;
     if (!el || settle(el)) return;
-    if (held.current) fit(el);
+    if (held.current) pin(el);
     if (atEnd.current) toEnd(el);
     else if (!measure(el)) setMissed(true);
   }, last);
@@ -366,12 +392,14 @@ export function useEnd(scroller, key, last, after = "top") {
     const el = scroller.current;
     atEnd.current = true;
     held.current = null;
+    pinned.current = false;
     setAway(false);
     setMissed(false);
     if (el) { setRoom(el, 0); glide(el, el.scrollHeight); }
   };
   const sent = () => {
     const el = scroller.current;
+    pinned.current = false;
     if (after === "follow" || !el) { atEnd.current = true; held.current = null; if (el) setRoom(el, 0); return; }
     const mine = [...el.querySelectorAll(".msg.user[data-id]")].pop();
     waiting.current = { after: mine ? mine.dataset.id : "" };
@@ -672,12 +700,14 @@ function Report({ item, onTask, link }) {
 // --- the composer ------------------------------------------------------------------------------------------
 
 // The rounded box the person writes in: text above; attach, voice, approval mode, model and send below.
-// small: a task's (text, attach and send). running: Send is Stop while the box is empty. A file attached shows as a
+// small: a task's (text, attach and send). running: Send is Stop while the box is empty; waiting: words were sent and
+// no turn has them yet (no compacting meanwhile either); compacting: the chat's older part is being summarized, so
+// nothing is sent until it is done, and Send shows it turning. A file attached shows as a
 // chip: its name opens it in the viewer (once it is up), x takes it off the message (the copy in uploads stays).
 // What is written stays when the person leaves, on every device: kept on the server (the chat's keep_draft) soon after
 // the last key, and on this device at once ({text, seen: the server's time of what it has, dirty: not on the server
 // yet}). Opening the chat, or coming back to the app, takes the server's if it is newer, unless this box is mid-edit.
-export function Composer({ conversation, running, small, onSent, autofocus }) {
+export function Composer({ conversation, running, waiting, compacting, small, onSent, autofocus }) {
   const prefs = usePrefs();
   const key = `draft:${conversation}`;
   const [text, setText] = useState(() => (sb.keep(key) || {}).text || "");
@@ -722,8 +752,11 @@ export function Composer({ conversation, running, small, onSent, autofocus }) {
   useLayoutEffect(() => {                                        // grow with the text
     const el = area.current;
     if (!el) return;
-    el.style.height = "auto";
+    const box = el.parentElement;                                // held at its size while the text is measured, so
+    box.style.minHeight = `${box.offsetHeight}px`;               // the column above never grows for a moment (its
+    el.style.height = "auto";                                    // scroll would be cut back, and stay cut: a jolt)
     el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
+    box.style.minHeight = "";
   }, [text]);
   useEffect(() => { if (autofocus && area.current && matchMedia("(pointer: fine)").matches) area.current.focus(); }, [conversation]);
 
@@ -738,7 +771,7 @@ export function Composer({ conversation, running, small, onSent, autofocus }) {
   const busy = files.some((f) => f.busy);
 
   const send = async () => {
-    if (empty || busy) return;
+    if (empty || busy || compacting) return;
     const said = text, paths = ready.map((f) => f.path);
     change("", true);
     setFiles([]);
@@ -784,7 +817,10 @@ export function Composer({ conversation, running, small, onSent, autofocus }) {
 
   const action = running && empty
     ? html`<button type="button" class="send stop" aria-label="Stop" title="Stop" onClick=${stop}><${Icon} name="stop" /></button>`
-    : html`<button type="button" class="send" aria-label=${running ? "Send (it joins the answer being worked on)" : "Send"}
+    : compacting
+      ? html`<button type="button" class="send" aria-label="Compacting: send once it is done" title="Compacting this chat: send once it is done"
+          disabled><span class="sb-spinner" aria-hidden="true"></span></button>`
+      : html`<button type="button" class="send" aria-label=${running ? "Send (it joins the answer being worked on)" : "Send"}
         title=${running ? "Send: the answer being worked on takes it in" : "Send"} disabled=${empty || busy} onClick=${send}><${Icon} name="arrow-up" /></button>`;
 
   return html`<div class=${`composer${small ? " small" : ""}`} onDragOver=${(e) => e.preventDefault()} onDrop=${drop}>
@@ -805,7 +841,7 @@ export function Composer({ conversation, running, small, onSent, autofocus }) {
         <button type="button" class="tool" aria-label="Voice note (not yet)" title="Voice notes: not yet" disabled><${Icon} name="mic" /></button>
         <${ModePicker} />`}
       <span class="gap"></span>
-      ${small ? null : html`<${ModelPicker} conversation=${conversation} running=${running} />`}
+      ${small ? null : html`<${ModelPicker} conversation=${conversation} running=${running || waiting} compacting=${compacting} />`}
       ${action}
     </div>
   </div>`;
@@ -873,7 +909,7 @@ function short(n) {
 // The chat's model. Its menu: first how full this chat is for that model, and "compact", which summarizes its older
 // part now (the agent also does it by itself, near the limit); then the profiles to choose from; last, the Models and
 // Token usage pages, each a popup.
-function ModelPicker({ conversation, running }) {
+function ModelPicker({ conversation, running, compacting: summarizing }) {
   const [got, setGot] = useState(null);
   const [tok, setTok] = useState(null);                    // {used, limit, compacted}
   const [compacting, setCompacting] = useState(false);
@@ -899,6 +935,7 @@ function ModelPicker({ conversation, running }) {
     setCompacting(false);
     count();
   };
+  const folding = compacting || summarizing;                 // this device's compact, or one seen on the chat
   const fill = !tok ? "..." : tok.compacted ? "compacted"
     : !tok.used ? "nothing sent yet"
     : tok.limit ? `${short(tok.used)} of ${short(tok.limit)}` : short(tok.used);
@@ -908,8 +945,9 @@ function ModelPicker({ conversation, running }) {
       html`<div class="pick-usage">
         <span class="muted">This chat</span>
         <span class="pick-fill" title=${tok && tok.compacted ? "Its size shows after the next reply" : tok && tok.used ? `${tok.used.toLocaleString()} tokens in its latest model call${tok.limit
-          ? `, ${Math.round((100 * tok.used) / tok.limit)}% of what the model reads` : ""}` : ""}>${compacting ? "compacting..." : said || fill}</span>
-        ${tok && tok.used && !compacting && !said ? html`<button type="button" class="pick-act" disabled=${running}
+          ? `, ${Math.round((100 * tok.used) / tok.limit)}% of what the model reads` : ""}` : ""}>${folding
+          ? html`<span class="sb-spinner" aria-hidden="true"></span> compacting...` : said || fill}</span>
+        ${tok && tok.used && !folding && !said ? html`<button type="button" class="pick-act" disabled=${running}
           title=${running ? "Once the agent stops working, it can compact" : "Summarize the older part of this chat now, so the model reads less of it (undo takes it back)"}
           onClick=${compact}>compact</button>` : null}
       </div>`,

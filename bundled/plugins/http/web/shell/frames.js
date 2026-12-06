@@ -288,6 +288,7 @@ async function openPanel(path, waiters = []) {
   let b = panels.get(id);
   if (b) {
     panels.delete(id);                   // the most recently used goes last
+    changed(b, "shown");                 // kept while closed: what it shows may be old (a count, a list)
   } else {
     b = box("panel", parts[0], parts[1], url.search);
     b.path = id;

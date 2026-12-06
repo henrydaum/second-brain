@@ -37,7 +37,8 @@
 //                                it back, once sb.ready() has resolved. sb.keep(key, undefined) forgets it.
 //   sb.on("changed", fn)         fn({reason}) when what this page shows may have changed: read it again.
 //                                reason "used": someone used this page's plugin (another tab or device, the agent,
-//                                a reload of the plugin); "resync": the shell lost touch for a while and caught up.
+//                                a reload of the plugin); "resync": the shell lost touch for a while and caught up;
+//                                "shown": this popup, kept while it was closed, was opened again.
 //                                A page's own calls are not told back, except what they wrote. Returns a function
 //                                that stops it.
 //   sb.on("scheme", fn)          fn({scheme, theme}) when the person picks light, dark or the system's on Home (scheme:

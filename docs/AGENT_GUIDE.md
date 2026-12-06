@@ -349,7 +349,8 @@ Things to know about this harness:
   a Compacted node you read as a summary. Nothing is deleted:
   `conversations.read(c, folded=False)` still has every node, and
   `agent.compact(c)` does it on request. The person chats at `/chat` (the
-  main chat) and `/chat?c=<id>` (a side chat; the `chat` plugin's page). It
+  main chat) and `/chat?c=<id>` (a side chat; the `chat` plugin's page), and
+  `/chat?t=<id>` opens a task in its right panel: link to one that way. It
   shows them your words, and the files a turn changed under your answer.
   Your tool calls show as lines in your answer, each opening to what it was
   given and what came back, when the person turns on the chat setting

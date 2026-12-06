@@ -4,7 +4,8 @@ actions, and its answer into a reply — one step at a time, through conversatio
 The loop keeps nothing in memory but the step it is in: every message it sends the model is read back
 from the conversation, and every outcome is a node, which conversations.act hands to the conversation's
 followers. What is not a node is published (conversations.publish) as it happens: {"type": "text" |
-"reasoning", "delta"} while the model writes, and {"type": "done", "reason", "detail"} when a turn ends.
+"reasoning", "delta"} while the model writes, {"type": "done", "reason", "detail"} when a turn ends, and
+{"type": "compacting", "on": True, then False} around a compaction (a page waits to send meanwhile).
 Cancel (stop) is a flag checked between steps and between tools; a turn is never left open (TurnEnded
 always lands).
 
@@ -236,15 +237,19 @@ class Agent(Plugin):
 
         Returns:
             {"running": bool, "queued": bool, "step": the model calls made so far in this turn (0 when none
-            runs), "turn": the TurnBegan node's id or None, "stopping": whether stop() was asked}: queued says
-            no turn runs, but one is about to (it was woken, and has not begun).
+            runs), "turn": the TurnBegan node's id or None, "stopping": whether stop() was asked,
+            "compacting": whether its older part is being summarized now}: queued says no turn runs, but one is
+            about to (it was woken, and has not begun).
         """
         with self._lock:
             run = self._runs.get(conversation)
+            lock = self._compacting.get(conversation)
+            compacting = bool(lock and lock.locked())
             if run is None:
-                return {"running": False, "queued": False, "step": 0, "turn": None, "stopping": False}
+                return {"running": False, "queued": False, "step": 0, "turn": None, "stopping": False,
+                        "compacting": compacting}
             return {"running": run["live"], "queued": not run["live"] and not run["stop"], "step": run["step"],
-                    "turn": run["turn"], "stopping": run["live"] and run["stop"]}
+                    "turn": run["turn"], "stopping": run["live"] and run["stop"], "compacting": compacting}
 
     @capability("agent", label="list the conversations being worked on")
     def active(self, sdk) -> list:
@@ -748,29 +753,39 @@ class Agent(Plugin):
             p = compose.fold_point(nodes, keep, upto)
             if p is None:
                 return None
-            tools = request[1] if request else self._offer(sdk)[0]
-            summary = None
-            if request is not None and (part := self._part(nodes, p)):
+            self._publish(sdk, conversation, {"type": "compacting", "on": True})   # a page shows it, and waits
+            try:
+                summary, p = self._summarize(sdk, conversation, nodes, p, run, request)
+                if run["stop"]:
+                    return None
+                return sdk.conversations.act(conversation, "Compacted", {"summary": summary,
+                                                                         "covers": compose.covers(nodes, p)})
+            finally:
+                self._publish(sdk, conversation, {"type": "compacting", "on": False})
+
+    def _summarize(self, sdk, conversation, nodes, p, run, request):
+        """(the summary, p): of nodes[:p], for _fold (which says how it is asked for); p moves earlier when even
+        that cut is too long for the model."""
+        tools = request[1] if request else self._offer(sdk)[0]
+        summary = None
+        if request is not None and (part := self._part(nodes, p)):
+            try:
+                summary = self._summary(sdk, request[0], tools, part, run)
+            except sdk.Failed as exc:
+                if exc.code != "context_limit":
+                    raise
+        if summary is None:
+            system = request[0][:1] if request else [self._system(sdk, conversation)]
+            while summary is None:
                 try:
-                    summary = self._summary(sdk, request[0], tools, part, run)
+                    summary = self._summary(sdk, system + compose.cut(nodes[:p]), tools, ALL, run)
                 except sdk.Failed as exc:
-                    if exc.code != "context_limit":
+                    if exc.code != "context_limit" or (p := compose.fold_point(nodes[:p])) is None:
                         raise
-            if summary is None:
-                system = request[0][:1] if request else [self._system(sdk, conversation)]
-                while summary is None:
-                    try:
-                        summary = self._summary(sdk, system + compose.cut(nodes[:p]), tools, ALL, run)
-                    except sdk.Failed as exc:
-                        if exc.code != "context_limit" or (p := compose.fold_point(nodes[:p])) is None:
-                            raise
-                        continue
-                    if summary is None:
-                        raise sdk.Failed("the model wrote no summary", "failed")
-            if run["stop"]:
-                return None
-            return sdk.conversations.act(conversation, "Compacted", {"summary": summary,
-                                                                     "covers": compose.covers(nodes, p)})
+                    continue
+                if summary is None:
+                    raise sdk.Failed("the model wrote no summary", "failed")
+        return summary, p
 
     @staticmethod
     def _part(nodes, p):

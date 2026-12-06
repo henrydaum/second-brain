@@ -122,8 +122,11 @@ function openList(open) {
   list();
 }
 
+// "Main chat: the start of its answer", or what there is of a title and a text.
 function describe(notice) {
-  return notice.title || notice.text || notice.body || notice.message || "Something needs your attention";
+  const words = notice.text || notice.body || notice.message || "";
+  if (notice.title && words) return `${notice.title}: ${words}`;
+  return notice.title || words || "Something needs your attention";
 }
 
 function list() {

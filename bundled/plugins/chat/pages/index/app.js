@@ -215,7 +215,7 @@ function Centre({ id, main, tasks, onTask, gone, setFiles }) {
         : html`<${Messages} conv=${conv} tasks=${tasks} onTask=${onTask} scroller=${scroller} />`}
       <div class="dock">
         <${Latest} end=${end} />
-        <${Composer} conversation=${id} running=${data && data.running} autofocus
+        <${Composer} conversation=${id} running=${data && data.running} waiting=${conv.sent} compacting=${conv.compacting} autofocus
           onSent=${() => { end.sent(); conv.setSent(true); }} />
       </div>
     </div>

@@ -109,7 +109,7 @@ class Subagents(Plugin):
         self._not_in_task(sdk, parent, "a task cannot start tasks; do the work yourself")
         made = self._start(sdk, parent, title, prompt, bool(fork), "agent")
         return (f"Started task {made['number']} (\"{made['title']}\"). It works in the background; its report will "
-                f"come back here as a message.")
+                f"come back here as a message. The person opens it at /chat?t={made['task']}.")
 
     @capability("subagents", kind="tool", label="message a task")
     def message_task(self, sdk, task: str, text: str) -> str:
