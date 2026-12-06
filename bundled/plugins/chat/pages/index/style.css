@@ -276,11 +276,6 @@ button.row:hover, button.row:focus-visible, .rows > li.open > .row { background:
 .shown-body.sb-file-text .sb-code { border: 0; border-radius: 0; }
 .shown-body.sb-file-text .sb-file-more { padding: 0 0.625rem 0.5rem; }
 .shown-body .sb-picture img { margin: 0 auto; }
-/* the view of an MCP tool call, the chat's newest: in the same frame, drawn edge to edge; an older one is a line */
-.app-shown .sb-app-border iframe { border: 0; border-radius: 0; }
-.app-shown .sb-app-note, .app-shown .sb-app-wait { padding: 0.5rem 0.625rem 0; }
-.app-shown > .sb-callout { margin: 0.625rem; }
-.app-line .muted { margin-left: 1ch; }
 .shown-gone { margin: 0; padding: 0.625rem; font-family: var(--mono); font-size: var(--sb-text-xs); color: var(--sb-muted); }
 
 /* the person's pictures, small, in their message */

@@ -55,17 +55,6 @@ is also saved to a temporary file and attached, so the model is shown it. Callin
 person once per server and tool; "Always allow" stands for that server/tool pair. A server that is
 not configured, down, or answers an error is a readable failure, never a silent success.
 
-Views (MCP Apps, the extension io.modelcontextprotocol/ui): a tool may name a view, an HTML page of its server's
-(_meta.ui.resourceUri, a ui:// address), drawn for each call to it. initialize says this client draws them. When
-the agent calls such a tool inside a turn, the call is kept (views.json and views/<id>.json in the storage folder,
-the newest VIEWS_KEPT): its tool, arguments and result, under the turn, and the model is told the person sees the
-view. The chat lists a turn's views (views) and draws them under its answer with the kit's /kit/v1/app.js, which
-reads one through app (the HTML is fetched again each time, with resources/read) and passes on what the view asks:
-app_call, a tool of its own server that is offered to views (_meta.ui.visibility has "app"; a tool also offered to
-the model asks the person, as the agent's calls do, under its own "always"), and app_read, a resource of its own
-server. A tool offered only to views ("app" without "model") is never shown to the model. /mcp/app?view=<id> is a
-view on a page of its own (pages/app), as a popup.
-
 Connections are opened at first use and kept (session id, protocol version, the tool list); a
 changed setting, a lost session or /mcp refresh opens a new one. A server that could not be reached
 is left alone for a minute before the tool list tries it again; a call to its tool tries at once.
@@ -104,9 +93,6 @@ SIGN_IN_LIFE = 900                             # seconds a sign-in link is good 
 DESCRIPTION_CAP = 1000                        # characters of a server's tool description the model sees
 SEARCH_LIMIT = 5                               # tools one search shows, best first
 RESULT_CAP = 200_000                           # characters of a result passed on before it is cut
-UI = "io.modelcontextprotocol/ui"              # the MCP Apps extension: views that come with tools
-APP_TYPE = "text/html;profile=mcp-app"         # a view's MIME type
-VIEWS_KEPT = 200                               # tool calls with a view kept, so the chat can draw them again
 SHOWN = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp",
          "audio/wav": ".wav", "audio/x-wav": ".wav", "audio/mpeg": ".mp3"}   # blocks saved and attached for the model
 
@@ -114,8 +100,7 @@ SHOWN = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/
 class Mcp(Transport, Plugin):
     name = "mcp"
     description = "Calls tools on MCP servers, over HTTP or a program it starts, and offers them to the agent."
-    storage = True                                 # told.json: the servers the person was told need signing in;
-                                                   # views.json and views/: the calls that have a view
+    storage = True                                 # told.json: the servers the person was told need signing in
     settings = {
         "servers": {"type": "object", "default": {},
                     "description": "MCP servers by name: {\"docs\": {\"url\": \"http://127.0.0.1:8931/mcp\", "
@@ -148,11 +133,6 @@ class Mcp(Transport, Plugin):
         self._pending = {}                     # state -> a sign-in begun: {server, at, verifier, redirect, ...}
         self._needs = set()                    # servers that want the person to sign in
         self._told = self._read_told(sdk)      # ...and those the person was told so, in a notice: once, across restarts
-        self._views_at = sdk.paths.get("storage") + "/views"
-        try:                                   # [{view, conversation, turn, call, server, tool, title, uri, at}], oldest first
-            self._views = [v for v in json.loads(sdk.fs.read(self._views_at + ".json")) if isinstance(v, dict)]
-        except (sdk.Failed, ValueError, TypeError):
-            self._views = []
 
     # --- the model's tools, and what it is told there is -----------------------------------------
 
@@ -181,20 +161,7 @@ class Mcp(Transport, Plugin):
             args: The tool's arguments, as its schema says.
         """
         server, name = self._split(sdk, tool)
-        args = args if isinstance(args, dict) else {}
-        state = self._connect(sdk, server, retry=True)
-        found = self._checked(sdk, server, name, state, args)
-        answer = self._request(sdk, server, "tools/call", {"name": name, "arguments": args})
-        blocks = [b for b in answer.get("content") or [] if isinstance(b, dict)]
-        text = "\n".join(_block(b) for b in blocks)
-        if answer.get("isError"):
-            raise sdk.Failed(f"{name} on {server} reported an error: {text or 'no details'}", "failed")
-        if len(text) > RESULT_CAP:
-            text = text[:RESULT_CAP] + f"\n[cut here: the result went on for {len(text) - RESULT_CAP} more characters]"
-        if self._remember(sdk, server, found, args, answer):
-            text += "\n[The person is shown this tool's view (an MCP App) under your answer.]"
-        files = [path for path in (self._kept(sdk, b) for b in blocks) if path]
-        return {"text": text, "attachments": files} if files else text
+        return self._call(sdk, server, name, args if isinstance(args, dict) else {})
 
     @policy("mcp.mcp_call")
     def call_policy(self, sdk, request):
@@ -210,8 +177,8 @@ class Mcp(Transport, Plugin):
     def index(self, sdk, conversation):
         """The reachable servers' tools, for the context note ("" when none answers): it changes only when they
         do, and a change adds a note rather than changing the tool list."""
-        lines = [f"- {server}: " + ", ".join(t["name"] for t in _offered(state))
-                 for server, state in self._reachable(sdk) if _offered(state)]
+        lines = [f"- {server}: " + ", ".join(t["name"] for t in state["tools"])
+                 for server, state in self._reachable(sdk) if state["tools"]]
         if not lines:
             return ""
         return ("The person's MCP servers and their tools (find one with mcp_search, call it with mcp_call as "
@@ -240,120 +207,11 @@ class Mcp(Transport, Plugin):
                              else f"{server}: down ({exc})")
                 continue
             signed = ", signed in" if server in self._signins() else ""
-            lines.append(f"{server}: reachable{signed}, {len(_offered(state))} tools (protocol {state['version']})")
-            for t in _offered(state):
+            lines.append(f"{server}: reachable{signed}, {len(state['tools'])} tools (protocol {state['version']})")
+            for t in state["tools"]:
                 first = str(t.get("description") or "").strip().splitlines()
                 lines.append(f"  {server}/{t['name']}" + (f" - {first[0]}" if first else ""))
         return "\n".join(lines)
-
-    # --- views (MCP Apps) ---------------------------------------------------------------------
-
-    @capability("mcp", kind="page")
-    def views(self, sdk, turns: list) -> list:
-        """The views of these turns' tool calls, in the order they were called: [{view, turn, server, tool,
-        title}]. turns are TurnBegan ids, as the file tracker takes them."""
-        wanted = {str(t) for t in turns or []}
-        with self._lock:
-            return [{k: v[k] for k in ("view", "turn", "server", "tool", "title")}
-                    for v in self._views if v["turn"] in wanted]
-
-    @capability("mcp", kind="page")
-    def app(self, sdk, view: str) -> dict:
-        """One view, to draw: {view, title, server, html, csp, prefers_border, tool, arguments, result}. The HTML
-        is read from its server now (resources/read); tool is the tool's definition, result what the call
-        returned (content, structuredContent). Raises not_found for a view no longer kept."""
-        entry, kept = self._view(sdk, view)
-        got = self._request(sdk, entry["server"], "resources/read", {"uri": entry["uri"]})
-        contents = [c for c in got.get("contents") or [] if isinstance(c, dict)]
-        page = next((c for c in contents if c.get("uri") == entry["uri"]), contents[0] if contents else {})
-        html = page.get("text")
-        if html is None and page.get("blob"):
-            html = base64.b64decode(str(page["blob"])).decode("utf-8", "replace")
-        if not html:
-            raise sdk.Failed(f"{entry['server']} sent no page for {entry['uri']}", "failed")
-        meta = page.get("_meta") if isinstance(page.get("_meta"), dict) else {}
-        ui = meta.get("ui") if isinstance(meta.get("ui"), dict) else {}
-        return {"view": entry["view"], "title": entry["title"], "server": entry["server"], "html": str(html),
-                "csp": ui.get("csp") if isinstance(ui.get("csp"), dict) else {},
-                "prefers_border": ui.get("prefersBorder"), **kept}
-
-    @capability("mcp", kind="page", label="call an MCP tool from a view")
-    def app_call(self, sdk, view: str, name: str, arguments: dict | None = None) -> dict:
-        """A view calls a tool of its own server (one offered to views): the result as the server gave it."""
-        entry, _ = self._view(sdk, view, whole=False)
-        tool = self._for_views(sdk, entry["server"], name)
-        if tool is None:
-            raise sdk.Failed(f"{entry['server']} offers its views no tool {name!r}", "not_found")
-        return self._request(sdk, entry["server"], "tools/call",
-                             {"name": name, "arguments": arguments if isinstance(arguments, dict) else {}})
-
-    @policy("mcp.app_call")
-    def app_call_policy(self, sdk, request):
-        """A tool only views may call is free (it is there for them); one the model is offered too asks, once per
-        server and tool, as the agent's calls do, with an "always" of its own."""
-        with self._lock:
-            entry = next((v for v in self._views if v["view"] == str(request["args"].get("view") or "")), None)
-            state = self._live.get(entry["server"]) if entry else None
-        name = str(request["args"].get("name") or "")
-        tool = next((t for t in state["tools"] if t["name"] == name), None) if state else None
-        if tool is None or "model" not in _ui(tool)[1]:      # unknown, the call fails; view-only, free
-            return None
-        grant = f"{entry['server']}/{name}"
-        if "*" in request["standing"]["allow"] or grant in request["standing"]["allow"]:
-            return None
-        shown = json.dumps(request["args"].get("arguments") or {}, ensure_ascii=False)
-        return sdk.ask("A view calls an MCP tool", f"{name} on '{entry['server']}' with {shown[:300]}", grant=[grant])
-
-    @capability("mcp", kind="page")
-    def app_read(self, sdk, view: str, uri: str) -> dict:
-        """A view reads a resource of its own server (resources/read): the result as the server gave it."""
-        entry, _ = self._view(sdk, view, whole=False)
-        return self._request(sdk, entry["server"], "resources/read", {"uri": str(uri)})
-
-    def _remember(self, sdk, server, tool, args, answer):
-        """Keep a call to a tool with a view, made inside a turn, for the chat to draw under the turn's answer.
-        Whether it was kept."""
-        uri, _ = _ui(tool)
-        tags = sdk.context
-        if not uri or not tags.get("conversation") or not tags.get("turn"):
-            return False
-        view = secrets.token_hex(5)
-        title = tool.get("title") or (tool.get("annotations") or {}).get("title") or tool["name"]
-        entry = {"view": view, "conversation": str(tags["conversation"]), "turn": str(tags["turn"]),
-                 "call": str(tags.get("call") or ""), "server": server, "tool": tool["name"],
-                 "title": str(title)[:120], "uri": uri, "at": time.time()}
-        result = {k: answer[k] for k in ("content", "structuredContent", "_meta", "isError") if k in answer}
-        sdk.fs.write(f"{self._views_at}/{view}.json", json.dumps({"tool": tool, "arguments": args, "result": result}))
-        with self._lock:
-            self._views.append(entry)
-            dropped, self._views = self._views[:-VIEWS_KEPT], self._views[-VIEWS_KEPT:]
-            sdk.fs.write(self._views_at + ".json", json.dumps(self._views))
-        for old in dropped:
-            try:
-                sdk.fs.delete(f"{self._views_at}/{old['view']}.json")
-            except sdk.Failed:
-                pass                                   # gone already
-        return True
-
-    def _view(self, sdk, view, whole=True):
-        """A kept view: (its entry, and with whole its {tool, arguments, result}); not_found when it is gone."""
-        with self._lock:
-            entry = next((v for v in self._views if v["view"] == str(view)), None)
-        gone = sdk.Failed("that view is no longer kept: ask the agent to call its tool again", "not_found")
-        if entry is None:
-            raise gone
-        if not whole:
-            return entry, None
-        try:
-            kept = json.loads(sdk.fs.read(f"{self._views_at}/{entry['view']}.json"))
-        except (sdk.Failed, ValueError):
-            raise gone from None
-        return entry, {k: kept.get(k) for k in ("tool", "arguments", "result")}
-
-    def _for_views(self, sdk, server, name):
-        """The tool of this name a server offers its views, or None."""
-        tool = next((t for t in self._connect(sdk, server, retry=True)["tools"] if t["name"] == name), None)
-        return tool if tool is not None and "app" in _ui(tool)[1] else None
 
     # --- signing in (oauth.py has the steps) ----------------------------------------------------
 
@@ -803,7 +661,7 @@ class Mcp(Transport, Plugin):
         words = [w for w in re.split(r"[^a-z0-9]+", query.lower()) if len(w) > 2]
         found = []
         for server, state in self._reachable(sdk):
-            for t in _offered(state):
+            for t in state["tools"]:
                 full, desc = f"{server}/{t['name']}", str(t.get("description") or "").strip()
                 score = 1000 if full in named else \
                     sum(3 * (w in full.lower()) + (w in desc[:DESCRIPTION_CAP].lower()) for w in words)
@@ -820,7 +678,7 @@ class Mcp(Transport, Plugin):
     def _checked(self, sdk, server, tool, state, args):
         """Refuse a call to a tool the server does not have, or with arguments its schema rules out (a required
         one missing, one it does not name): the model is shown the schema, to try again."""
-        t = next((t for t in _offered(state) if t["name"] == tool), None)
+        t = next((t for t in state["tools"] if t["name"] == tool), None)
         if t is None:
             raise sdk.Failed(f"{server} has no tool {tool!r}; mcp_search finds tools", "not_found")
         schema = t.get("inputSchema") if isinstance(t.get("inputSchema"), dict) else {}
@@ -832,7 +690,6 @@ class Mcp(Transport, Plugin):
                                           unknown and "no argument named " + ", ".join(unknown)]))
             raise sdk.Failed(f"{server}/{tool}: {why}. Its arguments: {json.dumps(schema, ensure_ascii=False)}",
                              "invalid_argument")
-        return t
 
     def _warm(self, sdk, server):
         """Start connecting to a stdio server on a thread of ours, unless that is under way or it is down."""
@@ -877,7 +734,7 @@ class Mcp(Transport, Plugin):
             raise sdk.Failed(why, "unavailable", retryable=True)
         state = {"name": server, "spec": spec, "session": None, "version": PROTOCOL, "tools": [], "pid": None}
         try:
-            answer = self._rpc(sdk, state, "initialize", {"protocolVersion": PROTOCOL, "capabilities": {"elicitation": {}, "extensions": {UI: {"mimeTypes": [APP_TYPE]}}},
+            answer = self._rpc(sdk, state, "initialize", {"protocolVersion": PROTOCOL, "capabilities": {"elicitation": {}},
                                                           "clientInfo": {"name": "second-brain", "version": "1"}})
             state["version"] = str(answer.get("protocolVersion") or PROTOCOL)
             self._rpc(sdk, state, "notifications/initialized", notify=True)
@@ -917,17 +774,27 @@ class Mcp(Transport, Plugin):
                 break
         return tools
 
-    def _request(self, sdk, server, method, params):
-        """One request to a server (tools/call, resources/read): its result, once more on a fresh session if the
-        server forgot ours."""
+    def _call(self, sdk, server, tool, args):
+        state = self._connect(sdk, server, retry=True)
+        self._checked(sdk, server, tool, state, args)
         try:
-            return self._rpc(sdk, self._connect(sdk, server, retry=True), method, params)
+            answer = self._rpc(sdk, state, "tools/call", {"name": tool, "arguments": args})
         except sdk.Failed as exc:
-            if exc.code != "session":
+            if exc.code == "session":          # the server forgot us: once more on a fresh session
+                with self._lock:
+                    self._live.pop(server, None)
+                answer = self._rpc(sdk, self._connect(sdk, server, retry=True), "tools/call",
+                                   {"name": tool, "arguments": args})
+            else:
                 raise sdk.Failed(f"{server}: {exc}", exc.code, retryable=exc.retryable) from None
-        with self._lock:
-            self._live.pop(server, None)
-        return self._rpc(sdk, self._connect(sdk, server, retry=True), method, params)
+        blocks = [b for b in answer.get("content") or [] if isinstance(b, dict)]
+        text = "\n".join(_block(b) for b in blocks)
+        if answer.get("isError"):
+            raise sdk.Failed(f"{tool} on {server} reported an error: {text or 'no details'}", "failed")
+        if len(text) > RESULT_CAP:
+            text = text[:RESULT_CAP] + f"\n[cut here: the result went on for {len(text) - RESULT_CAP} more characters]"
+        files = [path for path in (self._kept(sdk, b) for b in blocks) if path]
+        return {"text": text, "attachments": files} if files else text
 
     def _kept(self, sdk, block):
         """An image or audio block saved to a temporary file, so the model is shown it: its path, or None."""
@@ -941,22 +808,6 @@ class Mcp(Transport, Plugin):
         path = sdk.fs.temp(suffix=suffix)
         sdk.fs.write_bytes(path, data)
         return path
-
-
-def _ui(tool):
-    """A tool's view, as (its ui:// address or "", who may call the tool: a set of "model" and "app"). The
-    address is in _meta.ui.resourceUri, or the older _meta["ui/resourceUri"]; with no visibility, both may."""
-    meta = tool.get("_meta") if isinstance(tool.get("_meta"), dict) else {}
-    ui = meta.get("ui") if isinstance(meta.get("ui"), dict) else {}
-    uri = str(ui.get("resourceUri") or meta.get("ui/resourceUri") or "")
-    seen = ui.get("visibility")
-    who = {v for v in seen if v in ("model", "app")} if isinstance(seen, list) else {"model", "app"}
-    return (uri if uri.startswith("ui://") else ""), who
-
-
-def _offered(state):
-    """A server's tools the model is offered: all but those only its views may call."""
-    return [t for t in state["tools"] if "model" in _ui(t)[1]]
 
 
 def _block(block):

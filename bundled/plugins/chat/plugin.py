@@ -3,8 +3,7 @@
 /chat is the main chat and /chat?c=<id> any chat. The page (pages/index) reads and acts through this plugin's
 members of the kind "page", which pass on to the agent (say, stop), the conversations, and, when they run,
 subagents (tasks), file_tracker (the files a chat touched), llm (the model picker), approvals (the mode picker),
-timekeeper (scheduled jobs), viewer (a file the agent shows in its answer, drawn by the kit's file.js) and mcp (the views
-of MCP tool calls, drawn under the answer by the kit's app.js). What a chat shows is worked out from its nodes in view.py.
+timekeeper (scheduled jobs) and viewer (a file the agent shows in its answer, drawn by the kit's file.js). What a chat shows is worked out from its nodes in view.py.
 
 Its settings are the person's taste in small things the page does (prefs): where the chat scrolls when they
 send, which key sends, and whether the agent's tool calls show as lines in its answers (tool_call reads one in
@@ -148,8 +147,7 @@ class Chat(Plugin):
         (a turn of many tool calls is many nodes and one item), or READ_MOST nodes are read.
 
         items are view.items', each turn's last item with the files that turn changed, deleted or viewed
-        (files: [{path, change}], what that turn did to each) and the views of its MCP tool calls (views:
-        [{view, title, server, tool}], mcp.views),
+        (files: [{path, change}], what that turn did to each),
         and a running turn's calling as the tools' labels ("read a file");
         before is what to give for the page before them (more says there is one); files are the files these
         turns changed, deleted or viewed (file_tracker.list, as files() gives them; the Files tab reads the whole list
@@ -179,11 +177,7 @@ class Chat(Plugin):
                 for part in item["parts"]:
                     if "tool" in part:
                         part["tool"]["label"] = _label(labels, part["tool"]["name"])
-        views = {}
-        for v in self._views(sdk, sorted(last)):         # the views of its MCP tool calls (MCP Apps)
-            views.setdefault(v["turn"], []).append({k: v[k] for k in ("view", "title", "server", "tool")})
         for turn, item in last.items():                  # the files this turn itself touched
-            item["views"] = views.get(turn, [])
             item["files"] = [{"path": f["path"], "change": f["change"]}
                              for f in self._files(sdk, conversation, [turn])] if files else []
             if item["calling"]:
@@ -454,23 +448,6 @@ class Chat(Plugin):
         """A piece of a file's bytes in base64, for a page that draws them itself, a PDF (viewer.chunk)."""
         return sdk.viewer.chunk(path, offset, length)
 
-    # --- views of MCP tool calls, as the mcp plugin keeps them (for the kit's app.js) ----------------------
-
-    @capability("chat", kind="page")
-    def app(self, sdk, view: str) -> dict:
-        """One view, to draw (mcp.app)."""
-        return sdk.mcp.app(view)
-
-    @capability("chat", kind="page")
-    def app_call(self, sdk, view: str, name: str, arguments: dict | None = None) -> dict:
-        """A view calls a tool of its own server (mcp.app_call: it may ask the person)."""
-        return sdk.mcp.app_call(view, name, arguments or {})
-
-    @capability("chat", kind="page")
-    def app_read(self, sdk, view: str, uri: str) -> dict:
-        """A view reads a resource of its own server (mcp.app_read)."""
-        return sdk.mcp.app_read(view, uri)
-
     # --- tasks and schedules (the subagents and timekeeper plugins) -----------------------------------
 
     @capability("chat", kind="page")
@@ -524,14 +501,6 @@ class Chat(Plugin):
             where = plain[len(root):] if plain.lower().startswith(root) else folder
             out.append({**f, "name": view.base_name(f["path"]), "folder": folder, "where": where})
         return out
-
-    def _views(self, sdk, turns):
-        if not turns:
-            return []
-        try:
-            return sdk.mcp.views(turns)
-        except sdk.Failed:                               # no mcp plugin: no views
-            return []
 
     def _tasks(self, sdk, conversation, scheduled=None, task=""):
         try:

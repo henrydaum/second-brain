@@ -16,6 +16,7 @@ from threading import Event
 
 WAIT = 300                                     # seconds to wait for a tool call's reply, and between its lines
 QUICK = 15                                     # seconds for initialize and tools/list: a slow server must not stall every turn
+AGENT = "second-brain-mcp/1"                   # a name of our own: Cloudflare refuses Python's default
 FIRST = 120                                    # seconds a stdio server has to answer initialize: npx or uvx may download it first
 
 
@@ -49,6 +50,7 @@ class Transport:
         headers = {str(k): str(v) for k, v in (spec.get("headers") or {}).items()}
         headers["Accept"] = "application/json, text/event-stream"
         headers["MCP-Protocol-Version"] = state["version"]
+        headers.setdefault("User-Agent", AGENT)
         tokens = self.settings.get("secret_tokens")
         fixed = tokens.get(name) if isinstance(tokens, dict) else None
         for renew in (False, True):

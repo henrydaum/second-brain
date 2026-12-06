@@ -5,14 +5,11 @@
 // its answer says what it is doing (Activity): thinking, writing, working (with the tools it runs) or waiting.
 //
 // A file the agent shows, ![what it is](path) on a line of its own, is drawn there as a preview (Shown), by the kit's
-// file.js reading through the viewer plugin. The person's pictures show small in their message. The view of an MCP
-// tool call (an MCP App) shows under the answer whose turn made the call, drawn by the kit's app.js reading through
-// the mcp plugin: the newest in the chat runs (AppCard), each older one is a line that opens it as a popup.
+// file.js reading through the viewer plugin. The person's pictures show small in their message.
 
 import { html, useState, useEffect, useRef, useLayoutEffect, useCallback, Icon, icons } from "/kit/v1/ui.js";
 import { Markdown } from "/kit/v1/markdown.js";
 import { FileView, useFile, useFileUrl } from "/kit/v1/file.js";
-import { AppView } from "/kit/v1/app.js";
 
 icons.mic = ["M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z", "M19 10v2a7 7 0 0 1-14 0v-2", "M12 19v3"];
 icons.shield = ["M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z", "m9 12 2 2 4-4"];
@@ -105,13 +102,6 @@ function linkedPath(href, files) {
 
 // The viewer plugin's reading members, through this plugin's (view_describe, view_text, view_file), for file.js.
 const VIEWER = { call: (name, args) => sb.call(`view_${name}`, args), url: (path) => sb.url("view_file", { path }) };
-
-// The mcp plugin's members for a view of an MCP tool call (app, app_call, app_read), through this plugin's of the same
-// names, for app.js.
-const APPS = { call: (name, args) => sb.call(name, args) };
-
-// Words a view asks to say, put in its chat's box (the Composer of that conversation listens): never sent by themselves.
-const say = (conversation, text) => window.dispatchEvent(new CustomEvent("chat-say", { detail: { conversation, text } }));
 
 // A line that is only a file shown: ![what it is](path), with <path> or a "title" allowed.
 const SHOWN = /^ {0,3}!\[([^\]\n]*)\]\(\s*<?([^()<>\n]+?)>?(?:\s+"[^"\n]*")?\s*\)\s*$/;
@@ -480,8 +470,6 @@ export function Messages({ conv, tasks = [], onTask, scroller }) {
 
   const running = data && data.running;
   const lastTurn = [...items].reverse().find((i) => i.type === "turn");
-  const withView = [...items].reverse().find((i) => i.type === "turn" && i.views && i.views.length);
-  const liveView = withView ? withView.views[withView.views.length - 1].view : "";   // the newest runs; the rest are lines
   const runningTurn = lastTurn && lastTurn.running ? lastTurn : null;
   const busyTasks = tasks.filter((t) => t.state === "running" && t.asked_by !== "person").length;   // whose answers come here
   const alone = runningTurn ? null                               // the line under no answer of its own:
@@ -495,7 +483,7 @@ export function Messages({ conv, tasks = [], onTask, scroller }) {
       switch (item.type) {
         case "user": return html`<${UserSaid} key=${item.id} item=${item} folded=${item === brief} />`;
         case "turn": return html`<${Turn} key=${item.id} item=${item} last=${item === lastTurn} conv=${conv}
-          live=${item === runningTurn ? live : ""} link=${link} resolve=${resolve} liveView=${liveView} />`;
+          live=${item === runningTurn ? live : ""} link=${link} resolve=${resolve} />`;
         case "task": {
           const t = taskOf(item.task);
           return html`<button type="button" key=${item.id} class="line task-line" onClick=${() => onTask && onTask(item.task)}>
@@ -571,7 +559,7 @@ function UserSaid({ item, folded }) {
   </div>`;
 }
 
-function Turn({ item, last, live, conv, link, resolve, liveView }) {
+function Turn({ item, last, live, conv, link, resolve }) {
   const n = item.files.length;
   const [listed, setListed] = useState(false);                   // its files, open under it
   const texts = [...item.parts, ...(live ? [{ id: "live", text: live }] : [])];
@@ -586,12 +574,6 @@ function Turn({ item, last, live, conv, link, resolve, liveView }) {
   })));
   return html`<div class=${`msg agent${last ? " last" : ""}`}>
     ${blocks}
-    ${(item.views || []).map((v) => v.view === liveView
-      ? html`<${AppCard} key=${v.view} app=${v} conversation=${conv.data && conv.data.conversation} />`
-      : html`<button type="button" key=${v.view} class="line app-line" onClick=${() => openApp(v.view)}
-          title="Open this view">
-          <span class="glyph">[]</span> <b>${v.title}</b> <span class="muted">${v.server}</span> <span class="state">open</span>
-        </button>`)}
     ${item.running ? html`<${Activity} calling=${item.calling} conv=${conv} />` : null}
     ${item.end ? html`<p class="end">-- ${item.end.reason === "cancelled" ? "stopped" : item.end.label + (item.end.detail ? `: ${item.end.detail}` : "")}</p>` : null}
     ${item.running ? null : html`<div class="foot">
@@ -637,19 +619,6 @@ function ToolLine({ call, conv }) {
     </div>` : null}
   </div>`;
 }
-
-// The view of an MCP tool call (an MCP App), drawn: its name and server, [ open ] as a popup, and the view itself.
-function AppCard({ app, conversation }) {
-  return html`<figure class="shown app-shown">
-    <figcaption class="shown-head">
-      <span class="shown-name" title=${`${app.server}/${app.tool}`}>${app.title} <span class="muted">${app.server}</span></span>
-      <button type="button" class="text-btn" onClick=${() => openApp(app.view)}>[ open ]</button>
-    </figcaption>
-    <${AppView} view=${app.view} source=${APPS} most=${560} onMessage=${conversation ? (text) => say(conversation, text) : undefined} />
-  </figure>`;
-}
-
-const openApp = (view) => sb.panel(`/mcp/app?view=${encodeURIComponent(view)}`);
 
 // A file the agent showed: a preview of it under its name, with [ open ] for the viewer.
 function Shown({ path, alt }) {
@@ -764,17 +733,6 @@ export function Composer({ conversation, running, small, onSent, autofocus }) {
     sb.keep(key, { text: v, seen: seen.current, dirty: true });
     if (now) drafts.current.push(); else drafts.current.soon();
   };
-  const written = useRef(text);
-  written.current = text;
-  useEffect(() => {                                              // words a view of this chat asks to say: put in the box
-    const put = (e) => {
-      if (e.detail.conversation !== conversation) return;
-      change(written.current.trim() ? `${written.current.trimEnd()}\n\n${e.detail.text}` : e.detail.text, true);
-      if (area.current) area.current.focus();
-    };
-    window.addEventListener("chat-say", put);
-    return () => window.removeEventListener("chat-say", put);
-  }, [conversation]);
   const ready = files.filter((f) => f.path);
   const empty = !text.trim() && !ready.length;
   const busy = files.some((f) => f.busy);
