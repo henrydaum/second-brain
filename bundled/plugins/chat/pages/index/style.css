@@ -54,10 +54,19 @@ button { font: inherit; color: inherit; }
 .toggle.on.right { border-left: 1px solid var(--sb-line); }
 .toggle:hover, .toggle:focus-visible { color: var(--sb-fg); background: var(--sb-surface); }
 .toggle svg { width: 1.125rem; height: 1.125rem; fill: currentColor; }
-/* Where a button sits over the chat (the right one below 70rem, both on a phone), the chat fades out under them: its
-   words dissolve on the way up instead of running into the buttons */
-@media (max-width: 69.99rem) {
-  .scroll { mask-image: linear-gradient(to bottom, transparent 1.875rem, #000 var(--toggle)); }   /* solid by the gap a message is taken up to */
+/* Where a button sits over the chat (its panel shut, or a sheet), the chat is cleared in a soft spot just around its
+   icon, so words passing under it fade out there and nowhere else. --spot: clear out to; --soft: solid again from */
+.chat-app { --spot-l: 0rem; --soft-l: 0rem; --spot-r: 0rem; --soft-r: 0rem; }
+.chat-app.left-shut { --spot-l: 0.875rem; --soft-l: 1.5rem; }
+.chat-app.right-shut { --spot-r: 0.875rem; --soft-r: 1.5rem; }
+.scroll {
+  --at: calc(var(--toggle) / 2);
+  -webkit-mask-image: radial-gradient(circle at var(--at) var(--at), transparent var(--spot-l), #000 var(--soft-l)),
+    radial-gradient(circle at calc(100% - var(--at)) var(--at), transparent var(--spot-r), #000 var(--soft-r));
+  -webkit-mask-composite: source-in;
+  mask-image: radial-gradient(circle at var(--at) var(--at), transparent var(--spot-l), #000 var(--soft-l)),
+    radial-gradient(circle at calc(100% - var(--at)) var(--at), transparent var(--spot-r), #000 var(--soft-r));
+  mask-composite: intersect;
 }
 .toggle-count { position: absolute; top: 0.375rem; right: 0.25rem; font-family: var(--mono); font-size: 0.625rem; line-height: 1; color: var(--sb-fg); }
 .side.left .panel-head { padding-left: calc(var(--toggle) + 0.75rem); }
