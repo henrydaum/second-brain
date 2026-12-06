@@ -1,7 +1,8 @@
 """MCP, client side: the tools of MCP servers, offered to the agent through two tools of its own.
 
 No kernel code is involved. The plugin speaks MCP's two transports by hand (transport.py), JSON-RPC 2.0
-either way: initialize, tools/list, tools/call.
+either way: initialize, tools/list, tools/call; or, with an HTTP server that answers server/discover with
+2026-07-28, that revision (no initialize, no session; transport.py says what it adds).
   - Streamable HTTP, over sdk.net.http: the Mcp-Session-Id header round trip; a reply may be one
     JSON body or an event stream, whose notifications are passed over for the first response
     carrying the request's id.
@@ -52,7 +53,9 @@ where the agent's folding treats them as any other result. mcp_call calls one by
 arguments are checked against the schema first (a missing required one, or one it does not have), and
 a mistake is answered with the schema. A call's result content is flattened to text (text blocks as they are, other blocks as a one-line note); an image or audio block
 is also saved to a temporary file and attached, so the model is shown it. Calling a tool asks the
-person once per server and tool; "Always allow" stands for that server/tool pair. A server that is
+person once per server and tool; "Always allow" stands for that server/tool pair. A question a server
+asks while the call runs (Google's confirm sending mail, say) goes to the person as it is, whatever the
+approval mode (transport.py's _elicited). A server that is
 not configured, down, or answers an error is a readable failure, never a silent success.
 
 Connections are opened at first use and kept (session id, protocol version, the tool list); a
@@ -85,9 +88,10 @@ from threading import Lock
 from kernel import Plugin, capability, policy
 
 from . import oauth, registry
-from .transport import QUICK, Transport, _command
+from .transport import CLIENT, MODERN, QUICK, Transport, _command
 
-PROTOCOL = "2025-06-18"                        # the revision offered; the server's answer is used after that
+PROTOCOL = "2025-06-18"                        # the revision offered to an older server; its answer is used after that
+ROUNDS = 5                                     # times a call may be answered "input required" before it is given up
 RETRY_AFTER = 60                               # seconds a server that was down is left alone by the tool list
 SIGN_IN_LIFE = 900                             # seconds a sign-in link is good for
 DESCRIPTION_CAP = 1000                        # characters of a server's tool description the model sees
@@ -734,10 +738,11 @@ class Mcp(Transport, Plugin):
             raise sdk.Failed(why, "unavailable", retryable=True)
         state = {"name": server, "spec": spec, "session": None, "version": PROTOCOL, "tools": [], "pid": None}
         try:
-            answer = self._rpc(sdk, state, "initialize", {"protocolVersion": PROTOCOL, "capabilities": {"elicitation": {}},
-                                                          "clientInfo": {"name": "second-brain", "version": "1"}})
-            state["version"] = str(answer.get("protocolVersion") or PROTOCOL)
-            self._rpc(sdk, state, "notifications/initialized", notify=True)
+            if not self._modern(sdk, state):
+                answer = self._rpc(sdk, state, "initialize", {"protocolVersion": PROTOCOL, "capabilities": {"elicitation": {}},
+                                                              "clientInfo": CLIENT})
+                state["version"] = str(answer.get("protocolVersion") or PROTOCOL)
+                self._rpc(sdk, state, "notifications/initialized", notify=True)
             state["tools"] = self._list(sdk, state)
         except sdk.Failed as exc:
             self._stop(sdk, state)                # a started one that would not answer is not left running
@@ -760,6 +765,23 @@ class Mcp(Transport, Plugin):
             return other
         return state
 
+    def _modern(self, sdk, state):
+        """Whether an HTTP server speaks 2026-07-28 (its server/discover lists it); the state is set for that
+        era if so, and left for initialize if not. A server that wants a sign-in says so here as well."""
+        if _command(state["spec"]):
+            return False                       # stdio: initialize, as every server there speaks it yet
+        state.update(modern=True, version=MODERN)
+        try:
+            found = self._rpc(sdk, state, "server/discover")
+        except sdk.Failed as exc:
+            if exc.code == "sign_in":
+                raise
+            found = {}                         # an older server: an error, a 400, a 404
+        if MODERN in (found.get("supportedVersions") or []):
+            return True
+        state.update(modern=False, version=PROTOCOL, session=None)   # a session the probe was given is not ours
+        return False
+
     def _list(self, sdk, state):
         tools, cursor = [], None
         for _ in range(100):                   # pages; no sane server has more
@@ -777,16 +799,28 @@ class Mcp(Transport, Plugin):
     def _call(self, sdk, server, tool, args):
         state = self._connect(sdk, server, retry=True)
         self._checked(sdk, server, tool, state, args)
-        try:
-            answer = self._rpc(sdk, state, "tools/call", {"name": tool, "arguments": args})
-        except sdk.Failed as exc:
-            if exc.code == "session":          # the server forgot us: once more on a fresh session
-                with self._lock:
+        params = {"name": tool, "arguments": args}
+        for _ in range(ROUNDS):
+            try:
+                answer = self._rpc(sdk, state, "tools/call", params)
+            except sdk.Failed as exc:
+                if exc.code != "session":
+                    raise sdk.Failed(f"{server}: {exc}", exc.code, retryable=exc.retryable) from None
+                with self._lock:               # the server forgot us: once more on a fresh session
                     self._live.pop(server, None)
-                answer = self._rpc(sdk, self._connect(sdk, server, retry=True), "tools/call",
-                                   {"name": tool, "arguments": args})
-            else:
-                raise sdk.Failed(f"{server}: {exc}", exc.code, retryable=exc.retryable) from None
+                state = self._connect(sdk, server, retry=True)
+                answer = self._rpc(sdk, state, "tools/call", params)
+            if answer.get("resultType") != "input_required":
+                break
+            # 2026-07-28: the server wants answers first (an approval, say); the same call again, with them
+            asked = answer.get("inputRequests") if isinstance(answer.get("inputRequests"), dict) else {}
+            params = {"name": tool, "arguments": args}
+            if asked:
+                params["inputResponses"] = {str(key): self._input(sdk, server, request) for key, request in asked.items()}
+            if "requestState" in answer:
+                params["requestState"] = answer["requestState"]
+        else:
+            raise sdk.Failed(f"{server} still wanted answers after {ROUNDS} rounds; {tool} was not run", "failed")
         blocks = [b for b in answer.get("content") or [] if isinstance(b, dict)]
         text = "\n".join(_block(b) for b in blocks)
         if answer.get("isError"):
@@ -795,6 +829,13 @@ class Mcp(Transport, Plugin):
             text = text[:RESULT_CAP] + f"\n[cut here: the result went on for {len(text) - RESULT_CAP} more characters]"
         files = [path for path in (self._kept(sdk, b) for b in blocks) if path]
         return {"text": text, "attachments": files} if files else text
+
+    def _input(self, sdk, server, request):
+        """The answer to one of a call's input requests: an elicitation; nothing else was offered."""
+        method = request.get("method") if isinstance(request, dict) else None
+        if method != "elicitation/create":
+            raise sdk.Failed(f"{server} asked for {method or 'something'}, which this client does not do", "failed")
+        return self._elicited(sdk, server, request.get("params"))
 
     def _kept(self, sdk, block):
         """An image or audio block saved to a temporary file, so the model is shown it: its path, or None."""

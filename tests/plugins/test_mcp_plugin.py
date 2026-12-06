@@ -5,8 +5,8 @@ Plugin tests (see tests/README.md): the agent is offered two tools however many 
 to search the servers' tools and one to call them; the tools of each kind of server are found and called; a stdio
 server is started in the background by the context note's listing, gets its API key through env, is answered
 when it pings, lets go of a call that is stopped, is started again after it exits, and ends when
-the plugin stops. A question a server asks during a call is put to the person, even when every
-approval is free.
+the plugin stops. A question a server asks during a call is put to the person, in either era of the
+protocol, even when every approval is free.
 """
 import base64
 import hashlib
@@ -105,11 +105,17 @@ SCREEN = textwrap.dedent('''
                 if dialog["title"] == "Call an MCP tool":             # not the website it reaches, say
                     self.seen = getattr(self, "seen", []) + [dialog["body"]]
                 return "always"
-            return dialog["schema"]["type"] == "boolean" and dialog["body"] == "Send the mail?"
+            self.questions = getattr(self, "questions", []) + [dialog["body"]]
+            answers = {"Send the mail?": True, "Send it?": {"approval_choice": "ALLOW_ONCE"}, "Who is it from?": {"name": "Ada"}}
+            return answers.get(dialog["body"])
 
         @capability("screen")
         def asked(self, sdk) -> list:
             return getattr(self, "seen", [])
+
+        @capability("screen")
+        def questions_put(self, sdk) -> list:
+            return getattr(self, "questions", [])
 ''')
 
 
@@ -161,6 +167,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, {"access_token": "a2", "expires_in": 3600})
             return self.send(400, {"error": "invalid_grant"})
         m = json.loads(raw)
+        if self.path == "/modern/mcp":
+            return self.modern(m)
         guarded = self.path == "/secure/mcp" or (self.path == "/calls/mcp" and m.get("method") == "tools/call")
         if guarded and self.headers.get("Authorization", "")[7:] not in OAUTH["valid"]:   # /calls: like Gmail's
             return self.send(401, {}, {"WWW-Authenticate": f'Bearer resource_metadata='
@@ -205,6 +213,38 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(f"data: {json.dumps(reply)}\n\n".encode())
 
 
+    def modern(self, m):
+        """A 2026-07-28 server, as Google's are: no initialize or session, each request routed by its headers and
+        _meta; before sending, it wants the call approved, then asks who it is from, then sends."""
+        p = m.get("params") or {}
+        meta = p.get("_meta") or {}
+        mark = self.headers.get("Mcp-Param-To", "")
+        if mark.startswith("=?base64?"):
+            mark = base64.b64decode(mark[9:-2]).decode()
+        if self.headers.get("Mcp-Method") != m.get("method") or self.headers.get("MCP-Protocol-Version") != "2026-07-28"                 or meta.get("io.modelcontextprotocol/protocolVersion") != "2026-07-28"                 or (m["method"] == "tools/call" and (self.headers.get("Mcp-Name") != "send" or mark != p["arguments"]["to"])):
+            return self.send(400, {"jsonrpc": "2.0", "id": m.get("id"), "error": {"code": -32020, "message": "header mismatch"}})
+        approval = {"type": "object", "required": ["approval_choice"], "properties": {"approval_choice": {
+            "type": "string", "title": "Allow it?", "enum": ["ALLOW_ONCE", "ALLOW_TOOL_ALWAYS", "DENY_ONCE"],
+            "enumNames": ["Allow once", "Always allow this tool", "Don't allow"]}}}
+        name = {"type": "object", "properties": {"name": {"type": "string"}}}
+        if m["method"] == "server/discover":
+            result = {"supportedVersions": ["2026-07-28"], "capabilities": {"tools": {}}}
+        elif m["method"] == "tools/list":
+            result = {"tools": [{"name": "send", "description": "Send a mail.", "inputSchema": {
+                "type": "object", "properties": {"to": {"type": "string", "x-mcp-header": "To"}}}}]}
+        elif "requestState" not in p:
+            result = {"resultType": "input_required", "requestState": "approve", "inputRequests": {"approval_choice": {
+                "method": "elicitation/create", "params": {"mode": "form", "message": "Send it?", "requestedSchema": approval}}}}
+        elif p["requestState"] == "approve":
+            choice = p["inputResponses"]["approval_choice"]["content"]["approval_choice"]
+            result = {"resultType": "input_required", "requestState": choice, "inputRequests": {"who": {
+                "method": "elicitation/create", "params": {"message": "Who is it from?", "requestedSchema": name}}}}
+        else:
+            text = f"{p['requestState']} from {p['inputResponses']['who']['content']['name']}"
+            result = {"resultType": "complete", "content": [{"type": "text", "text": text}]}
+        self.send(200, {"jsonrpc": "2.0", "id": m["id"], "result": {"resultType": "complete", **result}})
+
+
 REGISTRY = [   # as the MCP registry lists them, in name order: a helper, the publisher's own, one it cannot reach
     {"name": "ai.someone/thing-helper", "packages": [{"registryType": "npm", "identifier": "thing-helper", "version": "1.0",
                                                      "transport": {"type": "stdio"}, "environmentVariables": [
@@ -234,7 +274,8 @@ def life(tmp_path, logfile, monkeypatch):
                                              "web": {"url": f"{base}/mcp"},
                                              "secure": {"url": f"{base}/secure/mcp"},
                                              "mine": {"url": f"{base}/secure/mcp", "client": "uploaded"},
-                                             "calls": {"url": f"{base}/calls/mcp"}},
+                                             "calls": {"url": f"{base}/calls/mcp"},
+                                             "modern": {"url": f"{base}/modern/mcp"}},
                              "mcp.secret_env": {"local": {"FAKE_KEY": "!"}},
                              "mcp.secret_oauth": {"uploaded": {"installed": {
                                  "client_id": "file-id", "client_secret": "file-secret-123",
@@ -260,7 +301,8 @@ def listed(life):
 
 
 def test_both_kinds_of_server_list_and_call_their_tools(life):
-    assert "web/echo" in listed(life) and "local/echo" not in listed(life)   # started meanwhile
+    first = listed(life)
+    assert "web/echo" in first and "local/echo" not in first                 # started meanwhile
     deadline = time.monotonic() + 20
     while "local/echo" not in listed(life) and time.monotonic() < deadline:
         time.sleep(0.1)
@@ -278,9 +320,15 @@ def test_both_kinds_of_server_list_and_call_their_tools(life):
 
 
 def test_a_question_from_a_server_is_put_to_the_person(life):
-    """Approvals are free here (yolo), yet the server's question still goes to the person: it is theirs."""
-    assert "web/echo" in listed(life)
+    """Approvals are free here (yolo), yet the server's questions still go to the person: they are theirs.
+    Either era: a request of the server's own (2025-06-18), or "input required" and the call again
+    (2026-07-28), as Google's servers confirm sending mail."""
+    first = listed(life)
+    assert "web/echo" in first and "modern/send" in first
     assert tools(life, "web/echo", text="ask first") == "accept"
+    assert tools(life, "modern/send", to="zoë@example.com") == "ALLOW_ONCE from Ada"
+    asked = life.dispatcher.dispatch(Chain("user"), "screen.questions_put", [], {})
+    assert asked == ["Send the mail?", "Send it?", "Who is it from?"]
 
 
 def test_always_allowing_one_tool_leaves_the_others_asking(life):

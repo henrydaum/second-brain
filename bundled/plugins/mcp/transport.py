@@ -4,11 +4,18 @@ and stdio to a program it starts (sdk.proc.start with stdio=True), read by a thr
 Transport is a mixin of the plugin class: it uses the plugin's state (_lock, _live, _waiting, _next_id) and,
 for a server that answers 401, its sign-in (_bearer, _needs, _challenges, _tell).
 
-A server may ask something while it works on a call, either way: ping is answered, and elicitation/create
-(Google's servers ask the person to approve a sensitive action this way) is put to the person in the front
-end's own question; anything else is declined.
+Two eras of the protocol: a server that answers server/discover with 2026-07-28 among its versions is spoken
+to in that one (no initialize and no session; every request carries _meta, and over HTTP the Mcp-Method,
+Mcp-Name and Mcp-Param-* headers); any other, and every stdio one, in 2025-06-18 (initialize, a session).
+
+A server may ask something while it works on a call: in 2025-06-18 as a request of its own (ping is answered,
+elicitation/create as below, anything else declined); in 2026-07-28 by answering the call with
+resultType "input_required", which the plugin answers and calls again (plugin.py's _call). Either way an
+elicitation (Google's servers confirm a sensitive action this way) is put to the person in the front end's
+own question (_elicited), whatever the approval mode.
 """
 
+import base64
 import json
 import time
 import urllib.parse
@@ -18,6 +25,8 @@ WAIT = 300                                     # seconds to wait for a tool call
 QUICK = 15                                     # seconds for initialize and tools/list: a slow server must not stall every turn
 AGENT = "second-brain-mcp/1"                   # a name of our own: Cloudflare refuses Python's default
 FIRST = 120                                    # seconds a stdio server has to answer initialize: npx or uvx may download it first
+MODERN = "2026-07-28"                          # the revision with no initialize: every request says who is asking
+CLIENT = {"name": "second-brain", "version": "1"}
 
 
 class Transport:
@@ -27,6 +36,10 @@ class Transport:
             self._next_id += 1
             id = self._next_id
         message = {"jsonrpc": "2.0", "method": method}
+        if state.get("modern"):                        # no session: each request says who asks and what it can answer
+            params = {**(params or {}), "_meta": {"io.modelcontextprotocol/protocolVersion": MODERN,
+                                                  "io.modelcontextprotocol/clientInfo": CLIENT,
+                                                  "io.modelcontextprotocol/clientCapabilities": {"elicitation": {"form": {}}}}}
         if params is not None:
             message["params"] = params
         if not notify:
@@ -36,11 +49,11 @@ class Transport:
         reply = send(sdk, state, message, wait)
         if notify:
             return None
-        if not isinstance(reply, dict) or reply.get("id") != id:
-            raise sdk.Failed(f"no response to {method} in the reply", "failed")
-        if "error" in reply:
+        if isinstance(reply, dict) and "error" in reply:
             err = reply["error"] if isinstance(reply["error"], dict) else {"message": str(reply["error"])}
             raise sdk.Failed(f"{err.get('message') or 'error'} (code {err.get('code', '?')})", "failed")
+        if not isinstance(reply, dict) or reply.get("id") != id:
+            raise sdk.Failed(f"no response to {method} in the reply", "failed")
         return reply.get("result") if isinstance(reply.get("result"), dict) else {}
 
     def _http(self, sdk, state, message, wait):
@@ -51,6 +64,8 @@ class Transport:
         headers["Accept"] = "application/json, text/event-stream"
         headers["MCP-Protocol-Version"] = state["version"]
         headers.setdefault("User-Agent", AGENT)
+        if state.get("modern"):
+            headers.update(_routed(state, message))
         tokens = self.settings.get("secret_tokens")
         fixed = tokens.get(name) if isinstance(tokens, dict) else None
         for renew in (False, True):
@@ -81,6 +96,9 @@ class Transport:
         if head["status"] == 404 and state["session"]:
             raise sdk.Failed("the session is gone", "session")
         if head["status"] >= 300:
+            said = reply or _parse("".join(lines))
+            if isinstance(said, dict) and isinstance(said.get("error"), dict):
+                return said                    # a JSON-RPC error sent with an HTTP status: its own words
             raise sdk.Failed(f"HTTP {head['status']} {''.join(lines).strip()[:200]}".strip(), "failed")
         if reply is None:
             reply = _parse("".join(lines))
@@ -187,25 +205,30 @@ class Transport:
                 waiter["done"].set()                   # with no reply: the server stopped
 
     def _asked(self, sdk, server, request):
-        """The answer to a request a server sends us ({"result"} or {"error"}): ping, or a question for the person."""
+        """The answer to a request a server sends us ({"result"} or {"error"}): ping, or an elicitation."""
         if request["method"] == "ping":
             return {"result": {}}
         if request["method"] != "elicitation/create":
             return {"error": {"code": -32601, "message": f"{request['method']} is not supported by this client"}}
-        params = request.get("params") if isinstance(request.get("params"), dict) else {}
-        message = str(params.get("message") or "")[:2000]
+        return {"result": self._elicited(sdk, server, request.get("params"))}
+
+    def _elicited(self, sdk, server, params):
+        """The answer to an elicitation ({"action", "content"}): whatever it asks, the person's, in the front
+        end's own question, whatever the approval mode. Nobody there (a scheduled run) cancels it."""
+        params = params if isinstance(params, dict) else {}
         if params.get("mode") == "url":                # a page to open: not offered (we said form only)
-            return {"result": {"action": "decline"}}
+            return {"action": "decline"}
+        message = str(params.get("message") or "")[:2000]
         fields = _form(params.get("requestedSchema"))
         try:
-            if not fields["properties"]:               # nothing to fill in: a yes or no, always the person's
+            if not fields["properties"]:               # nothing to fill in: a yes or no
                 yes = sdk.dialog.ask(f"{server} asks", message, schema={"type": "boolean"})
-                return {"result": {"action": "accept", "content": {}} if yes else {"action": "decline"}}
+                return {"action": "accept", "content": {}} if yes else {"action": "decline"}
             got = sdk.dialog.ask(f"{server} asks", message, schema=fields)
         except sdk.Failed as exc:                      # nobody there, or the question was refused
             sdk.log.info(f"mcp: {server} asked something nobody answered ({exc})")
-            return {"result": {"action": "cancel"}}
-        return {"result": {"action": "accept", "content": got}} if isinstance(got, dict) else {"result": {"action": "decline"}}
+            return {"action": "cancel"}
+        return {"action": "accept", "content": got} if isinstance(got, dict) else {"action": "decline"}
 
     def _stop(self, sdk, state):
         """End a stdio server this plugin started; nothing for an HTTP one."""
@@ -245,6 +268,41 @@ def _form(schema):
         out[str(key)] = field
     required = [r for r in (schema.get("required") or []) if r in out] if isinstance(schema, dict) else []
     return {"type": "object", "properties": out, **({"required": required} if required else {})}
+
+
+def _routed(state, message):
+    """The headers a 2026-07-28 server routes a request by: its method; for a call, the tool's name and each
+    argument the tool's schema marks with x-mcp-header."""
+    params = message.get("params") or {}
+    out = {"Mcp-Method": message["method"]}
+    if message["method"] == "tools/call":
+        out["Mcp-Name"] = _plain(params.get("name"))
+        tool = next((t for t in state["tools"] if t.get("name") == params.get("name")), {})
+        out.update(_marked(tool.get("inputSchema"), params.get("arguments")))
+    return out
+
+
+def _marked(schema, args):
+    """Mcp-Param-<name> for each property marked x-mcp-header, through nested properties, that has a value:
+    a string, integer or boolean (true or false)."""
+    props = schema.get("properties") if isinstance(schema, dict) and isinstance(schema.get("properties"), dict) else {}
+    out = {}
+    for key, p in props.items():
+        if not isinstance(p, dict) or not isinstance(args, dict) or args.get(key) is None:
+            continue
+        value, name = args[key], p.get("x-mcp-header")
+        if isinstance(name, str) and name and isinstance(value, (str, int, bool)):
+            out[f"Mcp-Param-{name}"] = _plain(str(value).lower() if isinstance(value, bool) else str(value))
+        out.update(_marked(p, value))
+    return out
+
+
+def _plain(text):
+    """A value as a header carries it: as it is when plain ASCII, else base64 in the =?base64?...?= wrapper."""
+    text = str(text)
+    if text.isascii() and text.isprintable() and text == text.strip() and not text.startswith("=?base64?"):
+        return text
+    return "=?base64?" + base64.b64encode(text.encode()).decode() + "?="
 
 
 def _header(head, name):
