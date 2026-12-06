@@ -187,9 +187,10 @@ def test_auto_approves_when_every_phrasing_is_sure_and_otherwise_asks_never_refu
     assert call(life, "screen.asked_count") == 3
     shown = call(life, "auto_approve.judgments", "")
     assert "allow -> auto allowed" in shown and shown.count("ask   -> allowed") == 3 and "could not judge" in shown
-    store.update("settings", lambda s: s.update({"auto_approve.confidence": 55}))
-    again = call(life, "auto_approve.judgments", "replay")              # nothing recorded; the unsure one now passes
-    assert again.count("allow -> allow") == 1 and again.count("ask   -> allow") == 1 and "at confidence 55" in again
+    assert SEEN[-1][1]["questions"]["approve_1"]["criteria"]["true"].startswith("Yes")
+    store.update("settings", lambda s: s.update({"auto_approve.combine": "average"}))
+    again = call(life, "auto_approve.judgments", "replay")      # nothing recorded; unsure averages 0.80, over 0.70
+    assert again.count("allow -> allow") == 1 and again.count("ask   -> allow") == 1 and "by average" in again
 
 
 def test_what_the_person_answered_is_heard_and_the_next_judgment_reads_it(life, server):

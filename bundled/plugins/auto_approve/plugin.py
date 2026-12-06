@@ -9,10 +9,10 @@ questions only the person may answer are settled before a mode is asked.
 Each judgment builds a state (state.py: a briefing on Second Brain, the request, where it came from, the
 conversation, and how the person answered requests like it before), asks the question in questions.py of the
 System One profile the profile setting names (or the default one; the system_one plugin's page,
-/system_one/models, sets them up), and approves when every phrasing's probability is at least the confidence
-setting. Anything that goes wrong (no profile, the server out of reach, a slow answer) asks the person. The
-mode runs where nobody can be asked, so the model's server must already be on the person's allowed sites: the
-System One page's "Try it" asks them that once.
+/system_one/models, sets them up), and approves when its answers, made one number by the combine setting (the
+lowest, or the average), are at least the confidence setting. Anything that goes wrong (no profile, the server
+out of reach, a slow answer) asks the person. The mode runs where nobody can be asked, so the model's server
+must already be on the person's allowed sites: the System One page's "Try it" asks them that once.
 
 Every judgment is kept in the database (the newest 1,000), with the probabilities, the state, and what then
 happened: auto approved it, the person allowed or refused it, or nobody answered. For the kernel's own calls
@@ -24,6 +24,8 @@ person answered is the track record the next judgment of a request like it reads
 Settings:
   confidence  how sure the model must be, in percent, before auto approves on its own, 0 to 100 (70 by
               default). Higher asks you more often; /judgments replay shows what a change would do.
+  combine     how the answers to the question's phrasings make the one number compared with confidence:
+              "lowest" (every phrasing must clear it; asks more) or "average" (the default is lowest).
   profile     the System One profile to ask; empty for the default one.
 """
 
@@ -58,6 +60,9 @@ class AutoApprove(Plugin):
         "confidence": {"type": "integer", "minimum": 0, "maximum": 100, "default": 70,
                        "description": ("How sure the System One model must be, in percent, before auto approves a "
                                        "request on its own; anything less asks you. Higher asks more often.")},
+        "combine": {"type": "string", "enum": ["lowest", "average"], "default": "lowest",
+                    "description": ("How the model's answers to the question's phrasings make the one number compared "
+                                    "with confidence: lowest (every phrasing must clear it; asks more) or average.")},
         "profile": {"type": "string", "default": "",
                     "description": "The System One profile that judges (/system_one/models); empty for the default one."},
     }
@@ -87,7 +92,7 @@ class AutoApprove(Plugin):
             judged = state.build(sdk, question, self._history(sdk, like, str(question.get("text") or "")))
             got = sdk.system_one.answer(judged, questions.QUESTIONS, str(sdk.config.read("profile") or ""))
             answers, model = got["answers"], got["model"]
-            answer, why = questions.decide(answers, _sure(sdk))
+            answer, why = questions.decide(answers, _sure(sdk), _combine(sdk))
         except sdk.Failed as exc:
             sdk.log.warning(f"auto_approve: could not judge {question.get('call')}, so the person is asked: {exc}")
             answer, why = None, f"could not judge: {exc}"
@@ -211,8 +216,8 @@ class AutoApprove(Plugin):
         n = {t["outcome"]: t["n"] for t in tally}
         asked = n.get("allowed", 0) + n.get("refused", 0) + n.get("unanswered", 0)
         if n:
-            lines += ["", f"Of {sum(n.values())} judged requests whose outcome is known, at confidence "
-                          f"{round(_sure(sdk) * 100)}:",
+            lines += ["", f"Of {sum(n.values())} judged requests whose outcome is known (now: confidence "
+                          f"{round(_sure(sdk) * 100)}, combining by {_combine(sdk)}):",
                       f"  auto approved: {n.get('auto allowed', 0)}  (check these above: you never saw them)",
                       f"  asked you: {asked}  (you allowed {n.get('allowed', 0)}, refused {n.get('refused', 0)})"]
             if asked >= 5 and n.get("allowed", 0) >= 0.9 * asked:
@@ -230,7 +235,7 @@ class AutoApprove(Plugin):
         """The newest recorded requests judged again: then -> now, and how sure the model is now."""
         rows = sdk.db.query("SELECT at, verdict, text, state FROM auto_approve_log ORDER BY at DESC LIMIT ?",
                             params=[min(count, 50)], max_rows=50)
-        sure = _sure(sdk)
+        sure, combine = _sure(sdk), _combine(sdk)
         lines, moved = [], 0
         for r in reversed(rows):
             when = time.strftime("%m-%d %H:%M", time.localtime(r["at"]))
@@ -242,7 +247,7 @@ class AutoApprove(Plugin):
             judged["second_brain"] = state.SECOND_BRAIN                      # today's briefing
             try:
                 got = sdk.system_one.answer(judged, questions.QUESTIONS, str(sdk.config.read("profile") or ""))
-                answer, why = questions.decide(got["answers"], sure)
+                answer, why = questions.decide(got["answers"], sure, combine)
             except sdk.Failed as exc:
                 answer, why = None, f"could not judge: {exc}"
             moved += SHOWN[answer] != r["verdict"]
@@ -251,7 +256,7 @@ class AutoApprove(Plugin):
         if not lines:
             return "Nothing recorded yet to replay."
         return "\n".join(lines + ["", f"{moved} of {len(rows)} would get another answer now (then -> now), at "
-                                      f"confidence {round(sure * 100)}."])
+                                      f"confidence {round(sure * 100)}, combining by {combine}."])
 
 
 def _key(call, caller, context):
@@ -263,6 +268,12 @@ def _sure(sdk):
     """The confidence setting as a fraction."""
     value = sdk.config.read("confidence")      # 0 is a choice too: never `or` a default over it
     return (70 if value is None else int(value)) / 100
+
+
+def _combine(sdk):
+    """The combine setting: lowest or average."""
+    value = sdk.config.read("combine")
+    return value if value in questions.COMBINE else "lowest"
 
 
 def _ago(seconds):
