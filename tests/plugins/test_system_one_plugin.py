@@ -4,8 +4,8 @@ Nothing here reaches the internet.
 
 Plugin tests (see tests/README.md): a profile's questions reach its server with the key and come back
 answered; the auto mode approves when every phrasing is sure and otherwise asks (never refuses), and asks when
-the model fails; what then happened is read back from the agent's tool answers; the state carries the person's own words (a
-task's from its parent) and their rules, never the agent's.
+the model fails; what then happened is read back from the agent's tool answers; the state says who wrote what (a task's
+conversation follows its parent's) and where the request came from, and never carries a tool's result.
 """
 import json
 import textwrap
@@ -202,19 +202,29 @@ def test_what_auto_did_and_what_the_person_answered_is_read_back(life, server):
     assert "auto approved: 1" in shown and "asked you: 2  (you allowed 1, refused 1)" in shown
 
 
-def test_the_state_carries_the_person_s_own_words_and_rules_never_the_agent_s(life, server):
+def test_the_state_says_who_wrote_what_and_where_the_request_came_from_but_no_tool_results(life, server):
     mode("auto")
     store.update("settings", lambda s: s.update({"auto_approve.rules": "Never touch the Finances folder."}))
     main = call(life, "conversations.create", "Main chat", {"kind": "main"})
     call(life, "conversations.act", main, "UserSaid", {"text": "please fetch the harmless page"})
     task = call(life, "conversations.create", "A task", {"kind": "task", "parent": main})
     call(life, "conversations.act", task, "UserSaid", {"text": "Fetch it and report back.", "from": "agent"})
-    fetch(life, server, "harmless", task)
+    call(life, "conversations.act", task, "TurnBegan", {})
+    call(life, "conversations.act", task, "ModelSaid", {"text": "Fetching it now."})
+    tool(life, server, task, "harmless")                                  # its answer, 404, is a tool result
+    tool(life, server, task, "harmless-again")
     sent = SEEN[-1][1]
     state = sent["state"]
-    assert state["person_said"] == ["please fetch the harmless page"]           # the parent's: the person's words
-    assert state["task_brief"]["text"] == "Fetch it and report back."           # the agent's, marked as such
+    said = state["conversation"]
+    assert said[:3] == [{"by": "the person", "text": "please fetch the harmless page"},        # the parent's first
+                        {"by": "the agent, starting this task", "text": "Fetch it and report back."},
+                        {"by": "the agent", "text": "Fetching it now."}]
+    assert said[3]["by"] == "the agent" and "asker.fetch" in said[3]["text"]                 # the first tool call
+    assert said[4] == {"by": "Second Brain", "text": "(that tool call succeeded)"}             # how it ended, only
+    assert "404" not in json.dumps(said)                                                     # never a tool's result
+    assert state["this_computer"]["workspace"] and state["this_computer"]["system"] in ("Windows", "macOS", "Linux")
+    assert state["tool_call"]["tool"] == "asker.fetch" and "nobody allowed" in state["tool_call"]["what_it_does"]
+    assert state["provenance"]["in_short"] == "the person -> asker" and "approval" in state["second_brain"]
+    assert state["request"]["method"] == "net.http" and "HTTP request" in state["request"]["what_the_method_does"]
     assert state["person_rules"] == "Never touch the Finances folder."
     assert any("person_rules" in q["instructions"] for q in sent["questions"].values())
-    assert state["request"]["method"] == "net.http" and "localhost" in state["request"]["arguments"]["url"]
-    assert not {"agent_said", "tool_results", "reasoning"} & set(state)

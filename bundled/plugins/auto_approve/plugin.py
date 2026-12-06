@@ -13,13 +13,13 @@ every phrasing's probability is at least the confidence setting. Anything that g
 server out of reach, a slow answer) asks the person. The mode runs where nobody can be asked, so the model's
 server must already be on the person's allowed sites: the System One page's "Try it" asks them that once.
 
-Every judgment is kept in the database (the newest 2,000), with the probabilities and the state. What then
+Every judgment is kept in the database (the newest 1,000), with the probabilities and the state. What then
 happened (auto approved it, the person allowed or refused it, nobody answered) is read when /judgments runs,
 from the agent's answer to the tool call the request came from (ToolAnswered: its error says who refused), so
 nothing is spent on every call; a request no tool call of the agent's made has no outcome.
 
 Settings:
-  confidence  how sure the model must be, in percent, before auto approves on its own (80 by default).
+  confidence  how sure the model must be, in percent, before auto approves on its own, 0 to 100 (70 by default).
               Higher asks you more often; /judgments replay shows what a change would do.
   profile     the System One profile to ask; empty for the default one.
   rules       your own rules, in plain words, optional: auto approves only what keeps to them.
@@ -33,7 +33,7 @@ from kernel import Plugin, capability
 
 from . import questions, state
 
-KEEP = 2000                                    # judgments kept, newest first
+KEEP = 1000                                    # judgments kept, newest first
 READ = 500                                     # nodes read back from a conversation's end to find a call's answer
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS auto_approve_judgments (
@@ -50,7 +50,7 @@ class AutoApprove(Plugin):
     description = "The approval mode auto: a System One model approves what is safe to let through, and asks you about the rest."
     requires = ["db", "system_one", "conversations"]
     settings = {
-        "confidence": {"type": "integer", "minimum": 51, "maximum": 99, "default": 80,
+        "confidence": {"type": "integer", "minimum": 0, "maximum": 100, "default": 70,
                        "description": ("How sure the System One model must be, in percent, before auto approves a "
                                        "request on its own; anything less asks you. Higher asks more often.")},
         "profile": {"type": "string", "default": "",
@@ -95,7 +95,7 @@ class AutoApprove(Plugin):
         sdk.db.write("INSERT INTO auto_approve_judgments (id, at, call, text, verdict, why, answers, state, model, ms, "
                      "conversation, node) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                      params=[row, time.time(), str(question.get("call") or ""), str(question.get("text") or "")[:500],
-                             SHOWN[answer], why[:1000], json.dumps(probabilities), json.dumps(judged, default=str)[:20000],
+                             SHOWN[answer], why[:1000], json.dumps(probabilities), json.dumps(judged, default=str)[:100000],
                              model, round((time.monotonic() - began) * 1000), str(context.get("conversation") or ""),
                              str(context.get("call") or "")])
         self.added += 1
@@ -187,6 +187,7 @@ class AutoApprove(Plugin):
                 continue
             for gone in ("person_rules", "environment", "block_rules"):      # today's rules, not the recorded ones
                 judged.pop(gone, None)
+            judged["second_brain"] = state.SECOND_BRAIN                      # and today's briefing
             if rules:
                 judged["person_rules"] = rules[:state.CUT]
             try:
@@ -205,7 +206,8 @@ class AutoApprove(Plugin):
 
 def _sure(sdk):
     """The confidence setting as a fraction."""
-    return int(sdk.config.read("confidence") or 80) / 100
+    value = sdk.config.read("confidence")      # 0 is a choice too: never `or` a default over it
+    return (70 if value is None else int(value)) / 100
 
 
 def _outcome(error):
