@@ -243,7 +243,9 @@ name is the method's name; it may not be one of the kernel's three; one
 running plugin per mode name (the second to load fails). The method gets
 `Question.data()` and nothing it does itself may ask the person. The kind is
 closed: only the kernel calls these methods (`Denied`, code `closed`, for anyone else), and
-`approvals.modes()` lists them from the running members.
+`approvals.modes()` lists them from the running members. The bundled
+`auto_approve` plugin offers one, `auto`, where a System One model allows or
+refuses a request only when it is sure and asks the person otherwise.
 
 **A plugin's lockdown.** A plugin that declares `lockdown = True` in its
 class (a subagent runner, a scheduler: work nobody is watching) puts its own

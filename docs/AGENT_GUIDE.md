@@ -532,7 +532,9 @@ The kernel judges every call your plugin makes, from its real arguments:
   (reading them is free); shutting down. The approval mode decides how:
   **ask** (the default) puts it to the user, **lockdown** refuses without
   asking, **yolo** allows without asking, and a plugin's own mode decides for
-  itself. A plugin with `lockdown = True` in its class runs everything
+  itself (**auto**: a fast model allows or refuses when it is sure, and
+  asks the user otherwise). When auto refuses ("approval mode 'auto' did not
+  allow"), do not work around it: take a safer way, or ask the user. A plugin with `lockdown = True` in its class runs everything
   it starts in lockdown whatever the mode: what would ask is refused, unless
   the user always allowed it. The user's answers are Allow once, Deny once,
   Always allow and Always deny — the "always" ones about a capability

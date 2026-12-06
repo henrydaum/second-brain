@@ -260,7 +260,6 @@ The first, prose, would leave about 100 under the cap (it was about 330 before 2
 
 | cut | lines | note |
 |---|---|---|
-| plugin-offered approval modes (`JUDGE_TIMEOUT`, plugins as members of the kind `approval_mode`) | about -110 | No bundled plugin offers one; tenet 4 names it, so the tenet would change too |
 | `subprocess = True` | about -10 | No bundled plugin sets it. (`autoload` was cut on 2026-11-29: the person turns plugins off with `plugins.disable` now) |
 | `approvals.in_force` | about -7 | No bundled caller |
 | `net.http` gzip and deflate | about -35 | Servers send plain text when asked for it; a few will not |
