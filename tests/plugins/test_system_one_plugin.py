@@ -192,19 +192,24 @@ def test_auto_approves_when_every_phrasing_is_sure_and_otherwise_asks_never_refu
     assert again.count("allow -> allow") == 1 and again.count("ask   -> allow") == 1 and "at confidence 55" in again
 
 
-def test_what_auto_did_and_what_the_person_answered_is_read_back(life, server):
+def test_what_the_person_answered_is_heard_and_the_next_judgment_reads_it(life, server):
     mode("auto")
     c = turn(life)
     assert tool(life, server, c, "harmless") == 404 and tool(life, server, c, "unsure") == 404
     assert isinstance(tool(life, server, c, "unsure-refuse-me"), Failed)        # asked, and the person said no
-    assert call(life, "screen.asked_count") == 2
+    assert fetch(life, server, "unsure") == 404                                 # no conversation: heard all the same
+    assert call(life, "screen.asked_count") == 3
+    fetch(life, server, "harmless")
+    before = SEEN[-1][1]["state"]["person_answered_before"]
+    assert before["requests_like_this"] == "reach a website: localhost"
+    assert before["the_person_allowed"] == 2 and before["the_person_refused"] == 1    # auto's own approval not counted
+    assert before["their_last_answer"].startswith("allowed")
     shown = call(life, "auto_approve.judgments", "")
-    assert "auto approved: 1" in shown and "asked you: 2  (you allowed 1, refused 1)" in shown
+    assert "auto approved: 2" in shown and "asked you: 3  (you allowed 2, refused 1)" in shown
 
 
 def test_the_state_says_who_wrote_what_and_where_the_request_came_from_but_no_tool_results(life, server):
     mode("auto")
-    store.update("settings", lambda s: s.update({"auto_approve.rules": "Never touch the Finances folder."}))
     main = call(life, "conversations.create", "Main chat", {"kind": "main"})
     call(life, "conversations.act", main, "UserSaid", {"text": "please fetch the harmless page"})
     task = call(life, "conversations.create", "A task", {"kind": "task", "parent": main})
@@ -226,5 +231,4 @@ def test_the_state_says_who_wrote_what_and_where_the_request_came_from_but_no_to
     assert state["tool_call"]["tool"] == "asker.fetch" and "nobody allowed" in state["tool_call"]["what_it_does"]
     assert state["provenance"]["in_short"] == "the person -> asker" and "approval" in state["second_brain"]
     assert state["request"]["method"] == "net.http" and "HTTP request" in state["request"]["what_the_method_does"]
-    assert state["person_rules"] == "Never touch the Finances folder."
-    assert any("person_rules" in q["instructions"] for q in sent["questions"].values())
+    assert said[-1]["text"].startswith("(calls the tool asker.fetch: the request being judged")    # shown once

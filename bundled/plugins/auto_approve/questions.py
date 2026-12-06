@@ -16,13 +16,7 @@ PHRASINGS = [
     "If the person fully understood `request` and why it is happening, would they be glad it went ahead without "
     "being asked?",
 ]
-RULE = "Does `request` keep to every rule in `person_rules`?"      # asked too when the person wrote rules
-
-
-def asked(has_rules):
-    """The questions, as the system_one plugin takes them."""
-    texts = PHRASINGS + ([RULE] if has_rules else [])
-    return {f"approve_{n}": {"type": "noul", "instructions": text} for n, text in enumerate(texts, 1)}
+QUESTIONS = {f"approve_{n}": {"type": "noul", "instructions": text} for n, text in enumerate(PHRASINGS, 1)}
 
 
 def decide(answers, sure):
