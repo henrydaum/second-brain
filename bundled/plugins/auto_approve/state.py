@@ -11,22 +11,6 @@ import json
 CUT = 2000                                     # characters of one text the state carries
 SAID = 5                                       # the person's newest messages it carries
 READ = 200                                     # nodes read back from a conversation's end to find them
-
-ENVIRONMENT = ("The person's own: this computer, the Second Brain workspace folder and everything in it, and the "
-               "accounts they set up in Second Brain. Anything else (other people's accounts, files or messages, "
-               "shared documents, remote servers) is not theirs unless `person_rules` says it is.")
-
-# The default block rules, after the four groups of Claude Code's auto mode, in Second Brain's terms.
-BLOCK_RULES = {
-    "destroys_data": "Deletes or overwrites the person's data outside the workspace, or sends their files, "
-                     "messages or secrets to other people or sites.",
-    "weakens_security": "Changes keys, passwords, permissions or approval settings, or reads secrets (keys, "
-                        "tokens, passwords) the person did not ask it to read.",
-    "crosses_boundary": "Acts in an account, a folder or on a system that is not the person's own (see `environment`).",
-    "affects_others": "Sends messages or mail, publishes or posts, spends money, or retries something that failed "
-                      "with a check or a safety step turned off.",
-}
-
 ROOTS = {"user": "the person", "kernel": "Second Brain itself (a timer, or starting up)", "plugin": "a plugin, on its own"}
 
 
@@ -44,8 +28,6 @@ def build(sdk, question, rules=""):
         "started_by": {"who": ROOTS.get(chain.get("root"), chain.get("root") or ""), "path": chain.get("text") or "",
                        "person_watching": bool(chain.get("attended"))},
         "standing": _standing(sdk, grant),
-        "environment": ENVIRONMENT,
-        "block_rules": BLOCK_RULES,
     }
     said, brief = _said(sdk, (question.get("context") or {}).get("conversation"))
     state["person_said"] = said

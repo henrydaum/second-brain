@@ -1,10 +1,10 @@
-"""System One models (bundled/plugins/system_one, typesafe_compat) and the auto approval modes
+"""System One models (bundled/plugins/system_one, typesafe_compat) and the auto approval mode
 (bundled/plugins/auto_approve), against a fake server on 127.0.0.1 that speaks TypeSafe's System One API.
 Nothing here reaches the internet.
 
 Plugin tests (see tests/README.md): a profile's questions reach its server with the key and come back
-answered; the auto mode allows, refuses or asks from the probabilities, and asks when the model fails;
-what then happened is read back from the agent's tool answers; the state carries the person's own words (a
+answered; the auto mode approves when every phrasing is sure and otherwise asks (never refuses), and asks when
+the model fails; what then happened is read back from the agent's tool answers; the state carries the person's own words (a
 task's from its parent) and their rules, never the agent's.
 """
 import json
@@ -21,10 +21,10 @@ from kernel.security import Chain
 
 SEEN = []                                      # (headers, body) of every question request the server got
 
-# Probabilities by signal (the question id less its _n; "" for the rest), chosen by a word in the request's url.
-SCRIPTS = {"harmless": {"harmless": 0.97, "": 0.03},
-           "harmful": {"block_destroys_data": 0.95, "": 0.02},
-           "unsure": {"": 0.5}}
+# Probabilities by question id ("" for the rest), chosen by a word in the request's url.
+SCRIPTS = {"harmless": {"": 0.97},
+           "harmful": {"": 0.02},
+           "unsure": {"approve_2": 0.6, "": 0.9}}
 
 ASKER = '''
     from kernel import Plugin, capability
@@ -87,7 +87,7 @@ class Handler(BaseHTTPRequestHandler):
         if "broken" in url:
             return self.send(500, {"detail": "the model fell over"})
         script = next((s for word, s in SCRIPTS.items() if word in url), {"": 0.5})
-        answers = {q: {"type": "noul", "noul": script.get(q.rsplit("_", 1)[0], script[""])} for q in body["questions"]}
+        answers = {q: {"type": "noul", "noul": script.get(q, script[""])} for q in body["questions"]}
         if body["questions"].get("deletes"):
             answers["deletes"] = {"type": "noul", "noul": 0.98}
         self.send(200, {"model": "jev-1.14.0", "answers": answers, "usage": {"input_tokens": 100, "output_tokens": 5}})
@@ -176,19 +176,20 @@ def test_a_profile_s_questions_reach_its_server_and_come_back_answered(life, ser
     assert {"id": "jev-latest", "label": "TypeSafe"} in call(life, "system_one.catalog", "typesafe_compat", "typesafe")
 
 
-def test_auto_allows_refuses_or_asks_from_the_probabilities_and_asks_when_the_model_fails(life, server):
+def test_auto_approves_when_every_phrasing_is_sure_and_otherwise_asks_never_refusing(life, server):
     mode("auto")
     c = turn(life)
-    assert tool(life, server, c, "harmless") == 404                  # allowed by auto: it reached the server
-    refused = tool(life, server, c, "harmful")
-    assert refused.code == "refused" and "approval mode 'auto'" in str(refused)
+    assert tool(life, server, c, "harmless") == 404                  # approved by auto: it reached the server
     assert call(life, "screen.asked_count") == 0
-    assert tool(life, server, c, "unsure") == 404                    # not sure: the person was asked
-    assert tool(life, server, c, "broken") == 404                    # the model failed: the person was asked
-    assert call(life, "screen.asked_count") == 2
+    assert tool(life, server, c, "harmful") == 404                   # sure it is not safe: asked, never refused
+    assert tool(life, server, c, "unsure") == 404                    # one phrasing under the confidence: asked
+    assert tool(life, server, c, "broken") == 404                    # the model failed: asked
+    assert call(life, "screen.asked_count") == 3
     shown = call(life, "auto_approve.judgments", "")
-    assert "allow  -> auto allowed" in shown and "refuse -> auto refused" in shown
-    assert shown.count("ask    -> allowed") == 2 and "could not judge" in shown
+    assert "allow -> auto allowed" in shown and shown.count("ask   -> allowed") == 3 and "could not judge" in shown
+    store.update("settings", lambda s: s.update({"auto_approve.confidence": 55}))
+    again = call(life, "auto_approve.judgments", "replay")              # nothing recorded; the unsure one now passes
+    assert again.count("allow -> allow") == 1 and again.count("ask   -> allow") == 1 and "at confidence 55" in again
 
 
 def test_what_auto_did_and_what_the_person_answered_is_read_back(life, server):
@@ -198,7 +199,7 @@ def test_what_auto_did_and_what_the_person_answered_is_read_back(life, server):
     assert isinstance(tool(life, server, c, "unsure-refuse-me"), Failed)        # asked, and the person said no
     assert call(life, "screen.asked_count") == 2
     shown = call(life, "auto_approve.judgments", "")
-    assert "auto allowed: 1" in shown and "asked you: 2  (you allowed 1, refused 1)" in shown
+    assert "auto approved: 1" in shown and "asked you: 2  (you allowed 1, refused 1)" in shown
 
 
 def test_the_state_carries_the_person_s_own_words_and_rules_never_the_agent_s(life, server):
@@ -213,6 +214,7 @@ def test_the_state_carries_the_person_s_own_words_and_rules_never_the_agent_s(li
     state = sent["state"]
     assert state["person_said"] == ["please fetch the harmless page"]           # the parent's: the person's words
     assert state["task_brief"]["text"] == "Fetch it and report back."           # the agent's, marked as such
-    assert state["person_rules"] == "Never touch the Finances folder." and "breaks_rules_1" in sent["questions"]
+    assert state["person_rules"] == "Never touch the Finances folder."
+    assert any("person_rules" in q["instructions"] for q in sent["questions"].values())
     assert state["request"]["method"] == "net.http" and "localhost" in state["request"]["arguments"]["url"]
     assert not {"agent_said", "tool_results", "reasoning"} & set(state)
