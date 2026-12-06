@@ -41,12 +41,11 @@ button { font: inherit; color: inherit; }
 .centre { grid-column: 2; }
 
 /* a panel's show/hide button: a square at the window's corner on its side, the same place open or not; while its
-   panel is open it is a cell of the panel's header, cut off from the rest by a line. It has no fill of its own (on a
-   phone it sits over the chat), only on hover */
+   panel is open it is a cell of the panel's header, cut off from the rest by a line */
 .toggle {
   position: absolute; z-index: 4; top: 0;
   display: grid; place-items: center; place-content: center; width: var(--toggle); height: calc(var(--toggle) - 1px); padding: 0;
-  border: 0; background: transparent; color: var(--sb-muted); cursor: pointer;
+  border: 0; background: var(--sb-bg); color: var(--sb-muted); cursor: pointer;
 }
 .toggle.left { left: 0; }
 .toggle.right { right: 0; }
@@ -54,20 +53,6 @@ button { font: inherit; color: inherit; }
 .toggle.on.right { border-left: 1px solid var(--sb-line); }
 .toggle:hover, .toggle:focus-visible { color: var(--sb-fg); background: var(--sb-surface); }
 .toggle svg { width: 1.125rem; height: 1.125rem; fill: currentColor; }
-/* Where a button sits over the chat (its panel shut, or a sheet), the chat is cleared in a soft spot just around its
-   icon, so words passing under it fade out there and nowhere else. --spot: clear out to; --soft: solid again from */
-.chat-app { --spot-l: 0rem; --soft-l: 0rem; --spot-r: 0rem; --soft-r: 0rem; }
-.chat-app.left-shut { --spot-l: 0.875rem; --soft-l: 1.5rem; }
-.chat-app.right-shut { --spot-r: 0.875rem; --soft-r: 1.5rem; }
-.scroll {
-  --at: calc(var(--toggle) / 2);
-  -webkit-mask-image: radial-gradient(circle at var(--at) var(--at), transparent var(--spot-l), #000 var(--soft-l)),
-    radial-gradient(circle at calc(100% - var(--at)) var(--at), transparent var(--spot-r), #000 var(--soft-r));
-  -webkit-mask-composite: source-in;
-  mask-image: radial-gradient(circle at var(--at) var(--at), transparent var(--spot-l), #000 var(--soft-l)),
-    radial-gradient(circle at calc(100% - var(--at)) var(--at), transparent var(--spot-r), #000 var(--soft-r));
-  mask-composite: intersect;
-}
 .toggle-count { position: absolute; top: 0.375rem; right: 0.25rem; font-family: var(--mono); font-size: 0.625rem; line-height: 1; color: var(--sb-fg); }
 .side.left .panel-head { padding-left: calc(var(--toggle) + 0.75rem); }
 .side.right .panel-head { padding-right: calc(var(--toggle) + 0.5rem); }
