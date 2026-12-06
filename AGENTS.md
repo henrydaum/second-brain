@@ -20,7 +20,7 @@ Read these four files, in this order:
 - **The kernel has a hard cap of 10,000 lines** (`wc -l main.py kernel/*.py kernel/syscalls/*.py`). Report the count with every kernel change. Going over means cutting something.
 - **Kernel changes need the owner's OK before they happen.** Plugins are free to change. Propose a kernel change with what it fixes and its cost in lines. Measure the cost in a scratch copy rather than guessing it.
 - **"Prevent stupidity, not maliciousness. Pragmatism is the goal."** A guard earns its place if it cheaply stops an honest mistake by a plugin author or a model. Do not add friction against a determined attacker, and do not defend against things nobody would write.
-- **Plugins never decide their own safety.** Trust comes from where the code lives (the bundled tree is trusted and runs inline) and from the validator, never from a plugin's own attributes. A plugin may tighten its rules (`@policy`, `lockdown = True`), never loosen them.
+- **Plugins never decide their own safety.** Trust comes from where the code lives (the bundled tree is trusted and runs inline) and from the validator, never from a plugin's own attributes. A plugin may tighten its rules (`@policy`, `sdk.scope(unattended=True)`), never loosen them.
 - **Nothing becomes a setting unless someone is likely to change it.**
 - **Output is for people.** Human-readable everywhere, no generated ids ever shown, and plain ASCII on the terminal.
 - **Tests are tripwires on the tenets, not a specification.** Add a test only when breaking it would break a promise in `tests/README.md`. Do not pile them on.
@@ -44,7 +44,7 @@ On Windows: `py -3 -m venv .venv`, then `.venv\Scripts\python` wherever `.venv/b
 ## How the kernel fits together
 
 - **One call path.** Every call, from a box's pipe or an inline box, goes through `dispatch.py`. It checks that the caller's code shows the call, extends the **chain** (who started the work: the person, the kernel or a plugin on its own; then every plugin it passed through), asks `security.py` for a verdict, and calls the provider's box.
-- **Verdicts are free, ask or never.** The order is fixed: a standing "always deny", a standing "always allow" (the person outranks every plugin and mode), lockdown (a plugin's `lockdown = True` anywhere in the chain, recorded on the chain when the link is made, or the person's own lockdown mode), then the approval mode, then the person. The person's lockdown refuses approvals only; ordinary `dialog.ask` questions still reach them.
+- **Verdicts are free, ask or never.** The order is fixed: a standing "always deny", a standing "always allow" (the person outranks every plugin and mode), then the approval mode (lockdown refuses), then the person — unless the work is **unattended** (`sdk.scope(unattended=True)` anywhere up the chain: the one tag the kernel reads, and it sticks), where what would reach the person is refused instead. Attendance is not a mode: one mode, the person's, answers everything. The person's lockdown refuses approvals only; ordinary `dialog.ask` questions still reach them.
 - **Boxes.** Bundled code runs inline. Everything else runs in its own process, and only JSON crosses the wall. Generators become **pull streams**: a read runs the generator to its next `yield` on the reader's thread, with no feeder thread and no read time limit. Objects become **handles** owned by the plugin that made them.
 - **The box side of the kernel** is `__init__.py` (the one door plugins import: `from kernel import Plugin, capability, policy`), `plugin.py`, `sdk.py`, `sandbox.py`, `wire.py` and `loader.py`. These files are stdlib-only and import nothing else from the kernel; a test pins that. A process box empties the kernel package's import path after boot, and the validator refuses every other kernel module in plugin code.
 - **The lifecycle** (`lifecycle.py`, one worker thread) is the only thing that changes a plugin's state. A plugin runs only while everything it requires is provided. An edit reloads it and its dependents.
@@ -52,12 +52,12 @@ On Windows: `py -3 -m venv .venv`, then `.venv\Scripts\python` wherever `.venv/b
 
 ## Traps we fell into
 
-- **A plugin's own `threading.Thread` loses the chain.** Its calls become "a plugin on its own", so a lockdown or a tag is silently dropped. Always use `sdk.threading.start/join`. The validator points there.
+- **A plugin's own `threading.Thread` loses the chain.** Its calls become "a plugin on its own", so its tags, the unattended mark among them, are silently dropped. Always use `sdk.threading.start/join`. The validator points there.
 - **Streams run on the reader's thread.** Never hold a lock, a `threading.local` or a sqlite connection across a `yield`. A read that the provider's stop cuts must raise, never end cleanly; a clean end once recorded a truncated model reply as complete.
 - **Guards judged by spelling leak.** A shell glob (`head ../s*`), a Windows `\\?\` prefix, a trailing dot, or another case on a Mac all reached `settings.json` at some point. Judge what a path actually resolves to or matches, and fold case where the disk does.
 - **The terminal gives the next line to the newest read.** A question asked before the main loop starts reading loses its answer to it.
 - **Names collide.** The kernel's policy module became `security.py` because `kernel.policy` was also the decorator plugins import.
-- **The validator refuses `exec`/`eval` even in bundled code**, and a module-level `timeout` or a misspelt declaration (`lock_down`) is refused on purpose. A plugin that should run may not be able to. Read the error; it says what to write instead.
+- **The validator refuses `exec`/`eval` even in bundled code**, and a module-level `timeout` or a misspelt declaration (`sub_process`) is refused on purpose. A plugin that should run may not be able to. Read the error; it says what to write instead.
 - **A `@capability` on a mixin or other base class is ignored without a word.** The kernel reads only the plugin class's own body. Mark methods on the plugin class itself.
 - **Approval fatigue is the real product risk, more than any hole.** Before you add a question, ask whether a standing answer or the chain already covers it.
 

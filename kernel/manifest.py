@@ -26,7 +26,7 @@ from kernel import values
 ENTRY = "plugin.py"                        # the entry file of a folder plugin
 SCRIPT_ENTRY = "main.py"                   # the entry file of a folder script
 DECLARATIONS = ("name", "description", "requires", "pip", "settings", "subprocess", "timeout", "memory_mb",
-                "lockdown", "kinds", "storage")
+                "kinds", "storage")
 
 BASE_NAMES = ("Plugin", "kernel.Plugin", "kernel.plugin.Plugin")
 CAPABILITY_NAMES = ("capability", "kernel.capability", "kernel.plugin.capability")
@@ -119,7 +119,6 @@ class Manifest:
     subprocess: bool = False              # True: always its own process
     timeout: float | None = None          # seconds one call into it may run; None: the kernel's CALL_TIMEOUT
     memory_mb: int = 4096                 # its memory ceiling in its own process
-    lockdown: bool = False                # True: its work runs in lockdown, whatever the person's approval mode
     storage: bool = False                 # True: a folder of its own, made at install, deleted at uninstall
 
 
@@ -198,8 +197,8 @@ def read(path: str | Path) -> Manifest:
 
     methods, hooks, policies, observers = _methods(where, cls)
     kinds = _kinds(at("kinds"), decl.get("kinds", {}))
-    subprocess, lockdown = decl.get("subprocess", False), decl.get("lockdown", False)
-    for key in ("subprocess", "lockdown", "storage"):
+    subprocess = decl.get("subprocess", False)
+    for key in ("subprocess", "storage"):
         if not isinstance(decl.get(key, False), bool):
             raise ManifestError(f"{at(key)}: '{key}' must be True or False")
     timeout, memory_mb = _limits(where, decl, lines, None)     # undeclared: calls get 300 s, on_load 60 s
@@ -218,7 +217,7 @@ def read(path: str | Path) -> Manifest:
         methods=tuple(methods), grants=tuple(sorted(grants)), pip=tuple(pip), settings=settings,
         hooks=tuple(hooks), digest=_digest(files), kinds=kinds, policies=tuple(policies), observers=tuple(observers),
         subprocess=subprocess, timeout=timeout and float(timeout), memory_mb=memory_mb,
-        lockdown=lockdown, storage=decl.get("storage", False),
+        storage=decl.get("storage", False),
     )
 
 
@@ -359,7 +358,7 @@ def _declarations(path: Path, cls: ast.ClassDef | ast.Module, names: tuple = DEC
             continue
         if key not in names:
             near = next((d for d in names if d.replace("_", "") == key.replace("_", "").lower()), None)
-            if near and names is DECLARATIONS:            # lock_down = True would be ignored, and the plugin run unlocked
+            if near and names is DECLARATIONS:            # sub_process = True would be ignored without a word
                 raise ManifestError(f"{path}:{node.lineno}: '{key}' is not a declaration; did you mean '{near}'?")
             continue
         if key in decl:

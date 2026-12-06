@@ -2,9 +2,11 @@
 
 auto (a member of the kernel's kind approval_mode; docs/POLICY.md section 6) has two answers: approve, when
 the model is sure enough that the request can go ahead without the person; otherwise ask the person, as in
-ask. It never refuses: what it would not let through is the person's to answer. Like every mode, it answers
-only what would otherwise ask the person: what is free, the person's standing answers, lockdown and the
-questions only the person may answer are settled before a mode is asked.
+ask. It never refuses: what it would not let through is the person's to answer, or, in work marked unattended
+(a scheduled run, a task when subagents is set so), refused by the kernel, nobody being there. That is what lets
+unattended work do more than the person always allowed. Like every mode, it answers only what would otherwise
+ask the person: what is free, the person's standing answers and the questions only the person may answer are
+settled before a mode is asked.
 
 Each judgment builds a state (state.py: a briefing on Second Brain, the request, where it came from, the
 conversation, and how the person answered requests like it before), asks the question in questions.py of the
@@ -15,7 +17,7 @@ out of reach, a slow answer) asks the person. The mode runs where nobody can be 
 must already be on the person's allowed sites: the Decision models page's "Try it" asks them that once.
 
 Every judgment is kept in the database (the newest 1,000), with the probabilities, the state, and what then
-happened: auto approved it, the person allowed or refused it, or nobody answered. For the kernel's own calls
+happened: auto approved it, the person allowed or refused it, nobody answered, or it was refused unattended. For the kernel's own calls
 that can ask an observer hears the outcome the moment the call ends; for the rest (running code, a
 plugin's own policy) it is read from the agent's answer to the tool call the request came from (ToolAnswered:
 its error says who refused), so a request no tool call of the agent's made may stay "not known". What the
@@ -122,7 +124,7 @@ class AutoApprove(Plugin):
             return
         error = event.get("error") or {}
         outcome = {"person": "allowed", "mode": "auto allowed"}.get(event.get("approval")) or \
-            ("unanswered" if error.get("code") == "unattended" else _outcome(error.get("message") or "refused"))
+            (_nobody(error.get("message")) if error.get("code") == "unattended" else _outcome(error.get("message") or "refused"))
         sdk.db.write("UPDATE auto_approve_log SET outcome = ? WHERE id = ? AND outcome = ''", params=[outcome, row])
 
     # --- the record ----------------------------------------------------------------------------
@@ -220,6 +222,9 @@ class AutoApprove(Plugin):
                           f"{round(_sure(sdk) * 100)}, combining by {_combine(sdk)}):",
                       f"  auto approved: {n.get('auto allowed', 0)}  (check these above: you never saw them)",
                       f"  asked you: {asked}  (you allowed {n.get('allowed', 0)}, refused {n.get('refused', 0)})"]
+            if n.get("unattended"):
+                lines.append(f"  refused with nobody there: {n['unattended']}  (unattended work, such as a "
+                             "scheduled run: what auto did not approve)")
             if asked >= 5 and n.get("allowed", 0) >= 0.9 * asked:
                 lines.append("  You allowed nearly all it asked: a lower confidence asks less (/judgments replay "
                              "shows what it would do).")
@@ -290,5 +295,10 @@ def _outcome(error):
     if "you did not allow" in text or "you chose to always deny" in text:
         return "refused"
     if "nobody was there to give it" in text or "it was not given" in text:
-        return "unanswered"
+        return _nobody(text)
     return "allowed"                           # it went ahead, and failed for another reason
+
+
+def _nobody(error):
+    """A request nobody answered: refused because the work runs unattended (the kernel says so), or unanswered."""
+    return "unattended" if "the work runs unattended" in str(error or "") else "unanswered"

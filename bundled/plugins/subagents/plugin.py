@@ -30,10 +30,10 @@ chat; its report is "quiet" (it lands in the main chat for the person, and wakes
 marked to push (the web app's Notifications, and the person's devices through the push plugin), and the run is
 stopped once it has reported. A job may be silent (notify off): its runs report nowhere, and are only stopped.
 
-The setting lockdown runs the tasks' turns the agent or a schedule asked for in lockdown: whatever would
-need the person's approval is refused instead of asked. The unattended plugin, which declares lockdown,
-wakes them then, so it is in the chain of every call they make. Off, a task's turn asks as the main
-agent's would. (Scheduled tasks are in lockdown either way: the timekeeper declares it.)
+The setting unattended runs the tasks' turns the agent asked for unattended (sdk.scope(unattended=True)):
+the person's approval mode still answers each request, but what it would put to the person is refused
+instead of asked. Off, a task's turn asks as the main agent's would. (Scheduled tasks are unattended either
+way: the timekeeper marks the work it starts.)
 
 A report wakes its parent at the next relay tick (within a second), not from the task's turn: see _wake.
 """
@@ -58,8 +58,9 @@ BRIEF = ("[You are a task: a helper {who} started to work on the brief below in 
          "make it complete in itself. If you need something first (a decision, a fact), end your turn with the "
          "question instead: it goes back the same way, and an answer may come. The person may also open this task "
          "and write to you themselves: their words come without a label, and your answers to them stay here, for "
-         "them. You cannot start tasks.{locked}]")
-LOCKED = " Anything that needs the person's approval is refused."
+         "them. You cannot start tasks.{away}]")
+UNATTENDED = (" You run unattended: nobody can answer a question of yours or approve a request now; what the "
+              "approval mode does not allow by itself is refused.")
 
 
 class Subagents(Plugin):
@@ -67,9 +68,9 @@ class Subagents(Plugin):
     description = "Tasks: helpers that work in the background on a piece of the job and report back."
     requires = ["agent", "conversations"]
     settings = {
-        "lockdown": {"type": "boolean", "default": False,
-                     "description": "Run tasks in lockdown: whatever they would need the person's approval for is "
-                                    "refused instead of asked."},
+        "unattended": {"type": "boolean", "default": False,
+                       "description": "Run tasks unattended: they never put a question to you. Your approval mode "
+                                      "answers what it can (auto approves what is safe); the rest is refused."},
     }
 
     def on_load(self, sdk):
@@ -353,30 +354,25 @@ class Subagents(Plugin):
                                                           "number": number, "fork": bool(fork), "by": by})
         preface = BRIEF.format(who="the main agent" if by == "agent" else "a schedule",
                                whom="The main agent" if by == "agent" else "The person",
-                               locked=LOCKED if self.settings.get("lockdown") or scheduled else "")
+                               away=UNATTENDED if self._unattended(sdk) else "")
         if str(note or "").strip():
             preface += "\n[" + " ".join(str(note).split()) + "]"
         self._tell(sdk, child, prompt, by, preface)
         return {"task": child, "number": number, "title": name}
 
+    def _unattended(self, sdk):
+        """Will the task's turn run unattended: tasks are set so, or the work that starts it is (a schedule's)?"""
+        return bool(self.settings.get("unattended") or sdk.context.get("unattended"))
+
     def _tell(self, sdk, task, text, by, preface=""):
-        """Say something to a task as the main agent or a schedule, and wake it (in lockdown, when set)."""
+        """Say something to a task as the main agent or a schedule, and wake it (unattended, when set)."""
         body = {"text": text, "from": by}
         if preface:
             body["preface"] = preface
-        with sdk.scope(by=by, conversation=task, turn=None, call=None):
+        with sdk.scope(by=by, conversation=task, turn=None, call=None, unattended=bool(self.settings.get("unattended"))):
             sdk.conversations.set(task, "asked", by)
             sdk.conversations.act(task, "UserSaid", body)
-            if self.settings.get("lockdown"):
-                try:
-                    sdk.unattended.wake(task)        # in the chain, it puts the turn in lockdown
-                except sdk.Failed as exc:
-                    if exc.code not in ("not_found", "unavailable"):
-                        raise
-                    raise sdk.Failed("tasks are set to run in lockdown, and the unattended plugin that runs them so "
-                                     "is not running; the task was told but not started", "unavailable") from None
-            else:
-                sdk.agent.wake(task)
+            sdk.agent.wake(task)
 
     def _stop(self, sdk, task, by, reason):
         sdk.conversations.set(task, "stopped", {"by": by, "reason": " ".join(str(reason or "").split())[:200],
@@ -522,8 +518,8 @@ class Subagents(Plugin):
         """Wake a conversation a report came back to. From a task's turn it waits for the relay tick: a tick
         starts a chain of its own ("plugin -> subagents"), so the woken turn does not carry the task's chain,
         which carried the parent's before it; a back and forth would otherwise grow the chain with every hop
-        until the kernel refuses it. It also leaves the task's lockdown behind: the parent's turn asks as
-        its own would."""
+        until the kernel refuses it. It also leaves the task's unattended mark behind: the parent's turn asks
+        as its own would."""
         with self._lock:
             self._waiting.add(parent)
 

@@ -335,8 +335,8 @@ class Typo(Plugin):
     assert wrong["ok"] is False and "typo.py:6: 'timeout'" in wrong["errors"][0]
     wrong = call(life, "plugins.validate", str(write("typo", source.replace("\nclass", "timeout: int = 900\n\nclass"))))
     assert wrong["ok"] is False and "typo.py:3:" in wrong["errors"][0] and "inside class Typo" in wrong["errors"][0]
-    wrong = call(life, "plugins.validate", str(write("typo", source.replace('"typo"\n', '"typo"\n    lock_down = True\n'))))
-    assert wrong["ok"] is False and "'lockdown'" in wrong["errors"][0]    # a near-miss of a declaration is not ignored
+    wrong = call(life, "plugins.validate", str(write("typo", source.replace('"typo"\n', '"typo"\n    sub_process = True\n'))))
+    assert wrong["ok"] is False and "'subprocess'" in wrong["errors"][0]  # a near-miss of a declaration is not ignored
     own = source.replace('"typo"\n', '"typo"\n    kinds = {"tol": {"description": "x"}}\n')
     assert not any("'tol'" in w for w in call(life, "plugins.validate", str(write("typo", own)))["warnings"])   # its own kind
 

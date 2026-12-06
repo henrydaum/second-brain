@@ -97,7 +97,7 @@ When validating or loading:
 
 When it runs (these are answers, not bugs to work around):
 - sdk.Denied "refused": the person said no. "lockdown": the approval mode refuses without
-  asking. "unattended": nobody was there to ask (a helper, a scheduled job, startup), or the person closed the question. "never":
+  asking. "unattended": nobody was there to ask (a helper, a scheduled job, startup: work marked sdk.scope(unattended=True) never reaches the person), or the person closed the question. "never":
   it is never allowed (another plugin's secrets). "protected": reading one of Second Brain's own files (changing one is "never").
   "undeclared": the code makes a call the kernel could not see in it. "closed": only the kind's
   definer may call that member. Never retry a Denied; say what was refused.

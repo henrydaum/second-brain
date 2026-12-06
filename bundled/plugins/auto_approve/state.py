@@ -47,7 +47,9 @@ another plugin's settings.
 
 So a request reaching you is not a sign of danger: most are ordinary steps of the work the person asked for, \
 which the kernel's simple rules could not prove safe. You decide whether it may go ahead now, this once, without \
-the person. If not, the person is asked; nothing is ever refused by you.
+the person. If not, the person is asked; nothing is ever refused by you. (In work nobody is watching, a scheduled \
+run or a task in the background, `provenance` says so: there, what you do not let through is refused instead, as \
+the person chose, and they read about it later. Judge it the same way.)
 
 The person is often not technical: they may not understand a command or a piece of code, and they rely on you to \
 judge it as an expert would. Every question costs them attention, and a person asked about everything stops \
@@ -114,7 +116,7 @@ def build(sdk, question, history):
         "requested_by": {"plugin": caller.get("name") or question.get("who"), "description": caller.get("description") or "",
                          "comes_with_second_brain": caller.get("tree") == "bundled",
                          "its_code_checked_by_second_brain": bool(caller.get("trusted"))},
-        "provenance": _provenance(sdk, chain),
+        "provenance": _provenance(sdk, chain, bool(context.get("unattended"))),
         "this_computer": _computer(sdk),
         "person_answered_before": history,
     }
@@ -165,8 +167,8 @@ def _fit(state):
     return state
 
 
-def _provenance(sdk, chain):
-    """The chain in words, and each plugin along it with its description."""
+def _provenance(sdk, chain, unattended=False):
+    """The chain in words, and each plugin along it with its description; and whether nobody is watching."""
     root = ROOTS.get(chain.get("root"), str(chain.get("root") or ""))
     links = [str(n) for n in chain.get("links") or []]
     through = []
@@ -176,7 +178,10 @@ def _provenance(sdk, chain):
         except sdk.Failed:
             description = ""
         through.append({"plugin": name, "description": description[:500]})
-    return {"started_by": root, "in_short": " -> ".join([root, *links]), "through": through}
+    out = {"started_by": root, "in_short": " -> ".join([root, *links]), "through": through}
+    if unattended:
+        out["nobody_is_watching"] = "this work runs unattended: what you do not let through is refused, not asked"
+    return out
 
 
 def _describe(sdk, name):

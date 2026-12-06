@@ -5,7 +5,7 @@
 
 The question goes to whoever answers the person's dialogs (kernel/dialogs.py);
 the first answer wins. Asking is free but needs someone there: with nobody to
-answer, or under a plugin's lockdown, it is refused, never left waiting.
+answer, or from work marked unattended, it is refused, never left waiting.
 dialog.approve is an approval like any other, but grants nothing.
 """
 from __future__ import annotations
@@ -59,7 +59,7 @@ class DialogSyscall:
     @capability("dialog", label="ask for your yes or no")
     def approve(self, caller: Caller, reason: str) -> bool:
         """Ask for a yes or no, as an approval: the approval mode
-        decides how (lockdown: False without asking; ask: the person answers;
+        decides how (lockdown: False without asking; ask: the person answers, False if unattended;
         yolo: True; a plugin's mode: its answer). No answer is False. It offers
         no "always": each question a plugin asks is a new one. It grants
         nothing: it is the plugin's own question."""
@@ -91,13 +91,10 @@ class DialogSyscall:
 
     @staticmethod
     def _ask(caller: Caller, dialog: Dialog) -> Any:
-        dialogs = caller.dispatcher.dialogs
-        if caller.chain.locked:                     # a plugin's lockdown; the person's own governs approvals only
-            raise Denied(f"'{caller.name}' asked you \"{dialog.title}\", and '{caller.chain.locked}' runs its work "
-                         "in lockdown: nothing is asked", "lockdown")
+        dialogs = caller.dispatcher.dialogs         # the person's lockdown governs approvals only
         if not caller.chain.attended or not dialogs.can_answer(caller.chain):
-            raise Denied(f"'{caller.name}' asked you \"{dialog.title}\", and nobody was there to answer",
-                         "unattended")
+            raise Denied(f"'{caller.name}' asked you \"{dialog.title}\", and nobody was there to answer"
+                         + (" (the work runs unattended)" if caller.chain.unattended else ""), "unattended")
         answer = dialogs.ask(dialog, caller.chain)
         caller.chain.check()                         # cancelled while it was open: not "nobody answered"
         if answer is None and dialogs.closed:

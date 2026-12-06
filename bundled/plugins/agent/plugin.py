@@ -16,8 +16,8 @@ Who runs the turns: a thread of the agent's, one per conversation at a time. say
 words and wakes the conversation; wake() runs turns there until nothing in it is left unanswered (the
 person's words, or a task's report that is not quiet, after the last answer). Words that arrive while a
 turn runs are taken in by that turn at its next step. A woken turn runs on the chain of whoever woke it:
-the person's may ask them; one woken through a plugin that declares lockdown (unattended, timekeeper) is in
-lockdown. stop() cuts a turn short, or keeps a woken one from starting; nothing restarts it but something
+the person's may ask them; one woken in work marked unattended (sdk.scope(unattended=True): a schedule's, or
+a task's when subagents is set so) never asks: the approval mode answers alone. stop() cuts a turn short, or keeps a woken one from starting; nothing restarts it but something
 new to answer (a message), and the model then reads that it was stopped (compose: a TurnEnded that did not
 complete becomes a note).
 
@@ -138,8 +138,8 @@ class Agent(Plugin):
         """Run turns on a conversation, on a thread of the agent's, until nothing in it is left unanswered:
         the person's words or a task's report after the last answer.
 
-        The turns run on the chain of the call that woke them: one the person woke may ask them; one a
-        plugin's unattended work woke (a task reporting back) is unattended too.
+        The turns run on the chain of the call that woke them: one the person woke may ask them; one woken
+        in work marked unattended is unattended too.
 
         Args:
             conversation: The conversation's id.

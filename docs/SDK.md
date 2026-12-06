@@ -187,7 +187,7 @@ depending on the case (the row says when).
 | `invalid` | Failed | no | a plugin or script refused as written: by the validator, its manifest, the kind it claims, or because it must run in a process |
 | `invalid_argument` | Failed | no | an argument is missing, of the wrong type, or out of range; the message says which |
 | `io_error` | Failed | depends | the operating system failed a file, pipe or socket operation; yes when the cause passes (a busy or locked file) |
-| `lockdown` | Denied | no | it needs approval, and lockdown refuses without asking: your lockdown mode, or a plugin's `lockdown = True` |
+| `lockdown` | Denied | no | it needs approval, and your lockdown mode refuses without asking |
 | `mismatch` | Failed | no | a plugin's code does not match what the kernel read of it (its class, methods or policies) |
 | `never` | Denied | no | the policy never allows this call |
 | `not_crossable` | Failed | no | a value cannot cross between plugins as JSON |
@@ -201,7 +201,7 @@ depending on the case (the row says when).
 | `too_deep` | Failed | no | plugins calling plugins more than 16 deep |
 | `too_large` | Failed | no | a file, body, message or value is over its size limit |
 | `too_many` | Failed | depends | the plugin holds as many as it may: threads (32; yes, they end by themselves), timers (32), ports (4), handles and streams (1,000) |
-| `unattended` | Denied | no | it needs the person, and nobody can answer: the kernel's own work, or nobody there |
+| `unattended` | Denied | no | it needs the person, and nobody can answer: the kernel's own work, work marked unattended (`sdk.scope(unattended=True)`), or nobody there |
 | `unavailable` | Failed | depends | the method or plugin is not there now: not loaded, stopped or not provided; yes when it is coming back (a port in use) |
 | `undeclared` | Denied | no | the caller's code does not show this call written out as `sdk.<capability>.<method>(...)` |
 | `unknown_handle` | Failed | no | the handle is unknown or expired: its owner stopped, or it was never given to you |
@@ -285,7 +285,24 @@ The rules keep tags small and honest:
 - Tags ride every kind of call: `sdk.kinds.call`, `sdk.scripts.run`, the SDK
   calls a stream's generator makes, and a thread started with
   `sdk.threading` (it keeps its starter's). A timer's tick starts with none.
-- The kernel reads no tag. It does not know what a conversation is.
+- The kernel reads one tag, `unattended` (below), and no other. It does not
+  know what a conversation is.
+
+**Unattended work.** Work nobody is there for (a scheduled job, a task in the
+background) says so with one tag, `True` or `False`:
+
+```python
+with sdk.scope(unattended=True):
+    sdk.agent.wake(task)            # the turns it starts, and all they call, are unattended
+```
+
+The person's approval mode still answers each request, as it would for them:
+yolo allows, lockdown refuses, a plugin's mode (auto) judges. But nothing
+reaches the person: what the mode would put to them is refused (`sdk.Denied`,
+code `unattended`), and so is `sdk.dialog.ask`. What is free stays free, and
+the person's "Always allow" still runs. Once set it stays set beneath: a later
+`scope(unattended=False)` does not put the person back. Marking work
+unattended only ever takes the person away, so any plugin may.
 
 A `@policy` method and an approval mode get the tags as data:
 `request["context"]` and `question["context"]`.
@@ -617,7 +634,7 @@ The rules:
 - A thread is one more call into your plugin, made on the chain of the call
   that started it: `sdk.caller` and `sdk.context` read the same in the
   thread as where `start` was called (an open `sdk.scope` included), the
-  person's approvals and a lockdown above apply as they did there — and
+  person's approvals and an unattended mark above apply as they did there — and
   they still do after the starting call has returned. One started from
   `on_load` at startup is your plugin's own work, as a timer's tick is: it
   may ask the person.
@@ -1165,25 +1182,6 @@ Both kinds are closed: a plugin that calls `sdk.careful.careful(...)` or
 member of the kernel's kind 'dialog'; only the kernel calls it"), and neither shows
 in `sdk.info.list()`.
 
-## Lockdown
-
-A plugin whose work nobody is watching — a helper's turn, a scheduled job —
-can say that it, and everything it calls, never asks the person:
-
-```python
-class Subagents(Plugin):
-    name = "subagents"
-    lockdown = True
-```
-
-Whatever would need approval beneath this plugin in the chain of calls is
-refused (`sdk.Denied`, code `lockdown`) instead of asked, whatever approval
-mode the person chose, and `sdk.dialog.ask` is refused too. A plugin further
-down the chain cannot loosen it. What is free stays free, and what the person
-has always allowed still runs — their "Always allow" outranks a lockdown, as
-their "Always deny" outranks everything. It is `True` or left out; nothing
-else.
-
 ## Judging your own methods
 
 A method can come with a rule the kernel runs before it — your plugin's own
@@ -1376,9 +1374,9 @@ the approval mode in force answers it: ask puts it to the person (True for
 Allow, False for Deny), lockdown is False without asking, yolo is True — but
 it grants nothing: a call that needs approval still asks for itself. Asking
 is free but needs someone there: with nobody to answer (startup, no front
-end) it raises `sdk.Denied` with code `unattended` at once. `dialog.ask` is
-not an approval, so the person's lockdown mode leaves it alone; under a
-plugin's `lockdown = True` it raises `lockdown`.
+end, work marked unattended) it raises `sdk.Denied` with code `unattended` at
+once. `dialog.ask` is not an approval, so the person's lockdown mode leaves it
+alone.
 
 ## Objects: handles and streams
 
@@ -1668,8 +1666,8 @@ writes the question itself — you can't change what asks:
 When the answer is no, the call raises `sdk.Denied` with a code: `refused`
 (the user, or a mode, said no — or the user chose "always deny" for your
 plugin and this capability), `lockdown` (refused without
-asking — the user's approval mode, or a plugin's `lockdown = True`), `unattended` (nobody was there
-to answer — during startup, or with no front end — or the kernel stopped while
+asking — the user's approval mode), `unattended` (nobody was there
+to answer — during startup, with no front end, or in work marked unattended — or the kernel stopped while
 the question was open; it never waits), `never`,
 or `undeclared` (a call your code doesn't show). Catch it like any `sdk.Failed` and carry on without. A yes
 covers that one call only. The rules in full: docs/POLICY.md.

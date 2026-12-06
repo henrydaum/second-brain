@@ -108,7 +108,6 @@ class Plugin:
     subprocess: bool = False
     timeout: float = 300.0
     memory_mb: int = 4096
-    lockdown: bool = False
     kinds: dict[str, dict[str, Any]] = {}
 
     def __init__(self, settings: dict[str, Any] | None = None) -> None:

@@ -148,8 +148,8 @@ class Box:
             self.dispatcher.observers.tell("settings", {"setting": key, "value": value}, only=self)
 
     def _enter(self, chain: Chain) -> Chain:
-        """The chain of a call into this box: one link longer, and in lockdown if the plugin declares it."""
-        return chain.push(self.name, bool(self.manifest and self.manifest.lockdown))
+        """The chain of a call into this box: one link longer."""
+        return chain.push(self.name)
 
     def abort(self, why: str) -> None:
         """Give up on it at once, calls in flight included (the app is stopping

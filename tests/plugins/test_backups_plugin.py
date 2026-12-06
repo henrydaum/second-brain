@@ -2,7 +2,7 @@
 and putting them back.
 
 Plugin tests (see tests/README.md): a turn of any chat that changed files leaves a backup, one that changed none
-does not, and a scheduled run's (in lockdown) is taken without a question; with the setting "automatic" off,
+does not, and a scheduled run's (unattended) is taken without a question; with the setting "automatic" off,
 only Back up now takes one; one file or the whole workspace is put
 back from any backup, the workspace backed up first so the restore can be undone, and the main chat is told. The
 backup is a member of the kind "hook" (tenet 8). Loads the real bundled tree on a scratch data folder.
@@ -33,18 +33,18 @@ DRIVER = '''
                 return sdk.conversations.act(conversation, "TurnEnded", {"reason": "completed"})
 '''
 
-# A scheduled run in miniature: everything beneath it in the chain is in lockdown, where a question is refused.
+# A scheduled run in miniature: everything beneath it in the chain is unattended, where a question is refused.
 HELPER = '''
     from kernel import Plugin, capability
 
     class P(Plugin):
         name = "helper"
         requires = ["driver"]
-        lockdown = True
 
         @capability("helper")
         def turn(self, sdk, conversation):
-            return sdk.driver.turn(conversation)
+            with sdk.scope(unattended=True):
+                return sdk.driver.turn(conversation)
 '''
 
 
@@ -53,7 +53,7 @@ def life(tmp_path, logfile, monkeypatch):
     paths.relocate(tmp_path / "data")
     paths.ensure_layout()
     monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
-    store.write("settings", {"kernel.approval_mode": "yolo"})     # lockdown refuses a question all the same
+    store.write("settings", {"kernel.approval_mode": "yolo"})     # unattended work's questions are refused all the same
     folder = paths.WORKSPACE.path / "plugins"
     folder.mkdir(parents=True, exist_ok=True)
     for name, text in (("driver", DRIVER), ("helper", HELPER)):
@@ -106,7 +106,7 @@ def test_turns_that_change_files_are_backed_up_and_any_backup_can_be_put_back(li
     (ws / "old.txt").unlink()
     write("new.txt", "made\n")
     write("mail.db", "a database: not backed up\n")
-    call(life, "helper.turn", side)                                                  # in lockdown: nobody to ask
+    call(life, "helper.turn", side)                                                  # unattended: nobody to ask
     settle(lambda: len(listed()) == start + 2)
     second = listed()[0]
     assert second["label"] == "Check email"

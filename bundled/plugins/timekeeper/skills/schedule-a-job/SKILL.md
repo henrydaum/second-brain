@@ -37,9 +37,9 @@ Write it for someone who has not seen this conversation and cannot ask anything:
 
 ## 3. Try it once, now
 
-During a run nobody is there, so anything that needs approval is refused: writing outside the
-workspace, a site not visited before, most commands. The person's "Always allow" answers still
-hold. So before scheduling, run the brief once as a task while they are here:
+During a run nobody is there, so anything that needs approval and that the approval mode does
+not allow by itself (yolo, or auto when it is sure) is refused: writing outside the workspace, a
+site not visited before, most commands. The person's "Always allow" answers still hold. So before scheduling, run the brief once as a task while they are here:
 
     start_task(title="Try: inbox summary", prompt=<the brief, word for word>, fork=False)
 
@@ -47,7 +47,7 @@ hold. So before scheduling, run the brief once as a task while they are here:
   every time, or the scheduled runs will be refused it.
 - Read its report as the person will read it each morning. Too long, wrong, or missing
   something: change the brief and try again.
-- If tasks are set to run in lockdown (the subagents setting), the try is refused the same
+- If tasks are set to run unattended (the subagents setting), the try is refused the same
   things a run would be: its report says what, and the person can allow those for good instead.
 - A job that only reads workspace files or answers from the brief needs no try.
 

@@ -397,8 +397,8 @@ Things to know about this harness:
   more, with `message_task` (a running task reads it at its next step; a
   paused or stopped one starts again); close it with `end_task` once its
   work is done. `list_tasks` shows each one's state, its `todo` plan while
-  it runs, and what it is doing or said last. Tasks have your permissions; the setting `subagents.lockdown` runs
-  them in lockdown instead (anything that would ask is refused). The person
+  it runs, and what it is doing or said last. Tasks have your permissions; the setting `subagents.unattended` runs
+  them unattended instead (the approval mode answers alone; anything it would ask the person is refused). The person
   can open a task and talk with it in their own time: those turns are theirs,
   and their answers stay in the task (so a later report may mention things
   you were never told); words they add while a turn you asked for runs join
@@ -412,7 +412,7 @@ Things to know about this harness:
   at 08:00"; turn the person's words, "tomorrow at noon", into one of its
   forms); `schedules()` lists the jobs, `reschedule(title_or_number, when,
   prompt, title)` changes one and `unschedule(title_or_number)` removes it.
-  Tasks have these tools too. A scheduled task runs in lockdown, is told
+  Tasks have these tools too. A scheduled task runs unattended, is told
   which job it is and whether the person started it by hand, and its report
   is shown to the person in the main chat without waking you, with a
   notification on their devices (the `push` plugin): you see it at your next
@@ -474,8 +474,8 @@ the message, `exc.code` a short reason such as `not_found`,
 method — the message says so if the plugin exists but is pending or failed;
 `exc.retryable` says whether trying again later could help). **`sdk.Denied`** is the kind of `Failed` raised
 when a call may not happen; never retry it. Its codes: `refused` (the user said no),
-`unattended` (nobody was there to ask), `never`, `lockdown` (refused
-without asking: the person's lockdown mode, or a plugin's `lockdown = True`),
+`unattended` (nobody was there to ask, or the work runs unattended), `never`, `lockdown` (refused
+without asking: the person's lockdown mode),
 `undeclared` (a call your code doesn't show), `protected` (one of Second
 Brain's own files), `closed` (a member of a closed kind that only its
 definer may call) and `read_only` (a policy doing more than reading).
@@ -533,9 +533,10 @@ The kernel judges every call your plugin makes, from its real arguments:
   **ask** (the default) puts it to the user, **lockdown** refuses without
   asking, **yolo** allows without asking, and a plugin's own mode decides for
   itself (**auto**: a fast model approves what is safe to let through, and
-  asks the user about the rest; it never refuses). A plugin with `lockdown = True` in its class runs everything
-  it starts in lockdown whatever the mode: what would ask is refused, unless
-  the user always allowed it. The user's answers are Allow once, Deny once,
+  asks the user about the rest; it never refuses). Work a plugin marks unattended
+  (`sdk.scope(unattended=True)`: a schedule's run) is answered by the same mode,
+  but what it would put to the user is refused instead, unless the user always
+  allowed it. The user's answers are Allow once, Deny once,
   Always allow and Always deny — the "always" ones about a capability
   method (`calculator.add`) or a grant within it (`proc.run: git push`, a
   folder for `fs.write`, a site for `net.http`), for every plugin from then on.

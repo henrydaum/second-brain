@@ -31,7 +31,7 @@ room:
 - The limits: what not to change. Helpers can read, search and write files in the workspace,
   but cannot ask the person questions. Whatever needs approval (files outside the workspace, a
   new website, most commands) puts an approval to a person who may not be watching, or is
-  refused outright when tasks run in lockdown (the subagents setting), so do not give them a
+  refused unless the approval mode allows it when tasks run unattended (the subagents setting), so do not give them a
   task that needs a yes. Say "read only" when they should change nothing; name the file when you
   want a long result written down.
 - Ask for sources: every claim with the file and line, the command and its output, or the URL

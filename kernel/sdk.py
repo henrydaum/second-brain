@@ -189,6 +189,15 @@ class Namespace:
 
 MAX_TAGS = 16             # context tags on one chain of calls
 MAX_TAG_BYTES = 1024      # their size as JSON
+UNATTENDED = "unattended"  # the one tag the kernel reads: True, nobody is there to answer for this work
+
+
+def merge_tags(tags: dict, more: dict) -> dict:
+    """Tags on top of tags, checked: added or shadowed, but work marked unattended stays so."""
+    merged = {**tags, **more}
+    if tags.get(UNATTENDED):
+        merged[UNATTENDED] = True
+    return check_tags(merged)
 
 
 def check_tags(tags: dict) -> dict:
@@ -202,6 +211,8 @@ def check_tags(tags: dict) -> dict:
             raise Failed(f"the context tag '{key}' must be text, a number, True, False or None, not a "
                          f"{type(value).__name__}; keep bigger things in a file or a database row and tag its id",
                          "invalid_argument")
+    if not isinstance(tags.get(UNATTENDED, False), bool):
+        raise Failed(f"the context tag '{UNATTENDED}' is True or False", "invalid_argument")
     size = len(json.dumps(tags))
     if len(tags) > MAX_TAGS or size > MAX_TAG_BYTES:
         raise Failed(f"the context would have {len(tags)} tags ({size} bytes); at most {MAX_TAGS} tags and "
@@ -231,17 +242,18 @@ class SDK:
     def context(self) -> dict:
         """The tags on the work this call belongs to, e.g. {"conversation": "c12"}:
         set with scope() by the plugins along the chain of calls. A copy."""
-        return {**getattr(self._here, "tags", {}), **getattr(self._here, "scoped", {})}
+        tags = getattr(self._here, "tags", {})          # unattended work stays so, whatever a stream's scope held
+        return {**tags, **getattr(self._here, "scoped", {}), **({UNATTENDED: True} if tags.get(UNATTENDED) else {})}
 
     @contextlib.contextmanager
     def scope(self, **tags: Any):
         """with sdk.scope(conversation="c12", turn=12): every SDK call this thread
         makes inside the block carries these tags, on top of the ones it was
         called with, and so does everything those calls lead to. A tag can be
-        added or shadowed, never removed; they are gone when the block ends."""
+        added or shadowed, never removed (unattended=True not even shadowed: docs/SDK.md); gone when the block ends."""
         before = getattr(self._here, "scoped", {})
-        check_tags({**self.context, **tags})
-        self._here.scoped = {**before, **tags}
+        merged = merge_tags(self.context, tags)
+        self._here.scoped = {**before, **{k: merged[k] for k in tags}}
         try:
             yield
         finally:

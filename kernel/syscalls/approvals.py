@@ -7,8 +7,8 @@ named after the mode. Offering a mode is free; choosing one is not:
 tightening is free, loosening only with the person's permission. The choice is kept in the kernel's settings
 (kernel.approval_mode), so it outlasts a restart.
 
-A plugin that declares 'lockdown = True' puts its own work in lockdown whatever
-the person chose (kernel/security.py).
+Work marked sdk.scope(unattended=True) is answered by the mode too; what it
+would put to the person is refused instead (kernel/security.py).
 """
 from __future__ import annotations
 

@@ -19,12 +19,11 @@ from typing import Any, Callable, Iterable, Mapping
 from kernel import store
 from kernel.sandbox import is_policy_answer
 from kernel.plugin import BUILTIN_MODES
-from kernel.sdk import Denied, Failed, check_tags
+from kernel.sdk import UNATTENDED, Denied, Failed, merge_tags
 
 MAX_DEPTH = 16                 # longest chain of plugins calling plugins
 MODE_SETTING = "kernel.approval_mode"     # where the chosen approval mode is kept
 MODE_FROM = "kernel.approval_mode_from"   # the plugin it was chosen from ("" for the kernel's own modes); the kernel's own note
-YOURS = "your setting"                   # why a chain is in lockdown when the person chose it (Policy.locked)
 
 # The standing answers: the person's "Always allow …" and "Always deny …", the
 # only consent (or refusal) that outlasts a call. One table in the kernel's
@@ -120,13 +119,12 @@ class Chain:
     """Who started the work, and the plugins it passed through, last = the caller.
     'clocks' are the timeouts running along the way; they stop while a question
     is being answered. 'tags' are the context plugins put on the work with
-    sdk.scope(...) — a conversation, a turn; the kernel carries them and reads none."""
+    sdk.scope(...) — a conversation, a turn; the kernel carries them and reads only 'unattended'."""
     root: str = "kernel"                    # "user" | "kernel" | "plugin" (a plugin's own thread or timer)
     links: tuple[str, ...] = ()
     clocks: tuple = field(default=(), compare=False, repr=False)
     read_only: bool = False                # a policy's chain: only the reading built-ins answer on it
     tags: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}), hash=False)   # read-only
-    locked: str = ""                       # the first plugin along it that declares lockdown = True
     observing: tuple[str, ...] = ()        # the plugins whose @observe caused this work: they don't hear of it
 
     @property
@@ -134,14 +132,17 @@ class Chain:
         return self.links[-1] if self.links else self.root
 
     @property
-    def attended(self) -> bool:
-        """May this work put a question to the person? Everything but the kernel's own."""
-        return self.root != "kernel"
+    def unattended(self) -> bool:            # a plugin along it said nobody is there: sdk.scope(unattended=True)
+        return bool(self.tags.get(UNATTENDED))
 
-    def push(self, name: str, locks: bool = False) -> "Chain":
-        """One plugin longer. 'locks': it declares lockdown = True — noted here, when
-        the link is made, so work beneath it stays locked even after it has unloaded."""
-        return replace(self, links=self.links + (name,), locked=self.locked or (name if locks else ""))
+    @property
+    def attended(self) -> bool:
+        """May this work put a question to the person? Everything but the kernel's own and unattended work."""
+        return self.root != "kernel" and not self.unattended
+
+    def push(self, name: str) -> "Chain":
+        """One plugin longer."""
+        return replace(self, links=self.links + (name,))
 
     def timed(self, clock) -> "Chain":
         return replace(self, clocks=self.clocks + (clock,))
@@ -156,12 +157,12 @@ class Chain:
             raise Failed(f"cancelled: the work '{self.caller}' was doing was stopped", "cancelled")
 
     def tagged(self, more: Any) -> "Chain":
-        """This chain with more tags on top: they add or shadow, never remove."""
+        """This chain with more tags on top: they add or shadow, never remove, and unattended work stays so."""
         if not more:
             return self
         if not isinstance(more, dict):
             raise Failed("context tags are a dict of names and plain values", "invalid_argument")
-        tags = MappingProxyType(check_tags({**self.tags, **more}))
+        tags = MappingProxyType(merge_tags(dict(self.tags), more))
         return replace(self, tags=tags)
 
     @contextmanager
@@ -281,7 +282,7 @@ class Question:
                       the plugin asking, as the registry knows it
           chain       {root, links, attended, text}: who started the work
                       ("user", "kernel", "plugin"), the plugins it passed through,
-                      whether a person started it
+                      whether the person may be asked (not in the kernel's own or unattended work)
           context     the tags on the chain ({"conversation": "c12"}), set by the
                       plugins along it with sdk.scope(...); {} when none
           options     the answers on offer, [{answer, label}]
@@ -332,7 +333,7 @@ class Policy:
     @property
     def mode(self) -> str:
         """The approval mode the person chose, kept in the kernel's settings so it
-        outlasts a restart (locked() says whether a chain is in lockdown)."""
+        outlasts a restart (chosen() is the one in force)."""
         value = store.read("settings").get(MODE_SETTING, "ask")
         return value if isinstance(value, str) and value else "ask"
 
@@ -354,13 +355,6 @@ class Policy:
         owner = self.offered(name) if self.offered else ""
         return name if owner and owner == settings.get(MODE_FROM) else "ask"
 
-    def locked(self, chain: Chain) -> str:
-        """Why work on this chain is in lockdown, or "": a plugin along it
-        declares 'lockdown = True' (Chain.push), or the person chose the mode."""
-        if chain.locked:
-            return f"'{chain.locked}' asks for it"
-        return YOURS if self.chosen() == "lockdown" else ""
-
     def check(self, chain: Chain, who: str, call: str, verdict: Verdict, args: dict | None = None,
               caller: dict | None = None, key: str | None = None, label: str = "") -> str | None:
         """Return if the call may go ahead, saying how ("standing", "mode", "person"; None: it was
@@ -372,8 +366,8 @@ class Policy:
 
         In order: free and never; the person's standing "always deny"; the
         person's standing "always allow" (it outranks every mode and every
-        plugin); lockdown, a plugin's or the person's own; then the person's
-        mode answers — yes, no, or ask the person."""
+        plugin); then the person's mode answers — yes, no, or ask the person,
+        which unattended work (Chain.unattended) is refused instead."""
         if verdict is FREE:
             return
         if isinstance(verdict, Never):
@@ -394,13 +388,12 @@ class Policy:
             allowed = bool(covers) and (WHOLE in held["allow"] or all(c in held["allow"] for c in covers))
         if allowed:
             return "standing"                        # the person's own "always" outranks every mode, and any plugin
-        why = self.locked(chain)
-        # The person's own lockdown still lets through a question only they may
-        # answer, so they can always switch it off; a plugin's lets nothing through.
-        if why and not (verdict.person and why == YOURS):
+        mode = self.chosen()
+        # Lockdown still lets through a question only the person may answer, so they can always switch it off.
+        if mode == "lockdown" and not verdict.person:
             raise Denied(f"'{who}' needs approval for {call} ({_what(verdict)}), and the approval mode is "
-                         f"lockdown ({why}): refused without asking", "lockdown")
-        question = self._question(who, call, verdict, args, caller, chain, self.chosen(), key, covers, label)
+                         f"lockdown: refused without asking", "lockdown")
+        question = self._question(who, call, verdict, args, caller, chain, mode, key, covers, label)
         if not verdict.person and self._mode_allows(question, who, call):
             return "mode"
         answer = self._ask_person(chain, question, who, call, verdict)
@@ -438,8 +431,8 @@ class Policy:
 
     def _ask_person(self, chain: Chain, question: "Question", who: str, call: str, verdict: Ask) -> str:
         if not chain.attended or self.approver is None or (self.can_ask and not self.can_ask(chain)):
-            raise Denied(f"'{who}' needs your approval for {call} ({_what(verdict)}), "
-                         f"and nobody was there to give it", "unattended")
+            raise Denied(f"'{who}' needs your approval for {call} ({_what(verdict)}), and nobody was there "
+                         f"to give it{' (the work runs unattended)' if chain.unattended else ''}", "unattended")
         with chain.paused():
             answer = self.approver(question)
         if answer is None:

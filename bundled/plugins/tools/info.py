@@ -219,9 +219,9 @@ def permissions(sdk) -> str:
         found = [f"  {_said(sdk, key)}: {'all of it' if entry == '*' else entry}   [{key}]"
                  for key in sorted(table) if isinstance(table[key], dict) for entry in table[key].get(kind) or []]
         lines += [f"{head}:", *(found or ["  nothing"])]
-    lines += ["What needs no approval is free everywhere. A scheduled run, or anything else in lockdown, may also "
-              "do what is always allowed above, and nothing else that needs approval: the rest is refused, not "
-              "asked. The person adds to these by answering \"Always allow\" to a question, and sees or takes "
+    lines += ["What needs no approval is free everywhere. A scheduled run, or other unattended work, may also "
+              "do what is always allowed above, and what the approval mode allows by itself (yolo, or auto's "
+              "yes); the rest is refused, not asked. The person adds to these by answering \"Always allow\" to a question, and sees or takes "
               "them back on the Permissions page (/http/permissions)."]
     return "\n".join(lines)
 

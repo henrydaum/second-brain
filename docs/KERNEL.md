@@ -88,7 +88,7 @@ box. `kernel.manifest.read(path)` gives `requires`; `provides` (from the
 `@capability` marks); `methods` with their parameters, return annotation,
 docstring, `kind` and `meta`; `kinds` (the kinds it defines); `files` (every file reached by relative import, with its sha256);
 `grants`; `policies`; and the other declarations (`pip`, `settings`, `hooks`,
-`subprocess`, `timeout`, `memory_mb`, `lockdown`, `storage`).
+`subprocess`, `timeout`, `memory_mb`, `storage`).
 
 Rules, each refused with a message naming the file and line:
 
@@ -526,9 +526,10 @@ folders, sites, commands, libraries, or what a plugin's own policy offered). An
 "ask" is answered by the approval mode the user chose — lockdown says no, ask
 puts it to the person as a dialog (any plugin may raise one; only the
 kernel's own work may not), yolo says yes, a plugin's mode (a member of the
-kernel's kind `approval_mode`) decides. A plugin that declares
-`lockdown = True` puts everything beneath it in the chain in lockdown
-whatever the setting; the user's "always allow" outranks both.
+kernel's kind `approval_mode`) decides. Work a plugin marks unattended
+(`sdk.scope(unattended=True)`, the one tag the kernel reads, sticky down the
+chain) is answered by the same mode, but what it would put to the person is
+refused instead; the user's "always allow" outranks every mode.
 
 ## 6. Loading and unloading plugins
 
@@ -755,7 +756,7 @@ one's design is in the docstring at the top of its `plugin.py`.
 | auto_approve | the approval mode `auto`: a decision model judges each request from a briefing on Second Brain's policy, the request, its chain, the conversation (the person's and the agent's words, marked; never a tool's result) and how the person answered requests like it before, and auto approves when its answers to the phrasings of its one question (the lowest, or the average: the `combine` setting) are at least the `confidence` setting, else asks; it never refuses. An observer on the kernel's calls that can ask records each outcome; `/judgments` shows them, and `/judgments replay` re-asks recorded requests. Nothing depends on it |
 | prompt | the system prompt |
 | tools, code, web, memory, skills | the model's tools (`code` runs Python against the SDK) |
-| subagents, timekeeper | work nobody watches, so both declare `lockdown = True`; subagents runs tasks in the background (`start_task`), and a task's report wakes the conversation that started it; a schedule's run reports to the main chat with a notice marked to push, or, for a silent job (`notify` off), nowhere |
+| subagents, timekeeper | work nobody watches: the timekeeper's runs, and the subagents' tasks when its setting `unattended` is on, are marked `sdk.scope(unattended=True)`; subagents runs tasks in the background (`start_task`), and a task's report wakes the conversation that started it; a schedule's run reports to the main chat with a notice marked to push, or, for a silent job (`notify` off), nowhere |
 | push | Web Push: a front end that sends the notices marked `"push": true` to the person's devices (an iPhone's Home Screen app, Chrome), encrypted and signed in plain Python (`webpush.py`); the browser's side is the http shell's `push.js` and `push-sw.js`; `/push` lists the devices |
 | console | the terminal, requiring nothing: it answers the kernel's questions and runs commands, and loads a plugin that waited at startup for the person's yes; defines the kind `command` (`def name(self, sdk, args)`), open to any front end |
 | http | the web front end, requiring nothing: the shell at `/` (docs/WEB_PLAN.md), the kernel's dialogs on every connected device through one event stream with sequence numbers (`/api/events`), and a bridge (`POST /api/<capability>/<method>`) for a listed set of the kernel's own calls; plugins' pages (`pages/<page>/` in a plugin's folder, at `/<plugin>/<page>`) in a sandboxed frame, read with a key per frame, calling only their own plugin's methods of the kind `page`, which it defines; its own Settings page (`/settings`) and the kit (`/kit/v1/`: `dom.js`, `form.js`, the fields the dialogs use); a request counts as the person's own work; on port 8765 unless `http.port` says otherwise (0 is off); behind a proxy (`http.public_url`) every `/api` request needs `http.secret_token` |

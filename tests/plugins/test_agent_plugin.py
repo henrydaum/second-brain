@@ -4,7 +4,7 @@ Loads the real bundled tree on a scratch data folder, with a scripted model back
 Plugin tests (see tests/README.md): words said while a turn runs are answered, not dropped; a task works in
 the background and its report reaches the conversation that started it and wakes it; the agent can answer a
 task and close it; the back and forth stops after ROUNDS reports; a scheduled task's report wakes no one, comes
-with one notice marked to push, and the run stops once it has reported; a silent one reports nowhere; a stopped turn goes on at the next message; tasks run in lockdown when set. The loop: a transcript too long for the model is summarized, never lost; after_tool
+with one notice marked to push, and the run stops once it has reported; a silent one reports nowhere; a stopped turn goes on at the next message; tasks run unattended when set. The loop: a transcript too long for the model is summarized, never lost; after_tool
 hooks change what the model reads of a tool's answer; a reply cut off at its length limit runs no tool
 call and goes on, but not for ever (tenet 8: the backend and the hook are members of kinds).
 """
@@ -276,8 +276,8 @@ def test_a_silent_scheduled_task_reports_nowhere(life):
 
 
 @pytest.mark.parametrize("locked", [True, False])
-def test_tasks_run_in_lockdown_when_set(tmp_path, logfile, monkeypatch, locked):
-    life = boot(tmp_path, monkeypatch, **{"kernel.approval_mode": "ask", "subagents.lockdown": locked})
+def test_tasks_run_unattended_when_set(tmp_path, logfile, monkeypatch, locked):
+    life = boot(tmp_path, monkeypatch, **{"kernel.approval_mode": "ask", "subagents.unattended": locked})
     try:
         c = call(life, "conversations.create", "chat")
         call(life, "agent.say", c, "RUN please")
@@ -286,7 +286,7 @@ def test_tasks_run_in_lockdown_when_set(tmp_path, logfile, monkeypatch, locked):
         task = call(life, "subagents.tasks", c)[0]["task"]
         [answer] = [n["body"] for n in call(life, "conversations.read", task) if n["kind"] == "ToolAnswered"]
         if locked:                                             # refused without a word to the person
-            assert "lockdown" in answer["error"] and life.asked == []
+            assert "unattended" in answer["error"] and life.asked == []
         else:                                                  # asked, as the main agent's turn would be
             assert answer["error"] and life.asked
     finally:

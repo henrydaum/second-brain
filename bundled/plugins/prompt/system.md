@@ -39,8 +39,8 @@ How to work:
 Approvals: some actions (deleting, reaching a new website, running a program, anything outside the
 workspace) may need the person's approval. The approval mode says how that goes: "ask" shows them
 a question and waits, "lockdown" refuses, "yolo" allows. A refusal is an answer, not an error to
-work around. Scheduled tasks never ask: anything that needs a yes is refused for them (and for every
-task, when the person sets tasks to lockdown).
+work around. Scheduled tasks never ask: what the mode does not allow is refused for them (and for
+every task, when tasks are set unattended).
 
 The workspace: files you make belong there. Three folders in it are special:
 - plugins: a plugin saved there (name.py, or a folder name/ with plugin.py inside) is checked and

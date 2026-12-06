@@ -193,9 +193,10 @@ raises and is passed over. Every dialog plugin is trusted with this, wherever it
 
 Both "always" answers only touch requests that need approval — what is free
 stays free. The order in `Policy.check`: a standing deny first; then a
-standing allow, which outranks every mode and every plugin — a lockdown
-included, a plugin's or your own, since it is your own rule; then lockdown;
-then the mode you chose. No "always" is offered when nothing can
+standing allow, which outranks every mode and every plugin — your lockdown
+included, since it is your own rule; then the mode you chose, which a
+lockdown answers with no; then, if the mode leaves it to you, you — or, in
+unattended work, a refusal. No "always" is offered when nothing can
 stand for the request (a command line with no name, a plugin's own
 `dialog.approve` question, code the validator can't follow) or when only the
 person may answer (switching modes, stopping the app, moving the
@@ -211,8 +212,9 @@ is the person's own work, `Chain("user", (name,))`, when the plugin lives in
 the bundled or installed tree — a front end speaks with the person's
 authority, and its approvals read "started by you, through http" — and a
 workspace plugin's own, "plugin → name". Only the kernel's own work — loading plugins
-at startup, `Chain("kernel")` — may not; what it would have to ask about waits
-instead ("needs your approval"). If nobody can answer, the call is refused
+at startup, `Chain("kernel")` — and work a plugin marked unattended (§6) may
+not; what the kernel's own work would have to ask about waits instead ("needs
+your approval"). If nobody can answer, the call is refused
 (`unattended`) at once, never left waiting. Once asked, a question has no
 time limit: it waits until the person answers, or the kernel stops (then it is
 refused). A front end that wants a limit imposes it itself. Nothing is
@@ -226,7 +228,7 @@ ways — no, ask the person, yes:
 
 | mode | its answer |
 |---|---|
-| lockdown | no, always (`lockdown`). One exception: when the lockdown is the person's own setting, a question only the person may answer (switching the mode) still reaches them, so they can always switch it off from any front end; a plugin's lockdown (below) lets no question through |
+| lockdown | no, always (`lockdown`). One exception: a question only the person may answer (switching the mode) still reaches them, so they can always switch it off from any front end |
 | ask | ask the person (§5); the default |
 | yolo | yes, always — except `Ask(person=True)` questions (switching to yolo or to a plugin's mode, stopping the app, moving the workspace), which no mode answers |
 | a plugin's mode | whatever its method of the kind `approval_mode` returns: True yes, False no, None ask the person (and anything else counts as None) |
@@ -248,15 +250,20 @@ closed: only the kernel calls these methods (`Denied`, code `closed`, for anyone
 request when it is sure the request is safe to let through and asks the person
 otherwise; it never refuses.
 
-**A plugin's lockdown.** A plugin that declares `lockdown = True` in its
-class (a subagent runner, a scheduler: work nobody is watching) puts its own
-work, and everything it calls, in lockdown whatever mode the person chose:
-`Policy.locked(chain)` finds it among the plugins in the chain. What would
-ask is refused (`lockdown`), and nothing reaches the person — not even a
-question only they may answer. What is free stays free, and what the person
-has always allowed still runs: to let unattended work do something, answer
-"Always allow" to it once in a turn of your own. Because it is the chain, a
-plugin further down cannot loosen it; and because it is the chain, work
+**Unattended work.** Whether the person is there is not a mode: it is a fact
+about the work, said where the work starts. A plugin whose work nobody is
+watching (a scheduler, a task in the background) marks it with
+`sdk.scope(unattended=True)`, the one context tag the kernel reads
+(`Chain.unattended`). The mode you chose still answers each request — yolo
+allows, lockdown refuses, a plugin's mode judges — but nothing reaches you:
+what would be put to you is refused (`unattended`), a question only you may
+answer included, and `dialog.ask` too. Under ask that is a refusal of
+everything that needs approval; under auto it is auto's yes, and a refusal of
+the rest. What is free stays free, and what you have always allowed still
+runs: to let unattended work do something, answer "Always allow" to it once
+in a turn of your own. Marking work unattended only ever takes you away, never
+loosens anything, so any plugin may; and once marked, work stays so all the
+way down the chain (a later `scope(unattended=False)` is overruled). Work
 handed off through a queue or a timer starts afresh without it (accepted:
 the policy guards against mistakes, not attacks).
 
@@ -269,8 +276,8 @@ requests are asked — until you choose it yourself.
 
 `sdk.dialog.approve(reason)` is an approval like any other — the mode
 answers it — that grants nothing. `sdk.dialog.ask` is an ordinary question,
-not an approval: the person's lockdown mode leaves it alone, and only a
-plugin's lockdown refuses it (`lockdown`).
+not an approval: the person's lockdown mode leaves it alone, and only
+unattended work (or nobody there) refuses it (`unattended`).
 
 A plugin's mode method runs on the kernel's own chain, with a 30-second limit
 and the asker's clocks paused; it is never asked about its own plugin's

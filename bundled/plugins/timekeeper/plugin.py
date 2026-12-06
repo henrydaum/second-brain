@@ -7,9 +7,10 @@ report lands in the main chat for the person, quietly: it wakes no one, the main
 notification (in the web app, and on the person's devices when the push plugin is set up). A job with notify off
 runs silently: no report, no notification; its runs are still listed with the job.
 
-Nobody is there while a job's task runs, so this plugin declares lockdown = True: it is in the chain of the
-task's first turn, and whatever that would need approval for is refused, never asked (what the person has
-always allowed still runs). Jobs live in the table timekeeper_jobs (created on install, dropped on
+Nobody is there while a job's task runs, so every run starts under sdk.scope(unattended=True): the task's
+turns are unattended, and whatever they would need approval for is answered by the person's approval mode
+alone, never asked (under ask, refused; under auto, auto's yes or a refusal; what the person has always
+allowed still runs). A run started by hand (run_now) is the same, so a try shows what the schedule will do. Jobs live in the table timekeeper_jobs (created on install, dropped on
 uninstall); every run's task carries the job's id as meta "job", and the newest is the job's latest run. The agent and its tasks schedule, change (reschedule) and remove jobs; a page pauses them, runs one
 at once (run_now: a one-time job run so has had its run) and removes them. Times are the computer's local time;
 when.py reads schedules. Each run's task is told which job it is and whether the person started it by hand.
@@ -47,7 +48,6 @@ class Timekeeper(Plugin):
     name = "timekeeper"
     description = "Starts tasks on a schedule, fresh, under the main chat; unattended, so nothing they do asks."
     requires = ["db", "agent", "conversations", "subagents"]
-    lockdown = True                              # decided with Henry: unattended work is refused approvals, never asks
 
     def on_install(self, sdk):
         sdk.db.define(SCHEMA)
@@ -363,9 +363,10 @@ class Timekeeper(Plugin):
 
     def _start(self, sdk, job, how):
         """Start a job's task, marked as the job's run (meta "job"). how: what the task is told of this run, after
-        which job it is."""
-        return sdk.subagents.start(job["title"], job["prompt"], job=job["id"], notify=bool(job["notify"]),
-                                   note=f"This is a run of the scheduled job {job['title']!r} ({job['schedule']}). {how}")
+        which job it is. Nobody watches it: the run is unattended."""
+        with sdk.scope(unattended=True):
+            return sdk.subagents.start(job["title"], job["prompt"], job=job["id"], notify=bool(job["notify"]),
+                                       note=f"This is a run of the scheduled job {job['title']!r} ({job['schedule']}). {how}")
 
     # --- the table ---------------------------------------------------------------------------------
 

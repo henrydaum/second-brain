@@ -18,7 +18,7 @@ Where to look when an iOS or Chrome update breaks it (docs/HTTP.md, "Push", says
 webpush.py is the cryptography, of standards that do not change.
 
 Sending reaches the push services over the internet (Apple's *.push.apple.com, Google's fcm.googleapis.com):
-net.http, so the person is asked once per service. A schedule's run is in lockdown, where a question is refused:
+net.http, so the person is asked once per service. A schedule's run is unattended, where a question is refused:
 the first notification on subscribing asks, from the person's own tap, and "Always" covers the runs from then on.
 A service that answers 404 or 410 has dropped that subscription, and so does this plugin.
 

@@ -207,7 +207,6 @@ class Registry:
                 "notes": kinds.notes(m, self.definitions()) if m else [],
                 "policies": [p.method for p in m.policies] if m else [],       # the methods it has its own rules for
                 "enabled": record.name not in (installs.disabled() if off is None else off),
-                "lockdown": bool(m and m.lockdown),
                 "where": box.where if box else None,
                 "installed": record.name in (installed if installed is not None else store.read("installed")),
                 "error": self.waiting(record) if record.state is State.PENDING else

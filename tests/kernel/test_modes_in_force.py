@@ -1,11 +1,12 @@
 """The approval mode at work: lockdown refuses, ask asks, yolo allows, a
-plugin's mode answers; a plugin that declares lockdown = True puts everything
-beneath it in the chain in lockdown; the person's standing answers outrank
-both; dialog.approve follows the mode, and dialog.ask (no approval) only a plugin's lockdown stops.
+plugin's mode answers; work a plugin marks unattended (sdk.scope) is answered
+by the same mode, and what would reach the person is refused, for everything
+beneath it in the chain; the person's standing answers outrank both;
+dialog.approve follows the mode, and dialog.ask (no approval) only unattended work stops.
 
-Tenet pinned: 4 (approval modes — lockdown, ask, yolo, a plugin's mode — answer; a plugin's lockdown
-refuses what would ask; "always deny" then "always allow" come first; some questions are the person's
-alone; nobody there is no)."""
+Tenet pinned: 4 (approval modes — lockdown, ask, yolo, a plugin's mode — answer; unattended work
+never reaches the person; "always deny" then "always allow" come first; some questions are the
+person's alone; nobody there is no)."""
 import textwrap
 
 import pytest
@@ -64,28 +65,41 @@ class Careful(Plugin):
         return None
 '''
 
-LOCKED = '''
+AWAY = '''
 from kernel import Plugin, capability
 
-class Locked(Plugin):
-    name = "locked"
-    lockdown = True
+class Away(Plugin):
+    name = "away"
 
-    @capability("locked")
+    @capability("away")
     def write(self, sdk, path: str) -> int:
-        return sdk.fs.write(path, "hi")["bytes"]
+        with sdk.scope(unattended=True):
+            return sdk.fs.write(path, "hi")["bytes"]
 
-    @capability("locked")
+    @capability("away")
     def via_writer(self, sdk, path: str) -> int:
-        return sdk.writer.write(path)
+        with sdk.scope(unattended=True):
+            return sdk.writer.write(path)
 
-    @capability("locked")
+    @capability("away")
     def ask(self, sdk, title: str) -> object:
-        return sdk.dialog.ask(title)
+        with sdk.scope(unattended=True):
+            return sdk.dialog.ask(title)
 
-    @capability("locked")
+    @capability("away")
     def to(self, sdk, mode: str) -> str:
-        return sdk.approvals.set_mode(mode)
+        with sdk.scope(unattended=True):
+            return sdk.approvals.set_mode(mode)
+
+    @capability("away")
+    def back(self, sdk, path: str) -> dict:
+        with sdk.scope(unattended=True), sdk.scope(unattended=False):     # cannot put the person back
+            context = sdk.context
+            try:
+                sdk.writer.write(path)
+            except sdk.Denied as e:
+                return {"context": context, "code": e.code}
+            return {"context": context, "code": ""}
 '''
 
 
@@ -105,7 +119,7 @@ def write(name, source):
 @pytest.fixture
 def life(logfile):
     paths.ensure_layout()
-    for name, source in (("writer", WRITER), ("careful", CAREFUL), ("locked", LOCKED)):
+    for name, source in (("writer", WRITER), ("careful", CAREFUL), ("away", AWAY)):
         write(name, source)
     person = Person()
     life = Lifecycle(Dispatcher(answerer=person))
@@ -152,9 +166,9 @@ def test_lockdown_refuses_ask_asks_and_yolo_allows(life, out):
     assert call(life, "writer.to", "ask") == "ask"                   # the way out: the person's yes
     call(life, "writer.to", "lockdown")
     asked = len(life.person.asked)
-    with pytest.raises(Denied) as err:                               # but a plugin's lockdown lets nothing through
-        call(life, "locked.to", "ask")
-    assert err.value.code == "lockdown" and len(life.person.asked) == asked
+    with pytest.raises(Denied) as err:                               # but unattended work cannot reach them with it
+        call(life, "away.to", "ask")
+    assert err.value.code == "unattended" and len(life.person.asked) == asked
 
 
 def test_a_plugins_mode_answers(life, out):
@@ -173,34 +187,51 @@ def test_a_plugins_mode_answers(life, out):
     assert call(life, "writer.write", outside(out, "yes2.md")) == 2 and life.person.asked[-1].mode == "ask"
 
 
-# --- a plugin's lockdown, and the person's standing answers ---------------------------------------
+# --- unattended work, and the person's standing answers -------------------------------------------
 
-def test_a_plugins_lockdown_refuses_what_would_ask_for_everything_beneath_it(life, out):
+def test_unattended_work_is_answered_by_the_mode_and_never_reaches_the_person(life, out):
+    with pytest.raises(Denied) as err:                               # ask: what would ask is refused, unasked
+        call(life, "away.write", outside(out))
+    assert err.value.code == "unattended" and "unattended" in str(err.value)
+    with pytest.raises(Denied) as err:                               # and so for everything it calls
+        call(life, "away.via_writer", outside(out))
+    assert err.value.code == "unattended"
+    with pytest.raises(Denied) as err:                               # an ordinary question is not put, either
+        call(life, "away.ask", "Name?")
+    assert err.value.code == "unattended" and life.person.asked == []
+    got = call(life, "away.back", outside(out))                      # a later scope cannot put the person back
+    assert got == {"context": {"unattended": True}, "code": "unattended"} and life.person.asked == []
+    assert call(life, "away.write", str(paths.WORKSPACE.path / "a.md")) == 2       # what is free stays free
+    life.person.answers = ["once"]
+    call(life, "writer.to", "careful")                               # a plugin's mode answers unattended work too:
+    assert call(life, "away.write", outside(out, "yes.md")) == 2     # its yes goes ahead,
+    with pytest.raises(Denied) as err:
+        call(life, "away.write", outside(out, "refuse.md"))          # its no refuses,
+    assert err.value.code == "refused"
+    with pytest.raises(Denied) as err:
+        call(life, "away.write", outside(out, "maybe.md"))           # and what it leaves to the person is refused
+    assert err.value.code == "unattended" and len(life.person.asked) == 1
     life.person.answers = ["once"]
     call(life, "writer.to", "yolo")
-    with pytest.raises(Denied) as err:                               # locked runs in lockdown whatever the setting
-        call(life, "locked.write", outside(out))
-    assert err.value.code == "lockdown" and "locked" in str(err.value)
-    with pytest.raises(Denied) as err:                               # and so does everything it calls
-        call(life, "locked.via_writer", outside(out))
-    assert err.value.code == "lockdown"
-    with pytest.raises(Denied) as err:                               # it asks the person nothing, either
-        call(life, "locked.ask", "Name?")
-    assert err.value.code == "lockdown" and len(life.person.asked) == 1
-    beneath = life.dispatcher.boxes["locked"]._enter(Chain("user"))  # a chain made while locked was loaded...
-    life.unload("locked")
-    with pytest.raises(Denied) as err:                               # ...stays locked once it has unloaded
-        life.dispatcher.dispatch(beneath.push("writer"), "fs.write", [outside(out), "hi"], {})
-    assert err.value.code == "lockdown"
-    life.load("locked")
-    assert call(life, "writer.write", outside(out)) == 2             # the same call outside its chain: yolo allows
-    assert call(life, "locked.write", str(paths.WORKSPACE.path / "a.md")) == 2     # and what is free stays free
+    assert call(life, "away.via_writer", outside(out, "b.md")) == 2  # yolo allows
+    with pytest.raises(Denied) as err:                               # but a question only the person may answer
+        call(life, "away.to", "careful")                             # never goes ahead without them
+    assert err.value.code == "unattended" and len(life.person.asked) == 2
+
+
+def test_the_unattended_tag_is_true_or_false_and_sticks():
+    from kernel.sdk import Failed
+    chain = Chain("user").tagged({"unattended": True})
+    assert chain.unattended and not chain.attended
+    assert chain.tagged({"unattended": False, "turn": 3}).unattended
+    with pytest.raises(Failed):
+        Chain("user").tagged({"unattended": "yes"})
 
 
 def test_the_persons_always_allow_beats_a_lockdown_and_always_deny_beats_everything(life, out, tmp_path):
     life.person.answers = ["always"]
     assert call(life, "writer.write", outside(out)) == 2             # "Always allow" writing in that folder
-    assert call(life, "locked.via_writer", outside(out, "b.md")) == 2     # a plugin's lockdown gives way to it
+    assert call(life, "away.via_writer", outside(out, "b.md")) == 2  # unattended work has it too
     call(life, "writer.to", "lockdown")
     assert call(life, "writer.write", outside(out, "c.md")) == 2     # and so does the person's own
     assert len(life.person.asked) == 1
@@ -211,18 +242,11 @@ def test_the_persons_always_allow_beats_a_lockdown_and_always_deny_beats_everyth
         call(life, "writer.write", str(tmp_path / "private" / "a.md"))
     life.person.answers = ["once"]
     call(life, "writer.to", "yolo")
-    for method in ("writer.write", "locked.write"):                  # yolo does not allow it; and the reason
-        with pytest.raises(Denied) as err:                           # is the person's no, not the lockdown
+    for method in ("writer.write", "away.write"):                    # yolo does not allow it; and the reason
+        with pytest.raises(Denied) as err:                           # is the person's no, not who is there
             call(life, method, str(tmp_path / "private" / "b.md"))
         assert err.value.code == "refused" and "always deny" in str(err.value)
     assert len(life.person.asked) == 4
-
-
-def test_lockdown_takes_only_a_literal_true_or_false(tmp_path):
-    from kernel import manifest
-    (tmp_path / "old.py").write_text(LOCKED.replace("lockdown = True", 'lockdown = "yes"'))
-    with pytest.raises(manifest.ManifestError):                      # a literal True or False, nothing else
-        manifest.read(tmp_path / "old.py")
 
 
 # --- dialog.approve and dialog.ask follow the mode ----------------------------------------------
