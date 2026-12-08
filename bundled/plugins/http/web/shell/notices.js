@@ -16,9 +16,9 @@ const slot = document.getElementById("toast");
 const up = [];                        // the toasts not yet gone, oldest first; the newest is shown
 
 // A message in the bar, by "Notifications", for a few seconds; a tap closes it (or does 'open', if given).
-// With actions ([{label, run}]) it stays until one is chosen or it is dismissed, both after it in brackets ("This page
-// was updated (reload, dismiss)"): for a question about what is on
-// screen ("This page was updated"), not a record of what happened, which is a notice. Returns a handle:
+// With actions ([{label, run}]) it stays until one is chosen or it is dismissed, both after it in brackets ("Tools:
+// x is not defined (reload, dismiss)"): for a question about what is on screen, not a record of what happened,
+// which is a notice. Returns a handle:
 // .remove() takes it away, .isConnected says whether it is still up.
 export function toast(text, kind = "info", actions = [], open = null) {
   const t = {

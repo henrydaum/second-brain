@@ -59,7 +59,7 @@ All are under `bundled/plugins/http/`.
 | `web/shell/api.js` | every call to `/api`, with the token. Every POST carries an `Idempotency-Key` and is retried on a network failure. |
 | `web/shell/events.js` | the browser's one event stream: the Web Lock, the BroadcastChannel, snapshots, deduplication, takeover. |
 | `web/shell/router.js` | History API routing. Links inside the app never reload it. `mark()` changes the address without drawing (`sb.go`). The address drawn last is kept on the device, and the shell opened afresh at `/` (the app launched, a new tab) goes back to it. |
-| `web/shell/frames.js` | pages and popups: frame keys, `prepare()` (puts `sb.js` and a `<base>` into the page's HTML), what a frame may ask (`handle()`), "changed" notices, covers, the "was updated" offer. |
+| `web/shell/frames.js` | pages and popups: frame keys, `prepare()` (puts `sb.js` and a `<base>` into the page's HTML), what a frame may ask (`handle()`), "changed" notices, covers, the "was updated" notice. |
 | `web/shell/frame.html` | the document every frame starts as. It takes one message from the shell, the page's HTML, and becomes that page. Until then it is drawn in the shell's scheme (`#light` or `#dark` on its address), so a page opening in the dark doesn't flash white; the frame is hidden until it gets there, and the page it becomes starts with that scheme as a `<meta>`, for the same reason. |
 | `web/shell/sb.js` | runs inside every page. It is the page's API (§4). |
 | `web/shell/streams.js` | pages' streams on this browser: open, route items, claim them after a reconnect (and are sent what they missed), leave them when the tab closes, "interrupted". |
@@ -303,9 +303,9 @@ Not heard (KI-104): data a plugin keeps in another plugin's store (a database), 
 **Pages in step with their plugin.**
 - A page whose plugin stops is covered with a note and comes back by itself when the plugin runs again.
 - A page that never starts (no `sb.ready` in 10 s) is covered with Reload.
-- A page whose files change is offered a reload. Changes are heard through `page_changed`; an edit made outside Second Brain (an editor) is caught by comparing the page's stamp (`GET /api/pages/<plugin>/<page>`) when the tab or frame gets focus.
+- A page whose files change is offered a reload, in Notifications. Changes are heard through `page_changed`; an edit made outside Second Brain (an editor) is caught by comparing the page's stamp (`GET /api/pages/<plugin>/<page>`) when the tab or frame gets focus.
 
-**The shell's own files.** The service worker serves the device's copy at once and fetches the server's behind it. When they differ it tells the tabs, which put "Second Brain's web app was updated" in Notifications, with Reload (no toast); the notice goes once the shell loads again.
+**The shell's own files.** The service worker serves the device's copy at once and fetches the server's behind it. When they differ it tells the tabs, which put "Second Brain's web app was updated" in Notifications, with Reload (no toast); the notice goes once the shell loads again. A page on screen whose own files changed is told the same way ("The page \"Tools\" was updated."); a kept popup that is not open is simply made afresh.
 
 **Drafts.** `sb.keep` and the dialogs' drafts are kept on the device only, in `localStorage`, at most 256 K characters per page. Secrets are never kept.
 
@@ -348,7 +348,7 @@ A page member that yields becomes a kernel `Stream`. The http plugin reads it an
 **The bar.** The one thing the shell draws on every page: a thin row of its own at the top (2 rem, 2.25 on a touch screen, plus the notch), so nothing a page draws goes under it. Plain black on white, white on black in the dark, in JetBrains Mono.
 - **At the left, the breadcrumbs:** Home > the page's title > its own (`sb.crumbs`). Only places one can go are crumbs, so a plugin is not one. On a narrow screen they scroll sideways, and each page's trail starts at "Home".
 - **At the right, "Notifications"**, with the unread count (a "|" before it only while the breadcrumbs scroll), opens the list of notices under the bar (the width of the screen on a phone). A tap elsewhere or Escape closes it.
-- **A toast shows by "Notifications" for a moment**, a slash between them (in its place on a screen under 40rem wide), with a flash: 5 s (an error 8 s), or until it is answered when it asks something ("This page was updated (reload, dismiss)"). The breadcrumbs keep at least "Home >". The shell's toasts: a page was updated, a page's first error, a failed shell call, and each notice as it comes that is not quiet (a tap opens the list).
+- **A toast shows by "Notifications" for a moment**, a slash between them (in its place on a screen under 40rem wide), with a flash: 5 s (an error 8 s), or until it is answered when it asks something ("Tools: x is not defined (reload, dismiss)"). The breadcrumbs keep at least "Home >". The shell's toasts: a page's first error, a failed shell call, and each notice as it comes that is not quiet (a tap opens the list).
 - **The connection** shows before "Notifications" only when it is not online ("offline /").
 - Dialogs and popups are drawn over the bar.
 

@@ -18,7 +18,7 @@ import { crumbs } from "./bar.js";
 import { h } from "./dom.js";
 import * as events from "./events.js";
 import * as keep from "./keep.js";
-import { toast } from "./notices.js";
+import { note, toast } from "./notices.js";
 import { pick } from "./picker.js";
 import { go, mark } from "./router.js";
 import { toggle } from "./commands.js";
@@ -42,7 +42,7 @@ const AHEAD_LIFE = 10000;             // ms a page read ahead (the pointer on it
 export const SHORT = { "/settings": ["http", "settings"] };    // short addresses for the http plugin's own pages
 
 // A box is one live frame: {where: "page" | "panel", plugin, page, search, frame, html, title, sent, pending, stamp,
-// updated (its "was updated" toast), started (its page said hello), addressed (it follows its own address), crumbs
+// started (its page said hello), addressed (it follows its own address), crumbs
 // (its own breadcrumbs: [{label, search}], search null for no link), cover and covered ("start" or "stopped"), the
 // "changed" not yet told (reason, timer, toldAt), errors, and for a panel: path, waiters (who awaits its closing),
 // asked (when opened), ready (ms from asking to the page's sb.ready, the first time)}.
@@ -101,7 +101,7 @@ export function start() {
 
 function box(where, plugin, page, search) {
   return { where, plugin, page, search, frame: null, html: "", title: page, sent: false, pending: 0, stamp: "",
-    updated: null, started: false, crumbs: [], cover: null, covered: "", reason: "", timer: 0, toldAt: 0, errors: 0,
+    started: false, crumbs: [], cover: null, covered: "", reason: "", timer: 0, toldAt: 0, errors: 0,
     streams: new Map() };              // the page's name for a stream it reads -> its member here ("" while opening)
 }
 
@@ -133,14 +133,13 @@ function drop(b) {
   clearTimeout(b.timer);
   for (const member of b.streams.values()) if (member) streams.close(member);
   b.streams.clear();
-  if (b.updated) b.updated.remove();
   if (b.cover) b.cover.remove();
   if (b.frame) b.frame.remove();
 }
 
 // Load the box's page again, from its files: a page in place, a popup reopened if it was open.
 function reload(b) {
-  if (b.where === "page") return show(b.app, b.plugin, b.page, b.search);
+  if (b.where === "page") return show(b.app, b.plugin, b.page, b.search, { again: true });
   const waiters = b.waiters || [];
   const path = `/${b.plugin}/${b.page}${b.search}`;          // where sb.go left it
   const open = b === shown;
@@ -221,14 +220,15 @@ scheme.onChange(() => {
 
 // --- the page --------------------------------------------------------------------------------------
 
-export async function show(app, plugin, page, search) {
+// again: load it afresh even if it is the page on screen (reload()).
+export async function show(app, plugin, page, search, { again = false } = {}) {
   const b = current;
   waiting = null;
-  if (b && b.plugin === plugin && b.page === page && b.search === search && b.started && !b.covered) {
+  if (!again && b && b.plugin === plugin && b.page === page && b.search === search && b.started && !b.covered) {
     closePanel();                        // already here (its own breadcrumb): nothing is reloaded, nothing typed lost
     return;
   }
-  if (b && b.plugin === plugin && b.page === page && b.search !== search && b.addressed && b.started && !b.covered) {
+  if (!again && b && b.plugin === plugin && b.page === page && b.search !== search && b.addressed && b.started && !b.covered) {
     closePanel();                        // the page follows its own address (sb.on("address")): told, not reloaded
     b.search = search;
     post(b, "sb/event", { type: "address", search });
@@ -427,7 +427,6 @@ function closePanel() {
     if (current && current.frame) current.frame.focus();
     else document.activeElement.blur();
   }
-  if (b.updated) b.updated.remove();
   const waiters = b.waiters || [];
   b.waiters = [];
   const ready = b.readyFirst === undefined ? null : b.readyFirst;
@@ -439,30 +438,21 @@ function closePanel() {
 
 async function recheck(b) {
   if (!b.stamp || !boxes.has(b)) return;
-  let gone = false;
   try {
     const { stamp } = await pageStamp(b.plugin, b.page);
     if (stamp === b.stamp) return;
-    b.stamp = stamp;                     // offered once per change: Close means "not this one"
+    b.stamp = stamp;                     // told once per change
   } catch (error) {
-    if (error.status !== 404) return;
-    gone = true;                         // the page is gone
+    if (error.status !== 404) return;    // 404: the page is gone
   }
   if (!boxes.has(b)) return;
   if (b.where === "panel" && b !== shown) {          // a kept popup: simply made afresh when next opened
     panels.delete(b.path);
     return drop(b);
   }
-  offerReload(b, gone);
-}
-
-// The page's files changed (the agent edited it, say). Reloading on its own could lose what the person is doing in
-// it, so they are offered a reload instead; what the page keeps with sb.keep comes back after it.
-function offerReload(b) {
-  if (b.updated && b.updated.isConnected) return;
-  b.updated = toast(b.where === "page" ? "This page was updated." : `"${b.title}" was updated.`, "info", [{
-    label: "Reload", run: () => reload(b),
-  }]);
+  // The page's files changed (the agent edited it, say). Reloading on its own could lose what the person is doing
+  // in it, so Notifications says so, with Reload; what the page keeps with sb.keep comes back after it.
+  note(`The page "${b.title}" was updated.`, { reload: true });
 }
 
 // --- keeping pages in step ----------------------------------------------------------------------------
