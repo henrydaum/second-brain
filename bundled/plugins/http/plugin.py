@@ -147,6 +147,7 @@ refuses every request until a reload or restart frees it.
 
 import hashlib
 import hmac
+import html
 import json
 import mimetypes
 import posixpath
@@ -195,6 +196,8 @@ MAX_WHOLE = 64 * 1024 * 1024     # bytes sent for a request with no range (a pla
 RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")
 SCRIPTED = ("text/html", "application/xhtml+xml", "image/svg+xml", "text/xml", "application/xml")   # sandboxed when served
 TITLE = re.compile(r"<title[^>]*>([^<]*)</title>", re.IGNORECASE)
+DESCRIPTION = re.compile(r"<meta(?=[^>]*\bname\s*=\s*[\"']?description\b)[^>]*\bcontent\s*=\s*(?:\"([^\"]*)\"|'([^']*)')",
+                         re.IGNORECASE)    # what a page is for, in a line: the info tool shows it, and its search finds it
 NOINDEX = re.compile(r"<meta(?=[^>]*\bname\s*=\s*[\"']?robots\b)(?=[^>]*\bnoindex\b)[^>]*>", re.IGNORECASE)   # a page kept off Home
 
 
@@ -502,13 +505,21 @@ class Http(Plugin):
                 if not SEGMENT.match(page) or not sdk.fs.exists(index):
                     continue
                 head = sdk.fs.read_bytes(index, 0, 8192).decode("utf-8", "replace")
-                title = TITLE.search(head)
+                title, said = TITLE.search(head), DESCRIPTION.search(head)
                 found.append({"plugin": p["name"], "page": page,
                               "path": f"/{p['name']}" if page == "index" else f"/{p['name']}/{page}",
                               "title": title.group(1).strip() if title and title.group(1).strip() else page,
+                              "description": html.unescape((said.group(1) or said.group(2) or "").strip()) if said else "",
                               "hidden": bool(NOINDEX.search(head)),
                               "running": p["state"] == "active", "state": p["state"], "error": p.get("error") or ""})
         return found
+
+    @capability("http", label="list the web app's pages")
+    def pages(self, sdk) -> list:
+        """Every plugin's pages, running or not, and where they open: [{plugin, page, path (the address in the web
+        app, "/llm/models": a link to it in the chat opens it), title, description (what it is for, from its
+        <meta name="description">), hidden (kept off Home: for developers), running, state, error}]."""
+        return self._pages(sdk)
 
     def _know_plugins(self, sdk):
         listed = sdk.plugins.list()

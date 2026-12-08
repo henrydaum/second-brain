@@ -1,9 +1,11 @@
 """What the info tool answers: the SDK guide and the docs by section, the plugins, the kinds,
-the tools, the callable methods and the person's permissions. Each function takes the sdk of the
-call and answers text."""
+the tools, the callable methods, the web app's pages, the person's permissions, and a search over
+all of it. Each function takes the sdk of the call and answers text. All of it is read from the
+running system, so a plugin (one the agent wrote, too) is in it the moment it loads."""
 
 import json
 import posixpath
+import re
 
 from .text import contents, find_section, plain, section_text, sections
 
@@ -15,8 +17,16 @@ TOPICS = {
     "KINDS": "the kinds of member (tool, llm_backend, ...); name = one kind and its members",
     "TOOLS": "the tools you can call and their parameters; name = one tool in detail",
     "METHODS": "every method callable now (SDK and plugins); name = one method, or a capability like \"fs\"",
+    "PAGES": "the web app's pages: where each thing is, by its address (/llm/models), and what it is for; "
+             "name = one plugin's",
     "PERMISSIONS": "the approval mode, and what the person always allowed or always denied",
+    "SEARCH": "search all of the above for words; name = the words (\"api key\", \"notifications on my phone\")",
 }
+SEARCH_SHOWN = 15                 # results one search answers
+SEARCH_PER_KIND = 4               # of them of one kind: pages, settings, docs...
+STOP_WORDS = {"a", "an", "the", "to", "of", "in", "on", "at", "for", "and", "or", "is", "it", "my", "me", "i", "do",
+              "how", "what", "where", "can", "be", "with", "from", "this", "that", "into", "by", "set", "up", "why",
+              "not", "didn", "doesn", "don", "isn", "won", "does", "did", "get", "want", "need", "there", "any"}
 STANDING_WORDS = {"code": "run code that uses", "pip": "install Python packages"}   # keys that are not methods
 
 
@@ -24,7 +34,8 @@ def menu() -> str:
     """The list of topics, with how to ask for each."""
     lines = ["info topics - call info(topic=..., name=...):"]
     lines += [f"  {t.lower():<11} {what}" for t, what in TOPICS.items()]
-    lines.append("Check here before saying something is not installed, not possible or unknown.")
+    lines.append("Check here before saying something is not installed, not possible or unknown; when you do not "
+                 "know where to look, search (topic=\"search\", name=<words>).")
     return "\n".join(lines)
 
 
@@ -145,6 +156,8 @@ def plugins(sdk, name: str) -> str:
                      f"{decl.get('description', '')}")
     for note in d.get("notes") or []:
         lines.append(f"note: {note}")
+    for page in [pg for pg in page_list(sdk) if pg["plugin"] == d["name"]]:
+        lines.append(f"page {page['path']} ({page['title']}): {page['description'] or '(no description)'}")
     lines.append("methods:")
     for m in d.get("methods", []):
         kind = f"  [kind {m['kind']}]" if m.get("kind") else ""
@@ -270,3 +283,129 @@ def methods(sdk, name: str) -> str:
         if doc:
             out.append("    " + doc.replace("\n", "\n    "))
     return "\n".join(out) or f"nothing is called '{name}'"
+
+
+# --- pages -------------------------------------------------------------------------------------
+
+def page_list(sdk) -> list[dict]:
+    """The web app's pages, as the http plugin lists them, or [] while it is not running."""
+    try:
+        return sdk.http.pages()
+    except sdk.Failed:
+        return []
+
+
+def pages(sdk, name: str) -> str:
+    """Every page with its address and what it is for, or one plugin's."""
+    listed = page_list(sdk)
+    if not listed:
+        return "No pages: the web app (the http plugin) is not running, so nothing has an address to open."
+    if name:
+        listed = [p for p in listed if p["plugin"] == name]
+        if not listed:
+            raise sdk.Failed(f"the plugin '{name}' has no pages", "not_found")
+    lines = [f"{len(listed)} pages (address - title: what it is for). A link to an address in your answer, "
+             "[Models](/llm/models), opens that page for the person:"]
+    for p in listed:
+        notes = (["for developers, kept off Home"] if p.get("hidden") else []) + \
+                ([f"its plugin is {p['state']}"] if not p.get("running") else [])
+        lines.append(f"  {p['path']} - {p['title']}: {p.get('description') or '(no description)'}"
+                     + (f"  [{'; '.join(notes)}]" if notes else ""))
+    return "\n".join(lines)
+
+
+# --- search ------------------------------------------------------------------------------------
+
+def search(sdk, words: str, limit: int) -> str:
+    """The entries of every topic that best match words: plugins, settings, methods (tools and commands among
+    them), pages, skills and the docs' sections, each with where to read more."""
+    wanted = _search_words(words)
+    if not wanted:
+        raise sdk.Failed("give some words to search for, in name: info(topic=\"search\", name=\"api key\")",
+                         "invalid_argument")
+    scored = []
+    for kind, title, text, more in _entries(sdk):
+        head, body = title.lower(), text.lower()
+        hits = [w for w in wanted if w in head or w in body]
+        if hits:
+            score = sum(3 if w in head else 1 for w in hits) + (2 if kind == "page" else 0)   # where it is: most asked
+            scored.append((len(hits), score, kind, title, text, more, hits))
+    if not scored:
+        return (f"Nothing matched {words!r}. Try other words, for what it does rather than what it might be "
+                "called, or browse a topic: " + ", ".join(t.lower() for t in TOPICS if t != "SEARCH") + ".")
+    scored.sort(key=lambda e: (-e[0], -e[1]))
+    shown, of_kind = [], {}
+    for entry in scored:                    # a few of each kind, so twelve keys named alike leave room for the page
+        if of_kind.get(entry[2], 0) < SEARCH_PER_KIND and len(shown) < SEARCH_SHOWN:
+            of_kind[entry[2]] = of_kind.get(entry[2], 0) + 1
+            shown.append(entry)
+    lines = [f"Search for {words!r}: the {len(shown)} best of {len(scored)} matches, best first, at most "
+             f"{SEARCH_PER_KIND} of a kind (more words narrow it):"]
+    for _, _, kind, title, text, more, hits in shown:
+        lines.append(f"  [{kind}] {title} - {_snippet(text, hits)}")
+        lines.append(f"      more: {more}")
+    return cap_text("\n".join(lines), limit)
+
+
+def _search_words(words: str) -> list[str]:
+    """The words worth looking for, lowercased, a plural's s cut ("notifications" finds "notification")."""
+    out = []
+    for w in re.findall(r"[a-z0-9_]+", (words or "").lower()):
+        if len(w) > 1 and w not in STOP_WORDS:
+            w = w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w
+            if w not in out:
+                out.append(w)
+    return out
+
+
+def _entries(sdk):
+    """(kind, title, text, where to read more) for everything there is to find."""
+    listed = page_list(sdk)
+    settings_page = next((p["path"] for p in listed if p["plugin"] == "http" and p["page"] == "settings"), "")
+    for p in listed:
+        yield ("page", f"{p['path']} {p['title']}", p.get("description") or "",
+               f"open it for the person with a link: [{p['title']}]({p['path']})")
+    for p in sdk.plugins.list():
+        name, here = p["name"], f'info(topic="plugins", name="{p["name"]}")'
+        yield "plugin", name, p.get("description") or "", here
+        try:
+            d = sdk.plugins.describe(name)
+        except sdk.Failed:                                  # gone since it was listed
+            continue
+        for key, decl in ((d.get("settings") or {}).get("properties") or {}).items():
+            where = f"{here}; the person changes it on {settings_page}" if settings_page else here
+            yield "setting", f"{name}.{key}", decl.get("description") or "", where
+        for m in d.get("methods", []):
+            kind = m.get("kind") or "method"
+            if kind == "page":                              # a page's own call: not for the agent or the person
+                continue
+            title = f"/{m['name'].rpartition('.')[2]}" if kind == "command" else m["name"]
+            yield kind, title, " ".join(filter(None, [m.get("label") or "", first_line(m.get("doc", ""))])), here
+    try:
+        skills = sdk.skills.listed()
+    except sdk.Failed:
+        skills = []
+    for sk in skills:
+        yield "skill", sk["name"], sk.get("description") or "", f'use_skill(name="{sk["name"]}")'
+    for path in doc_files(sdk):
+        base, text = posixpath.basename(path), sdk.fs.read(path)
+        lines = text.splitlines()
+        for sec in sections(text):
+            yield ("doc", f"{base} section {sec['number']}: {sec['title']}",
+                   "\n".join(lines[sec["line"] + 1:sec["own_end"]]),
+                   f'info(topic="docs", name="{base}", section="{sec["number"]}")')
+
+
+def _snippet(text: str, hits: list[str], most: int = 160) -> str:
+    """The line of text where a hit first shows, on one line and cut at most; text's start if none does."""
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    line = next((ln for ln in lines if any(w in ln.lower() for w in hits)), lines[0] if lines else "")
+    line = " ".join(line.split())
+    return line if len(line) <= most else line[:most - 3] + "..."
+
+
+def cap_text(text: str, limit: int) -> str:
+    """text, cut at a line once limit characters are reached."""
+    if len(text) <= limit:
+        return text
+    return text[:text.rfind("\n", 0, limit)] + "\n[cut: ask with more words]"

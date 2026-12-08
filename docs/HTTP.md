@@ -89,7 +89,9 @@ my_plugin/
   plugin.py                 the members its pages call
   pages/
     notes/
-      index.html            required; its <title> names it on Home (<meta name="robots" content="noindex"> leaves it off Home and the command bar)
+      index.html            required; its <title> names it on Home (<meta name="robots" content="noindex"> leaves it off Home and the command bar);
+                            its <meta name="description"> says what it is for, in a line in the person's words: the info tool shows it
+                            (topic "pages", the http plugin's member pages) and its search finds the page by it
       app.js                anything else beside it: scripts, styles, images
 ```
 
@@ -215,7 +217,7 @@ The shell trusts no page. A page may be written by the agent or come from an ins
 
 **What holds the line:**
 - **An opaque origin.** The sandbox has no `allow-same-origin`, so the frame shares no storage, cookies or DOM with the shell, and cannot read the token.
-- **No network.** The frame CSP (`FRAME_CSP` in `plugin.py`) has `connect-src 'none'`, `form-action 'none'`, no frames and no objects. Besides inline scripts and styles, a frame loads only from the server itself, which serves the page's own folder by key, `/shell/sb.js` and the kit. A frame's requests carry `Origin: null`, which is let through only for `/pages/` and `/kit/`; `/api` refuses it.
+- **No network.** The frame CSP (`FRAME_CSP` in `plugin.py`) has `connect-src 'none'`, `form-action 'none'`, no frames and no objects. Besides inline scripts and styles, a frame loads only from the server itself, which serves the page's own folder by key, `/shell/sb.js` and the kit. A frame's requests carry `Origin: null`, which is let through only for `/pages/`, `/kit/` and `/shell/sb.js` (Chrome in Incognito sends it with that plain script too); `/api` refuses it.
 - **The shell names the plugin.** A page never says which plugin it calls. `frames.js` sends `b.plugin`, the plugin whose page that frame is. So `sb.call` reaches only the page's own plugin's `page` members: `_member` looks the method up in `kinds.list("page")` for that plugin and nothing else.
 - **Messages are matched to their frame.** The shell answers only messages whose `event.source` is one of its frames' windows, and handles each as that box.
 - **Keys are per page.** A key is good for the one plugin and page it was given for, and nothing outside that page's folder. Every frame of a page shares its one key, so opening many popups never pushes another page's key out. Path segments must match `SEGMENT` (no `..`, nothing hidden). Only known file types are served, up to 2 MiB.

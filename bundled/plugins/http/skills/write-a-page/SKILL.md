@@ -13,7 +13,8 @@ there is none (the write-a-plugin skill), as a folder: plugins/<name>/plugin.py.
       plugin.py                 the methods the page calls, marked kind="page"
       pages/
         <page>/
-          index.html            required; its <title> is the page's name on Home
+          index.html            required; its <title> is the page's name on Home, and its
+                                <meta name="description"> says in a line what it is for
           app.js                anything else beside it: scripts, styles, images
 
 It opens at /<name>/<page>; a page named "index" also opens at /<name>. Home lists it as soon as
@@ -52,7 +53,8 @@ at its address.
 ## 3. The page
 
     <!DOCTYPE html>
-    <html><head><title>Plants</title></head>
+    <html><head><title>Plants</title>
+    <meta name="description" content="The plants, and when each was last watered."></head>
     <body><script type="module" src="app.js"></script></body></html>
 
     import { html, mount, Page, Section, List, Row, Button, useCall, useAction } from "/kit/v1/ui.js";
