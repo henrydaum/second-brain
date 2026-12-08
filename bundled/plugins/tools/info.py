@@ -26,7 +26,8 @@ SEARCH_SHOWN = 15                 # results one search answers
 SEARCH_PER_KIND = 4               # of them of one kind: pages, settings, docs...
 STOP_WORDS = {"a", "an", "the", "to", "of", "in", "on", "at", "for", "and", "or", "is", "it", "my", "me", "i", "do",
               "how", "what", "where", "can", "be", "with", "from", "this", "that", "into", "by", "set", "up", "why",
-              "not", "didn", "doesn", "don", "isn", "won", "does", "did", "get", "want", "need", "there", "any"}
+              "not", "didn", "doesn", "don", "isn", "won", "does", "did", "get", "want", "need", "there", "any",
+              "help", "please", "you", "your", "like", "would", "could", "should", "some", "about"}
 STANDING_WORDS = {"code": "run code that uses", "pip": "install Python packages"}   # keys that are not methods
 
 
@@ -328,8 +329,9 @@ def search(sdk, words: str, limit: int) -> str:
         head, body = title.lower(), text.lower()
         hits = [w for w in wanted if w in head or w in body]
         if hits:
-            score = sum(3 if w in head else 1 for w in hits) + (2 if kind == "page" else 0)   # where it is: most asked
-            scored.append((len(hits), score, kind, title, text, more, hits))
+            # A word in the name counts most; one somewhere in a long doc section, least (it has every common word).
+            score = sum(3 if w in head else 0.5 if kind == "doc" else 1 for w in hits) + (2 if kind == "page" else 0)
+            scored.append((score, len(hits), kind, title, text, more, hits))
     if not scored:
         return (f"Nothing matched {words!r}. Try other words, for what it does rather than what it might be "
                 "called, or browse a topic: " + ", ".join(t.lower() for t in TOPICS if t != "SEARCH") + ".")
