@@ -106,11 +106,9 @@ def secret_parts(schema: dict, value: Any) -> list:
         return [value]
     if isinstance(value, list) and isinstance(schema.get("items"), dict):
         return [p for v in value for p in secret_parts(schema["items"], v)]
-    if isinstance(value, dict):
-        extra = schema.get("additionalProperties")
-        return [p for k, v in value.items() for p in secret_parts((schema.get("properties") or {}).get(
-            k, extra if isinstance(extra, dict) else {}), v)]
-    return []
+    extra = schema.get("additionalProperties") if isinstance(schema.get("additionalProperties"), dict) else {}
+    return [p for k, v in value.items() for p in secret_parts((schema.get("properties") or {}).get(k, extra), v)] \
+        if isinstance(value, dict) else []
 
 
 def choices(schema: dict) -> list:

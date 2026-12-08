@@ -29,7 +29,7 @@ from kernel.manifest import ManifestError, Method
 from kernel.observers import Observers, hide
 from kernel.plugin import LABEL_MARK
 from kernel.syscalls import config
-from kernel.syscalls.dialog import ANSWER, MAX_BODY
+from kernel.syscalls.dialog import ANSWER
 from kernel.sdk import Denied, Failed
 
 if TYPE_CHECKING:
@@ -232,18 +232,13 @@ class Dispatcher:
                          f"{', '.join(sorted(READ_ONLY))}", "read_only")
         if method in Handles.METHODS:                  # stream.next / stream.close
             return self.handles.call(chain, method, args, kwargs)
-        answer = _answer_in(args, kwargs) if chain.links else None     # sdk.dialog.answer: the person fills it in
-        if answer and answer["ask"].get("schema") is None:            # it gave none: the setting's own, or secret text
-            answer["ask"]["schema"] = self._setting_of(chain, args, kwargs) if method == "config.write" else \
-                {"type": "string", "writeOnly": True}
+        if answer := _answer_in(args, kwargs) if chain.links else None:     # sdk.dialog.answer: the person fills it in
+            answer["ask"]["schema"] = answer["ask"].get("schema") or self._schema_of(chain, method, args, kwargs)
         if method in self.syscalls:
             fn, policy_fn = self.syscalls[method]
             caller = self.caller(chain)
             named = seen["args"] = _shown(_named(fn, caller, args, kwargs, method))
             if chain.links:                            # the kernel itself is not judged
-                if answer and method.startswith("scripts."):
-                    raise Failed("an answer can't go into a script, which hands back what it likes: put "
-                                 "sdk.dialog.answer(...) in the call that needs the answer", "invalid_argument")
                 if answer:
                     answer["to"], answer["where"] = _destination(caller, method, fn, named)
                 verdict = policy_fn(caller, self._request(chain, method, named)) if policy_fn else security.FREE
@@ -368,10 +363,10 @@ class Dispatcher:
         return self.policy.check(chain, caller.key, call or method, verdict, named, facts(caller), key, label,
                                  answering=answering)
 
-    def _setting_of(self, chain: Chain, args: list, kwargs: dict) -> dict:
-        """The setting a config.write fills, as the question for it: an answer with no schema of its own."""
+    def _schema_of(self, chain: Chain, method: str, args: list, kwargs: dict) -> dict:
+        """What an answer with no schema of its own asks for: a config.write's setting, else one secret line."""
         key = kwargs["key"] if "key" in kwargs else args[0] if args else None
-        if not isinstance(key, str):
+        if method != "config.write" or not isinstance(key, str):
             return {"type": "string", "writeOnly": True}
         owner, short = config.resolve(self.caller(chain), key)
         if (spec := config.declared(self, owner).get(short)) is None:      # before anyone types it in
@@ -383,31 +378,23 @@ class Dispatcher:
         if "value" not in answer:
             self._ask_answer(chain, method, answer, None)
         args, kwargs = list(args), dict(kwargs)
-        if isinstance(answer["at"], int):
-            args[answer["at"]] = answer["value"]
-        else:
-            kwargs[answer["at"]] = answer["value"]
+        (args if isinstance(answer["at"], int) else kwargs)[answer["at"]] = answer["value"]
         return args, kwargs
 
     def _ask_answer(self, chain: Chain, method: str, answer: dict, question: Question | None) -> None:
         """Put a dialog.answer's question to the person, saying where the answer goes, and keep the answer in
         'answer'. 'question': the approval the call needs, which answering gives (one question, not two)."""
-        ask = answer["ask"]
-        title = str(ask.get("title") or "A question")[:200]
+        ask, title, schema = answer["ask"], answer["ask"]["title"], answer["ask"]["schema"]
         if not chain.attended or not self.dialogs.can_answer(chain):
             raise Denied(f"'{chain.caller}' needs your answer to \"{title}\" for {method}, and nobody was there to "
                          f"give it{' (the work runs unattended)' if chain.unattended else ''}", "unattended")
-        try:                                       # a marker may be written by hand: checked again here
-            schema = values.declare(ask.get("schema"))
-        except (ValueError, TypeError, AttributeError) as e:
-            raise Failed(f"the question {title!r} cannot be asked: {e}", "invalid_argument") from None
         approves = question and f"Answering also allows this, once: {question.title}" + \
             (f" ({question.detail})" if question.detail else "")
         asker = "The assistant" if "agent" in chain.links else \
             "A script" if chain.caller.startswith("script:") else f"The plugin '{chain.caller}'"
         told = f" {asker}, which asks, is not given {'it' if schema.get('writeOnly') else 'the hidden fields'}." \
             if answer["to"] != chain.caller and values.has_secret(schema) else ""
-        body = "\n\n".join(filter(None, [str(ask.get("body") or "")[:MAX_BODY],
+        body = "\n\n".join(filter(None, [ask["body"],
                                          f"Your answer goes only to {answer['where']}.{told}", approves]))
         value = self.dialogs.ask(Dialog(title, body, schema, detail={"who": chain.caller, "chain": str(chain)}), chain)
         chain.check()
@@ -441,6 +428,9 @@ def _answer_in(args: list, kwargs: dict) -> dict | None:
 
 def _destination(caller, method: str, fn, named: dict) -> tuple[str, str]:
     """Who a built-in hands an answer to, and how the question says it: a setting is read by its owner alone."""
+    if method.startswith("scripts."):
+        raise Failed("an answer can't go into a script, which hands back what it likes: put "
+                     "sdk.dialog.answer(...) in the call that needs the answer", "invalid_argument")
     if method == "config.write" and isinstance(named.get("key"), str):
         owner, _, short = named["key"].rpartition(".")
         owner = owner or caller.name
@@ -474,10 +464,8 @@ def _others(named: dict) -> str:
 
 def _hidden(value: Any, answer: dict | None) -> Any:
     """What a call returned, with the person's answer (dialog.answer) hidden in it: the asker never gets it."""
-    if not answer or not answer["secrets"]:
-        return value
-    exact = set(answer["secrets"])                 # a short secret: hidden where it stands alone
-    return _without(value, tuple(s for s in exact if len(s) >= observers.SHORTEST), exact)
+    exact = set(answer["secrets"]) if answer else set()    # a short secret: hidden where it stands alone
+    return _without(value, tuple(s for s in exact if len(s) >= observers.SHORTEST), exact) if exact else value
 
 
 def _without(value: Any, secrets: tuple[str, ...], exact: set[str]) -> Any:
