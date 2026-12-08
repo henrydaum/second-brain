@@ -386,7 +386,7 @@ async function openPanel(path, waiters = []) {
     try {
       await fill(b);
     } catch (error) {
-      toast(`/${parts[0]}/${parts[1]}: ${error.message}`, "error");
+      toast(`/${parts[0]}/${parts[1]}: ${error.message}`);
       throw error;
     }
     body.append(b.frame);                // placed at once, and on screen: a frame made off screen draws late
@@ -633,7 +633,7 @@ async function handle(b, method, params) {
       const message = String(params.message || "an error").slice(0, 500);
       console.warn(`/${b.plugin}/${b.page}:`, message);
       pageError(b.plugin, b.page, message).catch(() => {});
-      if (b.errors === 1) toast(`${b.title}: ${message}`, "error", [{ label: "Reload", run: () => reload(b) }]);
+      if (b.errors === 1) toast(`${b.title}: ${message}`, [{ label: "Reload", run: () => reload(b) }]);
       return {};
     }
     case "sb/stream": {

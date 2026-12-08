@@ -70,9 +70,8 @@
 .connection:empty, .connection[data-state="online"] { display: none; }
 .connection[data-state="offline"] { color: var(--sb-bad); }
 .connection::after { content: "/"; padding-left: 1ch; color: var(--bar-muted); }
-.bar-toast { display: flex; align-items: stretch; gap: 1ch; min-width: 0; padding-right: 1ch; }
+.bar-toast { display: flex; align-items: stretch; gap: 1ch; min-width: 0; padding-right: 1ch; color: var(--sb-bad); }
 .bar-toast[hidden] { display: none; }
-.bar-toast.error { color: var(--sb-bad); }
 .toast-text { display: flex; align-items: center; min-width: 0; }
 .toast-text > span { overflow: hidden; text-overflow: ellipsis; }
 /* What it offers, after it in brackets, "(reload, dismiss)": never cut short; the message is cut first. */

@@ -161,7 +161,7 @@ function ApprovalMode() {
     try {
       await call("approvals", "set_mode", { name });
     } catch (error) {
-      if (error.code !== "refused") toast(error.message, "error");      // the person said no: nothing to say
+      if (error.code !== "refused") toast(error.message);      // the person said no: nothing to say
     }
     setBusy(false);
     if (rereadMode) rereadMode();
@@ -201,7 +201,7 @@ function Toggle({ plugin: p, reread }) {
     try {
       await call("plugins", on ? "disable" : "enable", { name: p.name });
     } catch (error) {
-      toast(error.message, "error");
+      toast(error.message);
     }
     setBusy(false);
     reread();

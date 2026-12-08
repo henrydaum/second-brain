@@ -9,7 +9,6 @@ import * as keep from "./keep.js";
 import { h } from "./dom.js";
 import { field, hasSecret, usePicker } from "/kit/v1/form.js";
 import { pick } from "./picker.js";
-import { toast } from "./notices.js";
 
 const layer = document.getElementById("dialog-layer");
 const open = new Map();               // id -> dialog, in the order they came
@@ -73,8 +72,7 @@ function build(dialog) {
       close(dialog.id);
     } catch (error) {
       if (error.status === 404) {
-        close(dialog.id);
-        toast("That question was already answered");
+        close(dialog.id);                              // answered already, elsewhere: nothing left to ask
       } else {
         problem.textContent = error.message;           // the kernel's own words: what is wrong with the answer
       }

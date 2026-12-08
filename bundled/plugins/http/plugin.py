@@ -94,8 +94,8 @@ The event stream. Every event is one "id:" line and one "data:" line of JSON wit
     dialog        {"type": "dialog", "dialog": {id, kind, title, body, schema, detail}}: draw it from its schema
                   (kernel/values.py), with an X
     dialog_closed {"type": "dialog_closed", "id"}: answered or closed, on this device or another
-    notice        {"type": "notice", ...}: something for the person's attention; "quiet": true for one that comes with no
-                  toast (a new page: "New page: [its title](/plugin/page)")
+    notice        {"type": "notice", ...}: something for the person's attention, kept in Notifications (a new page:
+                  "New page: [its title](/plugin/page)"); the count says it came, with no toast
     pages         {"type": "pages"}: a plugin or a page came, went or changed state: read GET /api/pages again
     page_changed  {"type": "page_changed", "plugin", "page"}: a file of that page changed (page "": any of the
                   plugin's pages); heard from fs.write, write_bytes, delete, move and proc.run's 'changed'
@@ -539,7 +539,7 @@ class Http(Plugin):
         self._used(sdk, {c.get("name") for c in event.get("changes") or [] if isinstance(c, dict) and c.get("state") == "active"})
 
     def _plugin_news(self, sdk, changes):
-        """A plugin added, removed or edited is a quiet notice to every device. Edited means its files changed: a
+        """A plugin added, removed or edited is a notice to every device. Edited means its files changed: a
         plugin reloaded along with one it needs, restarted, or turned off and on is not news. The plugins there when
         http loaded (Second Brain starting) are known already, so a start says nothing."""
         listed = {p["name"]: p for p in sdk.plugins.list()}
@@ -547,7 +547,7 @@ class Http(Plugin):
             name = str(change.get("name") or "")
             if change.get("state") == "disposed" or name not in listed:
                 if self._files.pop(name, None) is not None:
-                    self._emit(sdk, {"type": "notice", "text": f"Plugin removed: {name}", "quiet": True})
+                    self._emit(sdk, {"type": "notice", "text": f"Plugin removed: {name}"})
                 continue
             p = listed[name]
             stamp, before = self._plugin_stamp(sdk, p.get("path")), self._files.get(name)
@@ -557,7 +557,7 @@ class Http(Plugin):
             text = f"New plugin: {name}" if before is None else f"Plugin edited: {name}"
             if p["state"] != "active":
                 text += f"; it is not running ({p.get('error') or p['state']})"
-            self._emit(sdk, {"type": "notice", "text": text, "quiet": True})
+            self._emit(sdk, {"type": "notice", "text": text})
 
     @observe("approvals.set_mode")
     def _mode_changed(self, sdk, event):
@@ -607,13 +607,13 @@ class Http(Plugin):
 
     def _new_pages(self, sdk):
         """A page that was not there before (an agent wrote one, a plugin with pages came) is a notice to every device,
-        linking to it; quiet, so it comes with no toast (the count on Notifications says it came)."""
+        linking to it."""
         found = {(p["plugin"], p["page"]): p for p in self._pages(sdk)}
         with self._lock:
             new, self._known = [found[k] for k in found if k not in self._known], set(found)
         for p in (p for p in new if not p["hidden"]):
             title = p["title"].replace("[", "(").replace("]", ")")
-            self._emit(sdk, {"type": "notice", "text": f"New page: [{title}]({p['path']})", "quiet": True})
+            self._emit(sdk, {"type": "notice", "text": f"New page: [{title}]({p['path']})"})
 
     def _used(self, sdk, names):
         """Tell every device these plugins were used, so their open pages read again (sb.on("changed")); collected

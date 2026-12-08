@@ -117,7 +117,7 @@ function things(commands, found, modes, settings) {
 
 // Loosening the mode asks the person first; a no leaves it as it was, and needs no word.
 function chooseMode(name) {
-  call("approvals", "set_mode", { name }).catch((error) => error.code !== "refused" && toast(error.message, "error"));
+  call("approvals", "set_mode", { name }).catch((error) => error.code !== "refused" && toast(error.message));
 }
 
 const commandThing = (c) => ({ id: `command:${c.name}`, label: `/${c.method}`, detail: firstLine(c.doc), words: c.method, command: c });

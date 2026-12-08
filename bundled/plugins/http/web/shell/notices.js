@@ -1,7 +1,7 @@
 // The right end of the bar: "Notifications", which opens the list of notices, and for a moment a toast: beside it on a
 // wide screen, in its place on a narrow one (shell.css).
-// Notices are kept on this device, so a reload keeps them. A notice marked quiet (a new page) comes with no toast: the
-// count on "Notifications" says it came. This device's own (the web app was updated) are added with note().
+// Notices are kept on this device, so a reload keeps them. None comes with a toast: the count on "Notifications" says
+// it came. This device's own (the web app was updated) are added with note(). A toast is only for an urgent error.
 
 import * as events from "./events.js";
 import * as keep from "./keep.js";
@@ -15,14 +15,13 @@ const bell = document.getElementById("bell");
 const slot = document.getElementById("toast");
 const up = [];                        // the toasts not yet gone, oldest first; the newest is shown
 
-// A message in the bar, by "Notifications", for a few seconds; a tap closes it (or does 'open', if given).
-// With actions ([{label, run}]) it stays until one is chosen or it is dismissed, both after it in brackets ("Tools:
-// x is not defined (reload, dismiss)"): for a question about what is on screen, not a record of what happened,
-// which is a notice. Returns a handle:
-// .remove() takes it away, .isConnected says whether it is still up.
-export function toast(text, kind = "info", actions = [], open = null) {
+// An urgent error, in the bar by "Notifications": what the person just did failed, or the page on screen broke. It
+// stays a few seconds; a tap closes it. With actions ([{label, run}]) it stays until one is chosen or it is
+// dismissed, both after it in brackets ("Tools: x is not defined (reload, dismiss)"). Anything else is a notice.
+// Returns a handle: .remove() takes it away, .isConnected says whether it is still up.
+export function toast(text, actions = []) {
   const t = {
-    text, kind, actions, open,
+    text, actions,
     remove() {
       const at = up.indexOf(t);
       if (at < 0) return;
@@ -33,7 +32,7 @@ export function toast(text, kind = "info", actions = [], open = null) {
     get isConnected() { return up.includes(t); },
   };
   up.push(t);
-  if (!actions.length) t.timer = setTimeout(() => t.remove(), kind === "error" ? 8000 : 5000);
+  if (!actions.length) t.timer = setTimeout(() => t.remove(), 8000);
   draw(true);
   return t;
 }
@@ -43,15 +42,11 @@ function draw(fresh = false) {
   const t = up[up.length - 1];
   slot.hidden = !t;
   if (!t) return slot.replaceChildren();
-  const tap = () => {
-    t.remove();
-    if (t.open) t.open();
-  };
-  slot.className = `bar-toast ${t.kind}${fresh ? " fresh" : ""}`;
-  slot.setAttribute("role", t.kind === "error" ? "alert" : "status");
+  slot.className = `bar-toast${fresh ? " fresh" : ""}`;
+  slot.setAttribute("role", "alert");
   slot.replaceChildren(
     t.actions.length ? h("span", { class: "toast-text", title: t.text }, h("span", {}, t.text.replace(/\.$/, "")))
-      : h("button", { type: "button", class: "bar-text toast-text", title: t.text, onclick: tap }, h("span", {}, t.text)),
+      : h("button", { type: "button", class: "bar-text toast-text", title: t.text, onclick: () => t.remove() }, h("span", {}, t.text)),
     ...(t.actions.length ? [h("span", { class: "toast-actions" }, "(",
       ...[...t.actions, { label: "dismiss", run: () => {} }].flatMap((a, i) => [i ? ", " : "",
         h("button", { type: "button", class: "bar-text toast-action", onclick: () => { t.remove(); a.run(); } }, a.label)]),
@@ -73,7 +68,6 @@ export function start() {
     const text = describe(notice);
     keep.set("notices", [{ id, text, url: notice.url || "", time: Date.now() }, ...kept].slice(0, MAX));
     keep.set("notices.unread", keep.get("notices.unread", 0) + 1);
-    if (!notice.quiet) toast(plain(text), "info", [], () => openList(true));
     list();
   });
   // A reload was offered and this tab is the reload, or another tab's: the offer is done with.
@@ -100,7 +94,7 @@ export function start() {
   list();
 }
 
-// A notice of this device's own, quiet: reload: true gives it a Reload button, and it goes once the shell loads again.
+// A notice of this device's own: reload: true gives it a Reload button, and it goes once the shell loads again.
 // One with the same text already in the list is left as it is.
 export function note(text, { reload = false } = {}) {
   const kept = keep.get("notices", []);
@@ -117,7 +111,6 @@ function openList(open) {
     keep.set("notices.unread", 0);
     const kept = keep.get("notices", []);
     if (kept.some((n) => n.unread)) keep.set("notices", kept.map(({ unread, ...n }) => n));
-    for (const t of up.filter((t) => t.open)) t.remove();   // the notices' own toasts: the list has them all
   }
   list();
 }
@@ -160,7 +153,6 @@ function linked(text) {
 }
 
 // The same without the addresses, for a toast (a tap on it opens the list, where the links are).
-const plain = (text) => text.replace(LINK, (whole, label, href) => (GOES.test(href) ? label : whole));
 
 // "14:05" today, "Nov 30 14:05" before.
 function when(time) {
