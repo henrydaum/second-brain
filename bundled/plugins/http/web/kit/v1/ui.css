@@ -330,3 +330,21 @@ button.sb-row-main:active:not(:disabled) { scale: none; }
 .sb-pdf-page { width: 100%; min-height: 4rem; background: #fff; border: var(--sb-hairline) solid var(--sb-line); color: #555; font-size: var(--sb-text-sm); }
 .sb-pdf-page canvas { display: block; width: 100%; height: auto; }   /* paper is white, in the dark too */
 .sb-file.sb-short .sb-pdf-page { max-height: 20rem; overflow: hidden; }
+
+/* A press answers at once. Blocky (the default) eases nothing: a hover or a press is there the moment it happens, and
+   a held button is drawn inverted. A row's own button keeps its row's quiet fill. Round keeps its small press, and its
+   hovers come on at once and fade only as they go: the transition is the leaving state's. */
+:root:not([data-look="round"]) :is(button, .sb-btn, .sb-row):not([data-look="round"] *) { transition: none; }
+:root:not([data-look="round"]) :is(button, .sb-btn):not(.sb-row-main):active:not(:disabled):not([data-look="round"] *) {
+  scale: none; border-color: var(--sb-fg); background: var(--sb-bg); color: var(--sb-fg);
+}
+:root:not([data-look="round"]) :is(.sb-secondary, .sb-ghost, .sb-tabs > button, .sb-menu-items > button):not(.sb-row-main):active:not(:disabled):not([data-look="round"] *) {
+  border-color: var(--sb-fg); background: var(--sb-fg); color: var(--sb-bg);
+}
+:root:not([data-look="round"]) .sb-danger:not(.sb-row-main):active:not(:disabled):not([data-look="round"] *) { border-color: var(--sb-bad); color: var(--sb-bad); }
+[data-look="round"] :is(button, .sb-btn, .sb-row):is(:hover, :active) { transition-duration: 0s; }
+
+/* A tap is a click at once: no wait to see whether it is the first of a double tap (to zoom), and no grey flash of the
+   browser's own over the kit's pressed look. */
+:is(a, button, summary, label, .sb-btn) { touch-action: manipulation; }
+html { -webkit-tap-highlight-color: transparent; }

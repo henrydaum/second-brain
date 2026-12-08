@@ -587,9 +587,36 @@ function UserSaid({ item, folded }) {
   </div>`;
 }
 
-function Turn({ item, last, live, conv, link, resolve }) {
+// The words being written, drawn at a steady pace: a model sends them in bursts, and a burst drawn at once reads as
+// a stutter. Each frame draws a share of what is behind, so it is caught up within about CATCH_UP ms and a big burst
+// goes faster; anything that is not more of the same text (another answer, the read that has it) is drawn at once.
+const CATCH_UP = 200;
+function useSteady(text) {
+  const drawn = useRef(text);                                    // always the start of text, or text itself
+  const [, tick] = useState(0);
+  if (!text.startsWith(drawn.current)) drawn.current = text;
+  useEffect(() => {
+    if (drawn.current.length >= text.length) return undefined;
+    let frame = 0, last = performance.now();
+    const step = (now) => {
+      const behind = text.length - drawn.current.length;
+      let end = drawn.current.length + Math.max(1, Math.round(behind * Math.min(1, (now - last) / CATCH_UP)));
+      if (/[\uD800-\uDBFF]/.test(text.charAt(end - 1))) end++;   // never half of a character
+      last = now;
+      drawn.current = text.slice(0, end);
+      tick((t) => t + 1);
+      if (end < text.length) frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  }, [text]);
+  return drawn.current;
+}
+
+function Turn({ item, last, live: words, conv, link, resolve }) {
   const n = item.files.length;
   const [listed, setListed] = useState(false);                   // its files, open under it
+  const live = useSteady(words);
   const texts = [...item.parts, ...(live ? [{ id: "live", text: live }] : [])];
   const blocks = texts.flatMap((t) => (t.tool ? [html`<${ToolLine} key=${t.id} call=${t.tool} conv=${conv} />`] : pieces(t.text).map((piece, i) => {
     const key = `${t.id}:${i}`;

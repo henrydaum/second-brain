@@ -214,6 +214,20 @@
     return context;
   });
 
+  // The page's first frame is drawn, in its own fonts: the shell keeps what was on screen before until then, so a page
+  // comes in drawn, not blank and then in a stand-in font. Reading the layout starts the fonts it needs loading.
+  var parsed = new Promise(function (resolve) {
+    if (document.readyState !== "loading") resolve();
+    else document.addEventListener("DOMContentLoaded", function () { resolve(); }, { once: true });
+  });
+  function nextFrame() {
+    return new Promise(function (resolve) { requestAnimationFrame(function () { resolve(); }); });
+  }
+  Promise.all([ready.catch(function () {}), parsed]).then(nextFrame).then(function () {
+    void (document.body && document.body.offsetHeight);
+    return document.fonts ? document.fonts.ready : null;
+  }).then(nextFrame).then(nextFrame).then(function () { tell("sb/drawn", {}); });
+
   document.addEventListener("click", function (event) {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     var link = event.target.closest && event.target.closest("a[href]");

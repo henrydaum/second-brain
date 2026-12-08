@@ -63,16 +63,8 @@ events.on("web_changed", (event) => webIs(event.web));
 // "/" is Home; "/<plugin>/<page>" is that plugin's page, in a frame, and "/<plugin>" its page named index; anything
 // else is not found.
 function render(path) {
-  if (frames.SHORT[path]) return frames.show(app, ...frames.SHORT[path], location.search);
-  const parts = path.split("/").filter(Boolean).map((p) => {
-    try {
-      return decodeURIComponent(p);
-    } catch {
-      return p;
-    }
-  });
-  if (parts.length === 2) return frames.show(app, parts[0], parts[1], location.search);
-  if (parts.length === 1) return frames.show(app, parts[0], "index", location.search);   // a plugin's page named index
+  const page = pageAt(path);
+  if (page) return frames.show(app, ...page, location.search);
   frames.close();
   if (path === "/") {
     crumbs([{ label: "Home" }]);
@@ -83,12 +75,33 @@ function render(path) {
   }
 }
 
+// [plugin, page] for an address that names a page, else null.
+function pageAt(path) {
+  if (frames.SHORT[path]) return frames.SHORT[path];
+  const parts = path.split("/").filter(Boolean).map((p) => {
+    try {
+      return decodeURIComponent(p);
+    } catch {
+      return p;
+    }
+  });
+  if (parts.length === 2) return parts;
+  if (parts.length === 1) return [parts[0], "index"];   // a plugin's page named index
+  return null;
+}
+
+// A link the pointer is on its way to: its page's files are read now (frames.js), so the click finds them read.
+function ahead(path) {
+  const page = pageAt(new URL(path, location.href).pathname);
+  if (page) frames.readAhead(...page);
+}
+
 function begin() {
   asking = null;
   if (!started) {
     started = true;
     events.connect();
-    router.start(render);
+    router.start(render, ahead);
   } else {
     events.connect();
     render(location.pathname);

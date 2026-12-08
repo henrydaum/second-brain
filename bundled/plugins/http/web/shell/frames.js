@@ -36,6 +36,9 @@ const MAX_CRUMBS = 8;                 // a page's own breadcrumbs (sb.crumbs), a
 const MAX_ERRORS = 5;                 // a page's errors written to the log; the rest are dropped
 const NAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/;      // a plugin's or a page's name, as the server checks it
 const START_WAIT = 10000;             // ms a page has to start (its sb.js to say hello) before it is covered
+const SWAP_WAIT = 1500;               // ms what was on screen stays while the next page loads and draws; after that
+                                      // the next is shown as far as it got ("Loading...", or its frame)
+const AHEAD_LIFE = 10000;             // ms a page read ahead (the pointer on its link) is kept for its click
 export const SHORT = { "/settings": ["http", "settings"] };    // short addresses for the http plugin's own pages
 
 // A box is one live frame: {where: "page" | "panel", plugin, page, search, frame, html, title, sent, pending, stamp,
@@ -49,6 +52,8 @@ const panels = new Map();             // path -> a popup's box, the most recentl
 let shown = null;                     // the popup on screen
 let layer, sheet, heading, body;      // the popup's place, made once
 let waiting = null;                   // the page asked for while its plugin is not running: {app, plugin, page, search}
+let leaving = null;                   // the page before the one coming, on screen until that one has drawn
+const ahead = new Map();              // "plugin/page" -> {at, read}: its key and index.html, read ahead (readAhead)
 
 // Something the shell draws over a popup (a dialog, the picker, the command bar): Escape is its, not the popup's.
 const covered = () => !document.getElementById("dialog-layer").hidden || Boolean(document.querySelector(".picker, .cmd-layer"));
@@ -56,6 +61,7 @@ const covered = () => !document.getElementById("dialog-layer").hidden || Boolean
 export function start() {
   addEventListener("message", heard);
   events.on("page_changed", (event) => {
+    ahead.clear();
     for (const box of boxes) if (event.plugin === box.plugin && (!event.page || event.page === box.page)) recheck(box);
   });
   events.on("used", (event) => {
@@ -65,7 +71,10 @@ export function start() {
     for (const box of boxes) changed(box, "resync");
     running();
   });
-  events.on("pages", running);
+  events.on("pages", () => {
+    ahead.clear();
+    running();
+  });
   // An edit made outside Second Brain (VS Code) is not heard: look at the files of what is on screen when the person
   // comes back from another window or tab. Clicking back into a page focuses its frame, not the shell: sb.js says
   // so ("sb/focus").
@@ -98,10 +107,7 @@ function box(where, plugin, page, search) {
 
 // Its key, its index.html made ready, and the frame that will run it (not yet placed). Throws what went wrong.
 async function fill(b) {
-  const key = await frameKey(b.plugin, b.page);
-  const reply = await fetch(key.base + "index.html", { cache: "no-store" });
-  if (!reply.ok) throw new CallError(`the page could not be read (${reply.status})`, "error", reply.status);
-  const html = await reply.text();
+  const { key, html } = await read(b.plugin, b.page);
   const title = /<title[^>]*>([^<]*)<\/title>/i.exec(html);
   b.stamp = key.stamp;
   b.title = (title && title[1].trim()) || b.page;
@@ -123,6 +129,7 @@ function drop(b) {
   if (!b) return;
   boxes.delete(b);
   clearTimeout(b.startTimer);
+  clearTimeout(b.swapTimer);
   clearTimeout(b.timer);
   for (const member of b.streams.values()) if (member) streams.close(member);
   b.streams.clear();
@@ -147,15 +154,47 @@ function reload(b) {
   if (open) openPanel(path, waiters).catch(() => {});
 }
 
+// A page's key and its index.html: {key, html}. What was read ahead is taken, once, if it is recent and worked.
+async function read(plugin, page) {
+  const id = `${plugin}/${page}`;
+  const early = ahead.get(id);
+  ahead.delete(id);
+  if (early && performance.now() - early.at < AHEAD_LIFE) {
+    try {
+      return await early.read;
+    } catch {
+      // read again, now: what failed then (its plugin was off, say) may work now
+    }
+  }
+  const key = await frameKey(plugin, page);
+  const reply = await fetch(key.base + "index.html", { cache: "no-store" });
+  if (!reply.ok) throw new CallError(`the page could not be read (${reply.status})`, "error", reply.status);
+  return { key, html: await reply.text() };
+}
+
+// The pointer is on its way to a link to this page: its files are read now, and kept a moment for the click. Through
+// the proxy that is most of a page's opening time, done before the press.
+export function readAhead(plugin, page) {
+  const id = `${plugin}/${page}`;
+  const early = ahead.get(id);
+  if (early && performance.now() - early.at < AHEAD_LIFE) return;
+  if (current && current.plugin === plugin && current.page === page) return;
+  const reading = read(plugin, page);
+  reading.catch(() => {});
+  ahead.set(id, { at: performance.now(), read: reading });
+}
+
 // sb.js and the page's folder first in its <head>, then the kit's tokens and base sheet, so the page's own styles
-// come after them (and win: the kit's are in cascade layers, docs/HTTP.md "The kit"). The scheme is filled in as the
+// come after them (and win: the kit's are in cascade layers, docs/HTTP.md "The kit"), and the kit's font, fetched
+// at once rather than once tokens.css has come (a frame caches nothing). The scheme is filled in as the
 // page is sent (sent()). Before them all, the scheme in use as a <meta>: until tokens.css arrives the page would
 // otherwise have none, and be painted white over a dark shell. Any color-scheme in CSS, the kit's included, wins.
 // At the very end, the kit's modules to fetch at once (below): after the page's own scripts, which go first.
 function prepare(html, base) {
   const head = `<meta name="color-scheme" content="${THEME_MARK}">`
     + `<base href="${base}"><script src="/shell/sb.js" data-scheme="${SCHEME_MARK}"></script>`
-    + `<link rel="stylesheet" href="/kit/v1/tokens.css"><link rel="stylesheet" href="/kit/v1/base.css">`;
+    + `<link rel="stylesheet" href="/kit/v1/tokens.css"><link rel="stylesheet" href="/kit/v1/base.css">`
+    + `<link rel="preload" href="/kit/v1/fonts/jetbrains-mono-400.woff2" as="font" type="font/woff2" crossorigin>`;
   const preload = KIT_MODULES.map((m) => `<link rel="modulepreload" href="/kit/v1/${m}">`).join("");
   const open = /<head(\s[^>]*)?>/i.exec(html);
   if (open) return html.slice(0, open.index + open[0].length) + head + html.slice(open.index + open[0].length) + preload;
@@ -196,14 +235,32 @@ export async function show(app, plugin, page, search) {
     return;
   }
   closePanel();
-  drop(current);
+  gone();
+  // What is on screen stays there, untouchable, until the new page has drawn (arrived()): a page that has started,
+  // or what the shell drew itself (Home). A page still loading, or covered, goes now.
+  const before = b && b.started && !b.covered ? b : null;
+  const stays = Boolean(before) || (!b && app.childElementCount > 0);
+  if (before) {
+    leaving = before;
+    before.frame.inert = true;
+    before.frame.classList.add("leaving");
+  } else {
+    drop(b);
+  }
   const mine = box("page", plugin, page, search);
   mine.app = app;
   current = mine;
   where(mine);
-  document.body.classList.add("framed");
-  const holder = h("div", { class: "page-holder" }, h("p", { class: "sb-muted" }, "Loading..."));
-  app.replaceChildren(holder);
+  mine.holder = h("div", { class: "page-holder" }, stays ? null : h("p", { class: "sb-muted" }, "Loading..."));
+  if (stays) {
+    mine.arriving = true;
+    mine.swapTimer = setTimeout(() => arrived(mine), SWAP_WAIT);
+    document.body.classList.add("arriving");
+    app.append(mine.holder);
+  } else {
+    document.body.classList.add("framed");
+    app.replaceChildren(mine.holder);
+  }
   try {
     await fill(mine);
   } catch (error) {
@@ -219,7 +276,28 @@ export async function show(app, plugin, page, search) {
   if (current !== mine) return drop(mine);
   document.title = `${mine.title} - Second Brain`;
   where(mine);
-  holder.replaceChildren(mine.frame);
+  if (mine.arriving) mine.frame.classList.add("arriving");
+  mine.holder.replaceChildren(mine.frame);
+}
+
+// The page coming has drawn (or did not start, and its cover says so): it replaces what was on screen.
+function arrived(b) {
+  if (!b.arriving) return;
+  b.arriving = false;
+  clearTimeout(b.swapTimer);
+  if (b !== current) return;
+  if (b.frame) b.frame.classList.remove("arriving");
+  else b.holder.replaceChildren(h("p", { class: "sb-muted" }, "Loading..."));
+  document.body.classList.add("framed");
+  for (const node of [...b.app.childNodes]) if (node !== b.holder) node.remove();   // never the holder: a frame
+  gone();                                                                           // taken out and put back reloads
+}
+
+// What was on screen before the page coming: gone now.
+function gone() {
+  document.body.classList.remove("arriving");
+  if (leaving) drop(leaving);
+  leaving = null;
 }
 
 // The bar's breadcrumbs for the page on screen: Home > its title > its own. Only places one can go: a plugin is not
@@ -253,6 +331,7 @@ function query(search) {
 export function close() {
   waiting = null;
   closePanel();
+  gone();
   drop(current);
   current = null;
   document.body.classList.remove("framed");
@@ -457,6 +536,7 @@ function cover(b, title, text, why) {
   b.cover = h("div", { class: `frame-cover ${b.where}`, role: "alert" },
     h("h2", {}, title), h("p", {}, text), h("div", { class: "frame-cover-actions" }, actions));
   b.frame.after(b.cover);
+  arrived(b);                            // a page that did not start, or stopped: said at once
 }
 
 function uncover(b) {
@@ -551,6 +631,9 @@ async function handle(b, method, params) {
     case "sb/key":
       if (params.key === "Escape" && b === shown && !covered()) closePanel();
       if (params.key === "command-bar") toggle();
+      return {};
+    case "sb/drawn":                     // its first frame is drawn (sb.js): it replaces what was on screen
+      arrived(b);
       return {};
     case "sb/focus":
       recheck(b);

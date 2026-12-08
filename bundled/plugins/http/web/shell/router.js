@@ -4,10 +4,18 @@
 
 import * as keep from "./keep.js";
 
-let draw = () => {};
-let drawn = "";                       // the path and query drawn last: a change of the #fragment alone draws nothing
+const RESTING = 65;                   // ms the pointer rests on a link before its page is read ahead
 
-export function start(render) {
+let draw = () => {};
+let readAhead = () => {};
+let drawn = "";                       // the path and query drawn last: a change of the #fragment alone draws nothing
+let pressed = false;                  // a mouse press already followed its link: its click is not followed again
+let resting = 0;                      // the timer of the link the pointer rests on
+let restingOn = null;
+
+// render(path) draws an address; ahead(path), if given, may read it ahead (the pointer is on its way to it).
+export function start(render, ahead) {
+  if (ahead) readAhead = ahead;
   draw = (path) => {
     drawn = location.pathname + location.search;
     keep.set("place", location.pathname + location.search + location.hash);
@@ -17,6 +25,10 @@ export function start(render) {
     if (location.pathname + location.search !== drawn) draw(location.pathname);
   });
   document.addEventListener("click", follow);
+  document.addEventListener("pointerdown", press);
+  document.addEventListener("pointerup", () => setTimeout(() => { pressed = false; }));   // after its click, if any
+  document.addEventListener("keydown", () => { pressed = false; });
+  document.addEventListener("pointerover", rest);
   const was = inside(keep.get("place", "/"));
   if (location.pathname === "/" && !location.search && was && was !== "/") history.replaceState(null, "", was);
   draw(location.pathname);
@@ -49,12 +61,54 @@ export function mark(path, replace) {
   keep.set("place", path);
 }
 
+// The link a press or a click is on, if the shell follows it: {link, path}, else null.
+function followed(event) {
+  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return null;
+  return link(event.target);
+}
+
+function link(target) {
+  const a = target && target.closest && target.closest("a[href]");
+  if (!a || a.target || a.hasAttribute("download")) return null;
+  const url = new URL(a.href, location.href);
+  if (url.origin !== location.origin || inside(url.href) === null) return null;
+  return { link: a, path: url.pathname + url.search + url.hash };
+}
+
 function follow(event) {
-  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-  const link = event.target.closest && event.target.closest("a[href]");
-  if (!link || link.target || link.hasAttribute("download")) return;
-  const url = new URL(link.href, location.href);
-  if (url.origin !== location.origin || inside(url.href) === null) return;
+  const to = followed(event);
+  if (!to) return;
   event.preventDefault();
-  go(url.pathname + url.search + url.hash);
+  if (pressed) {                       // the mouse went there already, on its press
+    pressed = false;
+    return;
+  }
+  open(to);
+}
+
+// A mouse follows a link as it is pressed, not when it is let go: a click comes 80-120 ms later. A finger may be
+// starting a scroll, so its press only reads the page ahead, and its click follows the link.
+function press(event) {
+  pressed = false;
+  const to = followed(event);
+  if (!to) return;
+  if (event.pointerType !== "mouse") return readAhead(to.path);
+  pressed = true;
+  open(to);
+}
+
+// The link stays marked (data-opening) until it is drawn over: the place it was pressed shows what is coming.
+function open(to) {
+  to.link.setAttribute("data-opening", "");
+  go(to.path);
+}
+
+// The pointer resting on a link a moment: its page is read ahead, so the click finds it read.
+function rest(event) {
+  if (event.pointerType === "touch") return;
+  const to = link(event.target);
+  if ((to && to.link) === restingOn) return;
+  restingOn = to && to.link;
+  clearTimeout(resting);
+  if (to) resting = setTimeout(() => readAhead(to.path), RESTING);
 }
