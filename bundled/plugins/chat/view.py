@@ -2,11 +2,15 @@
 
 ENDINGS = {"cancelled": "Stopped", "error": "Something went wrong", "blocked": "Stopped: too many steps"}
 STOPS_TASKS = ("end_task", "subagents__end_task")    # the agent's tool that stops a task, by both its names
+# A turn open on disk that nothing runs: Second Brain stopped in it (a crash, a kill). Shown as the agent will end it
+# at the next message (its _end_orphan), not as working with nothing to stop.
+ORPHANED = {"reason": "cancelled", "label": ENDINGS["cancelled"], "detail": "Second Brain stopped during this turn"}
 
 
-def items(nodes, tools=False):
+def items(nodes, tools=False, live=True):
     """The chat's items for a run of nodes (root side first), in the order they happened. tools: a turn's tool calls
-    are among its parts too (the chat's setting show_tool_calls).
+    are among its parts too (the chat's setting show_tool_calls). live: whether a turn runs in this conversation now
+    (agent.active); when not, a turn left open is shown ended (ORPHANED), not running.
 
     {type: "user", id, text, attachments, from, at}: the person's words, or ("from": "agent" or "schedule") the main
         agent's or a schedule's to a task (a hook's send-backs are left out).
@@ -79,9 +83,12 @@ def items(nodes, tools=False):
         if item["type"] == "turn":
             last[item["turn"]] = item
     for turn, item in last.items():
-        item["running"] = turn not in ended                  # only a turn's last part runs on
-        if item["running"]:
-            item["calling"] = list(calls.get(turn, {}).values())
+        if turn in ended:
+            continue
+        if live:                                             # only a turn's last part runs on
+            item["running"], item["calling"] = True, list(calls.get(turn, {}).values())
+        else:
+            item["end"] = dict(ORPHANED)
     return [i for i in out if i["type"] != "turn" or i["parts"] or i["end"] or i["running"]]
 
 

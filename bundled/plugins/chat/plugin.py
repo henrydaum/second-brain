@@ -155,6 +155,9 @@ class Chat(Plugin):
         plan, stopped_by, scheduled, asked_by, parent} (subagents.tasks), else None. conversation "" is the main chat."""
         conversation = conversation or sdk.agent.main()
         info = sdk.conversations.info(conversation)
+        # Asked before the nodes are read: a turn that ends meanwhile then still has its TurnEnded among them; one that
+        # begins meanwhile shows as stopped only until its next node, which makes the page read it again.
+        running = conversation in sdk.agent.active()
         want, read, more, at = max(1, min(int(count), 200)), [], True, before
         while more and len(read) < READ_MOST:
             got = _own(sdk.conversations.tail(conversation, READ_PAGE, at), info)
@@ -167,7 +170,7 @@ class Chat(Plugin):
         kind = info["meta"].get("kind") or "side"
         turns = {n["turn"] for n in nodes if n.get("turn")} | {n["id"] for n in nodes if n["kind"] == "UserSaid"}
         files = self._files(sdk, conversation, sorted(turns))
-        items = view.items(nodes, tools=bool(self.settings["show_tool_calls"]))
+        items = view.items(nodes, tools=bool(self.settings["show_tool_calls"]), live=running)
         labels = _labels(sdk) if self.settings["show_tool_calls"] else {}
         last = {}
         for item in items:
@@ -190,7 +193,7 @@ class Chat(Plugin):
             task = {k: found.get(k) for k in ("number", "state", "why", "plan", "stopped_by", "scheduled", "asked_by")}
             task["parent"] = parent
         return {"conversation": conversation, "title": info["title"], "kind": kind, "main": kind == "main",
-                "profile": str(info["meta"].get("profile") or ""), "running": conversation in sdk.agent.active(),
+                "profile": str(info["meta"].get("profile") or ""), "running": running,
                 "compacting": bool(sdk.agent.status(conversation).get("compacting")),
                 "items": items, "more": more, "before": nodes[0]["id"] if nodes and more else "",
                 "files": files, "task": task}
