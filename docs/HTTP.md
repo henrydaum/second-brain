@@ -60,7 +60,7 @@ All are under `bundled/plugins/http/`.
 | `web/shell/events.js` | the browser's one event stream: the Web Lock, the BroadcastChannel, snapshots, deduplication, takeover. |
 | `web/shell/router.js` | History API routing. Links inside the app never reload it. `mark()` changes the address without drawing (`sb.go`). The address drawn last is kept on the device, and the shell opened afresh at `/` (the app launched, a new tab) goes back to it. |
 | `web/shell/frames.js` | pages and popups: frame keys, `prepare()` (puts `sb.js` and a `<base>` into the page's HTML), what a frame may ask (`handle()`), "changed" notices, covers, the "was updated" offer. |
-| `web/shell/frame.html` | the document every frame starts as. It takes one message from the shell, the page's HTML, and becomes that page. Until then it is drawn in the shell's scheme (`#light` or `#dark` on its address), so a page opening in the dark doesn't flash white. |
+| `web/shell/frame.html` | the document every frame starts as. It takes one message from the shell, the page's HTML, and becomes that page. Until then it is drawn in the shell's scheme (`#light` or `#dark` on its address), so a page opening in the dark doesn't flash white; the frame is hidden until it gets there, and the page it becomes starts with that scheme as a `<meta>`, for the same reason. |
 | `web/shell/sb.js` | runs inside every page. It is the page's API (§4). |
 | `web/shell/streams.js` | pages' streams on this browser: open, route items, claim them after a reconnect (and are sent what they missed), leave them when the tab closes, "interrupted". |
 | `web/shell/dialogs.js` | the kernel's dialogs, drawn from their schema, with drafts kept on the device. Like the path picker and a popup's frame, drawn as the bar is (square, black on white or white on black, JetBrains Mono), so what the shell asks never looks like part of a page. |
@@ -71,6 +71,7 @@ All are under `bundled/plugins/http/`.
 | `web/shell/home.js` | Home, the control panel, drawn with the kit (in Blocky, its default look): the command bar; every page as a tile; light or dark, this device's notifications (with the push plugin), the approval mode, and Power (one menu: Update, which is the console's `/update`: the checkout made exactly the branch it follows on GitHub, edits, unpushed commits and untracked files thrown away and listed; Update and restart; Restart; Quit); and the plugins, each turned on or off. |
 | `web/shell/commands.js` | the command bar: on Home, and over any page with Ctrl+K (Cmd+K on a Mac). Runs commands (the kind `command`), opens pages and settings, picks light or dark. |
 | `web/shell/scheme.js` | light or dark: the person's choice (System, Light, Dark), kept on the device, set on the shell and on every page. |
+| `web/shell/scheme-first.js` | the same choice set on the shell before its first paint: modules run only once all have arrived, too late to keep a dark shell from showing white first. |
 | `web/shell/picker.js` | the path picker (`fs.list`), for dialogs and `sb.pick`. |
 | `web/shell/dom.js` | the shell's re-export of the kit's `h()`. |
 | `web/shell/shell.css` | the shell's styles. |
@@ -212,7 +213,7 @@ The shell trusts no page. A page may be written by the agent or come from an ins
 
 **How a page loads.**
 1. The shell asks for a frame key (`POST /api/frames {plugin, page}`). It is refused with 409 if the plugin isn't running.
-2. It reads `index.html` through the key, and `prepare()` puts `<base href="/pages/<key>/<plugin>/<page>/">`, `<script src="/shell/sb.js">`, `/kit/v1/tokens.css` and `/kit/v1/base.css` at the top of the page's `<head>`.
+2. It reads `index.html` through the key, and `prepare()` puts `<base href="/pages/<key>/<plugin>/<page>/">`, `<script src="/shell/sb.js">`, `/kit/v1/tokens.css` and `/kit/v1/base.css` at the top of the page's `<head>`, and a `<link rel="modulepreload">` for each of the kit's modules at the very end. A frame caches nothing (its origin is opaque), and a module's imports are found only once it arrives, so without them each level of imports is another round trip; at the end, they queue behind the page's own scripts, not ahead of them.
 3. It makes an iframe with `sandbox="allow-scripts allow-forms allow-downloads"` (downloads, so a page can offer a file: `<a download href=${await sb.url(...)}>`) and `src="/shell/frame.html"`, which is served with the frame CSP. The frame posts `sb/frame`. The shell answers once with the HTML, and `frame.html` writes it in and becomes the page. It takes no second message.
 
 **What holds the line:**

@@ -260,6 +260,8 @@ body.framed main { padding: 1rem; }
 .popup-body { position: relative; flex: 1; }
 .popup-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: var(--sb-bg); opacity: 0; pointer-events: none; visibility: hidden; }
 .popup-frame.shown { opacity: 1; pointer-events: auto; visibility: visible; z-index: 1; }
+/* A frame not yet holding frame.html (frames.js): an empty document, painted white over a dark shell. */
+.page-frame.unready, .popup-frame.unready { visibility: hidden; }
 
 /* A note over a page that did not start, or whose plugin stopped: in the frame's place. */
 .frame-cover {

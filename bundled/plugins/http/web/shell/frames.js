@@ -106,7 +106,9 @@ async function fill(b) {
   b.stamp = key.stamp;
   b.title = (title && title[1].trim()) || b.page;
   b.html = prepare(html, key.base);
-  b.frame = h("iframe", { class: b.where === "page" ? "page-frame" : "popup-frame", src: `/shell/frame.html#${scheme.resolved()}`,
+  // Unseen ("unready") until frame.html says it is there: before that the frame is an empty document with no scheme,
+  // which a browser paints white over a dark shell.
+  b.frame = h("iframe", { class: `${b.where === "page" ? "page-frame" : "popup-frame"} unready`, src: `/shell/frame.html#${scheme.resolved()}`,
     sandbox: "allow-scripts allow-forms allow-downloads", title: b.title });
   boxes.add(b);
   b.startTimer = setTimeout(() => {
@@ -147,21 +149,30 @@ function reload(b) {
 
 // sb.js and the page's folder first in its <head>, then the kit's tokens and base sheet, so the page's own styles
 // come after them (and win: the kit's are in cascade layers, docs/HTTP.md "The kit"). The scheme is filled in as the
-// page is sent (sent()).
+// page is sent (sent()). Before them all, the scheme in use as a <meta>: until tokens.css arrives the page would
+// otherwise have none, and be painted white over a dark shell. Any color-scheme in CSS, the kit's included, wins.
+// At the very end, the kit's modules to fetch at once (below): after the page's own scripts, which go first.
 function prepare(html, base) {
-  const head = `<base href="${base}"><script src="/shell/sb.js" data-scheme="${SCHEME_MARK}"></script>`
+  const head = `<meta name="color-scheme" content="${THEME_MARK}">`
+    + `<base href="${base}"><script src="/shell/sb.js" data-scheme="${SCHEME_MARK}"></script>`
     + `<link rel="stylesheet" href="/kit/v1/tokens.css"><link rel="stylesheet" href="/kit/v1/base.css">`;
+  const preload = KIT_MODULES.map((m) => `<link rel="modulepreload" href="/kit/v1/${m}">`).join("");
   const open = /<head(\s[^>]*)?>/i.exec(html);
-  if (open) return html.slice(0, open.index + open[0].length) + head + html.slice(open.index + open[0].length);
+  if (open) return html.slice(0, open.index + open[0].length) + head + html.slice(open.index + open[0].length) + preload;
   const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
-  return doctype ? doctype[0] + head + html.slice(doctype[0].length) : "<!DOCTYPE html>" + head + html;
+  return (doctype ? doctype[0] + head + html.slice(doctype[0].length) : "<!DOCTYPE html>" + head + html) + preload;
 }
 
+// The kit's modules, fetched by every page at once, side by side (modulepreload). A frame caches nothing (its origin
+// is opaque) and a module's imports are found only once it has arrived, so otherwise each level of imports
+// (ui.js, then preact.js, ...) is another round trip; through a proxy that is most of a page's opening time.
+const KIT_MODULES = ["ui.js", "preact.js", "icons.js", "markdown.js", "code.js", "file.js", "dom.js", "form.js"];
 const SCHEME_MARK = "sb-scheme-here";
+const THEME_MARK = "sb-theme-here";
 
 // The page as it is sent to its frame: with the scheme chosen now, which may have changed since it was read.
 function sent(b) {
-  return b.html.replace(SCHEME_MARK, scheme.choice());
+  return b.html.replace(THEME_MARK, scheme.resolved()).replace(SCHEME_MARK, scheme.choice());
 }
 
 // Every started page is told when the scheme in use changes (sb.js sets it; sb.on("scheme") hears it).
@@ -464,6 +475,7 @@ async function heard(event) {
   if (msg && msg.type === "sb/frame") {                 // frame.html is ready for its page: once, never again
     if (!b.sent) {
       b.sent = true;
+      b.frame.classList.remove("unready");              // drawn in the shell's scheme now (frame.html's #light/#dark)
       event.source.postMessage({ type: "sb/page", html: sent(b) }, "*");
     }
     return;
