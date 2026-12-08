@@ -276,6 +276,8 @@ def test_a_page_is_read_with_its_key_and_reaches_only_its_own_plugins_page_metho
     (page := paths.WORKSPACE.path / "plugins" / "pagey" / "pages" / "one" / "style.css").write_text("p{}")  # an editor
     assert status == 200 and ask(f"{base}/api/pages/pagey/one")[1]["stamp"] != before["stamp"]
     assert fetch(f"{base}/kit/v1/form.js", headers={"Origin": "null"})[0] == 200               # a page imports the kit
+    assert fetch(f"{base}/shell/sb.js", headers={"Origin": "null"})[0] == 200                  # Chrome Incognito sends it
+    assert fetch(f"{base}/shell/main.js", headers={"Origin": "null"})[0] == 403                # but no more of the shell
 
 
 def test_a_pages_bytes_come_by_address_whole_or_in_ranges_and_only_from_its_own_plugins_page_methods(base):

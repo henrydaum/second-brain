@@ -302,7 +302,8 @@ class Http(Plugin):
                 "Access-Control-Allow-Headers": "Content-Type, Authorization, Last-Event-ID, Idempotency-Key",
                 "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Access-Control-Max-Age": "600"} if welcome else {}
         api = request["path"] == "/api" or request["path"].startswith("/api/")
-        framed = origin == "null" and request["path"].startswith(("/pages/", "/kit/"))   # a frame's module scripts send it
+        # A frame's module scripts send it, and some browsers (Chrome in Incognito) its plain sb.js too.
+        framed = origin == "null" and (request["path"].startswith(("/pages/", "/kit/")) or request["path"] == "/shell/sb.js")
         try:
             if origin and not welcome and not framed:
                 raise Refused(403, f"pages from {origin} may not call Second Brain; the setting http.allowed_origins names who may")
