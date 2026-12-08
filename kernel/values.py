@@ -14,6 +14,9 @@ the kernel checks them alike:
      "additionalProperties": False}
     {"type": "string", "writeOnly": True}                   a secret: hidden as it is typed, never shown
                                                             again, only its owner reads it back
+    {"type": "object", "properties": {"user": {"type": "string"},
+     "password": {"type": "string", "writeOnly": True}}}    a question with one secret field (a setting
+                                                            is a secret as a whole, or not at all)
 
 The keywords are those in KEYWORDS and nothing else; 'type' is always declared
 (string, boolean, integer, number, array, object). A file or folder need not
@@ -65,8 +68,8 @@ def declare(schema: Any, where: str = "") -> dict:
         raise ValueError(f"{at}'minimum' and 'maximum' are numbers, the first not above the second, for an integer or a number")
     if schema.get("format", "file") not in FORMATS:
         raise ValueError(f"{at}'format' is one of {', '.join(FORMATS)}")
-    if "writeOnly" in schema and (where or not isinstance(schema["writeOnly"], bool)):   # nested: it would do nothing
-        raise ValueError(f"{at}'writeOnly' is True or False, on a whole setting or question (mark all of it secret)")
+    if not isinstance(schema.get("writeOnly", False), bool):
+        raise ValueError(f"{at}'writeOnly' is True or False")
     if not all(isinstance(schema.get(k, ""), str) for k in ("title", "description")) \
             or not isinstance(schema.get("properties", {}), dict) or not isinstance(schema.get("required", []), list) \
             or not all(isinstance(n, str) for n in schema.get("required", [])) \
@@ -89,6 +92,25 @@ def declare(schema: Any, where: str = "") -> dict:
     if "default" in schema and problem(schema, schema["default"]):
         raise ValueError(f"{at}the default {schema['default']!r} does not fit: {problem(schema, schema['default'])}")
     return {**schema, "default": expand(schema, schema["default"])} if "default" in schema else schema
+
+
+def has_secret(schema: dict) -> bool:
+    """Whether any part of a schema is writeOnly: all of it, or a field or the items within."""
+    parts = [schema.get("items"), schema.get("additionalProperties"), *(schema.get("properties") or {}).values()]
+    return schema.get("writeOnly") is True or any(has_secret(p) for p in parts if isinstance(p, dict))
+
+
+def secret_parts(schema: dict, value: Any) -> list:
+    """The parts of 'value' its schema marks writeOnly: all of it, or what fills its secret fields and items."""
+    if schema.get("writeOnly") is True:
+        return [value]
+    if isinstance(value, list) and isinstance(schema.get("items"), dict):
+        return [p for v in value for p in secret_parts(schema["items"], v)]
+    if isinstance(value, dict):
+        extra = schema.get("additionalProperties")
+        return [p for k, v in value.items() for p in secret_parts((schema.get("properties") or {}).get(
+            k, extra if isinstance(extra, dict) else {}), v)]
+    return []
 
 
 def choices(schema: dict) -> list:

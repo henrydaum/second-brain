@@ -11,7 +11,7 @@ import time
 
 import pytest
 
-from kernel import boxes, kinds, paths, security
+from kernel import boxes, kinds, paths, security, store
 from kernel.dialogs import Dialog, Dialogs
 from kernel.dispatch import Dispatcher
 from kernel.lifecycle import Lifecycle
@@ -283,6 +283,109 @@ def test_bad_questions_are_refused(stop, kwargs, error):
     stop(life)
     with pytest.raises(Failed, match=error):
         call(life, "asker.ask", "Q", **kwargs)
+
+
+# --- an answer put straight into a call (sdk.dialog.answer) -------------------------------------
+
+KEEPER = """
+from kernel import Plugin, capability
+
+class Keeper(Plugin):
+    name = "keeper"
+    settings = {"secret_key": {"type": "string", "writeOnly": True, "default": ""}, "plain": {"type": "string", "default": ""},
+                "count": {"type": "integer", "default": 1, "description": "How many."}}
+
+    @capability("keeper")
+    def echo(self, sdk, text: str) -> str:
+        return f"you said {text}"
+
+    @capability("keeper")
+    def both(self, sdk, a: str, b: str) -> str:
+        return [a, b] if isinstance(a, dict) else a + b
+"""
+
+FILLER = """
+from kernel import Plugin, capability
+
+class Filler(Plugin):
+    name = "filler"
+
+    @capability("filler")
+    def fill(self, sdk):
+        return sdk.config.write("keeper.secret_key", sdk.dialog.answer("Your key", "For the keeper."))
+
+    @capability("filler")
+    def echo(self, sdk):
+        return sdk.keeper.echo(sdk.dialog.answer("Say something"))
+
+    @capability("filler")
+    def two(self, sdk):
+        return sdk.keeper.both(sdk.dialog.answer("One"), b=sdk.dialog.answer("Two"))
+
+    @capability("filler")
+    def never(self, sdk):
+        return sdk.config.write("kernel.standing", sdk.dialog.answer("Anything"))
+
+    @capability("filler")
+    def plain(self, sdk):
+        return sdk.config.write("keeper.plain", sdk.dialog.answer("Your key", schema={"type": "string", "writeOnly": True}))
+
+    @capability("filler")
+    def login(self, sdk):
+        return sdk.keeper.both(sdk.dialog.answer("Sign in", schema={"type": "object", "properties": {
+            "user": {"type": "string"}, "password": {"type": "string", "writeOnly": True}}}), b="!")
+
+    @capability("filler")
+    def folder(self, sdk):
+        return sdk.config.write("keeper.plain", sdk.dialog.answer("Which name?", schema={"type": "string"}))
+
+    @capability("filler")
+    def count(self, sdk):
+        return sdk.config.write("keeper.count", sdk.dialog.answer("How many?"))
+
+    @capability("filler")
+    def nested(self, sdk):
+        return sdk.keeper.both([sdk.dialog.answer("One")], "x")
+"""
+
+
+def test_an_answer_goes_into_its_call_never_to_the_asker(stop):
+    person = Person("typed-secret-123", "hello-secret-99", None, {"user": "ann", "password": "pw-secret-77"}, "notes", 7)
+    life = kernel(person, plugins=(("bundled", "keeper", KEEPER), ("workspace", "filler", FILLER)))
+    stop(life)
+    call(life, "filler.fill")                            # needs approval: one question asks for it and approves
+    [asked] = person.seen
+    assert asked.kind == "input" and asked.title == "Your key" and asked.schema.get("writeOnly") is True
+    assert "goes only to the setting keeper.secret_key, which only the plugin 'keeper' reads" in asked.body
+    assert "which asks, is not given it" in asked.body
+    assert "Answering also allows this, once" in asked.body
+    assert store.read("settings")["keeper.secret_key"] == "typed-secret-123"
+    assert call(life, "filler.echo") == "you said (secret)"      # free: asked alone; what comes back hides it
+    assert "it comes with Second Brain" in person.seen[1].body
+    with pytest.raises(Denied) as err:                   # closed: the call is not made
+        call(life, "filler.fill")
+    assert err.value.code == "refused" and store.read("settings")["keeper.secret_key"] == "typed-secret-123"
+    with pytest.raises(Denied) as err:                   # nobody to ask
+        call(life, "filler.fill", chain=Chain("user").tagged({"unattended": True}))
+    assert err.value.code == "unattended"
+    with pytest.raises(Denied) as err:                   # never allowed: refused before anyone is asked
+        call(life, "filler.never")
+    assert err.value.code == "never"
+    with pytest.raises(Denied) as err:                   # a setting every plugin reads: refused, never asked
+        call(life, "filler.plain")
+    assert err.value.code == "never"
+    with pytest.raises(Failed, match="one sdk.dialog.answer"):
+        call(life, "filler.two")
+    login = call(life, "filler.login")                    # only what is writeOnly is a secret
+    assert login == [{"user": "ann", "password": "(secret)"}, "!"]
+    assert "is not given the hidden fields" in person.seen[3].body
+    call(life, "filler.folder")                           # no secret: a plain setting takes it
+    assert store.read("settings")["keeper.plain"] == "notes" and "is not given" not in person.seen[4].body
+    call(life, "filler.count")                            # no schema: the setting's own (an integer, not secret)
+    assert person.seen[5].schema["type"] == "integer" and store.read("settings")["keeper.count"] == 7
+    with pytest.raises(Failed, match="never inside a list"):
+        call(life, "filler.nested")
+    assert len(person.seen) == 6
 
 
 # --- approvals through a dialog -----------------------------------------------------------------

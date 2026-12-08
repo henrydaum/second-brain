@@ -21,6 +21,7 @@ from kernel.sdk import Denied, Failed
 
 MAX_TITLE = 200
 MAX_BODY = 10_000
+ANSWER = "$answer"      # dialog.answer's marker, put by kernel/dispatch.py in place of the person's answer
 
 
 class DialogSyscall:
@@ -42,9 +43,25 @@ class DialogSyscall:
         observer); "default": the answer to suggest."""
         dialog = self._dialog(caller, title, body, schema or {"type": "string"})
         answer = values.expand(dialog.schema, self._ask(caller, dialog))
-        if dialog.schema.get("writeOnly") and answer is not None:     # maybe not stored yet: hidden by value
-            observers.ANSWERS.update(observers.strings(answer))
+        if answer is not None:                     # its secret parts, maybe not stored yet: hidden by value
+            observers.ANSWERS.update(s for p in values.secret_parts(dialog.schema, answer) for s in observers.strings(p))
         return answer
+
+    @capability("dialog", label="ask you for something to put straight into a call")
+    def answer(self, caller: Caller, title: str, body: str = "", schema: dict | None = None) -> dict:
+        """A question whose answer goes into one call, never back to you: pass what this returns as an argument
+        of that call, sdk.config.write("openai_compat.secret_openai_key", sdk.dialog.answer("Your OpenAI API
+        key")). Nothing is asked here. When the call is made the person is asked, shown where the answer goes;
+        answering is also the call's approval, if it needs one (one question, not two). The answer takes this
+        one's place and the call runs; what it returns comes back with the answer hidden in it. Closing the
+        question refuses the call, and unattended work cannot ask. 'schema' declares it as dialog.ask's does, and
+        its writeOnly parts are secrets, hidden as they are typed, in the log, from observers and in what the call
+        returns. With no schema, config.write asks for its setting as declared, and any other call for one secret
+        line of text. One per call."""
+        if schema is not None and not isinstance(schema, dict):
+            raise Failed("the schema is a dict, as dialog.ask's: {\"type\": \"string\"}", "invalid_argument")
+        dialog = self._dialog(caller, title, body, schema or {"type": "string"})
+        return {ANSWER: {"title": dialog.title, "body": dialog.body, "schema": dialog.schema if schema else None}}
 
     @capability("dialog", label="check an answer")
     def check(self, caller: Caller, dialog: dict, answer: Any) -> str:

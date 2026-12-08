@@ -20,7 +20,7 @@ import threading
 import time
 from typing import Any, TYPE_CHECKING
 
-from kernel import kinds, syscalls
+from kernel import kinds, observers, syscalls, values
 from kernel.handles import Handles
 from kernel import security
 from kernel.dialogs import Answerer, Dialog, Dialogs
@@ -28,6 +28,8 @@ from kernel.security import MAX_DEPTH, Chain, Policy, Question, Verdict
 from kernel.manifest import ManifestError, Method
 from kernel.observers import Observers, hide
 from kernel.plugin import LABEL_MARK
+from kernel.syscalls import config
+from kernel.syscalls.dialog import ANSWER, MAX_BODY
 from kernel.sdk import Denied, Failed
 
 if TYPE_CHECKING:
@@ -230,16 +232,33 @@ class Dispatcher:
                          f"{', '.join(sorted(READ_ONLY))}", "read_only")
         if method in Handles.METHODS:                  # stream.next / stream.close
             return self.handles.call(chain, method, args, kwargs)
+        answer = _answer_in(args, kwargs) if chain.links else None     # sdk.dialog.answer: the person fills it in
+        if answer and answer["ask"].get("schema") is None:            # it gave none: the setting's own, or secret text
+            answer["ask"]["schema"] = self._setting_of(chain, args, kwargs) if method == "config.write" else \
+                {"type": "string", "writeOnly": True}
         if method in self.syscalls:
             fn, policy_fn = self.syscalls[method]
             caller = self.caller(chain)
-            named = seen["args"] = _named(fn, caller, args, kwargs, method)
+            named = seen["args"] = _shown(_named(fn, caller, args, kwargs, method))
             if chain.links:                            # the kernel itself is not judged
+                if answer and method.startswith("scripts."):
+                    raise Failed("an answer can't go into a script, which hands back what it likes: put "
+                                 "sdk.dialog.answer(...) in the call that needs the answer", "invalid_argument")
+                if answer:
+                    answer["to"], answer["where"] = _destination(caller, method, fn, named)
                 verdict = policy_fn(caller, self._request(chain, method, named)) if policy_fn else security.FREE
-                seen["approval"] = self._check(chain, method, verdict, named, label=getattr(fn, LABEL_MARK, ""))
+                seen["approval"] = self._check(chain, method, verdict, named, label=getattr(fn, LABEL_MARK, ""),
+                                               answer=answer)
+            if answer:                                 # judged again on what was typed: never more than was asked
+                args, kwargs = self._answered(chain, method, answer, args, kwargs)
+                real = policy_fn(caller, self._request(chain, method, _named(fn, caller, args, kwargs, method))) \
+                    if policy_fn else security.FREE
+                if _strictness(real) > _strictness(verdict):
+                    raise Denied(f"{method}, with what you typed in it, needs more than you were asked, so it was "
+                                 f"not made", "refused")
             try:
                 value = fn(caller, *args, **kwargs)
-                return self.handles.keep(value, chain.caller) if inspect.isgenerator(value) else value
+                return self.handles.keep(value, chain.caller) if inspect.isgenerator(value) else _hidden(value, answer)
             except Failed:
                 raise
             except Exception as e:
@@ -257,13 +276,20 @@ class Dispatcher:
         if len(chain.links) >= MAX_DEPTH:              # this call would make the chain one plugin longer
             raise Failed(f"calls nested more than {MAX_DEPTH} plugins deep: {chain} → {box.name}", "too_deep")
         if chain.links:
-            named = seen["args"] = _by_name(box, method, args, kwargs)
+            named = seen["args"] = _shown(_by_name(box, method, args, kwargs))
+            if answer:
+                answer["to"], answer["where"] = box.name, (f"the plugin '{box.name}' ({ORIGINS.get(box.tree, 'from ' + box.tree)}), to "
+                                   f"{member.label or method}{_others(named)}")
             seen["approval"] = self._check(chain, method, security.code(box.name, box.tree, box.report), named,
-                                           call=f"run {method}", label=f"use the plugin '{box.name}'", via=via)
+                                           call=f"run {method}", label=f"use the plugin '{box.name}'", via=via,
+                                           answer=answer)
             if _policy_of(box, method):               # the plugin's own rule for this method
                 seen["approval"] = self._check(chain, method, self._judge_policy(box, method, named, chain), named,
-                                               label=member.label, via=via) or seen["approval"]
-        return box.call(method, args, kwargs, chain, timeout=box.timeout or CALL_TIMEOUT, plain=bool(chain.links))
+                                               label=member.label, via=via, answer=answer) or seen["approval"]
+        if answer:
+            args, kwargs = self._answered(chain, method, answer, args, kwargs)
+        return _hidden(box.call(method, args, kwargs, chain, timeout=box.timeout or CALL_TIMEOUT,
+                                plain=bool(chain.links)), answer)
 
     def _request(self, chain: Chain, method: str, named: dict) -> dict:
         """What a built-in's policy is asked about — the same shape a plugin's
@@ -327,7 +353,7 @@ class Dispatcher:
         return syscalls.Caller(box.name, box.key, box.tree, chain, self)
 
     def _check(self, chain: Chain, method: str, verdict: Verdict, named: dict, call: str | None = None,
-               key: str | None = None, label: str = "", via: str = "") -> str | None:
+               key: str | None = None, label: str = "", via: str = "", answer: dict | None = None) -> str | None:
         """A call that isn't free must be written out in the caller's code (its
         grants: what the user is shown of it) — by name, or as the kind it was
         made through ("kind:tool"); then the policy decides."""
@@ -337,7 +363,131 @@ class Dispatcher:
         if caller is None or not (method in caller.grants or (via and f"kind:{via}" in caller.grants)):
             raise Denied(f"'{chain.caller}' calls {method}, which its code does not show; calls must be written "
                          f"out as sdk.<capability>.<method>(...)", "undeclared")
-        return self.policy.check(chain, caller.key, call or method, verdict, named, facts(caller), key, label)
+        answering = (lambda question: self._ask_answer(chain, method, answer, question)) \
+            if answer and "value" not in answer else None
+        return self.policy.check(chain, caller.key, call or method, verdict, named, facts(caller), key, label,
+                                 answering=answering)
+
+    def _setting_of(self, chain: Chain, args: list, kwargs: dict) -> dict:
+        """The setting a config.write fills, as the question for it: an answer with no schema of its own."""
+        key = kwargs["key"] if "key" in kwargs else args[0] if args else None
+        if not isinstance(key, str):
+            return {"type": "string", "writeOnly": True}
+        owner, short = config.resolve(self.caller(chain), key)
+        if (spec := config.declared(self, owner).get(short)) is None:      # before anyone types it in
+            raise Failed(f"no setting '{owner}.{short}' is declared", "not_found")
+        return dict(spec)
+
+    def _answered(self, chain: Chain, method: str, answer: dict, args: list, kwargs: dict) -> tuple[list, dict]:
+        """The call's arguments with the person's answer in its marker's place: asked now, if no approval asked it."""
+        if "value" not in answer:
+            self._ask_answer(chain, method, answer, None)
+        args, kwargs = list(args), dict(kwargs)
+        if isinstance(answer["at"], int):
+            args[answer["at"]] = answer["value"]
+        else:
+            kwargs[answer["at"]] = answer["value"]
+        return args, kwargs
+
+    def _ask_answer(self, chain: Chain, method: str, answer: dict, question: Question | None) -> None:
+        """Put a dialog.answer's question to the person, saying where the answer goes, and keep the answer in
+        'answer'. 'question': the approval the call needs, which answering gives (one question, not two)."""
+        ask = answer["ask"]
+        title = str(ask.get("title") or "A question")[:200]
+        if not chain.attended or not self.dialogs.can_answer(chain):
+            raise Denied(f"'{chain.caller}' needs your answer to \"{title}\" for {method}, and nobody was there to "
+                         f"give it{' (the work runs unattended)' if chain.unattended else ''}", "unattended")
+        try:                                       # a marker may be written by hand: checked again here
+            schema = values.declare(ask.get("schema"))
+        except (ValueError, TypeError, AttributeError) as e:
+            raise Failed(f"the question {title!r} cannot be asked: {e}", "invalid_argument") from None
+        approves = question and f"Answering also allows this, once: {question.title}" + \
+            (f" ({question.detail})" if question.detail else "")
+        asker = "The assistant" if "agent" in chain.links else \
+            "A script" if chain.caller.startswith("script:") else f"The plugin '{chain.caller}'"
+        told = f" {asker}, which asks, is not given {'it' if schema.get('writeOnly') else 'the hidden fields'}." \
+            if answer["to"] != chain.caller and values.has_secret(schema) else ""
+        body = "\n\n".join(filter(None, [str(ask.get("body") or "")[:MAX_BODY],
+                                         f"Your answer goes only to {answer['where']}.{told}", approves]))
+        value = self.dialogs.ask(Dialog(title, body, schema, detail={"who": chain.caller, "chain": str(chain)}), chain)
+        chain.check()
+        if value is None:
+            raise Denied(f"you did not answer \"{title}\", so {method} was not made", "refused")
+        answer["value"] = value = values.expand(schema, value)
+        answer["secrets"] = [s for p in values.secret_parts(schema, value) for s in observers.strings(p) if s]
+        observers.ANSWERS.update(answer["secrets"])
+
+
+ORIGINS = {"bundled": "it comes with Second Brain", "installed": "an installed plugin",
+           "workspace": "written in the workspace, by the agent or you"}
+
+
+def _is_answer(value: Any) -> bool:
+    return isinstance(value, dict) and len(value) == 1 and isinstance(value.get(ANSWER), dict)
+
+
+def _answer_in(args: list, kwargs: dict) -> dict | None:
+    """The marker of the one answer a call waits for (dialog.answer), and where it sits: {"ask", "at"}, or None."""
+    found = [{"ask": v[ANSWER], "at": i} for i, v in enumerate(args) if _is_answer(v)]
+    found += [{"ask": v[ANSWER], "at": k} for k, v in kwargs.items() if _is_answer(v)]
+    if len(found) > 1:
+        raise Failed("a call takes one sdk.dialog.answer(...); make a call for each answer", "invalid_argument")
+    if any(_is_answer(x) for v in [*args, *kwargs.values()] for x in (v.values() if isinstance(v, dict) else
+                                                                       v if isinstance(v, list) else ())):
+        raise Failed("sdk.dialog.answer(...) is an argument of its own, never inside a list or dict: ask for the "
+                     "whole value (an object schema), or call a method that takes the one secret", "invalid_argument")
+    return found[0] if found else None
+
+
+def _destination(caller, method: str, fn, named: dict) -> tuple[str, str]:
+    """Who a built-in hands an answer to, and how the question says it: a setting is read by its owner alone."""
+    if method == "config.write" and isinstance(named.get("key"), str):
+        owner, _, short = named["key"].rpartition(".")
+        owner = owner or caller.name
+        if f"{owner}.{short}" not in values.SECRETS:
+            if named.get("value") == "(your secret)":
+                raise Denied(f"a secret typed for a call goes only into a setting declared writeOnly, which "
+                             f"{owner}.{short} is not: every plugin could read it", "never")
+            return owner, f"the setting {owner}.{short}"
+        return owner, f"the setting {owner}.{short}, which only " + \
+            ("Second Brain reads" if owner == "kernel" else f"the plugin '{owner}' reads")
+    return "kernel", f"Second Brain itself, to {getattr(fn, LABEL_MARK, '') or method}{_others(named)}"
+
+
+def _strictness(verdict: Verdict) -> int:
+    """Free 0, an approval 1, the person's alone 2, never 3: an answer may not make a call need more."""
+    return 0 if verdict is None else 3 if isinstance(verdict, security.Never) else 2 if verdict.person else 1
+
+
+def _shown(named: dict) -> dict:
+    """A call's arguments as policies, questions and observers see them: an answer's marker as "(your answer)"."""
+    return {k: ("(your secret)" if isinstance(s := v[ANSWER].get("schema"), dict) and values.has_secret(s) else
+                "(your answer)") if _is_answer(v) else v for k, v in named.items()}
+
+
+def _others(named: dict) -> str:
+    """The call's short plain arguments, as a question shows where an answer goes: " (key: notes.api_key)"."""
+    shown = [f"{k}: {str(v)[:80]}" for k, v in named.items() if v not in ("(your answer)", "(your secret)")
+             and isinstance(v, (str, int, float)) and not isinstance(v, bool)][:3]
+    return f" ({', '.join(shown)})" if shown else ""
+
+
+def _hidden(value: Any, answer: dict | None) -> Any:
+    """What a call returned, with the person's answer (dialog.answer) hidden in it: the asker never gets it."""
+    if not answer or not answer["secrets"]:
+        return value
+    exact = set(answer["secrets"])                 # a short secret: hidden where it stands alone
+    return _without(value, tuple(s for s in exact if len(s) >= observers.SHORTEST), exact)
+
+
+def _without(value: Any, secrets: tuple[str, ...], exact: set[str]) -> Any:
+    if isinstance(value, str):
+        return "(secret)" if value in exact else hide(value, secrets)
+    if isinstance(value, (list, tuple)):
+        return [_without(v, secrets, exact) for v in value]
+    if isinstance(value, dict):
+        return {_without(k, secrets, exact): _without(v, secrets, exact) for k, v in value.items()}
+    return value
 
 
 def _who_started(chain: Chain) -> str:

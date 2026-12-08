@@ -26,6 +26,12 @@ export function choices(schema) {
   return [];
 }
 
+// Whether any part of a question is a secret (writeOnly): all of it, or a field or the items within.
+export function hasSecret(schema) {
+  const parts = [schema.items, schema.additionalProperties, ...Object.values(schema.properties || {})];
+  return schema.writeOnly === true || parts.some((p) => p && typeof p === "object" && hasSecret(p));
+}
+
 export function field(schema, value, changed = () => {}) {
   if (choices(schema).length) return choice(schema, value, changed);
   switch (schema.type) {

@@ -221,6 +221,23 @@ refused). A front end that wants a limit imposes it itself. Nothing is
 remembered but the standing answers: the next call is judged, and perhaps
 asked, afresh. Timeouts along the chain pause while the person is answering.
 
+**An answer that approves.** A call with `sdk.dialog.answer(...)` among its
+arguments (docs/SDK.md, "Asking the person") waits for the person's answer.
+`Policy.check` judges it as any call: a standing deny or a never refuses it
+before anyone is asked, and a mode that says yes or no answers as usual.
+Where the verdict would put an approval to the person, the kernel puts the
+input question instead, with the approval's sentence added ("Answering also
+allows this, once: ..."). Answering is Allow once and closing is Deny once;
+no "always" is offered. A free call, or one the mode allowed, still asks the
+question, for the answer alone. Unattended work can ask neither. Policies
+and observers see the argument as `(your answer)`, or `(your secret)` when
+the question's schema marks any of it `writeOnly`. A built-in's rule then
+judges the call again with the typed value. If that would need more (free
+becomes an approval, an approval becomes the person's alone, anything
+becomes never), the call is refused: a typed path may not leave the
+workspace unasked. `config.write` takes a secret answer only into a
+`writeOnly` setting.
+
 ## 6. Approval modes
 
 An approval mode answers each request that needs approval in one of three

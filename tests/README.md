@@ -53,7 +53,9 @@ tree belongs in `plugins/`.
     methods only; a thread keeps the chain of the call that started it (one started in on_load or
     on_install is the plugin's own work, as a tick is). Terminal: only its holder.
 11. **Dialogs reach every answerer, and the first answer wins**; they wait until answered and are
-    cancelled when the app stops.
+    cancelled when the app stops. An answer asked with `sdk.dialog.answer` goes only into the call
+    that holds it, and its writeOnly parts never come back in that call's result; that one question is also
+    the call's approval.
 12. **Errors have one list.** Every code the kernel raises is in docs/SDK.md, "Error codes", and comes
     as the class and with the retryable the table gives it: `Denied` when a call may not happen,
     `Failed` when it could not be done.

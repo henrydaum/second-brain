@@ -190,6 +190,8 @@ def read(path: str | Path) -> Manifest:
             settings[key] = values.declare(spec)                                       # a schema: kernel/values.py
             if "default" not in spec:
                 raise ValueError("it needs a 'default'")
+            if values.has_secret(spec) and not spec.get("writeOnly"):
+                raise ValueError("a setting is secret as a whole: put 'writeOnly' on the setting itself")
         except ValueError as e:
             raise ManifestError(f"{at('settings')}: setting '{key}': {e}") from None
         if spec.get("writeOnly"):

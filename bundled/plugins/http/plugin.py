@@ -1103,7 +1103,7 @@ class Http(Plugin):
         except sdk.Failed as exc:
             sdk.log.info(f"http: the question {title!r} could not be asked: {exc}")
             return
-        shown = "(a secret)" if (schema or {}).get("writeOnly") and answer is not None else repr(answer)
+        shown = "(a secret)" if _has_secret(schema or {}) and answer is not None else repr(answer)
         sdk.log.info(f"http: the question {title!r} was answered {shown}")
 
     # --- the event stream -------------------------------------------------------------------------------
@@ -1256,7 +1256,7 @@ class Http(Plugin):
         if not isinstance(title, str) or not title.strip() or (schema is not None and not isinstance(schema, dict)):
             raise sdk.Failed("give a title, and maybe a body and a schema", "invalid_argument")
         answer = sdk.dialog.approve(title) if approve is True else sdk.dialog.ask(title, str(body or ""), schema)
-        secret = (schema or {}).get("writeOnly") is True and answer is not None
+        secret = _has_secret(schema or {}) and answer is not None
         return {"answer": "(a secret)" if secret else answer}
 
     @capability("http", kind="page")
@@ -1323,6 +1323,12 @@ class Http(Plugin):
         Its text may link with markdown, "[agent.api_key](/settings?key=agent.api_key)" (docs/HTTP.md section 10)."""
         self._emit(sdk, {**(event if isinstance(event, dict) else {"text": str(event)}), "type": "notice"})
         return None
+
+
+def _has_secret(schema):
+    """Whether any part of a question is writeOnly: all of it, or a field or the items within."""
+    parts = [schema.get("items"), schema.get("additionalProperties"), *(schema.get("properties") or {}).values()]
+    return schema.get("writeOnly") is True or any(_has_secret(p) for p in parts if isinstance(p, dict))
 
 
 def _bytes_of(name, got, args):

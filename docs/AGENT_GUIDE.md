@@ -615,6 +615,20 @@ plain text in `<data>/settings.json`, which plugins cannot read. Always give
 an API key, token or password `"writeOnly": True`: without it the value is
 still kept in settings.json, but every plugin can read it and nothing hides it.
 
+To get a credential from the person, never ask for it in the chat or with
+`sdk.dialog.ask`: the answer would reach you. Write `sdk.dialog.answer(...)`
+as the argument of the call that needs it, in run_python:
+
+```python
+sdk.config.write("weather.api_key", sdk.dialog.answer("Your weather service key", "From weather.example.com, Account, API keys."))
+```
+
+The person sees one question that says where the answer goes; answering it
+also approves the call. The value goes there and nowhere else, and you get
+back only `(secret)` in its place. A call takes one answer, as an argument
+of its own: for two secrets, make two calls. A setting takes one only if it
+is declared `writeOnly` (docs/SDK.md, "Asking the person").
+
 ## 9. Bigger plugins
 
 - **Helpers:** make the plugin a folder, `plugins/todo/plugin.py`, with

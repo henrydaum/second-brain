@@ -768,6 +768,7 @@ sdk.approvals.mode()                         # the person's choice; it outlasts 
 sdk.approvals.set_mode(name)                 # tightening is free (to lockdown; to ask, unless from lockdown); anything looser asks
 sdk.approvals.forget(key, entry)             # take back one standing answer ("proc.run", "git push"); only the person may allow it
 sdk.dialog.ask(title, body="", schema=None)  # ask the person; the answer, or None. See "Asking the person"
+sdk.dialog.answer(title, body="", schema=None)  # an argument the person types straight into the call that holds it
 sdk.dialog.approve(reason)                   # yes or no from the person: True / False; grants nothing
 sdk.dialog.check(dialog, answer)             # for a front end: "" if the answer fits, else what is wrong
 sdk.kinds.list(kind)                         # the running members of a kind: [{name, label, doc, params, schema, ...}]
@@ -1355,7 +1356,58 @@ if sdk.dialog.approve("Email the summary to Ann?"):
 Ask for an API key, a token or a password with `"writeOnly": True`: a front end
 that can hides it while it is typed, and no observer ever sees it
 ("Observing"). Store it in a setting declared `writeOnly`; don't log it or
-return it.
+return it. A question may mark just some fields secret, as a sign-in's
+password: `{"type": "object", "properties": {"user": {"type": "string"},
+"password": {"type": "string", "writeOnly": True}}}`. Only those are hidden.
+(A setting is a secret as a whole, or not at all.)
+
+When the answer is only needed by one call (a key for a setting, a sign-in
+for a site), don't take it at all: write `sdk.dialog.answer(...)` as that
+call's argument.
+
+```python
+sdk.config.write("openai_compat.secret_openai_key", sdk.dialog.answer("Your OpenAI API key"))
+sdk.site.sign_in(sdk.dialog.answer("Sign in to the library", schema={"type": "object", "properties": {
+    "user": {"type": "string"}, "password": {"type": "string", "writeOnly": True}}}))   # any plugin's method
+```
+
+`sdk.dialog.answer(title, body="", schema=None)` takes `dialog.ask`'s
+arguments but asks nothing itself: it returns a marker, and the call that
+holds it asks. The person sees one question that says where the answer
+goes ("Your answer goes only to the plugin 'site' (an installed plugin), to
+site.sign_in. A script, which asks, is not given the hidden fields."). If
+the call needs their approval too, answering it gives that approval, once:
+one question, not two (KI-161 has one rare exception). The kernel puts the
+answer in the marker's place and nowhere else; the asker gets only what the
+call returns.
+
+The schema says what is secret, as for `dialog.ask`. With no schema,
+`config.write` asks for its setting as the setting is declared (its type,
+choices and description, and secret if the setting is `writeOnly`), and
+every other call for one secret line of text. The secret parts are hidden as they are
+typed, in the log and from observers. In the call's result they come back
+as `(secret)`: wherever one stands alone, and inside longer text when it has
+8 characters or more. A stream's items are not hidden (KI-160). Policies and
+observers see the argument as `(your secret)` when any part of it is
+secret, otherwise as `(your answer)`.
+
+Some calls are refused:
+- a call with more than one marker, or with a marker inside a list or dict
+  (`invalid_argument`);
+- `scripts.*`, which hand back whatever the script returns
+  (`invalid_argument`);
+- `config.write` of a secret into a setting that isn't `writeOnly`, which
+  every plugin could read (`never`, before anyone is asked);
+- a call that is never allowed (`never`, before anyone is asked);
+- a built-in call that would need more with the typed value than with
+  the placeholder, for example a typed path outside the workspace
+  (`refused`, after the answer);
+- a question the person closed (`refused`);
+- work that runs unattended, which can't ask (`unattended`).
+
+Give a schema that fits the argument: a value that fails the call's own
+check means asking again. (`config.write` needs none: a setting that does not
+exist is refused before anyone is asked.)
 
 A question's schema is declared as a setting's is ("Settings and secrets"),
 so it looks like the setting it fills. A `file` or `folder` answer is an absolute

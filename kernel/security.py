@@ -356,7 +356,7 @@ class Policy:
         return name if owner and owner == settings.get(MODE_FROM) else "ask"
 
     def check(self, chain: Chain, who: str, call: str, verdict: Verdict, args: dict | None = None,
-              caller: dict | None = None, key: str | None = None, label: str = "") -> str | None:
+              caller: dict | None = None, key: str | None = None, label: str = "", answering=None) -> str | None:
         """Return if the call may go ahead, saying how ("standing", "mode", "person"; None: it was
         free); raise Denied if not. 'label' is what
         the call does in plain words, shown to the person instead of its name. 'caller' is what
@@ -367,7 +367,8 @@ class Policy:
         In order: free and never; the person's standing "always deny"; the
         person's standing "always allow" (it outranks every mode and every
         plugin); then the person's mode answers — yes, no, or ask the person,
-        which unattended work (Chain.unattended) is refused instead."""
+        which unattended work (Chain.unattended) is refused instead. 'answering': the call waits for an
+        answer of the person's (dialog.answer); asking them for it is the approval, one question, not two."""
         if verdict is FREE:
             return
         if isinstance(verdict, Never):
@@ -396,6 +397,9 @@ class Policy:
         question = self._question(who, call, verdict, args, caller, chain, mode, key, covers, label)
         if not verdict.person and self._mode_allows(question, who, call):
             return "mode"
+        if answering is not None:              # raises if they closed it: never allowed without their answer
+            answering(question)
+            return "person"
         answer = self._ask_person(chain, question, who, call, verdict)
         self._record(answer, question, who, call)
         return "person"

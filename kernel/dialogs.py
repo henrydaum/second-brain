@@ -151,7 +151,7 @@ class Dialogs:
                 value = box.call(method, [dialog.data()], chain=Chain("kernel"))
             if value is not None and not dialog.fits(value):     # a wrong answer that got through: declined
                 logger.warning("dialog %s: %s answered %s, which does not fit a %s question; taken as declined",
-                               dialog.id, label, "(a secret)" if dialog.schema.get("writeOnly") else repr(value),
+                               dialog.id, label, "(a secret)" if values.has_secret(dialog.schema) else repr(value),
                                dialog.schema["type"])
                 value = None
         except Exception as e:  # noqa: BLE001 — it could not ask the person; the others still may

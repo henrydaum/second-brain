@@ -7,7 +7,7 @@ import * as api from "./api.js";
 import * as events from "./events.js";
 import * as keep from "./keep.js";
 import { h } from "./dom.js";
-import { field, usePicker } from "/kit/v1/form.js";
+import { field, hasSecret, usePicker } from "/kit/v1/form.js";
 import { pick } from "./picker.js";
 import { toast } from "./notices.js";
 
@@ -94,7 +94,7 @@ function build(dialog) {
       h("button", { type: "button", onclick: () => send({ answer: true }) }, "Yes"),
       h("button", { type: "button", class: "sb-secondary", onclick: () => send({ answer: false }) }, "No"));
   } else {
-    const secret = schema.writeOnly === true;
+    const secret = hasSecret(schema);              // no draft is kept of a question with a secret in it
     const draft = secret ? undefined : keep.get(draftKey(dialog));
     let f = null;
     f = field(schema, draft !== undefined ? draft : schema.default, () => {
