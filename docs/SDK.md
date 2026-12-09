@@ -350,6 +350,8 @@ again to follow one. **Downloads**: `to_file=path` streams the reply to disk
 content_type, final_url, ...}`; redirects within the same host are followed.
 Credentials: put your own secret setting's value in a header, the query or
 the body. `headers` may not set Host, Content-Length or Transfer-Encoding.
+A request says `User-Agent: SecondBrain/1.0` unless `headers` names
+another (Cloudflare refuses Python's own).
 
 **Waiting**: `timeout=` is the seconds to wait for the reply, and between
 reads: 30 unless you say, at most 600. **Streaming**: `stream=True` answers a

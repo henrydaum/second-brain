@@ -125,7 +125,7 @@ class Net:
             raise Failed(f"to_file {str(dest)!r} is a folder; name the file to create", "invalid_argument")
 
         shown = _with_params(url, params)
-        headers = {str(k): str(v) for k, v in (headers or {}).items()}
+        headers = {"User-Agent": "SecondBrain/1.0", **{str(k): str(v) for k, v in (headers or {}).items()}}   # Cloudflare refuses Python's
         if json is not None:
             try:
                 body = jsonlib.dumps(json)
