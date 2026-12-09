@@ -60,7 +60,8 @@ class OpenaiCompat(Plugin):
         return bool(key) and bool(sdk.config.read(key))     # an unset secret reads as empty
 
     def _headers(self, sdk, preset):
-        headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
+        headers = {"Content-Type": "application/json", "Accept": "text/event-stream",
+                   "User-Agent": "SecondBrain/1.0"}        # a name of our own: Cloudflare refuses Python's default
         if self._has_key(sdk, preset):
             headers["Authorization"] = f"Bearer {sdk.config.read(preset['key_setting'])}"
         return headers
