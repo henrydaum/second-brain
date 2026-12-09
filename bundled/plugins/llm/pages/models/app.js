@@ -1,6 +1,6 @@
 // The Models page, at /llm/models: the model profiles the agent's chats choose from (one is the default), and the
 // API keys that reach the providers. Adding or editing a profile opens a form in place: the provider (its key, when
-// it needs one and has none), the model (from the provider's list, or typed), a name, and a few parameters.
+// it takes one and has none: a custom server's is optional), the model (from the provider's list, or typed), a name, and a few parameters.
 // A key is sent once and never shown again; the page only learns whether one is stored.
 
 import {
@@ -41,7 +41,7 @@ function App() {
         : html`<${Empty} title="No models yet">Add one to start chatting.<//>`}
     <//>
     <${Section} title="Keys">
-      <${List}>${providers.filter((p) => p.needs_key).map((p) => html`<${KeyRow} key=${where(p)} provider=${p} saved=${got.reload} />`)}<//>
+      <${List}>${providers.filter((p) => p.takes_key).map((p) => html`<${KeyRow} key=${where(p)} provider=${p} saved=${got.reload} />`)}<//>
     <//>
   <//>`;
 }
@@ -59,7 +59,7 @@ function summary(params) {
 // One provider's key: set or not, and a field to set or replace it.
 function KeyRow({ provider, saved }) {
   const [open, setOpen] = useState(false);
-  return html`<${Row} title=${provider.label} meta=${provider.key ? "set" : "not set"}
+  return html`<${Row} title=${provider.label} meta=${provider.key ? "set" : provider.needs_key ? "not set" : "not set (optional)"}
       actions=${open ? null : html`<${Button} variant="secondary" size="sm" onClick=${() => setOpen(true)}>${provider.key ? "Replace" : "Set"}<//>`}>
     ${open ? html`<${KeyForm} provider=${provider} done=${() => { setOpen(false); saved(); }} />` : null}
   <//>`;
@@ -118,11 +118,12 @@ function ProfileForm({ profile, providers: offered, first, done }) {
   }, [at, chosen && chosen.key]);
 
   const needsKey = chosen && chosen.needs_key && !chosen.key;
+  const asksKey = chosen && chosen.takes_key && !chosen.key;     // needed, or optional (a custom server's)
   const save = async () => {
     setBusy(true);
     setProblem("");
     try {
-      if (needsKey && key.trim()) await sb.call("key", { backend: chosen.backend, provider: chosen.provider, key });
+      if (asksKey && key.trim()) await sb.call("key", { backend: chosen.backend, provider: chosen.provider, key });
       const out = { ...params };                          // what the form does not show is kept as it was
       for (const k of ["temperature", "reasoning_effort", "context"]) delete out[k];
       if (temperature !== "") out.temperature = Number(temperature);
@@ -143,7 +144,8 @@ function ProfileForm({ profile, providers: offered, first, done }) {
       <${Select} value=${at} onChange=${(e) => setAt(e.currentTarget.value)}
         options=${providers.map((p) => ({ value: where(p), label: p.needs_key && !p.key ? `${p.label} (no key yet)` : p.label }))} />
     <//>
-    ${needsKey ? html`<${Field} label=${`${chosen.label} API key`} hint="Stored as a secret: it is never shown again.">
+    ${asksKey ? html`<${Field} label=${`${chosen.label} API key${needsKey ? "" : " (optional)"}`}
+        hint=${needsKey ? "Stored as a secret: it is never shown again." : "Only if the server asks for one. Stored as a secret: it is never shown again."}>
         <input type="password" autocomplete="off" value=${key} onInput=${(e) => setKey(e.currentTarget.value)} />
       <//>` : null}
     <div class="two">

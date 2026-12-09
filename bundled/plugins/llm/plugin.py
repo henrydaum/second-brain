@@ -95,7 +95,8 @@ class Llm(Plugin):
                 "each where the provider takes it, or say in the text that it is not shown. Errors are sdk.Failed with code "
                 "auth, rate_limited, context_limit, bad_request, unreachable, timeout or unavailable. "
                 "models() lists [{id, context, provider?}]. providers() lists the providers it reaches "
-                "[{provider, label, base_url, needs_key, key}] (key: whether one is stored, never the key); "
+                "[{provider, label, base_url, needs_key, takes_key?, key}] (takes_key: it can use a key it does not "
+                "need; key: whether one is stored, never the key); "
                 "set_key(provider, key) stores one."
             ),
             "methods": {"chat": ["request"], "models": [], "providers": [], "set_key": ["provider", "key"]},
@@ -504,8 +505,9 @@ class Llm(Plugin):
     @capability("llm", kind="page")
     def overview(self, sdk) -> dict:
         """What the Models page shows: {profiles: [{name, backend, provider, label, model, base_url, params, default}],
-        providers: [{backend, provider, label, base_url, needs_key, key}]}: label is the provider's name as people
-        read it; key says whether one is stored (never what it is)."""
+        providers: [{backend, provider, label, base_url, needs_key, takes_key, key}]}: label is the provider's name as
+        people read it; takes_key says a key can be stored (always, when one is needed); key says whether one is
+        (never what it is)."""
         providers = []
         for member in sdk.kinds.list("llm_backend"):
             if member["method"] != "providers":
@@ -517,7 +519,8 @@ class Llm(Plugin):
                 continue
             providers += [{"backend": member["capability"], "provider": str(r.get("provider") or ""),
                            "label": str(r.get("label") or r.get("provider") or ""), "base_url": str(r.get("base_url") or ""),
-                           "needs_key": bool(r.get("needs_key")), "key": bool(r.get("key"))}
+                           "needs_key": bool(r.get("needs_key")),
+                           "takes_key": bool(r.get("needs_key") or r.get("takes_key")), "key": bool(r.get("key"))}
                           for r in rows if isinstance(r, dict)]
         labels = {(p["backend"], p["provider"]): p["label"] for p in providers}
         profiles = [{"name": name, **p, "label": labels.get((p["backend"], p["provider"] or p["backend"]))

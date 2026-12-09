@@ -192,11 +192,13 @@ class OpenaiCompat(Plugin):
         """The provider presets this backend knows, and whether each one's key is set.
 
         Returns:
-            [{"provider", "label", "base_url", "needs_key": bool, "key": bool}] in the presets' order;
-            "key" says whether a key is stored, never what it is.
+            [{"provider", "label", "base_url", "needs_key": bool, "takes_key": bool, "key": bool}] in the
+            presets' order; takes_key says a key can be stored (the custom server's is optional), "key"
+            whether one is, never what it is.
         """
         return [{"provider": name, "label": p["label"], "base_url": p["base_url"],
-                 "needs_key": bool(p["key_setting"]) and name != "custom", "key": self._has_key(sdk, p)}
+                 "needs_key": bool(p["key_setting"]) and name != "custom", "takes_key": bool(p["key_setting"]),
+                 "key": self._has_key(sdk, p)}
                 for name, p in PRESETS.items()]
 
     @capability("openai_compat", label="say which API keys are set")
