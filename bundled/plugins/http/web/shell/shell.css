@@ -311,6 +311,12 @@ a.home-page:active .home-page-plugin, a.home-page[data-opening] .home-page-plugi
 .home-tile > .home-page { flex: 1; padding-right: 2.5rem; }
 .home-star { position: absolute; top: 0.25rem; right: 0.25rem; width: 2rem; height: 2rem; min-height: 0; padding: 0; font-size: 1rem; }
 .home-star[aria-pressed="true"] { color: var(--sb-fg); }
+a.home-page:active + .home-star, a.home-page[data-opening] + .home-star { color: var(--sb-bg); }   /* on the inverted tile */
+/* With a mouse, a page's star shows only under the pointer (or the keyboard) until it is starred: not a field of
+   stars. A finger has no hover, so on a phone they all show. */
+@media (hover: hover) {
+  .home-tile:not(:hover) .home-star[aria-pressed="false"]:not(:focus-visible) { visibility: hidden; }
+}
 .home-controls .sb-row-main { cursor: default; }
 .home-controls .sb-row + .sb-row { margin-top: 0; border-top: var(--sb-hairline) solid var(--sb-divider); border-radius: 0; }   /* which buttons are whose */
 .home-more { display: block; width: fit-content; margin-top: 0.25rem; }   /* a link on a line of its own, under a row's words */

@@ -18,6 +18,7 @@ export function start(render, ahead) {
   if (ahead) readAhead = ahead;
   draw = (path) => {
     drawn = location.pathname + location.search;
+    for (const link of document.querySelectorAll("[data-opening]")) link.removeAttribute("data-opening");
     keep.set("place", location.pathname + location.search + location.hash);
     render(path);
   };
@@ -97,10 +98,11 @@ function press(event) {
   open(to);
 }
 
-// The link stays marked (data-opening) until it is drawn over: the place it was pressed shows what is coming.
+// The link stays marked (data-opening) until it is drawn over: the place it was pressed shows what is coming. The
+// next address drawn takes the mark off (Home stays drawn under the pages, and is seen again as it was left).
 function open(to) {
-  to.link.setAttribute("data-opening", "");
   go(to.path);
+  to.link.setAttribute("data-opening", "");
 }
 
 // The pointer resting on a link a moment: its page is read ahead, so the click finds it read.
