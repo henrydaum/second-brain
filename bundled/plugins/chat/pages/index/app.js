@@ -59,9 +59,8 @@ function App() {
   useEffect(() => { sb.call("chats").then(setChats, () => {}); }, [tick]);
 
   const mainId = chats && chats.main ? chats.main.conversation : "";
-  const id = chosen || mainId;
+  const id = chosen;                                       // "" is the main chat to every method: nothing to wait for
   useEffect(() => {
-    if (!id) return;
     sb.call("tasks", { conversation: id, done: doneCount }).then(setTaskList, () => setTaskList({ tasks: [], done: 0 }));
   }, [id, tick, doneCount]);
   useEffect(() => { setFiles([]); setDoneCount(DONE); }, [id]);
@@ -108,12 +107,11 @@ function App() {
   return html`<div style=${columns} class=${`chat-app${dragging ? " dragging" : ""}${leftSheet || !left ? " left-shut" : ""}${rightSheet || !right ? " right-shut" : ""}`}>
     <${Toggle} side="left" shown=${leftShown} show=${showLeft} />
     ${panel("left", leftSheet, leftShown, html`<${LeftPanel} chats=${chats} current=${id} go=${goChat} />`)}
-    ${id ? html`<${Centre} key=${id} id=${id} main=${id === mainId} tasks=${tasks} onTask=${openTask}
-        gone=${() => goChat("")} setFiles=${setFiles} />`
-      : html`<section class="centre"></section>`}
-    ${panel("right", rightSheet, rightShown, id ? html`<${RightPanel} tab=${tab} setTab=${setTab}
+    <${Centre} key=${id} id=${id} main=${!id || id === mainId} tasks=${tasks} onTask=${openTask}
+      gone=${() => goChat("")} setFiles=${setFiles} />
+    ${panel("right", rightSheet, rightShown, html`<${RightPanel} tab=${tab} setTab=${setTab}
         task=${task} openTask=${openTask} closeTask=${closeTask} openChat=${(c) => go(address(c, ""))} tasks=${taskList} more=${() => setDoneCount((n) => n + DONE)} chat=${id} files=${files}
-        tick=${tick} />` : null)}
+        tick=${tick} />`)}
     ${sheet ? html`<div class="scrim" onClick=${() => setSheet("")}></div>` : null}
     <${Toggle} side="right" shown=${rightShown} show=${showRight} count=${tasks.filter((t) => t.state === "running").length} />
   </div>`;
@@ -216,7 +214,7 @@ function Centre({ id, main, tasks, onTask, gone, setFiles }) {
       <div class="dock">
         <${Latest} end=${end} />
         <${Composer} conversation=${id} running=${data && data.running} waiting=${conv.sent} compacting=${conv.compacting} autofocus
-          onSent=${() => { end.sent(); conv.setSent(true); }} />
+          onSend=${(text, attachments) => { end.sent(); return conv.say(text, attachments); }} />
       </div>
     </div>
   </section>`;

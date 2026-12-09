@@ -7,6 +7,10 @@ const KEY = "sb.token";
 const RETRIES = [500, 1500, 4000];    // ms to wait before each new try, when Second Brain could not be reached
 let unauthorized = () => {};
 
+// What the shell's files were when this tab loaded: the server writes it into the shell's HTML (and says what they
+// are now in every "hello"; main.js compares).
+export const web = (document.querySelector('meta[name="sb-web"]') || {}).content || "";
+
 export class CallError extends Error {
   constructor(message, code, status) {
     super(message);
@@ -90,7 +94,9 @@ export const health = () => request("/api/health");
 export const snapshot = () => request("/api/snapshot");
 export const answer = (id, body) => request(`/api/dialogs/${encodeURIComponent(id)}`, body);
 export const pages = () => request("/api/pages");
-export const frameKey = (plugin, page) => request("/api/frames", { plugin, page });
+// A page, ready to open in one request: {key (to its files), base (its folder's address), stamp, title, html (its
+// index.html), modules (its own module scripts, found from index.html by their imports: fetched at once)}.
+export const openPage = (plugin, page) => request("/api/frames", { plugin, page });
 export const pageStamp = (plugin, page) => request(`/api/pages/${encodeURIComponent(plugin)}/${encodeURIComponent(page)}`);
 
 // A page's stream (sb.stream): open it on this browser's event connection, leave it, or claim them all on a new one.

@@ -8,25 +8,44 @@ import { useConversation, Messages, Composer, Latest, useEnd, usePrefs, stateWor
 
 // --- the left panel: chats ---------------------------------------------------------------------------------
 
-export function LeftPanel({ chats, current, go }) {
+// A rename or a delete shows at once (made): until the list read again has it, or put back if it failed.
+export function LeftPanel({ chats: read, current, go }) {
   const [editing, setEditing] = useState("");                  // the chat being renamed
   const [deleting, setDeleting] = useState("");                // the chat asked about
   const [problem, setProblem] = useState("");
+  const [made, setMade] = useState({ titles: {}, gone: [] });  // renames and deletes the list does not have yet
+  useEffect(() => {                                            // the list has them now
+    if (!read) return;
+    setMade((m) => ({ titles: Object.fromEntries(Object.entries(m.titles).filter(([c, t]) => read.chats.some((x) => x.conversation === c && x.title !== t))),
+      gone: m.gone.filter((c) => read.chats.some((x) => x.conversation === c)) }));
+  }, [read]);
+  const chats = read && { ...read, chats: read.chats.filter((c) => !made.gone.includes(c.conversation))
+    .map((c) => (made.titles[c.conversation] ? { ...c, title: made.titles[c.conversation] } : c)) };
   const fresh = async () => {
     try { go(await sb.call("new_chat")); } catch (e) { setProblem(e.message); }
   };
   const rename = async (c, title) => {
     setEditing("");
     if (title.trim() && title.trim() !== c.title) {
-      try { await sb.call("rename", { conversation: c.conversation, title }); } catch (e) { setProblem(e.message); }
+      setMade((m) => ({ ...m, titles: { ...m.titles, [c.conversation]: title.trim() } }));
+      try {
+        await sb.call("rename", { conversation: c.conversation, title: title.trim() });
+      } catch (e) {
+        setMade((m) => { const titles = { ...m.titles }; delete titles[c.conversation]; return { ...m, titles }; });
+        setProblem(e.message);
+      }
     }
   };
   const remove = async (c) => {
     setDeleting("");
+    setMade((m) => ({ ...m, gone: [...m.gone, c.conversation] }));
+    if (current === c.conversation) go("");
     try {
       await sb.call("delete", { conversation: c.conversation });
-      if (current === c.conversation) go("");
-    } catch (e) { setProblem(e.message); }
+    } catch (e) {
+      setMade((m) => ({ ...m, gone: m.gone.filter((x) => x !== c.conversation) }));
+      setProblem(e.message);
+    }
   };
   const main = chats && chats.main;
   return html`<div class="panel-body">
@@ -217,7 +236,8 @@ function TaskView({ id, back, openChat, tick }) {
     </div>
     <div class="task-composer" data-look="round">
       <${Latest} end=${end} />
-      <${Composer} conversation=${id} running=${data && data.running} waiting=${conv.sent} compacting=${conv.compacting} small onSent=${() => { end.sent(); conv.setSent(true); }} />
+      <${Composer} conversation=${id} running=${data && data.running} waiting=${conv.sent} compacting=${conv.compacting} small
+        onSend=${(text, attachments) => { end.sent(); return conv.say(text, attachments); }} />
     </div>
   </div>`;
 }

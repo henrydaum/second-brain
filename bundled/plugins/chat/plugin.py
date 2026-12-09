@@ -3,7 +3,8 @@
 /chat is the main chat and /chat?c=<id> any chat. The page (pages/index) reads and acts through this plugin's
 members of the kind "page", which pass on to the agent (say, stop), the conversations, and, when they run,
 subagents (tasks), file_tracker (the files a chat touched), llm (the model picker), approvals (the mode picker),
-timekeeper (scheduled jobs) and viewer (a file the agent shows in its answer, drawn by the kit's file.js). What a chat shows is worked out from its nodes in view.py.
+timekeeper (scheduled jobs) and viewer (a file the agent shows in its answer, drawn by the kit's file.js). What a chat shows is worked out from its nodes in view.py. Every member that
+takes a conversation takes "" for the main chat, so the page opens it without first asking which chat that is.
 
 Its settings are the person's taste in small things the page does (prefs): where the chat scrolls when they
 send, which key sends, and whether the agent's tool calls show as lines in its answers (tool_call reads one in
@@ -199,11 +200,12 @@ class Chat(Plugin):
                 "files": files, "task": task}
 
     @capability("chat", kind="page", shared=True)
-    def follow(self, sdk, conversation: str):
+    def follow(self, sdk, conversation: str = ""):
         """What happens in a chat as it happens, for its page: {type: "ready"} first; then "changed" (a node landed,
         or the chat moved back or forward: read again), "text" and "reasoning" {delta} as the model writes,
         "tool" {label} when a tool starts (the transcript's calling says which still run), "done" when a turn
         ends, "compacting" {on} when its older part starts and stops being summarized."""
+        conversation = conversation or sdk.agent.main()
         yield {"type": "ready"}
         labels = None
         for item in sdk.conversations.follow(conversation):
@@ -222,21 +224,23 @@ class Chat(Plugin):
                 yield {"type": "compacting", "on": bool(item.get("on"))}
 
     @capability("chat", kind="page")
-    def tasks(self, sdk, conversation: str, done: int = 20) -> dict:
+    def tasks(self, sdk, conversation: str = "", done: int = 20) -> dict:
         """The tasks a chat started (subagents.tasks), less a schedule's runs, which the jobs list: {tasks, done}:
         tasks are every one not done (stopped) and the newest 'done' of those done, oldest first; done is how
         many are done in all. No tasks without the subagents plugin."""
+        conversation = conversation or sdk.agent.main()
         found = self._tasks(sdk, conversation, scheduled=False)
         finished = [t for t in found if t["state"] == "stopped"]
         shown = {t["task"] for t in finished[-max(0, int(done)):]} if int(done) > 0 else set()
         return {"tasks": [t for t in found if t["state"] != "stopped" or t["task"] in shown], "done": len(finished)}
 
     @capability("chat", kind="page")
-    def files(self, sdk, conversation: str, count: int = 25) -> dict:
+    def files(self, sdk, conversation: str = "", count: int = 25) -> dict:
         """A chat's files for the Files tab, newest first: {files, more}: files are the 'count' touched last
         (0 for all; not the ones a message only named), each file_tracker.list's entry with name, folder and where (the folder inside the
         workspace, "" for its top, or the whole folder outside it); more is how many older ones were left out.
         Nothing without the file_tracker plugin."""
+        conversation = conversation or sdk.agent.main()
         found = sorted(self._files(sdk, conversation), key=lambda f: f["at"], reverse=True)
         count = int(count)
         shown = found[:count] if count > 0 else found
@@ -246,17 +250,19 @@ class Chat(Plugin):
     def models(self, sdk, conversation: str = "") -> dict:
         """The model profiles to choose from, and the chat's: {profiles: [{name, model, default}], chosen}: chosen is
         "" for the default."""
+        conversation = conversation or sdk.agent.main()
         found = sdk.llm.profiles()
-        chosen = str(sdk.conversations.info(conversation)["meta"].get("profile") or "") if conversation else ""
+        chosen = str(sdk.conversations.info(conversation)["meta"].get("profile") or "")
         return {"profiles": [{"name": n, "model": p.get("model") or "", "default": bool(p.get("default"))}
                              for n, p in found.items()], "chosen": chosen if chosen in found else ""}
 
     @capability("chat", kind="page")
-    def tokens(self, sdk, conversation: str) -> dict:
+    def tokens(self, sdk, conversation: str = "") -> dict:
         """How full a chat is, for the model menu: {used: its latest model call's input and output since its
         latest compaction (0 when there was none), limit: the most the model it is set to use reads (0 when not
         known), compacted: it was compacted and no call has come since}. Read from the chat's own path, so an
         undo that takes a compaction back brings the count back too."""
+        conversation = conversation or sdk.agent.main()
         used, compacted = 0, False
         for node in reversed(sdk.conversations.tail(conversation, 200)["nodes"]):
             if node["kind"] == "Compacted":
@@ -274,8 +280,9 @@ class Chat(Plugin):
         return {"used": used, "limit": int(limit or 0), "compacted": compacted}
 
     @capability("chat", kind="page")
-    def compact(self, sdk, conversation: str) -> dict:
+    def compact(self, sdk, conversation: str = "") -> dict:
         """Summarize the older part of a chat now (agent.compact): {compacted}, False when there was too little."""
+        conversation = conversation or sdk.agent.main()
         return {"compacted": bool(sdk.agent.compact(conversation)["compacted"])}
 
     @capability("chat", kind="page")
@@ -290,6 +297,7 @@ class Chat(Plugin):
         """One tool call in full, for its line in the chat: {name, label, args, result, error} (result and error
         None while it runs; each cut at TOOL_SHOWN characters). called and answered: its nodes, as the transcript's
         part names them."""
+        conversation = conversation or sdk.agent.main()
         nodes = sdk.conversations.read(conversation, until=answered or called, folded=False)
         found = {n["id"]: n for n in nodes[-READ_PAGE:]} if nodes else {}
         if called not in found:
@@ -321,6 +329,7 @@ class Chat(Plugin):
     def send(self, sdk, conversation: str, text: str, attachments: list | None = None) -> dict:
         """The person says something in a chat, with files attach() put in the workspace; the agent answers it
         (agent.say). Said while a turn runs, that turn takes it in."""
+        conversation = conversation or sdk.agent.main()
         node = sdk.agent.say(conversation, text, attachments)
         return {"id": node["id"]}
 
@@ -368,9 +377,10 @@ class Chat(Plugin):
         return {"path": sdk.fs.stat(path)["path"]}
 
     @capability("chat", kind="page")
-    def halt(self, sdk, conversation: str) -> bool:
+    def halt(self, sdk, conversation: str = "") -> bool:
         """Stop the turn running in a chat (agent.stop); a message sets it going again. A task stopped so is closed
         (subagents.end): nothing goes back to the chat that started it."""
+        conversation = conversation or sdk.agent.main()
         if sdk.conversations.info(conversation)["meta"].get("kind") == "task":
             sdk.subagents.end(conversation)
             return True
@@ -384,6 +394,7 @@ class Chat(Plugin):
     @capability("chat", kind="page")
     def rename(self, sdk, conversation: str, title: str) -> None:
         """Name a chat."""
+        conversation = conversation or sdk.agent.main()
         if not isinstance(title, str) or not title.strip():
             raise sdk.Failed("give the chat a name", "invalid_argument")
         sdk.conversations.title(conversation, title)
@@ -408,20 +419,23 @@ class Chat(Plugin):
     @capability("chat", kind="page")
     def choose_model(self, sdk, conversation: str, profile: str = "") -> None:
         """The model profile a chat's turns use from now on; "" for the default."""
+        conversation = conversation or sdk.agent.main()
         if profile and profile not in sdk.llm.profiles():
             raise sdk.Failed(f"no model profile {profile!r}", "not_found")
         sdk.conversations.set(conversation, "profile", profile or None)
 
     @capability("chat", kind="page")
-    def draft(self, sdk, conversation: str) -> dict:
+    def draft(self, sdk, conversation: str = "") -> dict:
         """The text left in a chat's box, from whichever device wrote it last: {text, at}, at being when it was kept
         (the server's clock, so devices whose clocks differ agree); {"text": "", "at": 0} for none."""
+        conversation = conversation or sdk.agent.main()
         rows = sdk.db.query("SELECT text, at FROM chat_drafts WHERE conversation = ?", params=[conversation], max_rows=1)
         return {"text": rows[0]["text"], "at": rows[0]["at"]} if rows else {"text": "", "at": 0}
 
     @capability("chat", kind="page")
     def keep_draft(self, sdk, conversation: str, text: str = "") -> dict:
         """Keep the text in a chat's box, for every device ("" once it is sent or cleared): {at}, when it was kept."""
+        conversation = conversation or sdk.agent.main()
         at = time.time()
         sdk.db.write("INSERT INTO chat_drafts (conversation, text, at) VALUES (?, ?, ?) ON CONFLICT (conversation) "
                      "DO UPDATE SET text = excluded.text, at = excluded.at", params=[conversation, str(text)[:DRAFT_MOST], at])

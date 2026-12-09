@@ -40,18 +40,17 @@ function offerReload() {
   notices.note("Second Brain's web app was updated.", { reload: true });
 }
 
-// The server says what the shell's files are (in every "hello") and when they change ("web_changed"): this tab has
-// them fetched into the device's copy at once, and offers a reload when one differs (above). Without a service
-// worker a reload fetches them anyway.
-let web = "";
+// The server says what the shell's files are now (in every "hello") and when they change ("web_changed"); this tab
+// was drawn from what they were when it loaded (api.web, from the device's copy if the service worker has one).
+// When they differ the worker fetches them all into a new copy, and the tab offers a reload once it has (above).
+// Without a service worker a reload fetches them anyway.
+let asked = "";
 function webIs(stamp) {
-  if (!stamp || stamp === web) return;
-  const first = !web;
-  web = stamp;
-  if (first) return;                  // what the server had when this tab connected: the load itself checked that
+  if (!stamp || !api.web || stamp === api.web || stamp === asked) return;
+  asked = stamp;
   const worker = navigator.serviceWorker && navigator.serviceWorker.controller;
   if (worker) {
-    worker.postMessage({ type: "sb/refresh" });
+    worker.postMessage({ type: "sb/refresh", web: stamp });
     navigator.serviceWorker.getRegistration().then((r) => r && r.update()).catch(() => {});
   } else {
     offerReload();
@@ -64,7 +63,7 @@ events.on("web_changed", (event) => webIs(event.web));
 // else is not found.
 function render(path) {
   const page = pageAt(path);
-  if (page) return frames.show(app, ...page, location.search);
+  if (page) return frames.show(...page, location.search);
   frames.close();
   if (path === "/") {
     crumbs([{ label: "Home" }]);
@@ -104,6 +103,7 @@ function begin() {
     router.start(render, ahead);
   } else {
     events.connect();
+    app.replaceChildren();              // the token form goes
     render(location.pathname);
   }
 }
@@ -117,6 +117,8 @@ function askToken(message) {
   const input = h("input", { type: "password", autocomplete: "current-password", "aria-label": "Token" });
   const problem = h("p", { class: "sb-problem", role: "alert" }, message);
   asking = { problem };
+  frames.close();
+  crumbs([{ label: "Home" }]);
   app.replaceChildren(h("form", {
     class: "token", onsubmit: async (event) => {
       event.preventDefault();
@@ -151,6 +153,4 @@ events.on("pages", refresh);
 events.on("snapshot", refresh);          // after a reconnect, whatever was missed
 addEventListener("focus", refresh);       // back from another window: an edit made there is not heard
 
-api.health().then(begin, (error) => {
-  if (error.status !== 401) begin();      // unreachable: draw anyway, from the cache, and keep trying
-});
+begin();                                 // at once: a 401 from any call brings up the token form instead

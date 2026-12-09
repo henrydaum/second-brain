@@ -222,6 +222,8 @@ button.sb-row-main:active:not(:disabled) { scale: none; }
 .sb-empty-title { margin: 0 0 0.25rem; color: var(--sb-fg); font-weight: 500; }
 .sb-empty > div { margin-top: 1rem; }
 
+/* A spinner is unseen for its first 300 ms: what is quick never flickers one, and what is slow shows it with no
+   minimum time. */
 .sb-spinner {
   display: inline-block;
   width: 1em;
@@ -230,10 +232,11 @@ button.sb-row-main:active:not(:disabled) { scale: none; }
   border: 2px solid color-mix(in srgb, currentColor 25%, transparent);
   border-top-color: currentColor;
   border-radius: 50%;
-  animation: sb-spin 700ms linear infinite;
+  animation: sb-late 300ms step-end, sb-spin 700ms linear infinite;
 }
+@keyframes sb-late { from { opacity: 0; } }
 @keyframes sb-spin { to { rotate: 360deg; } }
-@media (prefers-reduced-motion: reduce) { .sb-spinner { animation-duration: 2s; } }
+@media (prefers-reduced-motion: reduce) { .sb-spinner { animation-duration: 300ms, 2s; } }
 
 /* Blocky's spinner (tokens.css; the default: Round, data-look="round", keeps the ring above): the line of old terminals, | / - \. The four in a column, behind a window one
    character high that steps down them, so no browser has to animate text. */
@@ -247,7 +250,7 @@ button.sb-row-main:active:not(:disabled) { scale: none; }
   line-height: 1;
   text-align: center;
   vertical-align: -0.125em;
-  animation: none;
+  animation: sb-late 300ms step-end;
 }
 :root:not([data-look="round"]) .sb-spinner::before {
   content: "|\A/\A-\A\\";

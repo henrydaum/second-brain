@@ -99,7 +99,8 @@ def base(tmp_path, logfile, monkeypatch):
     page = paths.WORKSPACE.path / "plugins" / "pagey"         # and one with a page, in the workspace
     (page / "pages" / "one").mkdir(parents=True)
     (page / "plugin.py").write_text(PAGEY, encoding="utf-8")
-    (page / "pages" / "one" / "index.html").write_text("<title>One</title><p>one</p>", encoding="utf-8")
+    (page / "pages" / "one" / "index.html").write_text('<title>One</title><p>one</p><script type="module" src="app.js"></script>',
+                                                     encoding="utf-8")
     (page / "pages" / "one" / "app.js").write_text("sb.ready()", encoding="utf-8")
     monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
     with socket.socket() as s:                                 # a port that is free right now
@@ -256,6 +257,7 @@ def test_a_page_is_read_with_its_key_and_reaches_only_its_own_plugins_page_metho
     assert status == 200 and {"plugin": "pagey", "page": "one", "path": "/pagey/one", "title": "One"}.items() <=         next(p for p in found if p["plugin"] == "pagey").items()
     status, key, _ = ask(f"{base}/api/frames", {"plugin": "pagey", "page": "one"})
     assert status == 200 and key["base"].endswith("/pagey/one/")
+    assert key["title"] == "One" and "<p>one</p>" in key["html"] and key["modules"] == ["app.js"]   # opened in one request
     status, body, headers = fetch(f"{base}{key['base']}app.js", headers={"Origin": "null"})   # a frame's module script
     assert status == 200 and body == b"sb.ready()" and "sandbox" in headers["Content-Security-Policy"]
     assert fetch(f"{base}/pages/wrongkey/pagey/one/app.js")[0] == 404

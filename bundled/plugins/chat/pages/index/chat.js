@@ -130,10 +130,11 @@ function pieces(text) {
 // --- reading a conversation -------------------------------------------------------------------------------
 
 // A chat's transcript, read again whenever something lands in it, and what the model does now.
-// {data, items, more, live, writing, recent, error, sent, setSent, compacting, loadEarlier, reload, count}: live is
+// {data, items, more, live, writing, recent, error, sent, say, compacting, loadEarlier, reload, count}: live is
 // the words it is writing (shown until a read has them), writing whether words are coming now, recent the tool it
 // last started ({label, at}), sent that the person's words went and no turn has picked them up yet, compacting that
-// its older part is being summarized now.
+// its older part is being summarized now. say(text, attachments): what the person sends is drawn at once, before the
+// server has it ("sending"), and stays until a read holds it; it gives {sent(id), failed()} to say how sending went.
 export function useConversation(id, { onGone } = {}) {
   const [data, setData] = useState(null);
   const [older, setOlder] = useState({ items: [], before: "" });   // pages read past the newest MOST nodes
@@ -144,6 +145,9 @@ export function useConversation(id, { onGone } = {}) {
   const [error, setError] = useState(null);
   const [sent, setSent] = useState(false);
   const [compacting, setCompacting] = useState(false);
+  const [pending, setPending] = useState([]);                    // [{key, id, text, attachments}]: sent from here, not read back
+  const keys = useRef(new Map());                                // a sent message's id -> the key its bubble was drawn with
+  const said = useRef(0);
   const seq = useRef(0), heldFrom = useRef(0), words = useRef(""), held = useRef(""), soon = useRef(0);
   const countRef = useRef(PAGE);
   const gone = useRef(onGone);
@@ -161,6 +165,7 @@ export function useConversation(id, { onGone } = {}) {
       if (mine !== seq.current) return;                          // a newer read is coming
       setData(d);
       setError(null);
+      setPending((p) => (p.some((x) => x.id && d.items.some((i) => i.id === x.id)) ? p.filter((x) => !x.id || !d.items.some((i) => i.id === x.id)) : p));
       if (mine >= heldFrom.current && held.current) {
         held.current = "";
         setLive(words.current);
@@ -176,7 +181,7 @@ export function useConversation(id, { onGone } = {}) {
 
   useEffect(() => {
     setData(null); setOlder({ items: [], before: "" }); setLive(""); setError(null); setSent(false);
-    setWriting(false); setRecent(null); setCompacting(false);
+    setWriting(false); setRecent(null); setCompacting(false); setPending([]); keys.current.clear();
     words.current = ""; held.current = ""; countRef.current = PAGE; setCount(PAGE);
     load();
     let alive = true, stop = null;
@@ -244,9 +249,28 @@ export function useConversation(id, { onGone } = {}) {
     return undefined;
   }, [id, load, older, data]);
 
-  const items = data ? [...older.items.filter((i) => !data.items.some((j) => j.id === i.id)), ...data.items] : [];
+  const say = (text, attachments) => {
+    const key = `sending-${++said.current}`;
+    setPending((p) => [...p, { key, id: "", text, attachments }]);
+    setSent(true);
+    return {
+      sent: (id) => {
+        keys.current.set(id, key);                               // read back, it is drawn in the same bubble: the
+        setPending((p) => p.map((x) => (x.key === key ? { ...x, id } : x)));   // view taken up to it stays
+      },
+      failed: () => {
+        setPending((p) => p.filter((x) => x.key !== key));
+        setSent(false);
+      },
+    };
+  };
+
+  const read = data ? [...older.items.filter((i) => !data.items.some((j) => j.id === i.id)), ...data.items] : [];
+  const items = [...read.map((i) => (keys.current.has(i.id) ? { ...i, key: keys.current.get(i.id) } : i)),
+    ...pending.filter((p) => !read.some((i) => i.id === p.id)).map((p) => ({ type: "user", from: "person", key: p.key,
+      id: p.id || p.key, text: p.text, attachments: p.attachments, sending: !p.id }))];
   const more = data ? (older.items.length ? Boolean(older.before) : data.more) : false;
-  return { data, items, more, live, writing, recent, error, sent, setSent, compacting, loadEarlier, reload: load, count };
+  return { data, items, more, live, writing, recent, error, sent, say, compacting, loadEarlier, reload: load, count };
 }
 
 // The person's taste in how the page behaves (the plugin's settings): {after_sending: "top" or "follow", enter_sends},
@@ -509,7 +533,7 @@ export function Messages({ conv, tasks = [], onTask, scroller }) {
   return html`<div class="messages" ref=${box} onClick=${click}>
     ${items.map((item) => {
       switch (item.type) {
-        case "user": return html`<${UserSaid} key=${item.id} item=${item} folded=${item === brief} />`;
+        case "user": return html`<${UserSaid} key=${item.key || item.id} item=${item} folded=${item === brief} />`;
         case "turn": return html`<${Turn} key=${item.id} item=${item} last=${item === lastTurn} conv=${conv}
           live=${item === runningTurn ? live : ""} link=${link} resolve=${resolve} />`;
         case "task": {
@@ -581,7 +605,7 @@ function UserSaid({ item, folded }) {
       <div class="brief-text">${item.text}</div>
     </details>`;
   }
-  return html`<div class="msg user" data-id=${item.id}>
+  return html`<div class=${`msg user${item.sending ? " sending" : ""}`} data-id=${item.id}>
     ${item.attachments.length ? html`<div class="attached">${item.attachments.map((p) => html`<${Attachment} key=${p} path=${p} />`)}</div>` : null}
     ${item.text ? html`<div class="bubble">${item.text}</div>` : null}
   </div>`;
@@ -727,14 +751,16 @@ function Report({ item, onTask, link }) {
 // --- the composer ------------------------------------------------------------------------------------------
 
 // The rounded box the person writes in: text above; attach, voice, approval mode, model and send below.
-// small: a task's (text, attach and send). running: Send is Stop while the box is empty; waiting: words were sent and
+// small: a task's (text, attach and send). onSend(text, attachments): told the moment the person sends, before the
+// server has it, and given back how it went ({sent(id), failed()}: useConversation's say). Stop says "stopping" at
+// once, until the turn has stopped. running: Send is Stop while the box is empty; waiting: words were sent and
 // no turn has them yet (no compacting meanwhile either); compacting: the chat's older part is being summarized, so
 // nothing is sent until it is done, and Send shows it turning. A file attached shows as a
 // chip: its name opens it in the viewer (once it is up), x takes it off the message (the copy in uploads stays).
 // What is written stays when the person leaves, on every device: kept on the server (the chat's keep_draft) soon after
 // the last key, and on this device at once ({text, seen: the server's time of what it has, dirty: not on the server
 // yet}). Opening the chat, or coming back to the app, takes the server's if it is newer, unless this box is mid-edit.
-export function Composer({ conversation, running, waiting, compacting, small, onSent, autofocus }) {
+export function Composer({ conversation, running, waiting, compacting, small, onSend, autofocus }) {
   const prefs = usePrefs();
   const key = `draft:${conversation}`;
   const [text, setText] = useState(() => (sb.keep(key) || {}).text || "");
@@ -744,7 +770,9 @@ export function Composer({ conversation, running, waiting, compacting, small, on
   const drafts = useRef(null);                                   // {push: keep it now, soon: keep it after KEEP_AFTER}
   const [files, setFiles] = useState([]);                        // [{name, path, busy, error}]
   const [problem, setProblem] = useState("");
+  const [stopping, setStopping] = useState(false);
   const area = useRef(null), picker = useRef(null);
+  useEffect(() => { if (!running) setStopping(false); }, [running]);
 
   useEffect(() => {
     const local = sb.keep(key) || {};
@@ -785,7 +813,15 @@ export function Composer({ conversation, running, waiting, compacting, small, on
     el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
     box.style.minHeight = "";
   }, [text]);
-  useEffect(() => { if (autofocus && area.current && matchMedia("(pointer: fine)").matches) area.current.focus(); }, [conversation]);
+  useEffect(() => {                                              // the keys come here: when the chat opens, and when the
+    if (!autofocus || !matchMedia("(pointer: fine)").matches) return undefined;   // shell shows the page again (it is
+    const take = () => {                                         // only once this frame has the keys: asking before
+      if (area.current && document.hasFocus() && (!document.activeElement || document.activeElement === document.body)) area.current.focus();
+    };                                                           // is refused (and said so in the console)
+    take();                                                      // kept loaded, and may have been loaded unseen, when
+    addEventListener("focus", take);                             // the browser lets no page take the keys by itself)
+    return () => removeEventListener("focus", take);
+  }, [conversation]);
 
   const change = (v, now = false) => {
     setText(v);
@@ -803,15 +839,21 @@ export function Composer({ conversation, running, waiting, compacting, small, on
     change("", true);
     setFiles([]);
     setProblem("");
+    const mine = onSend ? onSend(said, paths) : null;
     try {
-      await sb.call("send", { conversation, text: said, attachments: paths });
-      if (onSent) onSent();
+      const { id } = await sb.call("send", { conversation, text: said, attachments: paths });
+      if (mine) mine.sent(id);
     } catch (e) {
+      if (mine) mine.failed();
       change(said);
       setProblem(e.message);
     }
   };
-  const stop = () => sb.call("halt", { conversation }).catch((e) => setProblem(e.message));
+  const stop = () => {
+    setStopping(true);
+    sb.call("halt", { conversation }).then((stopped) => { if (!stopped) setStopping(false); },
+      (e) => { setStopping(false); setProblem(e.message); });
+  };
   const key_ = (e) => {
     const sends = prefs.enter_sends ? !e.shiftKey && !e.ctrlKey && !e.metaKey : e.ctrlKey || e.metaKey;
     if (e.key === "Enter" && sends && !e.isComposing && matchMedia("(pointer: fine)").matches) {
@@ -843,7 +885,8 @@ export function Composer({ conversation, running, waiting, compacting, small, on
   const paste = (e) => { const f = [...(e.clipboardData ? e.clipboardData.files : [])]; if (f.length) { e.preventDefault(); attach(f); } };
 
   const action = running && empty
-    ? html`<button type="button" class="send stop" aria-label="Stop" title="Stop" onClick=${stop}><${Icon} name="stop" /></button>`
+    ? html`<button type="button" class="send stop" aria-label=${stopping ? "Stopping" : "Stop"} title=${stopping ? "Stopping" : "Stop"}
+        disabled=${stopping} onClick=${stop}>${stopping ? html`<span class="sb-spinner" aria-hidden="true"></span>` : html`<${Icon} name="stop" />`}</button>`
     : compacting
       ? html`<button type="button" class="send" aria-label="Compacting: send once it is done" title="Compacting this chat: send once it is done"
           disabled><span class="sb-spinner" aria-hidden="true"></span></button>`
@@ -866,9 +909,9 @@ export function Composer({ conversation, running, waiting, compacting, small, on
       <input ref=${picker} type="file" multiple hidden onChange=${(e) => { attach([...e.currentTarget.files]); e.currentTarget.value = ""; }} />
       ${small ? null : html`
         <button type="button" class="tool" aria-label="Voice note (not yet)" title="Voice notes: not yet" disabled><${Icon} name="mic" /></button>
-        <${ModePicker} />`}
+        <${ModePicker} onProblem=${setProblem} />`}
       <span class="gap"></span>
-      ${small ? null : html`<${ModelPicker} conversation=${conversation} running=${running || waiting} compacting=${compacting} />`}
+      ${small ? null : html`<${ModelPicker} conversation=${conversation} running=${running || waiting} compacting=${compacting} onProblem=${setProblem} />`}
       ${action}
     </div>
   </div>`;
@@ -904,7 +947,9 @@ export function Popover({ label, title, children, class: c, onOpen, trigger = "t
 
 const capital = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
-function ModePicker() {
+// Both pickers show the choice at once, and go back to what the server has if it was not taken (onProblem says why;
+// a mode the person refused when asked says nothing).
+function ModePicker({ onProblem }) {
   const [modes, setModes] = useState([]);
   const load = () => sb.call("modes").then(setModes, () => {});
   useEffect(() => {
@@ -914,7 +959,10 @@ function ModePicker() {
     return () => document.removeEventListener("visibilitychange", back);
   }, []);
   const current = modes.find((m) => m.current);
-  const choose = (name) => sb.call("choose_mode", { name }).then(load, load);
+  const choose = (name) => {
+    setModes((all) => all.map((m) => ({ ...m, current: m.name === name })));
+    sb.call("choose_mode", { name }).then(load, (e) => { load(); if (e.code !== "refused") onProblem(e.message); });
+  };
   return html`<${Popover} class="modes" onOpen=${load} title="Approval mode: what may happen without asking you"
     label=${html`<${Icon} name="shield" /><span>${current ? capital(current.name) : "Mode"}</span><${Icon} name="chevron-down" class="chev" />`}>
     ${(close) => modes.map((m) => html`<button type="button" role="menuitemradio" aria-checked=${m.current}
@@ -936,7 +984,7 @@ function short(n) {
 // The chat's model. Its menu: first how full this chat is for that model, and "compact", which summarizes its older
 // part now (the agent also does it by itself, near the limit); then the profiles to choose from; last, the Models and
 // Token usage pages, each a popup.
-function ModelPicker({ conversation, running, compacting: summarizing }) {
+function ModelPicker({ conversation, running, compacting: summarizing, onProblem }) {
   const [got, setGot] = useState(null);
   const [tok, setTok] = useState(null);                    // {used, limit, compacted}
   const [compacting, setCompacting] = useState(false);
@@ -949,7 +997,10 @@ function ModelPicker({ conversation, running, compacting: summarizing }) {
   if (!got.profiles.length) return html`<button type="button" class="tool pick" onClick=${manage}>Add a model</button>`;
   const fallback = got.profiles.find((p) => p.default) || got.profiles[0];
   const shown = got.chosen || (fallback ? fallback.name : "");
-  const choose = (profile) => sb.call("choose_model", { conversation, profile }).then(load, load).then(count);
+  const choose = (profile) => {
+    setGot((g) => ({ ...g, chosen: profile }));
+    sb.call("choose_model", { conversation, profile }).then(load, (e) => { load(); onProblem(e.message); }).then(count);
+  };
   const compact = async () => {
     setCompacting(true);
     setSaid("");

@@ -11,10 +11,13 @@ The shell, which holds no secrets and needs no token:
     GET  /shell/<file>              the shell's own scripts and styles (web/shell/), checked with an ETag
     GET  /kit/v1/<file>             the kit pages use (web/kit/v1/): dom.js (h, which puts text in as text), form.js
                                     (fields drawn from a schema, as the dialogs and the settings page draw them),
-                                    base.css. Versioned; checked with an ETag until v1 is settled, then cached forever
+                                    base.css. Versioned; checked with an ETag
     GET  /sw.js, /manifest.webmanifest, /favicon.ico, /icon.png     the service worker, and what makes the site
                                     installable: the logo is one icon for every page
-    GET  /shell/frame.html          the document every page runs in: sandboxed (an opaque origin), with no network
+    GET  /shell/frame.html          the document every page runs in: sandboxed (an opaque origin), with no network;
+                                    at ?w=<the shell's stamp> it is cached as never changing
+The shell's HTML carries the stamp of the shell's files (<meta name="sb-web">), which the shell compares with the
+one in every "hello" to know its copy on the device is old.
 
 Pages. A plugin's page is a folder of plain files in its own folder, pages/<page>/ with an index.html, and the person
 opens it at /<plugin>/<page>. The shell runs it in a frame and hands it sb.js (web/shell/sb.js), the page's only way
@@ -37,13 +40,15 @@ The API, JSON in and JSON out:
     POST /api/ask   {title, body?, schema?, approve?}   202: put a question to the person (sdk.dialog.ask, or
                                                 dialog.approve), to try the dialogs; the answer goes to the log
     GET  /api/pages                             every page of every plugin on disk, running or not:
-                                                [{plugin, page, path, title, hidden, running, state, error}];
+                                                [{plugin, page, path, title, hidden, favorite, running, state, error}];
+                                                favorite: its place among the person's favorites (1 to 3), else 0
                                                 hidden: its index.html says <meta name="robots" content="noindex">,
                                                 so Home and the palette leave it out (it still opens at its address)
     GET  /api/pages/<plugin>/<page>             {stamp}: changes whenever one of the page's files does, however it
                                                 changed (the shell asks when it comes back into view)
-    POST /api/frames  {plugin, page}            a key for one page's files: {key, base, stamp}; 409 if its plugin is
-                                                not running
+    POST /api/frames  {plugin, page}            a page, ready to open in one request: {key (to its files), base,
+                                                stamp, title, html (its index.html), modules (its own module scripts,
+                                                found by their imports)}; 409 if its plugin is not running
     POST /api/urls    {plugin, page, method, args}   an address for the bytes a method of the plugin's marked
                                                 kind="page" returns (sb.url): {url}. The member returns bytes, or
                                                 {data: bytes, type, size}; one that also takes offset and length is
@@ -198,6 +203,10 @@ SCRIPTED = ("text/html", "application/xhtml+xml", "image/svg+xml", "text/xml", "
 TITLE = re.compile(r"<title[^>]*>([^<]*)</title>", re.IGNORECASE)
 DESCRIPTION = re.compile(r"<meta(?=[^>]*\bname\s*=\s*[\"']?description\b)[^>]*\bcontent\s*=\s*(?:\"([^\"]*)\"|'([^']*)')",
                          re.IGNORECASE)    # what a page is for, in a line: the info tool shows it, and its search finds it
+MODULE_TAG = re.compile(r"<script\b(?=[^>]*\btype\s*=\s*[\"']?module\b)[^>]*\bsrc\s*=\s*[\"']?([^\"'\s>]+)", re.IGNORECASE)
+IMPORT = re.compile(r"""\b(?:import|export)\s*(?:[\w*{}\s,$]*?\bfrom\s*)?["'](\.{1,2}/[^"']+)["']""")
+MAX_MODULES = 32                 # a page's own modules found and named for the shell to fetch at once (POST /api/frames)
+FAVORITES = 3                    # pages the person may star on Home: kept loaded on every device
 NOINDEX = re.compile(r"<meta(?=[^>]*\bname\s*=\s*[\"']?robots\b)(?=[^>]*\bnoindex\b)[^>]*>", re.IGNORECASE)   # a page kept off Home
 
 
@@ -224,6 +233,7 @@ class Http(Plugin):
         "port": {"type": "integer", "minimum": 0, "maximum": 65535, "default": 8765, "description": "The port on 127.0.0.1 to listen on; 0 is off. A new port is listened on at once (asking you first); the old one answers until then, and is freed at the next reload or restart."},
         "allowed_origins": {"type": "string", "default": "", "description": "Web origins besides localhost whose pages may call it, comma-separated (https://app.example.com)."},
         "public_url": {"type": "string", "default": "", "description": "The address a proxy in front answers at (https://mini.tailnet.ts.net): its host and origin are let in, with the token."},
+        "favorites": {"type": "array", "items": {"type": "string"}, "default": ["/chat"], "description": "The pages starred on Home (their addresses, such as /chat), first on Home and kept loaded on every device; the first 3 count."},
         "secret_token": {"type": "string", "writeOnly": True, "default": "", "description": "Required on every /api request that came through a proxy; if set, on local ones too: 'Authorization: Bearer <token>' or ?token=<token>."},
     }
 
@@ -262,6 +272,8 @@ class Http(Plugin):
         bridge) are not told here: _heard hears those."""
         if event["setting"] == "port":
             self._port_moved(sdk)
+        elif event["setting"] == "favorites":
+            self._emit(sdk, {"type": "pages"})
 
     def _port_moved(self, sdk):
         """http.port changed: listen on the new port, on a thread of ours, since the kernel may ask the person first.
@@ -452,7 +464,7 @@ class Http(Plugin):
         """One of the shell's files; any path that names none is the shell itself, which routes it in the browser."""
         if request["method"] not in ("GET", "HEAD"):
             raise Refused(405, f"{request['method']} is not used here; the API is under /api", "invalid_argument")
-        parts, forever, extra = [unquote(p) for p in request["path"].split("/")[1:]], False, {}
+        parts, forever, extra, stamp = [unquote(p) for p in request["path"].split("/")[1:]], False, {}, ""
         web = f"{sdk.paths.get('self')}/web"
         if parts[0] == "pages" and len(parts) > 4:            # a page's own file, by the key its frame was given
             folder, rest = self._keyed(parts[1], parts[2], parts[3]), parts[4:]
@@ -461,16 +473,17 @@ class Http(Plugin):
             extra = {"Content-Security-Policy": FRAME_CSP, "Access-Control-Allow-Origin": "*"}
         elif parts[0] == "shell" and len(parts) > 1:
             folder, rest = f"{web}/shell", parts[1:]
-            if rest == ["frame.html"]:
-                extra = {"Content-Security-Policy": FRAME_CSP}
-        elif parts[:2] == ["kit", "v1"] and len(parts) > 2:     # cached forever once v1 is settled (forever = True)
+            if rest == ["frame.html"]:                     # at the address with the shell's stamp, never changed:
+                extra = {"Content-Security-Policy": FRAME_CSP}  # every page's frame is drawn from the browser's copy
+                forever = parse_qs(request["query"]).get("w", [""])[0] == self._web
+        elif parts[:2] == ["kit", "v1"] and len(parts) > 2:
             folder, rest, extra = f"{web}/kit/v1", parts[2:], {"Access-Control-Allow-Origin": "*"}
         elif parts[0] in ("shell", "kit", "pages"):
             raise Refused(404, f"there is no {request['path']} here", "not_found")
         elif len(parts) == 1 and parts[0] in AT_ROOT:
             folder, rest = web, parts
-        else:                                                 # the shell itself, which routes the path
-            folder, rest, extra = web, ["index.html"], {"Content-Security-Policy": SHELL_CSP}
+        else:                                                 # the shell itself, which routes the path, stamped
+            folder, rest, extra, stamp = web, ["index.html"], {"Content-Security-Policy": SHELL_CSP}, self._web
         kind = TYPES.get(posixpath.splitext(rest[-1])[1].lower())
         if not kind or not all(SEGMENT.match(p) for p in rest):
             raise Refused(404, f"there is no {request['path']} here", "not_found")
@@ -483,18 +496,21 @@ class Http(Plugin):
             info = {"is_file": False}
         if not info["is_file"] or info["size"] > MAX_FILE:
             raise Refused(404, f"there is no {request['path']} here", "not_found")
-        tag = f'"{info["mtime"]:x}-{info["size"]:x}"'
+        tag = f'"{info["mtime"]:x}-{info["size"]:x}{stamp and "-" + stamp}"'
         headers = {"ETag": tag, "X-Content-Type-Options": "nosniff",
                    "Cache-Control": "public, max-age=31536000, immutable" if forever else "no-cache", **extra}
         if request["headers"].get("if-none-match") == tag:
             return {"status": 304, "headers": headers}
-        return {"status": 200, "headers": {**headers, "Content-Type": kind}, "body": sdk.fs.read_bytes(path)}
+        body = sdk.fs.read_bytes(path)
+        if stamp:                            # what the shell's files are, as this copy of it was served (main.js compares)
+            body = body.replace(b"<head>", f'<head>\n<meta name="sb-web" content="{stamp}">'.encode(), 1)
+        return {"status": 200, "headers": {**headers, "Content-Type": kind}, "body": body}
 
     # --- plugins' pages ------------------------------------------------------------------------------
 
     def _pages(self, sdk):
         """Every page on disk: a folder pages/<page>/ holding index.html, in a plugin's folder, running or not."""
-        found = []
+        found, starred = [], [str(f) for f in self.settings.get("favorites") or []][:FAVORITES]
         for p in sdk.plugins.list():
             folder = p.get("path") or ""
             if not SEGMENT.match(p["name"]) or not sdk.fs.exists(f"{folder}/pages"):   # a one-file plugin has none
@@ -506,8 +522,9 @@ class Http(Plugin):
                     continue
                 head = sdk.fs.read_bytes(index, 0, 8192).decode("utf-8", "replace")
                 title, said = TITLE.search(head), DESCRIPTION.search(head)
-                found.append({"plugin": p["name"], "page": page,
-                              "path": f"/{p['name']}" if page == "index" else f"/{p['name']}/{page}",
+                path = f"/{p['name']}" if page == "index" else f"/{p['name']}/{page}"
+                found.append({"plugin": p["name"], "page": page, "path": path,
+                              "favorite": starred.index(path) + 1 if path in starred else 0,
                               "title": title.group(1).strip() if title and title.group(1).strip() else page,
                               "description": html.unescape((said.group(1) or said.group(2) or "").strip()) if said else "",
                               "hidden": bool(NOINDEX.search(head)),
@@ -518,7 +535,8 @@ class Http(Plugin):
     def pages(self, sdk) -> list:
         """Every plugin's pages, running or not, and where they open: [{plugin, page, path (the address in the web
         app, "/llm/models": a link to it in the chat opens it), title, description (what it is for, from its
-        <meta name="description">), hidden (kept off Home: for developers), running, state, error}]."""
+        <meta name="description">), hidden (kept off Home: for developers), favorite (its place among the person's
+        favorites, 1 to 3, or 0), running, state, error}]."""
         return self._pages(sdk)
 
     def _know_plugins(self, sdk):
@@ -589,6 +607,8 @@ class Http(Plugin):
             key = str(args.get("key") or "")
             if caller == self.name and key == f"{self.name}.port":     # its own write: the observer above is not told
                 self._port_moved(sdk)
+            if caller == self.name and key == f"{self.name}.favorites":
+                self._emit(sdk, {"type": "pages"})
             self._used(sdk, {caller, key.partition(".")[0] if "." in key else caller})
             return
         if call == "proc.run":
@@ -656,8 +676,9 @@ class Http(Plugin):
         return None
 
     def _frame_key(self, sdk, body):
-        """A key for one page's files, for the frames the shell opens of it (one per page: every frame of it shares
-        it, so opening many never pushes another page's out); refused if its plugin is not running."""
+        """A page, ready to open in one request: a key for its files, for the frames the shell opens of it (one per page:
+        every frame of it shares it, so opening many never pushes another page's out), its index.html and title, and its
+        own modules; refused if its plugin is not running."""
         plugin, page = body.get("plugin"), body.get("page")
         entry, folder = self._page_folder(sdk, plugin, page)
         if entry["state"] != "active":
@@ -672,7 +693,30 @@ class Http(Plugin):
                 del self._keys[min(self._keys, key=lambda k: self._keys[k]["until"])]
             key = key or secrets.token_urlsafe(12)
             self._keys[key] = {"plugin": plugin, "page": page, "folder": folder, "until": now + KEY_LIFE}
-        return {"key": key, "base": f"/pages/{key}/{plugin}/{page}/", "stamp": self._stamp(sdk, folder, page)}
+        index = sdk.fs.read_bytes(f"{folder}/pages/{page}/index.html").decode("utf-8", "replace")
+        title = TITLE.search(index)
+        return {"key": key, "base": f"/pages/{key}/{plugin}/{page}/", "stamp": self._stamp(sdk, folder, page),
+                "title": title.group(1).strip() if title and title.group(1).strip() else page, "html": index,
+                "modules": self._modules(sdk, f"{folder}/pages/{page}", index)}
+
+    @staticmethod
+    def _modules(sdk, folder, index):
+        """The page's own module scripts, as paths in its folder: those index.html names, and what they import from
+        the folder, and so on (a regex's reading: an import it misses is only fetched later). The shell has the frame
+        fetch them all at once, where each level of imports would otherwise be another round trip."""
+        found, todo = [], [(m, "") for m in MODULE_TAG.findall(index)]
+        while todo and len(found) < MAX_MODULES:
+            src, at = todo.pop(0)
+            path = posixpath.normpath(posixpath.join(at, src.split("?")[0].split("#")[0]))
+            if path in found or path.startswith(("..", "/")) or "://" in src or not all(SEGMENT.match(p) for p in path.split("/")):
+                continue
+            found.append(path)
+            try:
+                text = sdk.fs.read_bytes(f"{folder}/{path}", 0, MAX_FILE).decode("utf-8", "replace")
+            except sdk.Failed:
+                continue
+            todo += [(m, posixpath.dirname(path)) for m in IMPORT.findall(text)]
+        return found
 
     @staticmethod
     def _page_folder(sdk, plugin, page):

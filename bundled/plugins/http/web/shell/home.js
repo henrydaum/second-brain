@@ -14,6 +14,7 @@ import { HomeBar } from "./commands.js";
 import * as push from "./push.js";
 import * as scheme from "./scheme.js";
 
+const FAVORITES = 3;                  // pages starred: the http plugin keeps no more
 const SCHEMES = [{ id: "system", label: "System" }, { id: "light", label: "Light" }, { id: "dark", label: "Dark" }];
 
 let root = null;                      // Home's element, while Home is drawn
@@ -22,7 +23,10 @@ let rereadMode = null;                // reads the approval modes again, while H
 
 events.on("mode", () => rereadMode && rereadMode());     // changed here, on another device or at the terminal
 
+// Home stays drawn under the pages (frames.js hides it): back on it, it is as it was left, scrolled where it was,
+// and read again.
 export function home(app) {
+  if (root && root.parentNode === app) return refresh();
   if (root) render(null, root);       // the last Home's effects end
   root = h("div", { class: "home" });
   app.replaceChildren(root);
@@ -31,7 +35,7 @@ export function home(app) {
 
 // A plugin or a page came, went or changed: read them again, if Home is on screen.
 export function refresh() {
-  if (!root || !root.isConnected) return;
+  if (!root || !root.isConnected || document.body.classList.contains("paged")) return;    // under a page: when back
   if (reread) reread();
   if (rereadMode) rereadMode();
 }
@@ -49,24 +53,48 @@ function Home() {
   }, []);
   const { plugins, pages: found, error } = state;
   const running = plugins ? plugins.filter((p) => p.state === "active").length : 0;
+  // Star a page or take its star away: drawn at once, put back if the setting could not be written. The server then
+  // tells every device ("pages"), whose Home and kept pages follow.
+  const star = async (path) => {
+    const was = found;
+    const list = found.filter((p) => p.favorite).sort((a, b) => a.favorite - b.favorite).map((p) => p.path);
+    const next = list.includes(path) ? list.filter((p) => p !== path) : [...list, path].slice(0, FAVORITES);
+    setState((s) => ({ ...s, pages: s.pages.map((p) => ({ ...p, favorite: next.indexOf(p.path) + 1 })) }));
+    try {
+      await call("config", "write", { key: "http.favorites", value: next });
+    } catch (failure) {
+      setState((s) => ({ ...s, pages: was }));
+      toast(failure.message);
+    }
+  };
+  const favorites = found ? found.filter((p) => p.favorite).sort((a, b) => a.favorite - b.favorite) : [];
   return html`
     <${Header} title="Second Brain" subtitle=${plugins ? `${running} of ${plugins.length} plugins running` : "Reading what is running"} />
     <${HomeBar} />
     ${error ? html`<${Callout} tone="bad" title="Could not read the plugins">${error.message}<//>` : null}
-    <${Section} title="Pages">${found ? html`<${PageGrid} pages=${found} />` : html`<${Spinner} />`}<//>
+    ${favorites.length ? html`<${Section} title="Favorites"><${PageGrid} pages=${favorites} star=${star} full=${true} /><//>` : null}
+    <${Section} title="Pages">${found ? html`<${PageGrid} pages=${found.filter((p) => !p.favorite)} star=${star}
+      full=${favorites.length >= FAVORITES} />` : html`<${Spinner} />`}<//>
     <${Section} title="Controls"><${Controls} /><//>
     <${Section} title="Plugins">${plugins ? html`<${Plugins} plugins=${plugins} reread=${() => reread && reread()} />` : html`<${Spinner} />`}<//>`;
 }
 
-// Every page, as a tile: its title, and its plugin under it. A stopped plugin's page is shown, dimmed, not linked; a
-// hidden one (a page only other pages or a sign-in lead to) is left out.
-function PageGrid({ pages: all }) {
-  const list = all.filter((p) => !p.hidden);
+// Pages, as tiles: its title, and its plugin under it, and a star that makes it a favorite (kept loaded, and first
+// here) or takes that back. A stopped plugin's page is shown, dimmed, not linked; a hidden one (a page only other
+// pages or a sign-in lead to) is left out, unless it was starred. full: the favorites are all taken.
+function PageGrid({ pages: all, star, full }) {
+  const list = all.filter((p) => !p.hidden || p.favorite);
   if (!list.length) return html`<p class="sb-muted">No plugin has a page yet.</p>`;
   return html`<div class="home-pages">
-    ${list.map((p) => (p.running
-      ? html`<a class="home-page sb-card" href=${p.path} key=${p.path}><span>${p.title}</span><span class="home-page-plugin">${p.plugin}</span></a>`
-      : html`<div class="home-page sb-card off" key=${p.path} title="Its plugin is not running"><span>${p.title}</span><span class="home-page-plugin">${p.plugin}, stopped</span></div>`))}
+    ${list.map((p) => html`<div class="home-tile" key=${p.path}>
+      ${p.running
+        ? html`<a class="home-page sb-card" href=${p.path}><span>${p.title}</span><span class="home-page-plugin">${p.plugin}</span></a>`
+        : html`<div class="home-page sb-card off" title="Its plugin is not running"><span>${p.title}</span><span class="home-page-plugin">${p.plugin}, stopped</span></div>`}
+      <button type="button" class="sb-ghost home-star" aria-pressed=${p.favorite ? "true" : "false"}
+        disabled=${!p.favorite && full} onClick=${() => star(p.path)}
+        aria-label=${p.favorite ? `Take ${p.title} out of the favorites` : `Make ${p.title} a favorite`}
+        title=${p.favorite ? "Take it out of the favorites" : full ? `Up to ${FAVORITES} favorites` : "Favorite: first here, and kept loaded"}>${p.favorite ? "★" : "☆"}</button>
+    </div>`)}
   </div>`;
 }
 

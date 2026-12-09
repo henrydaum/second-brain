@@ -213,8 +213,8 @@ main {
   * { transition: none !important; animation: none !important; }
 }
 
-/* A plugin's page: its frame fills the window under the bar. */
-body.framed main { padding: 1rem; }
+/* A plugin's page: its frame fills the window under the bar. Pages stay loaded (frames.js): only the one on screen
+   is seen, and Home stays drawn under it, hidden, as it was left. Hidden means visibility (see the popups below). */
 .page-frame {
   position: fixed;
   top: var(--bar);
@@ -223,7 +223,12 @@ body.framed main { padding: 1rem; }
   height: calc(100dvh - var(--bar));
   border: 0;
   background: var(--sb-bg);
+  visibility: hidden;
 }
+.page-frame.shown { visibility: visible; }
+body.paged main { visibility: hidden; }
+/* Under the page on screen until its frame has come (a slow first load). */
+body.paged #pages::before { content: "Loading..."; position: fixed; top: calc(var(--bar) + 1.5rem); left: 1.5rem; color: var(--sb-muted); }
 
 /* A popup: another page over this one (sb.panel). Its frames are kept after closing, in place but hidden. Hidden
    means visibility, not only opacity and pointer-events: Safari on a phone still gave an unseen frame the page's
@@ -259,13 +264,12 @@ body.framed main { padding: 1rem; }
 .popup-body { position: relative; flex: 1; }
 .popup-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: var(--sb-bg); opacity: 0; pointer-events: none; visibility: hidden; }
 .popup-frame.shown { opacity: 1; pointer-events: auto; visibility: visible; z-index: 1; }
+/* Going to another page: what was on screen stays until the next has drawn, which is there meanwhile but unseen
+   (opacity, not visibility: a browser may hold back drawing a frame it counts as hidden). */
+.page-frame.arriving { visibility: visible; opacity: 0; pointer-events: none; }
+body.arriving { cursor: progress; }
 /* A frame not yet holding frame.html (frames.js): an empty document, painted white over a dark shell. */
 .page-frame.unready, .popup-frame.unready { visibility: hidden; }
-/* Going to another page: what was on screen stays, untouchable, until the next has drawn, which is there meanwhile
-   but unseen (opacity, not visibility: a browser may hold back drawing a frame it counts as hidden). */
-.page-frame.arriving { opacity: 0; pointer-events: none; }
-.page-frame.leaving { pointer-events: none; }
-body.arriving { cursor: progress; }
 
 /* A note over a page that did not start, or whose plugin stopped: in the frame's place. */
 .frame-cover {
@@ -276,6 +280,7 @@ body.arriving { cursor: progress; }
   padding: 1.5rem max(1.5rem, calc((100% - 34rem) / 2));
   background: var(--sb-bg);
 }
+.frame-cover[hidden] { display: none; }
 .frame-cover.page { position: fixed; top: var(--bar); left: 0; right: 0; bottom: 0; }
 .frame-cover.panel { position: absolute; inset: 0; z-index: 2; }
 .frame-cover h2 { margin: 0; }
@@ -301,6 +306,11 @@ a.home-page:active, a.home-page[data-opening] { border-color: var(--sb-fg); back
 a.home-page:active .home-page-plugin, a.home-page[data-opening] .home-page-plugin { color: inherit; }
 .home-page-plugin { font-family: var(--sb-font-mono); font-size: var(--sb-text-xs); color: var(--sb-muted); }
 .home-page.off { opacity: 0.55; }
+/* A tile's star, in its corner (a button beside its link, not in it). Starred, it is drawn in the text's color. */
+.home-tile { position: relative; display: flex; min-width: 0; }
+.home-tile > .home-page { flex: 1; padding-right: 2.5rem; }
+.home-star { position: absolute; top: 0.25rem; right: 0.25rem; width: 2rem; height: 2rem; min-height: 0; padding: 0; font-size: 1rem; }
+.home-star[aria-pressed="true"] { color: var(--sb-fg); }
 .home-controls .sb-row-main { cursor: default; }
 .home-controls .sb-row + .sb-row { margin-top: 0; border-top: var(--sb-hairline) solid var(--sb-divider); border-radius: 0; }   /* which buttons are whose */
 .home-more { display: block; width: fit-content; margin-top: 0.25rem; }   /* a link on a line of its own, under a row's words */
