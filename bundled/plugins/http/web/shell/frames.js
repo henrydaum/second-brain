@@ -20,11 +20,12 @@
 // starts, or whose plugin stops, is covered with a note saying so; the page comes back by itself when its plugin
 // runs again.
 
-import { call, openPage, pageCall, pageError, pageStamp, pageUrl, pages, web, CallError } from "./api.js";
+import { call, openPage, pageCall, pageError, pageStamp, pageUrl, web, CallError } from "./api.js";
 import { crumbs } from "./bar.js";
 import { h } from "./dom.js";
 import * as events from "./events.js";
 import * as keep from "./keep.js";
+import * as pages from "./pages.js";
 import { note, toast } from "./notices.js";
 import { pick } from "./picker.js";
 import { go, mark } from "./router.js";
@@ -86,12 +87,8 @@ export function start() {
   });
   events.on("snapshot", () => {
     for (const box of boxes) changed(box, "resync");
-    readPages();
   });
-  events.on("pages", () => {
-    ahead.clear();
-    readPages();
-  });
+  events.on("pages", () => ahead.clear());
   // An edit made outside Second Brain (VS Code) is not heard: look at the files of what is on screen when the person
   // comes back from another window or tab. Clicking back into a page focuses its frame, not the shell: sb.js says
   // so ("sb/focus").
@@ -112,7 +109,7 @@ export function start() {
   addEventListener("keydown", (event) => {      // not when the key was used already (a page's field, the command bar)
     if (event.key === "Escape" && shown && !event.defaultPrevented && !covered()) closePanel();
   });
-  readPages();                         // the favorites, loaded once what is on screen has drawn
+  pages.follow(sync);                  // the favorites, loaded once what is on screen has drawn
 }
 
 // --- the pool --------------------------------------------------------------------------------------
@@ -411,7 +408,7 @@ export function close() {
 }
 
 // A page whose plugin is not running: why, a way to turn it on (the kernel asks the person), and the page itself
-// as soon as the plugin runs (sync(), on the "pages" event).
+// as soon as the plugin runs (sync()).
 function notRunning(plugin, page, search, error) {
   waiting = { plugin, page, search };
   const why = error.message.replace(/^the plugin '[^']*' is not running: /, "").replace(/;\s*plugins\.enable turns it on\.?$/, "").replace(/\.$/, "");
@@ -437,14 +434,6 @@ function notRunning(plugin, page, search, error) {
 
 // --- the favorites -----------------------------------------------------------------------------------
 
-async function readPages() {
-  try {
-    sync(await pages());
-  } catch {
-    // unreachable, or not let in: the next "pages" or snapshot reads again
-  }
-}
-
 // Load the favorites not loaded yet, hidden, one at a time, once what is on screen has drawn: each waits for the one
 // before to start, so they never stand in the way of the page the person is looking at.
 async function warm() {
@@ -467,7 +456,7 @@ async function warm() {
   warm();
 }
 
-// After plugins or pages changed (and at start): the favorites as the server lists them, a page whose plugin
+// The pages as the server lists them (pages.js: at start, and after plugins or pages changed): the favorites, a page whose plugin
 // stopped covered (or let go, if hidden), one that runs again brought back, and the page waited for opened.
 function sync(listed) {
   favorites = new Set(listed.filter((p) => p.favorite && p.running).map((p) => `${p.plugin}/${p.page}`));

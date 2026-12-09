@@ -12,7 +12,8 @@
 // commands run before on this device.
 
 import { html, render, useState, useEffect, useRef, Spinner } from "/kit/v1/ui.js";
-import { call, pages, pageCall } from "./api.js";
+import { call, pageCall } from "./api.js";
+import * as pages from "./pages.js";
 import { go } from "./router.js";
 import * as scheme from "./scheme.js";
 import { h } from "./dom.js";
@@ -191,9 +192,10 @@ function Bar({ over }) {
   const [result, setResult] = useState(null);          // {line, busy, output, error}: the last command run
   const back = useRef(-1);                             // where the arrows are in the history; -1: not in it
 
-  const read = () => Promise.all([readCommands(), pages(), call("approvals", "modes").catch(() => []),
+  const read = () => Promise.all([readCommands(), call("approvals", "modes").catch(() => []),
     pageCall("http", "all_settings", {}).catch(() => [])])
-    .then(([commands, found, modes, settings]) => setData({ commands, pages: found, modes, settings }), () => {});
+    .then(([commands, modes, settings]) => setData((d) => ({ ...d, commands, modes, settings })), () => {});
+  useEffect(() => pages.follow((found) => setData((d) => ({ ...d, pages: found }))), []);
   useEffect(() => {
     read();
     if (over) {

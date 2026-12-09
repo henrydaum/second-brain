@@ -151,6 +151,6 @@ frames.start();
 streams.start();
 events.on("pages", refresh);
 events.on("snapshot", refresh);          // after a reconnect, whatever was missed
-addEventListener("focus", refresh);       // back from another window: an edit made there is not heard
+addEventListener("focus", () => refresh({ back: true }));   // back from another window: an edit made there is not heard
 
 begin();                                 // at once: a 401 from any call brings up the token form instead
