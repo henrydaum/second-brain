@@ -389,7 +389,9 @@ Things to know about this harness:
   Start several in one step for independent pieces (six may run at once).
   The main chat and side chats start tasks; a task cannot. A forked task
   starts knowing the conversation as it stood before this turn (and reads
-  its cached prefix cheaply); `fork=False` starts it from its brief alone.
+  its cached prefix cheaply), but with less room and your assumptions;
+  `fork=False` starts it from its brief alone, with the whole context
+  window and clean eyes. Neither is the usual: choose for each task.
   A task is running, paused or stopped. It reports by ending its turn (no
   tool needed): what it said last comes back to you as a report, and you are
   woken to read it, even if your own turn ended meanwhile. A report is

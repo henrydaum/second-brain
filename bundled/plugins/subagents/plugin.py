@@ -101,10 +101,12 @@ class Subagents(Plugin):
         Args:
             title: A short name for it, a few words.
             prompt: The brief, complete in itself: what, why, where to look, and what to report.
-            fork: True (the usual) starts it knowing this conversation as it stood before this turn; False
-                starts it from nothing but its brief, so put everything it needs in the brief. Start it
-                fresh when the work does not need this conversation: a forked task reads all of it again
-                at every step.
+            fork: True starts it knowing this conversation as it stood before this turn; False starts it
+                from nothing but its brief. Choose for each task. Forked, it shares your context (read
+                cheaply from the cache) and needs a shorter brief, but it has less room and starts with
+                your assumptions. Fresh, it has the whole context window and clean eyes, for work that
+                does not need this conversation or a judgment that should not lean on yours, but it
+                knows only what the brief says, so put everything it needs there.
         """
         parent = self._parent(sdk)
         self._not_in_task(sdk, parent, "a task cannot start tasks; do the work yourself")
