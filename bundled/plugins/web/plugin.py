@@ -26,8 +26,9 @@ SHOWN = {"png", "jpg", "jpeg", "gif", "webp", "pdf", "wav", "mp3"}   # an addres
 SHOWN_MOST = 10 * 1024 * 1024       # bytes of such a file kept at most (what llm.chat shows in all)
 REDIRECTS = (301, 302, 303, 307, 308)
 HEADERS = {
-    # Honest, not a browser's: Wikipedia answers 429 to a script dressed as Chrome.
-    "User-Agent": "Mozilla/5.0 (compatible; SecondBrain/1.0; +https://github.com/henrydaum/second-brain)",
+    # Honest and bare: Wikipedia answers 429 to a script dressed as Chrome, and DuckDuckGo puts
+    # up its bot check (HTTP 202, every time) for "Mozilla/5.0 (compatible; ...)" or a +https:// link.
+    "User-Agent": "SecondBrain/1.0",
     "Accept": "text/html,application/xhtml+xml,application/json;q=0.9,text/plain;q=0.8,*/*;q=0.5",
     "Accept-Language": "en;q=0.9, *;q=0.5",
     "Accept-Encoding": "gzip, deflate",
