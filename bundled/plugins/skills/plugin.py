@@ -27,7 +27,7 @@ FOLDER = "skills"                 # in the workspace, and in a plugin's folder
 INDEX_LINES = 50                  # skills named in the context note
 DESCRIPTION_CAP = 160             # characters of a description shown in the index
 READ_CAP = 30_000                 # characters of one SKILL.md that use_skill answers
-FILES_SHOWN = 50                  # other files of a skill that use_skill names
+FILES_SHOWN = 50                  # other files of a skill that use_skill names and the page lists
 
 
 class Skills(Plugin):
@@ -93,9 +93,7 @@ class Skills(Plugin):
         text = sdk.fs.read(f"{folder}/SKILL.md")
         if len(text) > READ_CAP:
             text = text[:READ_CAP] + f"\n[cut at {READ_CAP} characters; read the rest with read_file]"
-        listed = sdk.fs.list(folder, recursive=True, files_only=True)
-        others = sorted(under(p, listed["root"]) for p in listed["entries"])
-        others = [p for p in others if p != "SKILL.md"]
+        others = [f["path"] for f in self._files(sdk, folder)]
         out = [f"Skill '{slug}' ({folder}/SKILL.md):", "", text.rstrip()]
         if others:
             out += ["", f"Other files in {folder}/:"] + [f"- {p}" for p in others[:FILES_SHOWN]]
@@ -147,16 +145,21 @@ class Skills(Plugin):
     @capability("skills", kind="page")
     def listed(self, sdk) -> list:
         """Every skill the agent has: [{name, description, plugin ("" for the workspace's), folder, shadows (the
-        plugin whose skill of the same name this one is used instead of, or "")}], by name."""
-        return [{k: s[k] for k in ("name", "description", "plugin", "folder", "shadows")} for s in self._skills(sdk)]
+        plugin whose skill of the same name this one is used instead of, or ""), files (how many other files its
+        folder holds: scripts, templates)}], by name."""
+        return [{**{k: s[k] for k in ("name", "description", "plugin", "folder", "shadows")},
+                 "files": len(self._files(sdk, s["folder"]))} for s in self._skills(sdk)]
 
     @capability("skills", kind="page")
     def read(self, sdk, name: str) -> dict:
-        """One skill's SKILL.md: {name, text}."""
+        """One skill's SKILL.md and the other files in its folder: {name, text, files: [{path (in the folder),
+        full, size}]}."""
         found = {s["name"]: s for s in self._skills(sdk)}
         if name not in found:
             raise sdk.Failed(f"there is no skill '{name}'", "not_found")
-        return {"name": name, "text": sdk.fs.read(f"{found[name]['folder']}/SKILL.md")[:READ_CAP]}
+        folder = found[name]["folder"]
+        return {"name": name, "text": sdk.fs.read(f"{folder}/SKILL.md")[:READ_CAP],
+                "files": self._files(sdk, folder)[:FILES_SHOWN]}
 
     # --- helpers ---------------------------------------------------------------------------
 
@@ -173,6 +176,14 @@ class Skills(Plugin):
             shadowed = found.get(s["name"])
             found[s["name"]] = {**s, "shadows": shadowed["plugin"] if shadowed else ""}
         return [found[n] for n in sorted(found)]
+
+    def _files(self, sdk, folder):
+        """The files in a skill's folder besides SKILL.md, its scripts and templates: [{path (in the folder, with
+        "/"), full, size}], by path."""
+        listed = sdk.fs.list(folder, recursive=True, files_only=True, details=True)
+        found = [{"path": under(e["path"], listed["root"]), "full": e["path"], "size": e.get("size")}
+                 for e in listed["entries"]]
+        return sorted((f for f in found if f["path"] != "SKILL.md"), key=lambda f: f["path"])
 
     def _read(self, sdk, root, plugin):
         """The skills in one folder of skills: [{name, description, folder, plugin, shadows: ""}]."""
