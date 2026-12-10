@@ -15,12 +15,12 @@ async, no callbacks.
 
 ## What to write
 
-| you need | write | where |
-|---|---|---|
-| a capability other plugins (and the agent) can call | a **plugin** | `<workspace>/plugins/<name>.py` |
-| a plugin with helper files | a plugin **folder** | `<workspace>/plugins/<name>/plugin.py` + helpers beside it |
-| a one-off or reusable routine | a **script** | `<workspace>/scripts/<name>.py` |
-| a script with helper files | a script **folder** | `<workspace>/scripts/<name>/main.py` + helpers beside it |
+| you need                                            | write                     | where                                                        |
+| --------------------------------------------------- | ------------------------- | ------------------------------------------------------------ |
+| a capability other plugins (and the agent) can call | a **plugin**        | `<workspace>/plugins/<name>.py`                            |
+| a plugin with helper files                          | a plugin **folder** | `<workspace>/plugins/<name>/plugin.py` + helpers beside it |
+| a one-off or reusable routine                       | a **script**        | `<workspace>/scripts/<name>.py`                            |
+| a script with helper files                          | a script **folder** | `<workspace>/scripts/<name>/main.py` + helpers beside it   |
 
 `sdk.paths.get("plugins")` and `sdk.paths.get("scripts")` tell you the
 folders.
@@ -169,44 +169,44 @@ holds the kernel to it (tests/kernel/test_error_codes.py). **As** is the excepti
 it comes as. **Retry** is the `exc.retryable` it carries: yes, no, or
 depending on the case (the row says when).
 
-| code | as | retry | what it means |
-|---|---|---|---|
-| `bad_response` | Failed | no | a server's reply could not be read: not the JSON asked for, corrupt, or redirected in a loop |
-| `box_exited` | Failed | no | the plugin's process ended while the call was in it |
-| `busy` | Failed | yes | the plugin cannot take the call now: it is running as many as it may (128), has too many waiting, or is out of threads; or an install or uninstall cannot run while its plugin is busy |
-| `cancelled` | Failed | no | the work was stopped: /stop, a cancelled thread, or the plugin stopping |
-| `changed` | Failed | no | a plugin's file changed after the kernel read it |
-| `closed` | Denied | no | a member of a closed kind, which only the kind's definer may list or call |
-| `conflict` | Failed | no | the name is taken: a capability, a kind, an approval mode or a running plugin |
-| `denied` | Denied | no | a `Denied` raised without a code (the kernel always gives one) |
-| `ended` | Failed | no | the terminal's input has ended, or Second Brain is stopping |
-| `error` | Failed | no | an exception that was not a `Failed`: a bug, in a plugin or the kernel; the message names the exception |
-| `exists` | Failed | no | the path is already there |
-| `failed` | Failed | no | a `Failed` raised without a code (the kernel always gives one) |
-| `in_use` | Failed | yes | an earlier read of the same stream is still under way |
-| `invalid` | Failed | no | a plugin or script refused as written: by the validator, its manifest, the kind it claims, or because it must run in a process |
-| `invalid_argument` | Failed | no | an argument is missing, of the wrong type, or out of range; the message says which |
-| `io_error` | Failed | depends | the operating system failed a file, pipe or socket operation; yes when the cause passes (a busy or locked file) |
-| `lockdown` | Denied | no | it needs approval, and your lockdown mode refuses without asking |
-| `mismatch` | Failed | no | a plugin's code does not match what the kernel read of it (its class, methods or policies) |
-| `never` | Denied | no | the policy never allows this call |
-| `not_crossable` | Failed | no | a value cannot cross between plugins as JSON |
-| `not_found` | Failed | no | what was named is not there: a file, plugin, setting, kind, timer, thread or process |
-| `not_installed` | Failed | no | the plugin is not installed |
-| `pip_failed` | Failed | no | installing the plugin's pip packages failed |
-| `protected` | Denied | no | reading or copying one of Second Brain's own files: settings.json, which holds the secrets, and its other records (changing one is `never`) |
-| `read_only` | Denied | no | a policy may only read, and this call would do more |
-| `refused` | Denied | no | you said no, a standing "always deny" covers it, or the approval mode refused it |
-| `timeout` | Failed | depends | the call, command or request ran over its time limit; yes for a request that got no reply, or a call given up on and left running |
-| `too_deep` | Failed | no | plugins calling plugins more than 16 deep |
-| `too_large` | Failed | no | a file, body, message or value is over its size limit |
-| `too_many` | Failed | depends | the plugin holds as many as it may: threads (32; yes, they end by themselves), timers (32), ports (4), handles and streams (1,000) |
-| `unattended` | Denied | no | it needs the person, and nobody can answer: the kernel's own work, work marked unattended (`sdk.scope(unattended=True)`), or nobody there |
-| `unavailable` | Failed | depends | the method or plugin is not there now: not loaded, stopped or not provided; yes when it is coming back (a port in use) |
-| `undeclared` | Denied | no | the caller's code does not show this call written out as `sdk.<capability>.<method>(...)` |
-| `unknown_handle` | Failed | no | the handle is unknown or expired: its owner stopped, or it was never given to you |
-| `unreachable` | Failed | yes | the server could not be reached |
-| `unsupported` | Failed | no | the server sent something the kernel cannot handle |
+| code                 | as     | retry   | what it means                                                                                                                                                                          |
+| -------------------- | ------ | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bad_response`     | Failed | no      | a server's reply could not be read: not the JSON asked for, corrupt, or redirected in a loop                                                                                           |
+| `box_exited`       | Failed | no      | the plugin's process ended while the call was in it                                                                                                                                    |
+| `busy`             | Failed | yes     | the plugin cannot take the call now: it is running as many as it may (128), has too many waiting, or is out of threads; or an install or uninstall cannot run while its plugin is busy |
+| `cancelled`        | Failed | no      | the work was stopped: /stop, a cancelled thread, or the plugin stopping                                                                                                                |
+| `changed`          | Failed | no      | a plugin's file changed after the kernel read it                                                                                                                                       |
+| `closed`           | Denied | no      | a member of a closed kind, which only the kind's definer may list or call                                                                                                              |
+| `conflict`         | Failed | no      | the name is taken: a capability, a kind, an approval mode or a running plugin                                                                                                          |
+| `denied`           | Denied | no      | a `Denied` raised without a code (the kernel always gives one)                                                                                                                       |
+| `ended`            | Failed | no      | the terminal's input has ended, or Second Brain is stopping                                                                                                                            |
+| `error`            | Failed | no      | an exception that was not a `Failed`: a bug, in a plugin or the kernel; the message names the exception                                                                              |
+| `exists`           | Failed | no      | the path is already there                                                                                                                                                              |
+| `failed`           | Failed | no      | a `Failed` raised without a code (the kernel always gives one)                                                                                                                       |
+| `in_use`           | Failed | yes     | an earlier read of the same stream is still under way                                                                                                                                  |
+| `invalid`          | Failed | no      | a plugin or script refused as written: by the validator, its manifest, the kind it claims, or because it must run in a process                                                         |
+| `invalid_argument` | Failed | no      | an argument is missing, of the wrong type, or out of range; the message says which                                                                                                     |
+| `io_error`         | Failed | depends | the operating system failed a file, pipe or socket operation; yes when the cause passes (a busy or locked file)                                                                        |
+| `lockdown`         | Denied | no      | it needs approval, and your lockdown mode refuses without asking                                                                                                                       |
+| `mismatch`         | Failed | no      | a plugin's code does not match what the kernel read of it (its class, methods or policies)                                                                                             |
+| `never`            | Denied | no      | the policy never allows this call                                                                                                                                                      |
+| `not_crossable`    | Failed | no      | a value cannot cross between plugins as JSON                                                                                                                                           |
+| `not_found`        | Failed | no      | what was named is not there: a file, plugin, setting, kind, timer, thread or process                                                                                                   |
+| `not_installed`    | Failed | no      | the plugin is not installed                                                                                                                                                            |
+| `pip_failed`       | Failed | no      | installing the plugin's pip packages failed                                                                                                                                            |
+| `protected`        | Denied | no      | reading or copying one of Second Brain's own files: settings.json, which holds the secrets, and its other records (changing one is `never`)                                          |
+| `read_only`        | Denied | no      | a policy may only read, and this call would do more                                                                                                                                    |
+| `refused`          | Denied | no      | you said no, a standing "always deny" covers it, or the approval mode refused it                                                                                                       |
+| `timeout`          | Failed | depends | the call, command or request ran over its time limit; yes for a request that got no reply, or a call given up on and left running                                                      |
+| `too_deep`         | Failed | no      | plugins calling plugins more than 16 deep                                                                                                                                              |
+| `too_large`        | Failed | no      | a file, body, message or value is over its size limit                                                                                                                                  |
+| `too_many`         | Failed | depends | the plugin holds as many as it may: threads (32; yes, they end by themselves), timers (32), ports (4), handles and streams (1,000)                                                     |
+| `unattended`       | Denied | no      | it needs the person, and nobody can answer: the kernel's own work, work marked unattended (`sdk.scope(unattended=True)`), or nobody there                                            |
+| `unavailable`      | Failed | depends | the method or plugin is not there now: not loaded, stopped or not provided; yes when it is coming back (a port in use)                                                                 |
+| `undeclared`       | Denied | no      | the caller's code does not show this call written out as `sdk.<capability>.<method>(...)`                                                                                            |
+| `unknown_handle`   | Failed | no      | the handle is unknown or expired: its owner stopped, or it was never given to you                                                                                                      |
+| `unreachable`      | Failed | yes     | the server could not be reached                                                                                                                                                        |
+| `unsupported`      | Failed | no      | the server sent something the kernel cannot handle                                                                                                                                     |
 
 `failed` and `error` are not the same: `failed` is a plugin that raised
 `Failed` and gave no reason, `error` one that crashed.
@@ -312,6 +312,7 @@ A `@policy` method and an approval mode get the tags as data:
 Relative paths are in the agent workspace.
 
 ### Files — `sdk.fs`
+
 ```python
 sdk.fs.read(path) -> str                     # UTF-8, undecodable bytes replaced; up to 10 MB
 sdk.fs.read_bytes(path, offset=0, length=0) -> bytes   # anything not text; windows for big files
@@ -329,6 +330,7 @@ sdk.fs.delete(path) -> {path}                # a file, or a folder and everythin
 sdk.fs.mkdir(path, exist_ok=True) -> {path}  # only for a folder that must exist while empty
 sdk.fs.temp(directory=False, suffix="") -> str   # a fresh scratch file or folder, always allowed
 ```
+
 Symlinks are followed: a path is judged and acted on where it really leads.
 `glob` filters file paths, `pattern` is the text to find. Globs: `*.py` is top level only, `**/*.py` any depth. Recursive walks skip
 `.git`, `node_modules` and similar, and never follow links. Search modes:
@@ -336,18 +338,19 @@ Symlinks are followed: a path is judged and acted on where it really leads.
 `[path, n]`; newest files first.
 
 ### The network — `sdk.net`
+
 ```python
 sdk.net.http(url, method="GET", headers=None, body=None, params=None, json=None,
              parse=None, to_file=None, max_bytes=None, stream=False, timeout=None)
     -> {status, body, headers, truncated}
 ```
+
 An HTTP error status (404, 429…) is an answer, not a failure — check
 `status`. Only "no reply at all" raises (`timeout`, `unreachable`; both
 retryable). `json=` sends a JSON body; `parse="json"` decodes the reply
 into `body`. Redirects come back as answers (`headers["location"]`): call
 again to follow one. **Downloads**: `to_file=path` streams the reply to disk
-(any size up to the user's limit) and answers `{status, path, bytes,
-content_type, final_url, ...}`; redirects within the same host are followed.
+(any size up to the user's limit) and answers `{status, path, bytes, content_type, final_url, ...}`; redirects within the same host are followed.
 Credentials: put your own secret setting's value in a header, the query or
 the body. `headers` may not set Host, Content-Length or Transfer-Encoding.
 A request says `User-Agent: SecondBrain/1.0` unless `headers` names
@@ -379,11 +382,13 @@ connection. `parse=` and `to_file=` cannot be combined with `stream=True`
 with `Failed`, code `too_large`.
 
 ### Listening — `sdk.net.listen`
+
 ```python
 sdk.net.listen(port, method) -> int          # listen on 127.0.0.1:port; requests go to one of your own methods
 sdk.net.push(id, chunk) -> bool              # write to a reply you left open; False once it is over
 sdk.net.close(id) -> bool                    # end a reply you left open
 ```
+
 A plugin that serves HTTP (a web front end, a webhook on this computer, an
 OAuth redirect) asks the kernel to listen for it; it never holds a socket.
 Each request is a call of the method you named, and what it returns is the
@@ -457,6 +462,7 @@ class Status(Plugin):
   beyond).
 
 ### Commands — `sdk.proc`
+
 ```python
 sdk.proc.run(argv, timeout=120, cwd=None, shell=None) -> {code, stdout, stderr, command, truncated, changed}
 sdk.proc.start(argv, cwd=None, shell=None, label="", stdio=False, env=None) -> {id, pid, command, label, log, running, code}
@@ -465,6 +471,7 @@ sdk.proc.stop(id) -> {id, code, stopped, log}
 sdk.proc.write(id, data) -> {id, bytes}      # stdio=True only: send text to its input (add the newline yourself)
 sdk.proc.read(id)                            # stdio=True only: a stream of its output, line by line
 ```
+
 `argv` is a list run directly, with no shell. For pipes or `&&`, pass a
 string and `shell="default"`. Commands that only look — `git status`,
 `git log`, `git diff`, `ls`, `cat notes.txt`, `wc`, `head` — run without
@@ -526,13 +533,14 @@ merely reads: a variable can make `git diff` run another program
 (`GIT_EXTERNAL_DIFF`). The question names the variables, never their values.
 
 ### Scripts — `sdk.scripts`
+
 ```python
 sdk.scripts.run(path, entry="main", **kwargs)          # runs entry(sdk, **kwargs) in a fresh process
 sdk.scripts.run_code(source, entry="main", **kwargs)   # the same for source text: no file needed
 sdk.scripts.list()                                     # [{name, tree, path, functions, doc, error, files?}]
 ```
-`run` waits for the script and always returns a dict: `{"value": what the
-function returned, "printed": what it printed}` (the last 1 MB of print, if
+
+`run` waits for the script and always returns a dict: `{"value": what the function returned, "printed": what it printed}` (the last 1 MB of print, if
 there was more). A script that fails raises its error in the caller, with
 the end of what it had printed added to the message ("printed before the
 error:"). `run_code` runs text under the same
@@ -551,11 +559,13 @@ error. When the work that ran a script is cancelled (see Threads), its
 process is ended and `run` raises `sdk.Failed`, code `cancelled`.
 
 ### Timers — `sdk.timers`
+
 ```python
 sdk.timers.every(seconds, method, args=None) -> str   # call one of your own methods every so often; the timer's id
 sdk.timers.cancel(id) -> bool                         # stop one of your timers
 sdk.timers.list()                                     # [{id, method, seconds, args, runs, last_started, last_error}]
 ```
+
 A plugin that must poll — a mailbox, a folder, a feed — asks the kernel to
 call it instead of keeping a thread of its own:
 
@@ -605,12 +615,14 @@ The rules:
   yours raises `not_found`.
 
 ### Threads — `sdk.threading`
+
 ```python
 sdk.threading.start(method, args=None) -> str      # run one of your own methods on a thread; the thread's id
 sdk.threading.join(ids, timeout=None)              # their return values in order; None if the time ran out
 sdk.threading.cancel(id) -> bool                   # cancel one: what it waits in ends; True if it was running
 sdk.threading.cancelled() -> bool                  # was the work you are in cancelled? (for a loop of your own)
 ```
+
 To do several things at once, or to keep something going after a call has
 returned, start your own methods on threads — the kernel's threads, so it
 can see them, and the plugin stays trusted (`threading.Thread` does not):
@@ -672,12 +684,14 @@ The rules:
   forgotten.
 
 ### Settings and secrets — `sdk.config`
+
 ```python
 sdk.config.read("max_results")               # your own setting
 sdk.config.read("notes.max_results")         # another plugin's; "kernel.max_download_mb" the kernel's
 sdk.config.read()                            # all of yours
 sdk.config.write("max_results", 25)
 ```
+
 **Declaring a value.** A setting and a question to the person
 (`sdk.dialog.ask`) are both declared as a **schema**: a small part of JSON
 Schema (json-schema.org), the format agent tools, OpenAPI, VS Code's settings
@@ -685,20 +699,18 @@ and MCP's questions use (kernel/values.py). A front end draws a setting the way
 it draws a question (two buttons for a boolean, a list for a choice, a picker
 for a folder, a form for an object) and the kernel checks both alike.
 
-| `type` | the value | drawn as |
-|---|---|---|
-| `string` | text | a text field |
-| `boolean` | True or False | two buttons, or a switch |
-| `integer` | a whole number | a number field |
-| `number` | a finite number, whole or not | a number field |
-| `array` | a list; `items` is the schema of each | a list of fields |
-| `object` | names and values; `properties` (each a schema), `required`, `additionalProperties` (True, False or a schema) | a form, or a JSON editor |
+| `type`    | the value                                                                                                          | drawn as                 |
+| ----------- | ------------------------------------------------------------------------------------------------------------------ | ------------------------ |
+| `string`  | text                                                                                                               | a text field             |
+| `boolean` | True or False                                                                                                      | two buttons, or a switch |
+| `integer` | a whole number                                                                                                     | a number field           |
+| `number`  | a finite number, whole or not                                                                                      | a number field           |
+| `array`   | a list; `items` is the schema of each                                                                            | a list of fields         |
+| `object`  | names and values; `properties` (each a schema), `required`, `additionalProperties` (True, False or a schema) | a form, or a JSON editor |
 
-With these: `enum` (the values allowed) or `oneOf: [{"const": value, "title":
-label}]` (the same, with labels) for a choice; `format: "file"` or `"folder"`
+With these: `enum` (the values allowed) or `oneOf: [{"const": value, "title": label}]` (the same, with labels) for a choice; `format: "file"` or `"folder"`
 on a string for an absolute path (or `""` for none; a picker); `minimum` and
-`maximum` on an integer or a number (either or both, inclusive); `writeOnly:
-True` for a secret (below); `default`, `description` and `title`. Nothing
+`maximum` on an integer or a number (either or both, inclusive); `writeOnly: True` for a secret (below); `default`, `description` and `title`. Nothing
 else: a keyword outside this list is refused when the plugin is read, so a
 misspelt or unsupported one (`minLength`) never does nothing without a word.
 
@@ -748,6 +760,7 @@ habit). Wherever the value turns up in the log, in an error's message or in
 what an observer hears, it reads `(secret)` ("Observing").
 
 ### Everything else
+
 ```python
 sdk.log.info(message)                        # also debug, warning, error — into the Second Brain log
 sdk.paths.get(name)                          # self (your plugin's own folder), storage (your data folder, with
@@ -897,14 +910,14 @@ class Text(Plugin):
 
 A definition may hold:
 
-| key | meaning |
-|---|---|
-| `description` | required. What a member does and how it is written; `kinds.defined()` shows it |
-| `params` | the parameter names every member has after `(self, sdk)`. Checked at load: "pdf.parse is a parser, and a parser is written 'def parse(self, sdk, path):'". Leave it out and a member may take any parameters (a tool does) |
-| `methods` | instead of `params`: a member is several methods that belong together, each with its parameter names, `{"chat": ["request"], "models": []}` |
-| `required` | with `methods`: the methods a member must have; by default all of them |
-| `meta` | the keywords a member may give, with their defaults (JSON-shaped) |
-| `closed` | `True`: only the definer may list and call members. Default `False` |
+| key             | meaning                                                                                                                                                                                                                      |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `description` | required. What a member does and how it is written; `kinds.defined()` shows it                                                                                                                                             |
+| `params`      | the parameter names every member has after `(self, sdk)`. Checked at load: "pdf.parse is a parser, and a parser is written 'def parse(self, sdk, path):'". Leave it out and a member may take any parameters (a tool does) |
+| `methods`     | instead of `params`: a member is several methods that belong together, each with its parameter names, `{"chat": ["request"], "models": []}`                                                                              |
+| `required`    | with `methods`: the methods a member must have; by default all of them                                                                                                                                                     |
+| `meta`        | the keywords a member may give, with their defaults (JSON-shaped)                                                                                                                                                            |
+| `closed`      | `True`: only the definer may list and call members. Default `False`                                                                                                                                                      |
 
 `params` and `methods` cannot both be given; any other key is refused. A
 kind's name is written like a capability's, and may not be one of the
@@ -979,15 +992,15 @@ sdk.kinds.defined()                                           # every kind there
 
 **`list(kind)`** answers one entry per member method, from running plugins:
 
-| field | meaning |
-|---|---|
-| `name` | the method's address, `"weather.forecast"` — what `call` takes |
-| `capability`, `method`, `plugin`, `tree` | its parts, the plugin, and which folder it came from (workspace, installed, bundled) |
-| `label`, `doc` | the label, and the docstring |
-| `params` | `[{name, type, default, required, doc}]` — `doc` from the `Args:` line |
-| `schema` | a JSON Schema object for the arguments, built from the annotations and `Args:` (below) |
-| `stream` | `True` if the method yields |
-| `meta` | the kind's declared defaults, with the member's keywords on top |
+| field                                            | meaning                                                                                  |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| `name`                                         | the method's address, `"weather.forecast"` — what `call` takes                      |
+| `capability`, `method`, `plugin`, `tree` | its parts, the plugin, and which folder it came from (workspace, installed, bundled)     |
+| `label`, `doc`                               | the label, and the docstring                                                             |
+| `params`                                       | `[{name, type, default, required, doc}]` — `doc` from the `Args:` line            |
+| `schema`                                       | a JSON Schema object for the arguments, built from the annotations and `Args:` (below) |
+| `stream`                                       | `True` if the method yields                                                            |
+| `meta`                                         | the kind's declared defaults, with the member's keywords on top                          |
 
 An unknown kind raises `Failed`, code `not_found`: "no kind 'tol';
 kinds.defined() names them".
@@ -1019,18 +1032,17 @@ a name the model chose; it cannot be talked into `approvals.set_mode`.
 
 ### The schema
 
-`schema` in `list` is `{"type": "object", "properties": {...}, "required":
-[...]}`, one property per parameter after `sdk`, with its `Args:` line as
+`schema` in `list` is `{"type": "object", "properties": {...}, "required": [...]}`, one property per parameter after `sdk`, with its `Args:` line as
 `description`. The kernel reads the annotation as text:
 
-| annotation | schema |
-|---|---|
-| `str`, `int`, `float`, `bool` | `string`, `integer`, `number`, `boolean` |
-| `list`, `list[T]` | `array`, with `items` from `T` |
-| `dict`, `dict[str, T]` | `object`, with `additionalProperties` from `T` |
-| `X | None`, `Optional[X]` | the schema of `X` with `"null"` added to its type |
-| `Literal["a", "b"]` | `enum` |
-| anything else, or none | `{}` — no type |
+| annotation                            | schema                                               |
+| ------------------------------------- | ---------------------------------------------------- |
+| `str`, `int`, `float`, `bool` | `string`, `integer`, `number`, `boolean`     |
+| `list`, `list[T]`                 | `array`, with `items` from `T`                 |
+| `dict`, `dict[str, T]`            | `object`, with `additionalProperties` from `T` |
+| `X                                    | None`, `Optional[X]`                               |
+| `Literal["a", "b"]`                 | `enum`                                             |
+| anything else, or none                | `{}` — no type                                    |
 
 A parameter with no default is `required`. A type your plugin defines
 itself gives `{}`; for such a case a definer may declare a meta keyword
@@ -1087,8 +1099,7 @@ def run(self, sdk):
 `sdk.terminal.read(prompt="")` returns the next line the person types; at the
 end of input, or when the app stops, it raises `Failed`, code `ended`. If
 two reads wait at once (the main loop's, and a dialog's), the newest gets the
-next line and the older one's prompt is shown again. `sdk.terminal.write(text,
-end="\n")` prints, from any of the plugin's threads. Only the plugin holding
+next line and the older one's prompt is shown again. `sdk.terminal.write(text, end="\n")` prints, from any of the plugin's threads. Only the plugin holding
 the terminal may call either. The bundled `console` plugin is the REPL;
 `python main.py --no-repl` runs without one.
 
@@ -1272,12 +1283,12 @@ class Drawer(Plugin):                     # the bundled file_tracker plugin is t
 
 **What it can name:**
 
-| name | hears |
-|---|---|
-| `"fs.write"` | every call to that method, a built-in or another plugin's (`"notes.delete"`) |
-| `"fs.*"` | every call to one capability |
-| `"*"` | every call |
-| `"plugins"` | plugins changing state |
+| name           | hears                                                                                     |
+| -------------- | ----------------------------------------------------------------------------------------- |
+| `"fs.write"` | every call to that method, a built-in or another plugin's (`"notes.delete"`)            |
+| `"fs.*"`     | every call to one capability                                                              |
+| `"*"`        | every call                                                                                |
+| `"plugins"`  | plugins changing state                                                                    |
 | `"settings"` | your own settings changed from outside (`/config`, another plugin); not your own writes |
 
 A built-in call that does not exist fails at load: `@observe("fs.wirte")`
@@ -1289,17 +1300,17 @@ have several.
 **The event of a call** is the request a `@policy` receives, plus what
 happened:
 
-| key | meaning |
-|---|---|
-| `observed` | the call, `"fs.write"` |
-| `args` | its arguments by name |
-| `caller` | `name`, `tree`, `trusted`, `description`, and `chain` such as `"user → agent → tools"` |
-| `context` | the tags on the call (`sdk.scope`), such as `{"conversation": "c12", "turn": 40}` |
-| `ok`, `error` | whether it worked; if not, `{"code", "message"}`: a refused call is heard too |
-| `result` | what it returned; a stream is heard when it is opened, and shows as `"(a stream)"` |
-| `approval` | how it was allowed: `"free"`, `"standing"` (an "always" answer), `"mode"` (the approval mode) or `"person"` (asked just now); `None` when it was refused |
-| `time`, `ms` | when it ended (`"2026-11-29 14:03:12"`) and how long it took |
-| `missed` | how many events you missed just before this one because you fell behind (0 nearly always) |
+| key               | meaning                                                                                                                                                            |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `observed`      | the call, `"fs.write"`                                                                                                                                           |
+| `args`          | its arguments by name                                                                                                                                              |
+| `caller`        | `name`, `tree`, `trusted`, `description`, and `chain` such as `"user → agent → tools"`                                                               |
+| `context`       | the tags on the call (`sdk.scope`), such as `{"conversation": "c12", "turn": 40}`                                                                              |
+| `ok`, `error` | whether it worked; if not, `{"code", "message"}`: a refused call is heard too                                                                                    |
+| `result`        | what it returned; a stream is heard when it is opened, and shows as `"(a stream)"`                                                                               |
+| `approval`      | how it was allowed: `"free"`, `"standing"` (an "always" answer), `"mode"` (the approval mode) or `"person"` (asked just now); `None` when it was refused |
+| `time`, `ms`  | when it ended (`"2026-11-29 14:03:12"`) and how long it took                                                                                                     |
+| `missed`        | how many events you missed just before this one because you fell behind (0 nearly always)                                                                          |
 
 Strings longer than 1,000 characters are cut, with the full length given;
 lists and dicts keep their first 100 items; bytes show only their size.
@@ -1314,8 +1325,7 @@ is not hidden (GitLab's floor for masked values too); one that short would blank
 words, and a plugin could find it by guessing.
 
 **The event of `"plugins"`** is `{"observed", "time", "missed", "changes"}`,
-once for each thing the lifecycle does. `changes` is a list of `{"name",
-"was", "state"}`: `was` is `"new"` for a plugin just found, `state` is
+once for each thing the lifecycle does. `changes` is a list of `{"name", "was", "state"}`: `was` is `"new"` for a plugin just found, `state` is
 `"disposed"` for one whose file is gone, and `"active"` to `"active"` means it
 was reloaded, edited or restarted (a fresh instance). **The event of
 `"settings"`** is `{"observed", "time", "missed", "setting", "value"}`;
@@ -1360,8 +1370,7 @@ Ask for an API key, a token or a password with `"writeOnly": True`: a front end
 that can hides it while it is typed, and no observer ever sees it
 ("Observing"). Store it in a setting declared `writeOnly`; don't log it or
 return it. A question may mark just some fields secret, as a sign-in's
-password: `{"type": "object", "properties": {"user": {"type": "string"},
-"password": {"type": "string", "writeOnly": True}}}`. Only those are hidden.
+password: `{"type": "object", "properties": {"user": {"type": "string"}, "password": {"type": "string", "writeOnly": True}}}`. Only those are hidden.
 (A setting is a secret as a whole, or not at all.)
 
 When the answer is only needed by one call (a key for a setting, a sign-in
@@ -1395,6 +1404,7 @@ observers see the argument as `(your secret)` when any part of it is
 secret, otherwise as `(your answer)`.
 
 Some calls are refused:
+
 - a call with more than one marker, or with a marker inside a list or dict
   (`invalid_argument`);
 - `scripts.*`, which hand back whatever the script returns
@@ -1522,12 +1532,12 @@ unloaded. Nothing needs restarting.
 
 `sdk.plugins.list()` tells you where each plugin stands:
 
-| state | meaning |
-|---|---|
-| `active` | loaded; its capabilities can be called |
-| `pending` | not running yet; `error` says what it waits for — a capability in `requires` that no active plugin provides, or the user's approval for a library |
-| `failed` | the file was refused (`error` has the validator's message) or `on_load` raised; fix the file and it is tried again |
-| `loading`, `unloading` | on its way |
+| state                      | meaning                                                                                                                                                |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `active`                 | loaded; its capabilities can be called                                                                                                                 |
+| `pending`                | not running yet; `error` says what it waits for — a capability in `requires` that no active plugin provides, or the user's approval for a library |
+| `failed`                 | the file was refused (`error` has the validator's message) or `on_load` raised; fix the file and it is tried again                                 |
+| `loading`, `unloading` | on its way                                                                                                                                             |
 
 A plugin loads only when everything in its `requires` is provided by an
 active plugin, and unloads when one of those goes away — so inside your
@@ -1648,32 +1658,32 @@ exception — what it prints comes back to whoever ran it (`"printed"`).
 Checked when the plugin is read — run `sdk.plugins.validate(path)` after
 every edit:
 
-| written | instead |
-|---|---|
-| `self.sdk`, `x = sdk`, `db = sdk.db` | use `sdk` from the method's argument, and write calls out in full |
-| `sdk.call("cap.method")`, or any call by a computed name | write `sdk.cap.method(...)` (for a member chosen at run time: `sdk.kinds.call("tool", name, args)`) |
-| `async def` for `on_load` / `on_unload`, a `@capability` or `@policy` method, or a script's `main(sdk, ...)` | a plain `def` (the kernel calls it without awaiting) |
-| importing `kernel.manifest`, `.wire`, `.sandbox`, `.loader`, or anything from `kernel` besides its exported names | `from kernel import Plugin, capability, ...` |
-| `@capability` with no name, or with arguments that are not literals | `@capability("notes")`, `@capability("pdf", kind="parser", extensions=[".pdf"])` |
-| `sdk.kinds.call(kind, ...)` with a computed kind | the kind in quotes: `sdk.kinds.call("tool", name, args)` |
-| `def on_load(self)` | `def on_load(self, sdk)` |
-| a method `def go(self, x)` marked `@capability` | `def go(self, sdk, x)` |
-| `__init__` in a plugin | set things up in `on_load` |
-| `open()` | `sdk.fs.read` / `sdk.fs.write` |
-| importing `os`, `pathlib`, `shutil`, `glob`, `tempfile` | `sdk.fs` (string paths; `posixpath` builds them), `sdk.paths.get`, `sdk.fs.temp` |
-| importing `subprocess`, `multiprocessing` | `sdk.proc.run` / `sdk.proc.start` |
-| importing `socket`, `urllib.request`, `http`, `requests`, `httpx` | `sdk.net.http` to call out, `sdk.net.listen` to serve (`urllib.parse` is fine) |
-| importing `sys`, `logging` | `sdk.log`, `sdk.config.read` |
-| `eval`, `exec`, `compile`, `__import__`, `globals()`, `locals()`, `vars()` | build the value directly (`json.loads`, `ast.literal_eval` for data) |
-| importing `importlib`, `ctypes`, `inspect`, `gc`, `pickle`, `runpy`, `timeit` | — |
-| dunder attributes such as `.__dict__`, `.__globals__`, `.__subclasses__`, and frame attributes (`.gi_frame`, `.f_globals`) | — |
-| reaching a module through another (`shlex.os`, `random._os`, `urllib.request` after `import urllib.parse`), `codecs.open`, `io.open`, `posixpath.exists` | import what you need directly, or use the SDK |
-| `from json import *` (any star import but `from kernel import *`) | name what you use: `from json import loads, dumps` |
-| a format string whose fields reach internals (`'{0.__init__.__globals__}'.format(o)`) | format the values themselves |
-| changing a shared module (`json.dumps = ...`, through another name too, or its own data: `mimetypes.types_map[...] = ...`, `knownfiles.append(...)`) | keep your own state |
-| `path.read_text()`, `.write_text()`, `.mkdir()`, `.unlink()` on anything but the SDK | `sdk.fs.read`, `sdk.fs.write`, `sdk.fs.mkdir`, `sdk.fs.delete` |
-| a single-file plugin or script importing a sibling file | make it a folder: `plugins/<name>/plugin.py` or `scripts/<name>/main.py` + helpers |
-| a symlinked plugin file | a real file |
+| written                                                                                                                                                                | instead                                                                                                 |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `self.sdk`, `x = sdk`, `db = sdk.db`                                                                                                                             | use `sdk` from the method's argument, and write calls out in full                                     |
+| `sdk.call("cap.method")`, or any call by a computed name                                                                                                             | write `sdk.cap.method(...)` (for a member chosen at run time: `sdk.kinds.call("tool", name, args)`) |
+| `async def` for `on_load` / `on_unload`, a `@capability` or `@policy` method, or a script's `main(sdk, ...)`                                               | a plain `def` (the kernel calls it without awaiting)                                                  |
+| importing `kernel.manifest`, `.wire`, `.sandbox`, `.loader`, or anything from `kernel` besides its exported names                                            | `from kernel import Plugin, capability, ...`                                                          |
+| `@capability` with no name, or with arguments that are not literals                                                                                                  | `@capability("notes")`, `@capability("pdf", kind="parser", extensions=[".pdf"])`                    |
+| `sdk.kinds.call(kind, ...)` with a computed kind                                                                                                                     | the kind in quotes: `sdk.kinds.call("tool", name, args)`                                              |
+| `def on_load(self)`                                                                                                                                                  | `def on_load(self, sdk)`                                                                              |
+| a method `def go(self, x)` marked `@capability`                                                                                                                    | `def go(self, sdk, x)`                                                                                |
+| `__init__` in a plugin                                                                                                                                               | set things up in `on_load`                                                                            |
+| `open()`                                                                                                                                                             | `sdk.fs.read` / `sdk.fs.write`                                                                      |
+| importing `os`, `pathlib`, `shutil`, `glob`, `tempfile`                                                                                                      | `sdk.fs` (string paths; `posixpath` builds them), `sdk.paths.get`, `sdk.fs.temp`                |
+| importing `subprocess`, `multiprocessing`                                                                                                                          | `sdk.proc.run` / `sdk.proc.start`                                                                   |
+| importing `socket`, `urllib.request`, `http`, `requests`, `httpx`                                                                                            | `sdk.net.http` to call out, `sdk.net.listen` to serve (`urllib.parse` is fine)                    |
+| importing `sys`, `logging`                                                                                                                                         | `sdk.log`, `sdk.config.read`                                                                        |
+| `eval`, `exec`, `compile`, `__import__`, `globals()`, `locals()`, `vars()`                                                                               | build the value directly (`json.loads`, `ast.literal_eval` for data)                                |
+| importing `importlib`, `ctypes`, `inspect`, `gc`, `pickle`, `runpy`, `timeit`                                                                            | —                                                                                                      |
+| dunder attributes such as `.__dict__`, `.__globals__`, `.__subclasses__`, and frame attributes (`.gi_frame`, `.f_globals`)                                   | —                                                                                                      |
+| reaching a module through another (`shlex.os`, `random._os`, `urllib.request` after `import urllib.parse`), `codecs.open`, `io.open`, `posixpath.exists` | import what you need directly, or use the SDK                                                           |
+| `from json import *` (any star import but `from kernel import *`)                                                                                                  | name what you use: `from json import loads, dumps`                                                    |
+| a format string whose fields reach internals (`'{0.__init__.__globals__}'.format(o)`)                                                                                | format the values themselves                                                                            |
+| changing a shared module (`json.dumps = ...`, through another name too, or its own data: `mimetypes.types_map[...] = ...`, `knownfiles.append(...)`)             | keep your own state                                                                                     |
+| `path.read_text()`, `.write_text()`, `.mkdir()`, `.unlink()` on anything but the SDK                                                                           | `sdk.fs.read`, `sdk.fs.write`, `sdk.fs.mkdir`, `sdk.fs.delete`                                  |
+| a single-file plugin or script importing a sibling file                                                                                                                | make it a folder: `plugins/<name>/plugin.py` or `scripts/<name>/main.py` + helpers                  |
+| a symlinked plugin file                                                                                                                                                | a real file                                                                                             |
 
 Allowed, with a warning, but **not trusted** — loading the plugin, and calling
 into it, needs the user's yes unless those libraries are on the user's allowed

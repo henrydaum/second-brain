@@ -384,8 +384,9 @@ Things to know about this harness:
   its own (the http plugin's `write-a-page`), which counts while the plugin
   runs and is read where it is. Saving a skill under a plugin's skill's name
   writes your copy, which is used instead.
-- **Tasks.** `start_task(title, prompt, fork=True)` hands a piece
+- **Tasks.** `start_task(title, prompt, fork=True, steps=None)` hands a piece
   of work to a helper that works in the background; it returns at once.
+  `steps`, a list of short sentences, starts it with that plan as its `todo` list.
   Start several in one step for independent pieces (six may run at once).
   The main chat and side chats start tasks; a task cannot. A forked task
   starts knowing the conversation as it stood before this turn (and reads

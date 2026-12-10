@@ -434,7 +434,8 @@ class Tools(Plugin):
     @capability("tools", label="read a conversation's plan")
     def plan(self, sdk, conversation: str) -> list:
         """A conversation's plan as its last todo call on its path kept it, so an undo takes it back and a
-        copy keeps it. A task forked from a chat does not take that chat's plan.
+        copy keeps it. A task forked from a chat does not take that chat's plan; until its first todo call,
+        a task's plan is the steps it was started with (its meta "plan").
 
         Args:
             conversation: The conversation's id.
@@ -462,6 +463,11 @@ class Tools(Plugin):
                 return _plan_items((body.get("args") or {}).get("items"))
             except ValueError:
                 continue
+        if not kept and info["meta"].get("kind") == "task":
+            try:
+                return _plan_items(info["meta"].get("plan") or [])
+            except ValueError:
+                pass
         return []
 
     @capability("tools", kind="tool", label="read from the database")

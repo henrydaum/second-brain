@@ -31,7 +31,7 @@ SCRIPTED = '''
     import time
     from kernel import Plugin, capability
 
-    READS = 15000
+    READS = 16000
 
     def start(title, prompt):
         return "", [{"id": "c1", "name": "start_task", "args": {"title": title, "prompt": prompt}}]
@@ -304,7 +304,7 @@ def test_tasks_run_unattended_when_set(tmp_path, logfile, monkeypatch, locked):
 
 def test_a_transcript_too_long_is_summarized_and_nothing_is_lost(life):
     c = call(life, "conversations.create", "chat")
-    texts = [f"LONG {i} " + "x" * 16000 for i in range(3)]          # 4000 tokens each; the model reads 15000
+    texts = [f"LONG {i} " + "x" * 16000 for i in range(3)]          # 4000 tokens each; the model reads 16000, the tools about 8000 of it
     for i, text in enumerate(texts):
         call(life, "agent.say", c, text)
         settle(life, lambda: sum(n["kind"] == "TurnEnded" for n in call(life, "conversations.read", c, folded=False))
