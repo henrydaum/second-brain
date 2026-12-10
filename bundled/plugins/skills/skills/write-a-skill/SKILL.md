@@ -77,7 +77,7 @@ has a fixed shape (a page, a plugin, a report), give a template to copy rather t
 
 save_skill(name, description, text) writes skills/<name>/SKILL.md in the workspace. The name is
 lowercase words joined by "-", starting with a verb, like the others: write-a-page,
-check-your-work. Write the scripts and templates next with write_file, to skills/<name>/.
+edit-prose. Write the scripts and templates next with write_file, to skills/<name>/.
 
 To change a skill a plugin ships, read it with use_skill, keep what still holds, and save it under
 the same name: your copy is used instead. Copy its scripts and templates into skills/<name>/ too,

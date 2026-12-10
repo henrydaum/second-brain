@@ -107,7 +107,7 @@ def test_remember_recall_forget_and_the_index_stays_put(life):
 def test_plugin_skills_are_listed_read_and_saved_over(life):
     ws = paths.WORKSPACE.path
     shipped = sorted(p.name for p in (paths.BUNDLED.path / "plugins/skills/skills").iterdir())
-    assert {"check-your-work", "write-a-plugin"} <= set(shipped)
+    assert {"write-a-plugin", "write-a-skill"} <= set(shipped)
     assert not (ws / "skills/write-a-plugin").exists()                  # read where it is, never copied
     names = shipped + ["research-with-helpers", "schedule-a-job", "write-a-page"]       # the skills plugin's, others'
     end = time.monotonic() + 10                          # plugins loaded after skills are heard of after the fact
@@ -128,11 +128,11 @@ def test_plugin_skills_are_listed_read_and_saved_over(life):
     read = tool(life, "skills.use_skill", name="release-notes")
     assert read.endswith("/skills/release-notes/:\n- template.md")              # named in full, to run a script there
     # A plugin's skill saved under its own name: the workspace copy is used instead, and the plugin's is untouched.
-    said = tool(life, "skills.save_skill", name="check-your-work", description="my own way", text="1. look twice")
+    said = tool(life, "skills.save_skill", name="write-a-skill", description="my own way", text="1. look twice")
     assert said.endswith("It is used instead of the skills plugin's.")
-    assert "- check-your-work: my own way" in call(life, "standin.prompt", "skills.index")
-    assert "look twice" in tool(life, "skills.use_skill", name="check-your-work")
-    assert "my own way" not in (paths.BUNDLED.path / "plugins/skills/skills/check-your-work/SKILL.md").read_text()
+    assert "- write-a-skill: my own way" in call(life, "standin.prompt", "skills.index")
+    assert "look twice" in tool(life, "skills.use_skill", name="write-a-skill")
+    assert "my own way" not in (paths.BUNDLED.path / "plugins/skills/skills/write-a-skill/SKILL.md").read_text()
     with pytest.raises(Failed) as err:
         tool(life, "skills.use_skill", name="nope")
     assert err.value.code == "not_found" and "release-notes" in str(err.value)

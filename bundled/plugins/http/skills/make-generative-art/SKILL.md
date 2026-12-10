@@ -9,32 +9,21 @@ the page's address, so every picture has a link, comes back exactly, and is save
 ## 1. Start from an idea, not from code
 
 Before any code, write the person four or five sentences: what the piece is about (a process:
-growth, erosion, flocking, interference, decay), its palette, how dense or sparse it is, what the
-seed changes and what never changes. Give it a name. Let them steer here, where a change is cheap.
-The algorithm serves the idea, not the other way round.
+growth, erosion, flocking, decay), its palette, its density, what the seed changes and what never
+changes. Give it a name. Let them steer here, where a change is cheap.
 
 Borrow techniques freely, but not a living artist's recognisable look. If the person asks for
 "something like" an artist, take the technique and make the rest your own.
 
 ## 2. Pick a technique
 
-- **Flow field.** Noise gives each point an angle. Thousands of lines start at random and follow
-  the angles, leaving faint strokes. Vary the noise scale, the line length, the palette. (The
-  template draws one.)
-- **Escape-time fractals.** Mandelbrot and Julia sets: repeat `z = z*z + c` and colour by how many
-  steps z takes to escape. Smooth the bands with `n + 1 - log2(log|z|)`. Put the view (centre, zoom)
-  in the address beside the seed. Work per pixel on an ImageData, a band of rows per yield.
-- **L-systems.** Rewrite a string by rules (F becomes F[+F]F[-F]F), then draw it with a turtle:
-  plants, Koch curves, dragon curves. Vary the angle, the depth and small random tilts.
-- **Strange attractors.** Clifford or de Jong maps, such as `x' = sin(a*y) + c*cos(a*x)` and
-  `y' = sin(b*x) + d*cos(b*y)`. Plot a few million points into a count grid, then draw the counts on a
-  log scale. a, b, c and d come from the seed. Most values give dull pictures, so let the seed pick
-  from ranges you have tried.
-- **Reaction-diffusion.** Gray-Scott: two chemicals on a grid. The feed and kill rates choose spots,
-  stripes or mazes. Run many steps per frame.
-- **Packing and growth.** Circle packing (random candidates, keep those that fit), Poisson-disc
-  scatter, differential growth, recursive subdivision of rectangles.
-- **Tiles and fields.** Truchet tiles, Voronoi cells, wave interference, contour lines of noise.
+Any of the usual ones works on a page: flow fields (the template draws one), escape-time fractals,
+L-systems, strange attractors, reaction-diffusion, circle packing, Truchet tiles, Voronoi cells.
+What matters here is how each meets the page:
+- Per-pixel work (fractals, reaction-diffusion) goes into an ImageData, a band of rows per yield.
+- A fractal's view (centre and zoom) goes in the address beside the seed, so a zoom has a link too.
+- Most parameter values give dull pictures. Let the seed pick from ranges you have tried, not from
+  anything at all.
 
 ## 3. Build it from the template
 
@@ -54,21 +43,15 @@ Each piece is a page of one plugin, so they live together:
    `<title>` and `<meta name="description">`.
 3. In app.js, replace PIECE: its name, its size in its own units, its background, and draw.
 
-What the template already does, so keep it:
-- **Every random choice comes from R** (R.random, R.range, R.int, R.pick, R.chance, R.gauss and
-  R.noise), made from the seed. Never Math.random in draw: the picture must come back exactly.
-- **The seed is in the address** (?seed=42). Previous, next and random change it, and so do the
-  arrow keys and the R key. The person can bookmark or share a picture they like.
-- **The drawing has its own units** (1000 by 1000 in the template), scaled to fit the window, so
-  the same seed draws the same picture on a phone and a monitor.
-- **draw is a generator.** It yields every so often, and the page runs it a few milliseconds per
-  frame, so the page stays responsive and the picture builds up as it is drawn. A page cannot use
-  Web Workers, so heavy work must be sliced this way.
-- **Save** sends the canvas to the plugin, which writes the PNG. A save is limited to 4 MiB, so a
-  busy piece much larger than 2000 pixels square will not fit.
-
-A page cannot load p5.js or any library from the web. Plain canvas does everything here. Use WebGL
-only for per-pixel work too slow for ImageData, and write the shader inline.
+Keep what the template already does, and why:
+- **Every random choice comes from R**, made from the seed, never from Math.random, so a picture
+  comes back exactly. The seed is in the address (?seed=42), so a picture can be bookmarked.
+- **The drawing has its own units**, scaled to fit, so a seed draws the same picture on any screen.
+- **draw is a generator**, run a few milliseconds per frame, because a page has no Web Workers and
+  must stay responsive. Heavy work yields often.
+- **Save** writes the PNG through the plugin, up to 4 MiB (about 2000 pixels square for a busy
+  piece). A page cannot load p5.js or any other library from the web: plain canvas is enough, and
+  WebGL with an inline shader for per-pixel work too slow for ImageData.
 
 ## 4. Check it, then show it
 
@@ -98,38 +81,20 @@ PNG from run_python. There is no imaging library, but the standard library can w
         return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
                 + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b""))
 
-    def julia(x, y):
-        z, n = complex(x / 200 - 1.5, y / 200 - 1.5), 0
-        while abs(z) < 2 and n < 60:
-            z, n = z * z + complex(-0.8, 0.156), n + 1
-        return (n * 4 % 256, n * 3 % 256, 255 - n * 4) if n < 60 else (0, 0, 0)
+    sdk.fs.write_bytes("art/julia.png", png(600, 600, julia))     # julia(x, y): your colour function
 
-    sdk.fs.write_bytes("art/julia.png", png(600, 600, julia))
-
-Pure Python is slow per pixel: 600 by 600 at 60 steps takes some seconds. Keep it modest, or use
-the page.
+Pure Python is slow per pixel: 600 by 600 at 60 steps of a fractal takes some seconds. Keep it
+modest, or use the page.
 
 ## 6. ASCII art
 
-ASCII art goes in the chat, in a code block so it stays aligned. Use only plain ASCII characters
-(space to tilde): the terminal shows nothing else reliably, so no box-drawing, block shades or
-emoji. Keep it within 80 columns.
-
-Generate it with run_python rather than typing it out. Map a value (an escape count, noise, a
-distance) to a ramp of characters from light to dark. A character is about twice as tall as it is
-wide, so step twice as far down as across:
-
-    ramp = " .:-=+*#%@"
-    for row in range(24):
-        line = ""
-        for col in range(72):
-            c = complex(-2.2 + col * 3.2 / 72, -1.2 + row * 2.4 / 24)
-            z, n = 0, 0
-            while abs(z) <= 2 and n < 60:
-                z, n = z * z + c, n + 1
-            line += ramp[int((n / 60) ** 0.5 * (len(ramp) - 1))]    # the root spreads the edge over the ramp
-        print(line)
-
-For a drawing (a cat, a banner, a diagram), draw it in a script as a list of strings, print it, and
-check every line's width before you show it. For big lettering there is no figlet: write the
-letters you need as a small font, five rows each, in the script.
+ASCII art goes in the chat, in a code block so it stays aligned.
+- Only plain ASCII characters, space to tilde: the terminal shows nothing else reliably, so no
+  box-drawing, block shades or emoji. Keep it within 80 columns.
+- Generate it with run_python rather than typing it out: map a value (an escape count, noise, a
+  distance) to a ramp from light to dark such as " .:-=+*#%@". A square root of the value spreads
+  the detail across the ramp better than the value itself.
+- A character is about twice as tall as it is wide, so step twice as far down as across.
+- For a drawing (a cat, a banner), build it in a script as a list of strings, print it, and check
+  every line's width before you show it. There is no figlet: for big lettering, write the letters
+  you need as a small font, five rows each, in the script.

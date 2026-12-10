@@ -1,6 +1,6 @@
 """List what will break when an HTML file runs as a Second Brain page, line by line, with the fix for each.
 
-Run it from run_python with the skill's folder (the one use_skill names):
+Run it from run_python with the write-a-page skill's folder (the one use_skill names):
 
     sdk.scripts.run(folder + "/check_html.py", path="C:/Users/me/Downloads/orbits.html")["value"]
 
