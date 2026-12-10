@@ -216,16 +216,22 @@ class Runner(Plugin):
 '''
 
 
-def test_a_plugin_runs_a_script_from_the_scripts_folder_only(d, logfile):
-    (paths.WORKSPACE.path / "scripts").mkdir(parents=True, exist_ok=True)
-    (paths.WORKSPACE.path / "scripts" / "double.py").write_text(
+def test_a_plugin_runs_a_script_by_name_or_by_path(d, logfile):
+    ws = paths.WORKSPACE.path
+    (ws / "scripts").mkdir(parents=True, exist_ok=True)
+    (ws / "scripts" / "double.py").write_text(
         "def main(sdk, n=1):\n    sdk.log.info(f'doubling {n}')\n    return n * 2\n\ndef other(sdk):\n    return 'other'\n")
+    (ws / "notes.txt").write_text("not code")
+    (ws / "scripts" / "main.py").write_text("def main(sdk):\n    return 'the whole scripts folder'\n")
     box = open_plugin(plugin("runner", RUNNER), d, where="process")
     assert box.call("runner.go", ["double.py"], {"n": 21}) == 42
     assert box.call("runner.go", ["double.py"], {"entry": "other"}) == "other"
     assert "script.double: doubling 21" in log_lines(logfile, "script.double")
-    for bad, code in (("missing.py", "not_found"), ("../plugins/x.py", "invalid_argument"),
-                      ("/etc/passwd", "invalid_argument")):
+    (ws / "tools").mkdir()
+    (ws / "tools" / "double.py").write_bytes((ws / "scripts" / "double.py").read_bytes())
+    assert box.call("runner.go", [str(ws / "tools" / "double.py")], {"n": 2}) == 4     # any folder, by its path
+    for bad, code in (("missing.py", "not_found"), (str(ws / "notes.txt"), "invalid_argument"),
+                      ("main.py", "invalid_argument")):                    # not a .py file; the scripts folder itself
         with pytest.raises(Failed) as err:
             box.call("runner.go", [bad])
         assert err.value.code == code, bad

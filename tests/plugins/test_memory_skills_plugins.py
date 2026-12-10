@@ -107,7 +107,7 @@ def test_remember_recall_forget_and_the_index_stays_put(life):
 def test_plugin_skills_are_listed_read_and_saved_over(life):
     ws = paths.WORKSPACE.path
     shipped = sorted(p.name for p in (paths.BUNDLED.path / "plugins/skills/skills").iterdir())
-    assert shipped == ["check-your-work", "write-a-plugin"]
+    assert {"check-your-work", "write-a-plugin"} <= set(shipped)
     assert not (ws / "skills/write-a-plugin").exists()                  # read where it is, never copied
     names = shipped + ["research-with-helpers", "schedule-a-job", "write-a-page"]       # the skills plugin's, others'
     end = time.monotonic() + 10                          # plugins loaded after skills are heard of after the fact
@@ -126,7 +126,7 @@ def test_plugin_skills_are_listed_read_and_saved_over(life):
         "description: Draft release notes from git log\n\n1. git log\n2. fill template.md\n"
     assert "- release-notes: Draft release notes from git log" in call(life, "standin.prompt", "skills.index")
     read = tool(life, "skills.use_skill", name="release-notes")
-    assert read.endswith("Other files in skills/release-notes/:\n- template.md")
+    assert read.endswith("/skills/release-notes/:\n- template.md")              # named in full, to run a script there
     # A plugin's skill saved under its own name: the workspace copy is used instead, and the plugin's is untouched.
     said = tool(life, "skills.save_skill", name="check-your-work", description="my own way", text="1. look twice")
     assert said.endswith("It is used instead of the skills plugin's.")

@@ -182,10 +182,10 @@ class Skills(Plugin):
             if exc.code == "not_found":
                 return []
             raise
-        out = []
+        out, base = [], listed["root"].replace("\\", "/").rstrip("/")          # in full: a script there runs by its path
         for e in listed["entries"]:
             path = e["path"].replace("\\", "/")
-            if posixpath.dirname(posixpath.dirname(path)) != listed["root"].replace("\\", "/").rstrip("/"):
+            if posixpath.dirname(posixpath.dirname(path)) != base:
                 continue                                      # a SKILL.md deeper down: one of a skill's own files
             key = (e.get("mtime"), e.get("size"))
             with self.lock:
@@ -201,7 +201,7 @@ class Skills(Plugin):
                     self.described[path] = (key, text)
             folder = posixpath.dirname(path)
             out.append({"name": posixpath.basename(folder), "description": text, "plugin": plugin,
-                        "folder": f"{root}/{posixpath.basename(folder)}", "shadows": ""})
+                        "folder": f"{base}/{posixpath.basename(folder)}", "shadows": ""})
         return out
 
 

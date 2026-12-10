@@ -541,8 +541,9 @@ the same validator and judged on your chain — without a file in anyone's
 scripts folder; in its errors the text is called `code.py`. Nothing is kept
 between runs. `path` names a file (`"tidy.py"`) or a folder
 script (`"tidy"`, `"tidy/"` or `"tidy/main.py"`); a relative name is looked
-up in the workspace's scripts folder. `entry` belongs to `run`, so a script
-can't take a keyword argument with that name. `list` names every script there
+up in the workspace's scripts folder, and a full path runs a script wherever
+it is (a skill's checker, say). Only the scripts folders are listed. `entry`
+belongs to `run`, so a script can't take a keyword argument with that name. `list` names every script there
 is to run, files and folders alike: `functions` are its entries, `error` says
 why it can't be run (`""` when it can), and a folder script also has
 `files` (`main.py` first). A folder without `main.py` is listed with an

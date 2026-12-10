@@ -128,7 +128,7 @@ Rules, each refused with a message naming the file and line:
    call from the grants list.
 7. A single-file plugin imports no sibling files; a folder plugin's relative
    imports stay inside its folder. No symlinks. A script follows the same
-   rule: one file, or a folder `scripts/<name>/main.py` with helpers beside it.
+   rule: one file, or a folder holding `main.py` with helpers beside it.
 
 Errors plugins see: `sdk.Failed` (`.error` message, `.code` reason such as
 `unavailable`, `timeout`, `invalid_argument`) and `sdk.Denied`, a kind of
@@ -397,8 +397,12 @@ counted by the llm plugin, a row a call in its own tables; `llm.usage` and
 
 A script is a file with a module-level `def main(sdk, **kwargs)` (any
 function whose first parameter is `sdk` can be the entry), or a folder
-`scripts/<name>/main.py` with helper files beside it, read exactly as a
-plugin folder is (every file hashed and validated; `from .helper import x`).
+holding `main.py` with helper files beside it, read exactly as a plugin
+folder is (every file hashed and validated; `from .helper import x`).
+`scripts.run` takes one by its name in the workspace's `scripts/` folder (the
+scripts folders are where `scripts.list` looks) or by a full path anywhere: a
+skill's checker runs where it is. Where it lives decides its trust, as for a
+plugin, never whether it is in a scripts folder.
 `run_script` reads and validates it, runs it in a fresh process box (named
 `script:<name>`), and returns `{"value": what the function returned,
 "printed": what it printed}` — whoever ran a script wants its output, so a

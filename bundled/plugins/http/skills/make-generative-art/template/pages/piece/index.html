@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Flow field</title>
+<meta name="description" content="Generative art: lines following a seeded noise field. Each seed is a different picture.">
+<style>
+  html, body { margin: 0; height: 100%; }
+  body { display: flex; flex-direction: column; }
+  #stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 16px; }
+  #art { display: block; box-shadow: 0 0 0 1px rgba(127, 127, 127, 0.3); }
+  #bar { display: flex; gap: 8px; align-items: center; justify-content: center; padding: 8px 16px 16px; flex-wrap: wrap; }
+  #seed { min-width: 9em; text-align: center; font-variant-numeric: tabular-nums; }
+  #status { min-width: 12em; opacity: 0.7; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="art"></canvas></div>
+<div id="bar">
+  <button id="prev" title="Previous seed (left arrow)">Previous</button>
+  <span id="seed"></span>
+  <button id="next" title="Next seed (right arrow)">Next</button>
+  <button id="random" title="A random seed (R)">Random</button>
+  <button id="save" title="Save as a PNG in the workspace (S)">Save</button>
+  <span id="status"></span>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

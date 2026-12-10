@@ -25,10 +25,10 @@ class Scripts:
 
     @capability("scripts", label="run a script")
     def run(self, caller: Caller, path: str, /, entry: str = "main", **kwargs: Any) -> Any:
-        """Run entry(sdk, **kwargs) from the script at 'path' — a .py file in a
-        scripts folder, or a folder there holding main.py and its helpers (name
-        it as "tidy.py", "tidy/" or "tidy/main.py"; relative paths are in the
-        workspace's scripts folder) — and return {"value": what it returns,
+        """Run entry(sdk, **kwargs) from the script at 'path' — a .py file anywhere,
+        or a folder holding main.py and its helpers (name it as "tidy.py", "tidy/"
+        or "tidy/main.py"; relative paths are in the workspace's scripts folder,
+        where scripts.list finds them) — and return {"value": what it returns,
         "printed": what it printed}.
         Everything the script does through its SDK is checked on its own, as part
         of the caller's chain. The script's own 'timeout = ...' line says how long
@@ -40,12 +40,11 @@ class Scripts:
         target = resolve_path(path, base=paths.WORKSPACE.path / "scripts")
         if target.name == SCRIPT_ENTRY:
             target = target.parent
-        located = paths.locate(target, resolve=False)
-        example = paths.WORKSPACE.path / "scripts" / "tidy"
-        if located is None or located.root != "scripts" or len(located.rel.parts) != 1 or (
-                target.suffix != ".py" and target.is_file()):
-            raise Failed(f"{path}: a script is a .py file directly inside a scripts folder, or a folder there "
-                         f"holding {SCRIPT_ENTRY} (e.g. {example}.py or {example}/{SCRIPT_ENTRY})", "invalid_argument")
+        if target in {d.resolve() for d in paths.dirs("scripts")}:       # as list() says it
+            raise Failed(f"{path}: {SCRIPT_ENTRY} alone is a folder script's entry file, not a script; put it in a "
+                         f"folder: scripts/<name>/{SCRIPT_ENTRY}", "invalid_argument")
+        if target.is_file() and target.suffix != ".py":
+            raise Failed(f"{path}: a script is a .py file, or a folder holding {SCRIPT_ENTRY}", "invalid_argument")
         if not target.exists():
             raise Failed(f"no script at {target}", "not_found")
         try:                                    # a script the kernel can't read is the caller's mistake
