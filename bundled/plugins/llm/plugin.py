@@ -190,6 +190,24 @@ class Llm(Plugin):
                 if pause:
                     time.sleep(pause)
 
+    @capability("llm", label="ask a language model")
+    def ask(self, sdk, prompt: str, system: str = "", profile: str = "") -> str:
+        """One question, one answer: chat() without the stream, for a script or a plugin that wants text back.
+
+        Args:
+            prompt: What to ask, in full (the model sees nothing else but system).
+            system: Instructions for how to answer (optional).
+            profile: Which profile to use; "" means the default one.
+
+        Returns:
+            The reply's text.
+        """
+        messages = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}]
+        for event in self.chat(sdk, messages, [], profile):
+            if event["type"] == "done":
+                return event.get("text") or ""
+        raise sdk.Failed("the model's reply ended without its last event", "failed")
+
     def _count(self, sdk, counted, done, messages, tools):
         """Write one finished call's tokens down; a database that fails is logged once, and the call goes on."""
         try:

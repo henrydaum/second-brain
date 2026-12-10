@@ -94,6 +94,64 @@ class Decision(Plugin):
         return {"answers": {qid: answers[qid] for qid in questions}, "usage": got.get("usage") or {},
                 "model": str(got.get("model") or prof["model"]), "profile": name}
 
+    # --- one question at a time: for scripts and plugins (the skill use-decision-models says how) -------------
+
+    @capability("decision", label="ask a decision model yes or no")
+    def noul(self, sdk, state, question: str, yes: str = "", no: str = "", profile: str = "") -> float:
+        """The probability, from 0 to 1, that the answer to one yes-or-no question about a state is yes.
+
+        Args:
+            state: What the question is about, as answer() takes it.
+            question: The question in full, naming the state's parts in backticks ("Is `message` a complaint?").
+            yes: What a yes means, when the question alone leaves it open (optional; give no too).
+            no: What a no means.
+            profile: The profile to use; "" for the default.
+        """
+        q = {"type": "noul", "instructions": question}
+        if yes or no:
+            q["criteria"] = {"true": yes or "yes", "false": no or "no"}
+        return float(self.answer(sdk, state, {"q": q}, profile)["answers"]["q"]["noul"])
+
+    @capability("decision", label="ask a decision model to choose")
+    def choice(self, sdk, state, question: str, options, profile: str = "") -> dict:
+        """Pick one of the options for a state.
+
+        Args:
+            state: What the question is about, as answer() takes it.
+            question: The question in full.
+            options: {option: what it means} or [option, ...]; 2 to 255 of them.
+            profile: The profile to use; "" for the default.
+
+        Returns:
+            {"choice": the option picked, "confidence": its probability, "probabilities": {option: p}}.
+        """
+        if isinstance(options, list):
+            options = {str(o): str(o) for o in options}
+        if not isinstance(options, dict) or not 2 <= len(options) <= 255:
+            raise sdk.Failed("options are {option: what it means} or a list: 2 to 255 of them", "invalid_argument")
+        got = self.answer(sdk, state, {"q": {"type": "choice", "instructions": question, "criteria": options}},
+                          profile)["answers"]["q"]
+        return {k: got.get(k) for k in ("choice", "confidence", "probabilities")}
+
+    @capability("decision", label="ask a decision model to score")
+    def score(self, sdk, state, question: str, levels: list, profile: str = "") -> dict:
+        """Place a state on levels given, lowest first.
+
+        Args:
+            state: What the question is about, as answer() takes it.
+            question: The question in full.
+            levels: The levels, lowest first, each said in words (["not urgent", "today", "right now"]).
+            profile: The profile to use; "" for the default.
+
+        Returns:
+            {"score", "confidence", "probabilities", "legend"} as the model gives them.
+        """
+        if not isinstance(levels, list) or len(levels) < 2:
+            raise sdk.Failed("levels are a list of at least two, lowest first", "invalid_argument")
+        got = self.answer(sdk, state, {"q": {"type": "score", "instructions": question,
+                                             "criteria": [str(x) for x in levels]}}, profile)["answers"]["q"]
+        return {k: got.get(k) for k in ("score", "confidence", "probabilities", "legend")}
+
     @capability("decision", label="list the decision model profiles")
     def profiles(self, sdk) -> dict:
         """The profiles the person has set up, and which one is the default.
