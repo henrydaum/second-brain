@@ -80,6 +80,7 @@ function App() {
   const rightShown = rightSheet ? sheet === "right" : right;
   const showLeft = (on) => (leftSheet ? setSheet(on ? "left" : "") : setLeft(on));
   const showRight = (on) => (rightSheet ? setSheet(on ? "right" : "") : setRight(on));
+  useEffect(() => { if (task) showRight(true); }, [task]);   // a link to a task (/chat?t=) opens the panel it shows in
 
   const address = (c, t) => {
     const next = {};
