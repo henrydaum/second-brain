@@ -21,7 +21,8 @@ a task's when subagents is set so) never asks: the approval mode answers alone. 
 new to answer (a message), and the model then reads that it was stopped (compose: a TurnEnded that did not
 complete becomes a note).
 
-Hooks the loop fires and the replies it reads: before_tool {deny, args}, after_tool {result, note},
+Hooks the loop fires and the replies it reads: turn_starting {note, end} (once, before the first model
+call, with the words the turn answers), before_tool {deny, args}, after_tool {result, note},
 turn_ending {send_back}. A hook changes what happens next and never rewrites what was sent before, so
 the provider's prompt cache keeps its prefix.
 
@@ -325,6 +326,8 @@ class Agent(Plugin):
         """Steps 2-5 until the model answers in text, the step budget (if there is one) runs out, or stop() is seen."""
         max_steps = self.settings["max_steps"]
         send_backs = cut_offs = step = 0
+        if self._turn_starting(sdk, conversation, run):
+            return "completed", "a turn_starting hook answered: no model call"
         while not max_steps or step < max_steps:
             step += 1
             run["step"] = step
@@ -631,6 +634,28 @@ class Agent(Plugin):
             else:
                 body["result"] = result if isinstance(result, (str, int, float, bool, list, dict)) or result is None else text
         return sdk.conversations.act(conversation, "ToolAnswered", body)
+
+    def _turn_starting(self, sdk, conversation, run):
+        """Step 1b: fire turn_starting before the first model call, with the words the turn answers (the nodes
+        compose.wants_answer since the turn before, oldest first). Each reply's {"note": text} is appended for the
+        model to read, as a hook's UserSaid (as turn_ending's send-back); a reply {"end": True} ends the turn there,
+        with no model call. True if one did."""
+        words = []
+        for node in reversed(sdk.conversations.tail(conversation, 50)["nodes"]):
+            if node["kind"] == "TurnEnded":
+                break
+            if compose.wants_answer(node):
+                words.append({"id": node["id"], "kind": node["kind"], "body": node.get("body") or {}})
+        replies = sdk.conversations.fire("turn_starting", {"conversation": conversation, "turn": run["turn"],
+                                                           "words": words[::-1]})
+        end = False
+        for reply in replies:
+            if not isinstance(reply, dict):
+                continue
+            if isinstance(reply.get("note"), str) and reply["note"].strip():
+                sdk.conversations.act(conversation, "UserSaid", {"text": reply["note"], "hook": True})
+            end = end or bool(reply.get("end"))
+        return end
 
     def _turn_ending(self, sdk, conversation, said):
         """Step 5: fire turn_ending; the first {"send_back": note} wins, or None."""

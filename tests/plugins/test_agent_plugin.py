@@ -4,7 +4,8 @@ Loads the real bundled tree on a scratch data folder, with a scripted model back
 Plugin tests (see tests/README.md): words said while a turn runs are answered, not dropped; a task works in
 the background and its report reaches the conversation that started it and wakes it; the agent can answer a
 task and close it; the back and forth stops after ROUNDS reports; a scheduled task's report wakes no one, comes
-with one notice marked to push, and the run stops once it has reported; a silent one reports nowhere; a stopped turn goes on at the next message; tasks run unattended when set. The loop: a transcript too long for the model is summarized, never lost; after_tool
+with one notice marked to push, and the run stops once it has reported; a silent one reports nowhere; a stopped turn goes on at the next message; tasks run unattended when set. The loop: a transcript too long for the model is summarized, never lost; turn_starting
+hooks add a note before the model is called, or end the turn without it; after_tool
 hooks change what the model reads of a tool's answer; a reply cut off at its length limit runs no tool
 call and goes on, but not for ever (tenet 8: the backend and the hook are members of kinds).
 """
@@ -145,6 +146,12 @@ HOOK = '''
         def check(self, sdk, event):
             if event["tool"] == "todo" and (event["args"].get("items") or [{}])[0].get("text") == "one":
                 return {"result": "replaced", "note": "checked by the hook"}
+
+        @capability("checker", kind="hook", points=["turn_starting"])
+        def starting(self, sdk, event):
+            text = event["words"][-1]["body"].get("text", "") if event["words"] else ""
+            if text.startswith("AUTO"):
+                return {"note": "set up by the hook", "end": text == "AUTO alone"}
 '''
 
 
@@ -335,6 +342,19 @@ def test_after_tool_replaces_an_answer_and_adds_a_note(life):
     settle(life, lambda: "saw the note" in said(life, c))
     [answer] = [n["body"] for n in call(life, "conversations.read", c) if n["kind"] == "ToolAnswered"]
     assert answer["result"] == "replaced" and answer["notes"] == ["checked by the hook"]
+
+
+def test_turn_starting_adds_a_note_before_the_model_or_ends_the_turn_without_it(life):
+    c = call(life, "conversations.create", "chat")
+    call(life, "agent.say", c, "AUTO then you")
+    settle(life, lambda: "re: set up by the hook" in said(life, c))      # the model read the note, after the words
+    call(life, "agent.say", c, "AUTO alone")
+    settle(life, lambda: [n for n in call(life, "conversations.read", c) if n["kind"] == "TurnEnded"][1:])
+    nodes = call(life, "conversations.read", c)
+    last = nodes[[n["kind"] for n in nodes].index("TurnEnded") + 1:]
+    assert [n["kind"] for n in last] == ["UserSaid", "TurnBegan", "UserSaid", "TurnEnded"]
+    assert last[2]["body"]["hook"] and last[2]["body"]["text"] == "set up by the hook"   # the model was never called
+    assert last[3]["body"]["reason"] == "completed"
 
 
 def test_a_reply_cut_off_runs_no_tool_and_goes_on(life):
