@@ -68,29 +68,35 @@ function App() {
 
   const leftSheet = phone;
   const rightSheet = narrow;
-  useEffect(() => { setSheet(""); }, [phone, narrow]);
-  useEffect(() => {
-    if (!sheet) return undefined;
-    const key = (e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); setSheet(""); } };
-    document.addEventListener("keydown", key);
-    return () => document.removeEventListener("keydown", key);
-  }, [sheet]);
-
-  const leftShown = leftSheet ? sheet === "left" : left;
-  const rightShown = rightSheet ? sheet === "right" : right;
-  const showLeft = (on) => (leftSheet ? setSheet(on ? "left" : "") : setLeft(on));
-  const showRight = (on) => (rightSheet ? setSheet(on ? "right" : "") : setRight(on));
-  useEffect(() => { if (task) showRight(true); }, [task]);   // a link to a task (/chat?t=) opens the panel it shows in
-
   const address = (c, t) => {
     const next = {};
     if (c) next.c = c;
     if (t) next.t = t;
     return next;
   };
+  const closeTask = () => go(address(chosen, ""), { replace: true });
+
+  // A task in the address (?t=) is shown: its panel opens with it, and hiding the panel takes it out of the address,
+  // so a link to it opens it again.
+  const leftShown = leftSheet ? sheet === "left" : left;
+  const rightShown = rightSheet ? sheet === "right" : right;
+  const showLeft = (on) => (leftSheet ? setSheet(on ? "left" : "") : setLeft(on));
+  const showRight = (on) => {
+    if (!on && task) closeTask();
+    if (rightSheet) setSheet(on ? "right" : ""); else setRight(on);
+  };
+  const shutSheet = () => (sheet === "right" ? showRight(false) : setSheet(""));
+  useEffect(() => { if (task) showRight(true); }, [task]);
+  useEffect(() => { setSheet(task && narrow ? "right" : ""); }, [phone, narrow]);
+  useEffect(() => {
+    if (!sheet) return undefined;
+    const key = (e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); shutSheet(); } };
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  }, [sheet, task]);
+
   const goChat = (c) => { go(address(c === mainId ? "" : c, "")); if (leftSheet) setSheet(""); };
   const openTask = (t) => { go(address(chosen, t)); showRight(true); };
-  const closeTask = () => go(address(chosen, ""), { replace: true });
 
 
   const width = (side) => (dragging && dragging.side === side ? dragging.px : side === "left" ? leftWidth : rightWidth);
@@ -113,7 +119,7 @@ function App() {
     ${panel("right", rightSheet, rightShown, html`<${RightPanel} tab=${tab} setTab=${setTab}
         task=${task} openTask=${openTask} closeTask=${closeTask} openChat=${(c) => go(address(c, ""))} tasks=${taskList} more=${() => setDoneCount((n) => n + DONE)} chat=${id} files=${files}
         tick=${tick} />`)}
-    ${sheet ? html`<div class="scrim" onClick=${() => setSheet("")}></div>` : null}
+    ${sheet ? html`<div class="scrim" onClick=${shutSheet}></div>` : null}
     <${Toggle} side="right" shown=${rightShown} show=${showRight} count=${tasks.filter((t) => t.state === "running").length} />
   </div>`;
 }
