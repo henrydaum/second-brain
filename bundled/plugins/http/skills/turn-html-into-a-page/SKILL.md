@@ -53,7 +53,8 @@ page member that writes a file keeps it everywhere.
 1. Run the checker on the new index.html. Nothing should be left except what you decided to keep,
    and you can say why.
 2. info(topic="plugins", name="<name>") must say active. A plugin that failed says why.
-3. Tell the person the address (/<name>) and ask them to open it. A page's first errors are written
+3. Look at it with the check-a-page skill: pictures in light and dark, and its script's errors.
+4. Tell the person the address (/<name>) and ask them to open it. A page's first errors are written
    to Second Brain's log, on lines that start "the page /<name>/<page> failed:" (the log is in the
    data folder, logs/second-brain.log). Read it, fix, and ask them to reload.
 

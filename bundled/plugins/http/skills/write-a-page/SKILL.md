@@ -115,10 +115,12 @@ it names beside it. In run_python, where `folder` is the folder use_skill named 
 2. After writing plugin.py, check the plugin is running: info(topic="plugins", name="<name>").
    A plugin that failed says why.
 3. Call each page method the way the page will, with the same arguments, and read what it returns.
-4. Tell the person the page's address, /<name>/<page>. An error the page's script throws is written
-   to Second Brain's log, on lines that start "the page /<name>/<page> failed:". Read it there and
-   fix the page.
-5. Editing a page's files offers the person a reload. It never reloads under them.
+4. Look at it: the check-a-page skill opens it in your browser, takes pictures of it in light and
+   dark, and reports the errors its script threw. Fix what you see before you hand it over.
+5. Tell the person the page's address, /<name>/<page>. An error the page's script throws later is
+   written to Second Brain's log, on lines that start "the page /<name>/<page> failed:". Read it
+   there and fix the page.
+6. Editing a page's files offers the person a reload. It never reloads under them.
 
 The full reference, with everything sb.js offers and how a page is boxed, is docs/HTTP.md in
 Second Brain's own folder (the "Writing a page" and "sb.js" sections).

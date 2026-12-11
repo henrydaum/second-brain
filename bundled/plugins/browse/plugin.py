@@ -169,6 +169,12 @@ class Browse(Plugin):
         """Scroll: down 700 is most of a screen, -700 back up."""
         sdk.browser.mouse_wheel(tab, right, down)
 
+    @capability("browse", label="look at a page in the browser")
+    def resize(self, sdk, tab, width: int, height: int, mobile: bool = False) -> None:
+        """Show the tab's pages at width by height pixels, as Playwright MCP's browser_resize; with mobile, as
+        a phone shows them (390 by 844, mobile=True, is a common phone). 0 by 0 is the usual size again."""
+        sdk.browser.set_viewport_size(tab, width, height, mobile)
+
     @capability("browse", label="point at something in the browser")
     def hover(self, sdk, tab, target: str) -> None:
         """Move the mouse over an element (a ref, or what it is in words), as for a menu that opens on hover."""

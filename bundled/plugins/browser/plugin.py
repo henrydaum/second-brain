@@ -5,7 +5,7 @@ with its own profile in the plugin's storage, and drives it over the DevTools pr
 sdk.net.websocket. The low_memory setting starts it in about half the memory, for a capped container. One thread of the plugin (the pump) reads everything the browser says.
 
 The SDK follows Playwright's Page: new_page, goto, go_back, go_forward, reload, click, hover, fill,
-press, select_option, set_input_files, mouse_wheel, mouse_click, evaluate, inner_text, title, url,
+press, select_option, set_input_files, mouse_wheel, mouse_click, set_viewport_size, evaluate, inner_text, title, url,
 screenshot, close, each with the tab first. A tab
 from new_page closes when the last handle to it is let go; page(name) opens a named one instead,
 which any script reaches by its name and which stays open until close(), and pages() lists them. A selector
@@ -51,6 +51,7 @@ BROWSERS = {
 }
 FLAGS = ["--headless=new", "--no-first-run", "--no-default-browser-check",
          "--window-size=1280,900", "--password-store=basic", "--use-mock-keychain"]
+MIDDLE = (640, 450)                       # of the window above
 # The low_memory setting's flags. Measured on Windows 11 with Chrome, 2026-12-11 (private memory, 10 s after the
 # load): a blank page 350 MB to 195, a Wikipedia article 490 to 325, BBC News 1,270 MB in 39 processes to 475 in 10.
 # Most comes from one renderer for every site (no site isolation) and no GPU process.
@@ -89,6 +90,7 @@ class Tab:
         self.notes = []                # what happened, for the next snapshot
         self.visits = set()            # the sites the person let it go to by address
         self.elements = {}             # the last snapshot's elements by ref
+        self.middle = MIDDLE           # where the mouse wheel turns: the middle of the view
         self.lock = RLock()            # one action at a time
         self.closed = False
 
@@ -280,8 +282,27 @@ class Browser(Plugin):
         """Turn the mouse wheel over the middle of the page (Playwright's page.mouse.wheel): delta_y 700
         scrolls down by most of a screen, -700 up."""
         with tab.lock:
-            self._cmd(sdk, "Input.dispatchMouseEvent", tab.session, type="mouseWheel", x=640, y=450,
+            self._cmd(sdk, "Input.dispatchMouseEvent", tab.session, type="mouseWheel", x=tab.middle[0], y=tab.middle[1],
                       deltaX=float(delta_x or 0), deltaY=float(delta_y or 0))
+
+    @capability("browser", label="look at a page in the browser")
+    def set_viewport_size(self, sdk, tab, width: int, height: int, mobile: bool = False) -> None:
+        """Show this tab's pages at width by height CSS pixels (Playwright's page.set_viewport_size), and as a
+        phone shows them when mobile: a touch screen, and the page's own phone layout. 0 by 0 is the window's
+        own size again. A screenshot's pixels stay CSS pixels, so a point read off one is where mouse_click goes."""
+        width, height = int(width), int(height)
+        if (width, height) != (0, 0) and not (200 <= width <= 4000 and 200 <= height <= 4000):
+            raise sdk.Failed("give a width and height from 200 to 4000 pixels, or 0 and 0 for the window's own",
+                             "invalid_argument")
+        mobile = bool(mobile) and width > 0
+        with tab.lock:
+            if width:
+                self._cmd(sdk, "Emulation.setDeviceMetricsOverride", tab.session, width=width, height=height,
+                          deviceScaleFactor=1, mobile=mobile)
+            else:
+                self._cmd(sdk, "Emulation.clearDeviceMetricsOverride", tab.session)
+            self._cmd(sdk, "Emulation.setTouchEmulationEnabled", tab.session, enabled=mobile, maxTouchPoints=5)
+            tab.middle = (width / 2, height / 2) if width else MIDDLE
 
     @capability("browser", label="go back in the browser")
     def go_back(self, sdk, tab) -> None:
@@ -690,8 +711,8 @@ class Browser(Plugin):
                 return
             if method == "Page.frameStartedLoading":
                 tab.loading.add(p.get("frameId"))
-            elif method == "Page.frameStoppedLoading":
-                tab.loading.discard(p.get("frameId"))
+            elif method in ("Page.frameStoppedLoading", "Page.frameDetached"):   # detached: one moved to a process of its own
+                tab.loading.discard(p.get("frameId"))                          # stops loading there, out of this session
             elif method == "Page.frameNavigated" and not p.get("frame", {}).get("parentId"):
                 tab.url = p["frame"].get("url", tab.url)
                 tab.navigations += 1

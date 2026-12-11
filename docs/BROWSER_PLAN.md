@@ -23,7 +23,7 @@ plugin runs inline, and the browser is a program the kernel starts.
 
 Plugins and scripts get the SDK, named as Playwright's Page so that an agent writing code knows it,
 with the tab first: `new_page`, `goto`, `snapshot`, `click`, `fill`, `press`, `select_option`,
-`mouse_wheel`, `mouse_click`, `hover`, `set_input_files`, `go_back`, `go_forward`, `reload`,
+`mouse_wheel`, `mouse_click`, `set_viewport_size`, `hover`, `set_input_files`, `go_back`, `go_forward`, `reload`,
 `evaluate`, `inner_text`, `title`, `url`, `screenshot` and `close`. Where
 Playwright takes a selector, these take a ref from `snapshot` (`e12`, or Playwright's own form
 `aria-ref=e12`), and `inner_text` also takes `body`. As in Playwright, `goto` and `go_back` wait for

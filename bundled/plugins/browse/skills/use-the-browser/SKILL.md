@@ -22,7 +22,8 @@ sdk.browse.read(tab)                          # the page's text, or one element'
 
 Also: `find(tab, description)` returns the ref of what a description names, `click_at(tab, x, y)`
 clicks a point (a canvas, a game), `select(tab, target, value)` picks from a drop-down,
-`press(tab, "Enter", target="")` presses a key (where the focus is when no target), `hover`, `scroll(tab, down=700)`, `back`, `forward`, `reload`, `url`, `title`,
+`press(tab, "Enter", target="")` presses a key (where the focus is when no target), `hover`, `scroll(tab, down=700)`, `resize(tab, 390, 844, mobile=True)` to see pages as a phone does
+(`resize(tab, 0, 0)` for the usual size), `back`, `forward`, `reload`, `url`, `title`,
 `screenshot(tab)` (a PNG's path), `upload(tab, target, path)`, `evaluate(tab, "() => ...")` for
 JavaScript, `enter_secret(tab, target)`, `pages()` and `close(tab)`.
 
