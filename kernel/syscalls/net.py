@@ -18,10 +18,11 @@ import zlib
 from pathlib import Path
 from typing import Any
 
-from kernel import rules
+from kernel import rules, security
 from kernel.security import Ask, Verdict
 from kernel.syscalls import Caller, resolve_path
 from kernel.syscalls.listen import Listeners
+from kernel.syscalls.websocket import Sockets
 from kernel.syscalls.config import KERNEL, KERNEL_SETTINGS, values
 from kernel.plugin import capability, policy
 from kernel.sdk import Failed, when_closed
@@ -66,6 +67,7 @@ def _opener() -> urllib.request.OpenerDirector:
 
 _OPENER = _opener()
 FORBIDDEN_HEADERS = ("host", "content-length", "transfer-encoding")      # the kernel decides where a request goes and how long it is
+WEBSOCKET_HEADERS = ("upgrade", "connection", "sec-websocket-key", "sec-websocket-version", "sec-websocket-extensions")
 
 
 class Net:
@@ -73,6 +75,7 @@ class Net:
 
     def __init__(self) -> None:
         self._listeners = Listeners()
+        self._sockets = Sockets()
 
     @capability("net", label="reach a website")
     def http(self, caller: Caller, url: str, method: str = "GET", headers: dict | None = None,
@@ -156,6 +159,50 @@ class Net:
         download must also be a free write."""
         return rules.reaches(caller, request)
 
+    # --- live connections: kernel/syscalls/websocket.py ---------------------------------
+    @capability("net", label="open a live connection to a site")
+    def websocket(self, caller: Caller, url: str, headers: dict | None = None, timeout: float | None = None):
+        """Open a WebSocket (ws:// or wss://) and answer a stream: first {id, status, headers} (a
+        status other than 101 is an answer, and the stream ends there), then each message as it
+        arrives, text as str and binary as bytes, and {closed, reason} last if the server closes
+        it. send(id, message) writes to it; closing the stream closes the connection. timeout=
+        is the seconds to connect (30 by default, at most 600); once open, a read waits as long
+        as it takes."""
+        try:
+            parts = urllib.parse.urlsplit(url) if isinstance(url, str) and url.isprintable() and " " not in url else None
+            if parts is None or parts.scheme not in ("ws", "wss") or not host_of(url) or parts.port == 0:
+                raise ValueError
+        except ValueError:                              # urlsplit's own: a port that is not a number from 1 to 65535
+            raise Failed(f"{url!r} is not a ws:// or wss:// URL with a plain host name, a port from 1 to 65535 "
+                         "and no spaces (escape them as %20)", "invalid_argument") from None
+        if headers is not None and not isinstance(headers, dict):
+            raise Failed("headers must be a dict of name -> value", "invalid_argument")
+        if any(str(k).strip().lower() in FORBIDDEN_HEADERS + WEBSOCKET_HEADERS for k in (headers or {})):
+            raise Failed("headers may not set Host or the handshake's own (Upgrade, Connection, Sec-WebSocket-Key, "
+                         "Sec-WebSocket-Version, Sec-WebSocket-Extensions)", "invalid_argument")
+        if not all(str(x).isprintable() for pair in (headers or {}).items() for x in pair) or \
+                any(c in str(k) for k in headers or {} for c in " :"):
+            raise Failed("a header name has a space or a colon, or a name or value a line break or another "
+                         "control character (a token read from a file keeps its newline: strip it)", "invalid_argument")
+        if timeout is not None and (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
+                                    or not 0 < timeout <= MAX_TIMEOUT):
+            raise Failed(f"timeout must be a number of seconds between 0 and {MAX_TIMEOUT:g}", "invalid_argument")
+        return self._sockets.connect(caller, url, {str(k): str(v) for k, v in (headers or {}).items()},
+                                     timeout or TIMEOUT)
+
+    @policy("net.websocket")
+    def websocket_policy(self, caller: Caller, request: dict) -> Verdict:
+        """As net.http: free for a site you always allowed, for either; otherwise ask."""
+        http = security.standing("net.http")
+        both = {k: list(request["standing"][k]) + list(http[k]) for k in ("allow", "deny")}
+        return rules.reaches(caller, request | {"standing": both})
+
+    @capability("net", label="send on a live connection")
+    def send(self, caller: Caller, id: str, message: str | bytes) -> bool:
+        """Send one message on a WebSocket you opened: text as a text message, bytes as binary.
+        False once the connection is over (or if it is not yours)."""
+        return self._sockets.send(caller, id, message)
+
     # --- inbound: kernel/syscalls/listen.py ---------------------------------------------
     @capability("net", label="listen for connections on this computer")
     def listen(self, caller: Caller, port: int, method: str) -> int:
@@ -194,9 +241,11 @@ class Net:
     def _drop(self, box) -> None:
         """A box is going: its listeners go with it (kernel/dispatch.py, withdraw)."""
         self._listeners.drop(box)
+        self._sockets.drop(box)
 
     def _close(self) -> None:
         self._listeners.drop()
+        self._sockets.drop()
 
 
 def _with_params(url: str, params: Any) -> str:

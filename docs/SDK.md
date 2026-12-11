@@ -381,6 +381,72 @@ connection. `parse=` and `to_file=` cannot be combined with `stream=True`
 (`invalid_argument`). A line over 1 MB, or a body over 10 MB, ends the stream
 with `Failed`, code `too_large`.
 
+### Live connections — `sdk.net.websocket`
+
+```python
+sdk.net.websocket(url, headers=None, timeout=None)   # a stream: {id, status, headers}, then each message
+sdk.net.send(id, message) -> bool                     # send on it, from any thread; False once it is over
+```
+
+A WebSocket keeps one connection open both ways: a chat service's live
+feed, a home hub's events, a browser's DevTools, a voice model. `url` is
+`ws://` or `wss://`. The connection is made when the first item is asked
+for, and the stream's first item says how it went: `{"id", "status": 101,
+"headers"}` when it is open. Then each message arrives as the server sends
+it, text as `str` and binary as `bytes`. When the server closes the
+connection, the last item is `{"closed": code, "reason": text}` (code 1000
+is a normal close) and the stream ends. A connection that drops without a
+close raises `unreachable`, so a stream that was cut never looks finished.
+
+```python
+from json import dumps, loads
+from kernel import Plugin, capability
+
+
+class Feed(Plugin):
+    name = "feed"
+    settings = {"secret_token": {"type": "string", "default": "", "description": "The service's API token."}}
+
+    @capability("feed")
+    def follow(self, sdk, channel: str):
+        """Yield a channel's messages as they arrive."""
+        for item in sdk.net.websocket("wss://chat.example.com/live",
+                                      headers={"Authorization": "Bearer " + self.settings["secret_token"]}):
+            if isinstance(item, (str, bytes)):
+                yield loads(item)
+            elif item.get("status") == 101:                 # the first item: open, so subscribe
+                sdk.net.send(item["id"], dumps({"subscribe": channel}))
+            elif "status" in item:                          # refused: 401 says the token is wrong
+                sdk.log.warning(f"the feed answered {item['status']}")
+```
+
+- **An answer other than 101** (a 401 for a wrong token, a 404) is an
+  answer, as with `net.http`: the first item is `{"status", "headers"}`, with
+  no `id`, and the stream ends there.
+- **Sending.** `send(id, message)` sends text as a text message and bytes as
+  binary. Any thread of yours may send while another reads, as a sender
+  started with `sdk.threading.start` does, and two sends never mix. Only the
+  plugin that opened the connection may send on it. `send` answers False
+  once the connection is over, or for an id that is not yours.
+- **Keep reading.** Pings are answered as they are read, so a connection
+  nobody reads stops answering them, and a server may then close it.
+  Messages wait in the connection meanwhile, not in memory.
+- **Closing.** Breaking out of the loop, or closing the stream from another
+  thread (`sdk.stream.close`), closes the connection. So does your plugin
+  stopping. A read has no time limit: a quiet connection waits for as long
+  as it is quiet. `sdk.threading.cancel` does not reach a read yet (KI-165),
+  so to stop a thread that reads, close its stream.
+- **Who may connect** is the same as for `net.http`: a site you always
+  allowed for either is free, any other asks, and one you always denied for
+  either is refused.
+- `timeout=` is the seconds to connect: 30 unless you say, at most 600.
+  `headers` may not set Host or the handshake's own (Upgrade, Connection,
+  Sec-WebSocket-Key, -Version and -Extensions), nor hold a line break: strip
+  a token read from a file. Sec-WebSocket-Protocol, Origin and the rest are
+  yours to set.
+  A message may be 10 MB at most (`too_large` ends the stream). Messages are
+  not compressed, and no proxy is used.
+
 ### Listening — `sdk.net.listen`
 
 ```python
@@ -1672,7 +1738,7 @@ every edit:
 | `open()`                                                                                                                                                             | `sdk.fs.read` / `sdk.fs.write`                                                                      |
 | importing `os`, `pathlib`, `shutil`, `glob`, `tempfile`                                                                                                      | `sdk.fs` (string paths; `posixpath` builds them), `sdk.paths.get`, `sdk.fs.temp`                |
 | importing `subprocess`, `multiprocessing`                                                                                                                          | `sdk.proc.run` / `sdk.proc.start`                                                                   |
-| importing `socket`, `urllib.request`, `http`, `requests`, `httpx`                                                                                            | `sdk.net.http` to call out, `sdk.net.listen` to serve (`urllib.parse` is fine)                    |
+| importing `socket`, `urllib.request`, `http`, `requests`, `httpx`                                                                                            | `sdk.net.http` to call out, `sdk.net.websocket` for a live connection, `sdk.net.listen` to serve (`urllib.parse` is fine)                    |
 | importing `sys`, `logging`                                                                                                                                         | `sdk.log`, `sdk.config.read`                                                                        |
 | `eval`, `exec`, `compile`, `__import__`, `globals()`, `locals()`, `vars()`                                                                               | build the value directly (`json.loads`, `ast.literal_eval` for data)                                |
 | importing `importlib`, `ctypes`, `inspect`, `gc`, `pickle`, `runpy`, `timeit`                                                                            | —                                                                                                      |

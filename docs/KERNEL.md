@@ -157,7 +157,7 @@ Some capabilities are provided by the kernel itself — the **syscalls**, in
 ones to plugin code. They are always there and no plugin may provide one of
 the same name. Each receives a **Caller** from the kernel (who is asking, and
 through which chain), so a plugin can't act under another's name. They are
-the only doors to the outside world: `log`, `fs`, `net.http` / `listen`, `proc`,
+the only doors to the outside world: `log`, `fs`, `net.http` / `websocket` / `listen`, `proc`,
 `scripts`, `config`, `paths.get`, `plugins`, `app.shutdown` /
 `restart`, `info`, `approvals`, `dialog`, `kinds`, `timers`, `threading`,
 `terminal` — plus `stream.next` / `close`, which the SDK calls itself. The
@@ -180,7 +180,14 @@ quitting or reloading does not wait out a command a tool is in. Only the
 calls that wait check it: `proc.run`, a dialog, `join`, and a script's run,
 whose process is ended (one process per run). Dispatch never does, so
 cleanup after a cancel can still use the SDK. A syscall that
-yields (`net.http(stream=True)`) answers a stream the kernel itself owns.
+yields (`net.http(stream=True)`, `net.websocket`, `proc.read`) answers a stream the kernel itself owns.
+`net.websocket` (`syscalls/websocket.py`) is a WebSocket client on the
+standard library's socket and ssl: the kernel holds the socket, the stream
+reads it, and `net.send` writes to it from any thread under one lock. A pong
+is never waited for: the reader leaves it, and whoever holds the lock sends
+it on its way out, so a sender stuck on a server that is busy writing cannot
+stop the read that would unstick it. A plugin's connections close when it
+unloads or dies (`Net._drop`).
 `net.listen(port, "_handle")` is the way in (`syscalls/listen.py`): the
 kernel binds 127.0.0.1:port itself, with the standard library's threaded
 HTTP server (one thread accepting, one per connection), and each request is
@@ -469,7 +476,13 @@ plugin in one of two ways:
   program sends its input as POSTs, at about 0.8 ms each since every request
   is a new connection. It reads replies from one GET that the plugin keeps
   open and `push`es into: about 0.04 ms per small message, and up to
-  120 MB/s. A plugin cannot open a WebSocket, a UDP port or a raw socket.
+  120 MB/s.
+- **Over a WebSocket**, for a program that serves one (a browser's DevTools):
+  `net.websocket`, judged as `net.http` is. A DevTools command to headless
+  Edge took 0.7 to 0.9 ms there and back from a process box, and a page's
+  screencast ran at about 90 frames a second (2026-12-10).
+
+A plugin cannot open a UDP port or a raw socket.
 
 **The interpreter lock is the real-time risk.** One CPU-busy inline plugin
 stalled a 60 Hz loop between two process boxes by about 100 ms at a time,
@@ -838,6 +851,7 @@ what a person is likely to change; the list is at the end.)
 | requests in flight plus replies left open, per port | 64, then 503 | `MAX_OPEN`, kernel/syscalls/listen.py |
 | a client sending a request, or taking what is written to it | 30 s, then the connection is closed | `WAIT`, kernel/syscalls/listen.py |
 | a request's handler | the plugin's call limit (300 s unless it sets `timeout`), then 504 | `call_limit`, kernel/handles.py |
+| a WebSocket: connecting / one message / a read once open | 30 s unless the call says `timeout=` (at most 600 s) / 10 MB, then the stream ends with `too_large` / no limit | `TIMEOUT`, kernel/syscalls/net.py; `MAX_MESSAGE`, kernel/syscalls/websocket.py |
 
 ### Timers (`sdk.timers`)
 
@@ -897,7 +911,7 @@ there; these are the differences.
 | `proc.stop` and shutdown | end a command's tree only while the command itself is still running (above) | kernel/syscalls/proc.py |
 | `shell="default"` | cmd.exe, not /bin/sh: only a line of plain words is read, so a line with `&&` or `|` always asks, with no "always" (POLICY.md §2; KI-73). A list with no shell is judged as on Linux | `WINDOWS`, kernel/commands.py; `_invocation`, kernel/syscalls/proc.py |
 | symlinks | an account may make them only with Developer Mode on, or as an administrator; without that, the guards against links were not exercised there (their tests skip) | kernel/manifest.py, kernel/syscalls/fs.py |
-| closing a `net.http` stream from another thread | ends a read waiting on it only once the socket is really closed, so `_hang_up` detaches and closes it after the shutdown (on Linux the shutdown alone does it) | `_hang_up`, kernel/syscalls/net.py |
+| closing a `net.http` or `net.websocket` stream from another thread | ends a read waiting on it only once the socket is really closed, so `_hang_up` detaches and closes it after the shutdown (on Linux the shutdown alone does it) | `_hang_up`, kernel/syscalls/net.py and websocket.py |
 | a connection to a closed port on this computer | refused after about 2 s of retries, not at once; below that `timeout=` it is reported as `timeout`, not `unreachable` | kernel/syscalls/net.py |
 | the data folder | `%LOCALAPPDATA%\Second Brain` | kernel/paths.py |
 | a virus scanner or indexer holding a file just written | the kernel's own swaps into place wait for it, up to 1 s; a plugin's `fs.move` does not | `replace`, kernel/store.py |

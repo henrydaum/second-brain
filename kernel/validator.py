@@ -47,7 +47,7 @@ PLUGIN_API_NAMES = tuple(kernel.__all__)
 USE_THE_API = f"plugins use: {', '.join(PLUGIN_API_NAMES)} (import from 'kernel')"
 
 FS = "sdk.fs (read, write, list, move, delete ...)"
-NET = "sdk.net.http (or sdk.net.listen, to serve)"
+NET = "sdk.net.http (sdk.net.websocket for a live connection, sdk.net.listen to serve)"
 PROC = "sdk.proc.run / sdk.proc.start"
 
 # The outside world without the SDK, where the SDK has a way: will not load.

@@ -4,7 +4,7 @@
 
 ## What it is
 
-Second Brain is an operating system that AI agents are installed onto. The **kernel** (`kernel/`, about 9,800 lines of pure Python) loads plugins, runs each in a box, and mediates every single SDK call a plugin makes: who started the work, which plugins it passed through, and whether this call may happen now. Everything else is a plugin in `bundled/plugins/`, including the agent loop, the conversation store, the model backends, the tools, the terminal front end and the HTTP front end. An agent can write a new plugin, and the kernel loads it live and asks the person before it runs code it cannot see inside.
+Second Brain is an operating system that AI agents are installed onto. The **kernel** (`kernel/`, about 10,200 lines of pure Python) loads plugins, runs each in a box, and mediates every single SDK call a plugin makes: who started the work, which plugins it passed through, and whether this call may happen now. Everything else is a plugin in `bundled/plugins/`, including the agent loop, the conversation store, the model backends, the tools, the terminal front end and the HTTP front end. An agent can write a new plugin, and the kernel loads it live and asks the person before it runs code it cannot see inside.
 
 Read these four files, in this order:
 
@@ -17,7 +17,7 @@ Read these four files, in this order:
 
 ## The rules
 
-- **The kernel has a hard cap of 10,000 lines** (`wc -l main.py kernel/*.py kernel/syscalls/*.py`). Report the count with every kernel change. Going over means cutting something.
+- **Keep the kernel as small as practically possible.** There is no fixed cap: the old one (10,000 lines) kept moving, so it was dropped on 2026-12-10. Count with `wc -l main.py kernel/*.py kernel/syscalls/*.py` and report the count, and what the change adds, with every kernel change. A change must be worth its lines. Don't make room by squeezing code or cutting the prose that explains it.
 - **Kernel changes need the owner's OK before they happen.** Plugins are free to change. Propose a kernel change with what it fixes and its cost in lines. Measure the cost in a scratch copy rather than guessing it.
 - **"Prevent stupidity, not maliciousness. Pragmatism is the goal."** A guard earns its place if it cheaply stops an honest mistake by a plugin author or a model. Do not add friction against a determined attacker, and do not defend against things nobody would write.
 - **Plugins never decide their own safety.** Trust comes from where the code lives (the bundled tree is trusted and runs inline) and from the validator, never from a plugin's own attributes. A plugin may tighten its rules (`@policy`, `sdk.scope(unattended=True)`), never loosen them.
