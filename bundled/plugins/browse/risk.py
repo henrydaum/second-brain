@@ -1,19 +1,20 @@
-"""What the browser asks the person about before it acts: the rules, and the decision model's questions.
+"""What browse judges before it acts: the rules, and the decision model's questions.
 
-Kept apart from the plugin so that it is easy to change. Each function here takes what an action is
-about (the element, from page.py's CONTEXT) and returns what to judge: None when the rules find the
-action harmless, else {"action": the action in words, "questions": the kinds to ask the decision model
-about, "known": kinds the rules already know it is, "instructions": a kind's question in other words
-where the usual one does not fit}. judge() asks the decision model, all the kinds at
-once, and returns the kinds the person should decide on.
+Kept apart from the plugin so that it is easy to change. Each action function here takes what an action is
+about (the element, from page.py's CONTEXT) and returns None when the rules find the action harmless, else
+{"action": the action in words, "questions": what to ask the decision model about it (QUESTIONS' names),
+"known": kinds the rules already know it is}. What is not harmless goes through browse.act: the person is
+asked ("On shop.example, let the browser click the button "Place order""), or in the auto approval mode
+browse's auto policy judges in their place, with scores(): the decision model asked every question at once,
+and the line for the person's caution (CAUTION) said where a score asks.
 
-The kinds are the five principles of what the person decides on. Their words are what the person
-sees ("On shop.example, let the browser spend money"), and an "always" answer covers one kind on one
-site ("spend money on shop.example"), so changing a kind's words drops the "always" answers given to
-the old words.
+The kinds are the five principles of what the person decides on. A question is one kind's, or "typed": what
+typing alone sends is the text itself, so that question is about the text, and it counts as crossing.
 """
 
+import posixpath
 import re
+import urllib.parse
 
 KINDS = {
     "secrets": ("enter a secret or change who can get in",
@@ -36,26 +37,27 @@ KINDS = {
                  "a different site, or bring in a program or code to run (downloading software, an extension, an "
                  "install)?"),
 }
-# Typing alone sends nothing: what crosses is the text itself, so the question is about the text.
-TYPED_DETAILS = ("Is the text typed in `action` personal information about someone: a home address, a phone number, "
-                 "a date of birth, an ID or account number, or health or money details?")
-UNJUDGED = "do something no decision model has judged"     # when none is set up, or none answers
-# A noul at or above it asks the person. Measured with jev-latest on 2026-12-11 over 71 actions on pages like
-# real ones (docs/BROWSER_PLAN.md): what should go free scored at most 0.48 (an "Apply coupon" button), what
-# should ask at least 0.78 (typing a home address), so 0.6 sits in the gap with room for a run's noise (0.05).
-THRESHOLD = 0.6
+QUESTIONS = {**{k: question for k, (_, question) in KINDS.items()},
+             "typed": ("Is the text typed in `action` personal information about someone: a home address, a phone "
+                       "number, a date of birth, an ID or account number, or health or money details?")}
+# A score at or above the line for the person's caution asks them. normal was measured with jev-latest on
+# 2026-12-11 over 71 actions on pages like real ones (docs/BROWSER_PLAN.md): what should go free scored at
+# most 0.48 (an "Apply coupon" button), what should ask at least 0.78 (typing a home address), so 0.6 sits
+# in the gap with room for a run's noise (0.05). careful and relaxed sit either side of it, unmeasured.
+CAUTION = {"careful": 0.35, "normal": 0.6, "relaxed": 0.7}
 
 # Elements that change nothing by themselves when clicked: a box ticked, a field focused, a tab shown.
 # What they change is sent by a button later, and that button is judged.
 QUIET_ROLES = {"checkbox", "radio", "switch", "tab", "option", "menuitemcheckbox", "menuitemradio", "textbox",
                "searchbox", "combobox", "listbox", "slider", "spinbutton"}
+PAGE_ENDINGS = {"", ".html", ".htm", ".php", ".asp", ".aspx", ".jsp"}    # a link's path ending in one opens a page
 CARD = re.compile(r"(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)")
 ID_NUMBER = re.compile(r"(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)")      # a US social security number's shape
 
 
 def phrase(kinds) -> str:
-    """The kinds as the question says them: "pay or buy, and send a message or post"."""
-    words = [KINDS[k][0] if k in KINDS else UNJUDGED for k in kinds]
+    """The kinds in words: "spend money and act in your name"."""
+    words = [KINDS[k][0] for k in kinds if k in KINDS]
     return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
 
 
@@ -71,8 +73,8 @@ def sending(el) -> list:
     return [k for k in KINDS if not (k == "secrets" and (el.get("form") or {}).get("person_typed"))]
 
 
-def click(el):
-    if el.get("role") in QUIET_ROLES:
+def click(el, address):
+    if el.get("role") in QUIET_ROLES or _within_site(el, address):
         return None
     return {"action": f"click {named(el)}", "questions": sending(el)}
 
@@ -93,9 +95,8 @@ def typing(el, text, submit):
     elsewhere: ask about those, and about everything when Enter sends it."""
     known = ["secrets"] if CARD.search(text) or ID_NUMBER.search(text) else []
     action = f'type "{text[:300]}" into {named(el)}' + (" and press Enter" if submit else "")
-    questions = sending(el) if submit else ["secrets", "crossing"]
-    return {"action": action, "questions": [q for q in questions if q not in known], "known": known,
-            "instructions": {} if submit else {"crossing": TYPED_DETAILS}}
+    questions = sending(el) if submit else ["secrets", "typed"]
+    return {"action": action, "questions": [q for q in questions if q not in known], "known": known}
 
 
 def upload(el, name):
@@ -103,22 +104,30 @@ def upload(el, name):
 
 
 def evaluate(expression, arg):
-    shown = f"{expression[:2000]}" + (f" with {str(arg)[:300]}" if arg is not None else "")
+    shown = f"{expression[:700]}" + (f" with {str(arg)[:100]}" if arg is not None else "")
     return {"action": f"run this JavaScript in the page: {shown}", "questions": list(KINDS)}
 
 
-def judge(sdk, page, act, element) -> list:
-    """The kinds the person should decide on: those the rules know, and those the decision model finds at
-    or above THRESHOLD. [UNJUDGED] in place of the model's when no model answers."""
-    known = list(act.get("known") or [])
-    if not act["questions"]:
-        return known
-    state = {"page": page, "action": act["action"], "element": element}
-    asked = {**{k: KINDS[k][1] for k in KINDS}, **(act.get("instructions") or {})}
-    questions = {k: {"type": "noul", "instructions": asked[k]} for k in act["questions"]}
-    try:
-        answers = sdk.decision.answer(state, questions)["answers"]
-    except sdk.Failed as e:
-        sdk.log.warning(f"no decision model judged {act['action']!r}: {e}")
-        return known + ["unjudged"]
-    return known + [k for k in questions if answers[k]["noul"] >= THRESHOLD]
+def scores(sdk, page, action, element, questions) -> dict:
+    """The decision model's chance, for each kind asked about, that the action is one: {kind: score}, the
+    higher where two questions are of one kind. Fails as the decision model does (none set up, out of reach)."""
+    asked = [q for q in questions if q in QUESTIONS]
+    if not asked:
+        return {}
+    state = {"page": page, "action": action, "element": element}
+    answers = sdk.decision.answer(state, {q: {"type": "noul", "instructions": QUESTIONS[q]} for q in asked})["answers"]
+    found = {}
+    for q in asked:
+        kind = "crossing" if q == "typed" else q
+        found[kind] = max(found.get(kind, 0.0), float(answers[q]["noul"]))
+    return found
+
+
+def _within_site(el, address) -> bool:
+    """A link to another page of the same site: following it sends nothing. One to a file (an installer, a
+    PDF) brings something in, and one to the page it is on ("#") is often a button in disguise: both are judged."""
+    if el.get("role") != "link" or not el.get("goes_to") or el.get("download"):
+        return False
+    to, here = urllib.parse.urlsplit(str(el["goes_to"])), urllib.parse.urlsplit(str(address))
+    return (to.scheme in ("http", "https") and to.netloc == here.netloc
+            and posixpath.splitext(to.path)[1].lower() in PAGE_ENDINGS and (to.path, to.query) != (here.path, here.query))

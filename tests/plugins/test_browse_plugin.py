@@ -1,10 +1,11 @@
 """The browse plugin (bundled/plugins/browse), in a real headless browser (skipped when none is installed),
-with a decision model played by a fake TypeSafe server.
+with a decision model played by a fake TypeSafe server, in the auto approval mode.
 
-Plugin test (see tests/README.md): an element is found by what it is in words; a click the decision model
-finds harmless goes without a question, and one it finds spends money asks the person first; a password
-field is refused to type and enter_secret has the person type it, hidden from what browse returns; and a
-raw browser action that skips browse asks the person.
+Plugin test (see tests/README.md): an element is found by what it is in words; a link to another page of the
+site is freed by the rules; a click browse's auto policy finds harmless goes without a question, and one the
+model finds spends money asks the person first, and the agent is told so; a password field is refused to
+type and enter_secret has the person type it, hidden from what browse returns; and a raw browser action that
+skips browse asks the person.
 """
 import json
 import re
@@ -63,7 +64,7 @@ class Model(BaseHTTPRequestHandler):
         state, answers = body.get("state") or {}, {}
         for qid, q in body["questions"].items():
             if q["type"] == "noul":
-                money = "spend money" in q["instructions"] and "Place order" in str(state.get("action"))
+                money = "spend money" in q["instructions"] and 'button "Place order"' in str(state.get("action"))
                 answers[qid] = {"type": "noul", "noul": 0.95 if money else 0.05}
             else:
                 options, wanted = q["criteria"], words(state.get("wanted"))
@@ -93,6 +94,8 @@ def test_actions_are_judged_before_they_happen_and_a_secret_is_typed_by_the_pers
     paths.ensure_layout()
     monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
     store.write("settings", {"browser.browser_path": BROWSER, "typesafe_compat.secret_typesafe_key": "ts-key-123456",
+                             "kernel.approval_mode": "auto", "kernel.approval_mode_from": "auto_approve",
+                             "kernel.standing": {"net.http": {"allow": ["127.0.0.1"], "deny": []}},  # the model's server
                              "decision.profiles": {"jev": {"backend": "typesafe_compat", "provider": "typesafe",
                                                            "model": "jev-latest",
                                                            "base_url": f"http://127.0.0.1:{servers[1].server_address[1]}"}}})
@@ -103,20 +106,21 @@ def test_actions_are_judged_before_they_happen_and_a_secret_is_typed_by_the_pers
     def call(name, *args, **kwargs):
         return life.dispatcher.dispatch(chain, name, list(args), kwargs)
 
-    money = f"On {site}, let the browser spend money"
+    order = f'On {site}, let the browser click the button "Place order"'
     try:
         WRITES.clear()
         tab = call("browse.page", "shop")
         call("browse.navigate", tab, f"http://{site}/")
-        call("browse.click", tab, "the More mugs link")                   # found by its words, and harmless
+        call("browse.click", tab, "the More mugs link")                   # found by its words; the rules free it
         call("browse.wait_for", tab, url="/more")
-        assert money not in asked
         call("browse.back", tab)
+        call("browse.click_at", tab, 20, 20)                             # the heading, by a point: the model finds it harmless
+        assert not [q for q in asked if q.startswith(f"On {site}")]
 
         call("browse.click", tab, "the Place order button")              # the model finds it spends money: asked
-        assert asked.count(money) == 1
+        assert [q for q in asked if q.startswith(f"On {site}")] == [order]
         [told] = [r["note"] for r in call("conversations.fire", "after_tool", {"conversation": "c1", "node": "n1"}) if r]
-        assert told.startswith(f'[browse] "{money}"') and told.endswith("needed the person's approval, and it was given.")
+        assert told == f'[browse] "{order}" needed approval, and it was given.'     # nothing about what auto let through
         end = time.monotonic() + 10
         while "/order" not in WRITES and time.monotonic() < end:
             time.sleep(0.05)
@@ -136,7 +140,6 @@ def test_actions_are_judged_before_they_happen_and_a_secret_is_typed_by_the_pers
         assert shown.startswith("Shop\n") and 'link "More mugs"' in shown
         assert "more" in call("browse.browser", "click", tab="shop", target="the More mugs link").splitlines()[1]
         call("browse.browser", "navigate_back", tab="shop")
-        call("browse.click_at", tab, 20, 20)                             # the heading, by a point: judged, harmless
         ref = next(it["ref"] for it in call("browse.snapshot", tab)["items"] if it["name"] == "More mugs")
         assert not any("unjudged" in q for q in asked)                  # browse's own calls a layer down are free
         call("scripts.run_code", "def main(sdk, ref):\n    sdk.browser.click(sdk.browser.page('shop'), ref)\n", ref=ref)

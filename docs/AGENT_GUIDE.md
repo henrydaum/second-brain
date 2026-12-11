@@ -538,8 +538,9 @@ The kernel judges every call your plugin makes, from its real arguments:
   (reading them is free); shutting down. The approval mode decides how:
   **ask** (the default) puts it to the user, **lockdown** refuses without
   asking, **yolo** allows without asking, and a plugin's own mode decides for
-  itself (**auto**: a fast model approves what is safe to let through, and
-  asks the user about the rest; it never refuses). Work a plugin marks unattended
+  itself (**auto**: each plugin judges its own requests with its auto
+  policy, allowing, refusing or asking the user, and what no plugin judges
+  asks the user). Work a plugin marks unattended
   (`sdk.scope(unattended=True)`: a schedule's run) is answered by the same mode,
   but what it would put to the user is refused instead, unless the user always
   allowed it. The user's answers are Allow once, Deny once,
@@ -719,6 +720,11 @@ is declared `writeOnly` (docs/SDK.md, "Asking the person").
   `(self, sdk, request)` that answers `None`, `sdk.ask(...)` or
   `sdk.never(...)`; the kernel runs it, read-only, before the method
   (docs/SDK.md, "Judging your own methods").
+- **Judging your own requests in the auto mode:** a member of the kind
+  `auto_policy`, `@capability("notes", kind="auto_policy",
+  covers=["notes.delete"])` on `(self, sdk, question, caution)`, answering
+  `{"answer": "allow", "ask" or "deny", "why": ...}`. It may use a decision
+  model (docs/SDK.md, "In the auto approval mode").
 
 ## 10. When this guide and the code disagree
 

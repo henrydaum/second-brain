@@ -56,13 +56,14 @@ a line by its ref. Three earlier tools (`browse`, `browser_act`, `browser_read`)
    `type`, `press`, `select`, `upload`, `evaluate`, `enter_secret`, `find`, `wait_for`, `read` and
    the rest. A target is a ref or a description, which `find` turns into a ref with one decision
    model Choice (the page's elements as options, and "none"). Before an action that can send
-   something, `risk.py` judges it: rules first (a checkbox, a field or a tab changes nothing by
-   itself; arrows and Tab change nothing; a card or ID number typed is a secret; a secret the person
-   typed into a form is not asked about again), then one decision model call with a Noul for each
-   of the five kinds, asking the person at 0.6 or more. The person is asked through `browse.confirm`
-   ("On shop.example, let the browser spend money"), with an "always" for one kind on one site. A
-   judgment is kept per page and action, so a repeat costs nothing. With no decision model, every
-   judged action asks, with an "always" per site.
+   something, `risk.py`'s rules judge it: a checkbox, a field or a tab changes nothing by itself, nor
+   does a link to another page of the same site; arrows and Tab change nothing; a card or ID number
+   typed is a secret; a secret the person typed into a form is not asked about again. The rest goes
+   through `browse.act` ("On shop.example, let the browser click the button "Place order""), with an
+   "always" for one action on one site. In the ask mode the person answers it. In the auto mode
+   browse's auto policy (`browse.judge`, docs/AUTO_PLAN.md) answers in their place: one decision
+   model call with a Noul for each of the five kinds, asking the person at the line for their
+   caution (0.6 at normal). Its scores are kept per page and action, so a repeat costs nothing.
 3. **The agent's tool `browser`**, one action of browse a call, and **scripts** that call `sdk.browse`,
    in `run_python` or saved in the scripts folder.
 4. **Scripts that import scripts** (`from scripts.steps import add_to_cart`), for tasks built from

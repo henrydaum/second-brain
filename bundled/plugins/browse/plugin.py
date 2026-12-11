@@ -2,15 +2,17 @@
 
 The browser plugin (sdk.browser) drives a page: click this ref, type that text. This plugin is the
 layer above it and the door scripts and the agent use. sdk.browse.click(tab, "the Add to cart button")
-finds the element with the decision model, judges what clicking it would do, asks the person first
-when it matters, and only then clicks. The browser's own acting methods ask the person when anything
-but this plugin calls them, so going a layer down does not get round the judging.
+finds the element with the decision model, has what clicking it would do judged, and only then clicks.
+The browser's own acting methods ask the person when anything but this plugin calls them, so going a
+layer down does not get round the judging.
 
-What is judged, and how, is in risk.py: rules first, then the decision model's questions. The person
-is asked through browse.confirm, a call of this plugin's own, so the kernel asks the question and keeps
-"always" answers, one kind of action on one site at a time. A secret is never typed by the caller:
-enter_secret asks the person for it, and everything this plugin returns has the secrets the person
-typed hidden, in the forms a page turns them into too.
+What is judged, and how, is in risk.py. Its rules free what changes nothing (a checkbox, a field, a
+link to another page of the site). The rest goes through browse.act, a call of this plugin's own, so the
+kernel asks the person and keeps their "always" answers (one action on one site), and in the auto
+approval mode browse's auto policy (judge) answers in their place: the decision model scores the action
+for the five kinds, and it asks the person when one reaches the line for their caution. A secret is
+never typed by the caller: enter_secret asks the person for it, and everything this plugin returns has
+the secrets the person typed hidden, in the forms a page turns them into too.
 
 The layers: sdk.browser (the page), sdk.browse (judged actions), scripts that call it, and scripts
 that import those (from scripts.shop import buy).
@@ -29,9 +31,10 @@ from . import risk, view
 from .page import CONTEXT
 
 REF = re.compile(r"^(?:aria-ref=)?(e\d+)$")
-MOST_JUDGED = 500       # judgments kept, so the same action on the same page is judged once
+MOST_JUDGED = 500       # judgments kept, so the same action on the same page is scored once
 MOST_TOLD = 200         # tool calls whose notes wait for told(), should one never be answered
 SETTLE = 3              # seconds the agent's tool waits, at most, for what an action led to before it looks again
+FITS = 950              # characters of an element the question carries whole (the kernel cuts an argument at 1,000)
 
 
 class Browse(Plugin):
@@ -41,7 +44,8 @@ class Browse(Plugin):
 
     def on_load(self, sdk):
         self.lock = Lock()
-        self.judged = {}        # (address, action) -> the kinds found, for a repeat on the same page
+        self.judged = {}        # (address, action) -> the decision model's scores, for a repeat on the same page
+        self.passed = set()     # (tool call, site, action) the auto policy let through, which nobody was asked about
         self.secrets = []       # what the person typed into the browser, hidden in everything returned
         self.told = {}          # a tool call (its ToolCalled node) -> what told() says to the agent after it
 
@@ -180,13 +184,14 @@ class Browse(Plugin):
     @capability("browse", label="click in the browser")
     def click(self, sdk, tab, target: str) -> None:
         """Click an element: a ref from snapshot ("e12"), or what it is in words ("the Place order
-        button"). What clicking it would do is judged first, and the person is asked when it would enter
-        a secret or change who can get in, spend money, act in their name, delete or end something, or
-        move data across or bring in software (risk.py). It returns at once: wait for what the click
-        leads to with wait_for."""
+        button"). Unless the rules find it changes nothing, the click is judged first (browse.act): the
+        person is asked, or in the auto approval mode the decision model judges whether it would enter a
+        secret or change who can get in, spend money, act in their name, delete or end something, or move
+        data across or bring in software (risk.py). It returns at once: wait for what the click leads to
+        with wait_for."""
         ref = self._ref(sdk, tab, target)
         el = self._element(sdk, tab, ref)
-        self._judge(sdk, tab, risk.click(el), el)
+        self._judge(sdk, tab, risk.click(el, sdk.browser.url(tab)), el)
         sdk.browser.click(tab, ref)
 
     @capability("browse", label="click in the browser")
@@ -194,14 +199,15 @@ class Browse(Plugin):
         """Click at a point of the page in view, in CSS pixels from its top left, for what has no ref: a
         canvas, a map, a game. Judged as a click on the element at that point."""
         el = self._element(sdk, tab, [float(x), float(y)])
-        self._judge(sdk, tab, risk.click(el), el)
+        self._judge(sdk, tab, risk.click(el, sdk.browser.url(tab)), el)
         sdk.browser.mouse_click(tab, x, y)
 
     @capability("browse", label="type in the browser")
     def type(self, sdk, tab, target: str, text: str, submit: bool = False) -> None:
         """Type text into a field (a ref, or what it is in words), replacing what is in it, and press Enter
-        after when submit. A secret or data from elsewhere asks the person first, and so does what Enter
-        sends. A password or card field is refused: use enter_secret, so the person types it."""
+        after when submit. What is typed is judged first (a secret, or data from elsewhere), and what Enter
+        sends is judged as a click is. A password or card field is refused: use enter_secret, so the person
+        types it."""
         text = str(text or "")
         ref = self._ref(sdk, tab, target)
         el = self._element(sdk, tab, ref)
@@ -270,26 +276,60 @@ class Browse(Plugin):
         self._judge(sdk, tab, risk.evaluate(str(expression), arg), None)
         return self._clean(sdk, sdk.browser.evaluate(tab, expression, arg))
 
-    # --- the question to the person ------------------------------------------------------
+    # --- the judging ---------------------------------------------------------------------
 
     @capability("browse", label="act on a web page")
-    def confirm(self, sdk, site: str, kinds: list, action: str = "") -> bool:
-        """The question before an action that matters, as a call of its own so that the kernel asks it and
-        keeps the person's "always" answers (one kind on one site). kinds are risk.KINDS' names. Returns
-        True once allowed, and raises Denied otherwise. A script may call it to ask before something it
-        judged itself."""
+    def act(self, sdk, site: str, action: str, page: dict | None = None, element: dict | None = None,
+            questions: list | None = None, known: list | None = None) -> bool:
+        """The approval before an action that could send something, as a call of its own: the kernel asks
+        the person, keeps their "always" answers (one action on one site), and in the auto approval mode
+        lets browse's auto policy (judge) answer in their place. action is the action in words ('click the
+        button "Place order"'), page {address, title}, element what it acts on (page.py's CONTEXT),
+        questions what to ask the decision model about it (risk.QUESTIONS' names), and known the kinds
+        (risk.KINDS) the rules already found it is. Returns True once allowed, and raises Denied otherwise.
+        A script may call it to ask before something it judged itself."""
         return True
 
-    @policy("browse.confirm")
-    def confirm_policy(self, sdk, request):
+    @policy("browse.act")
+    def act_policy(self, sdk, request):
         args = request["args"]
-        site = str(args.get("site") or "a site")
-        kinds = [k for k in args.get("kinds") or [] if k in risk.KINDS or k == "unjudged"] or ["unjudged"]
-        grants = [f"{risk.phrase([k])} on {site}" for k in kinds]
-        return sdk.ask(f"On {site}, let the browser {risk.phrase(kinds)}", str(args.get("action") or "")[:600],
-                       grant=grants)
+        site = " ".join(str(args.get("site") or "a site").split())[:200]
+        action = " ".join(str(args.get("action") or "act").split())
+        page = args.get("page") if isinstance(args.get("page"), dict) else {}
+        return sdk.ask(f"On {site}, let the browser {action[:200]}",
+                       f"{action[:900]}, on {str(page.get('address') or site)[:300]}", grant=[f"{action[:300]} on {site}"])
 
-    # --- telling the agent what the person was asked ------------------------------------
+    @capability("browse", kind="auto_policy", covers=["browse.act"])
+    def judge(self, sdk, question: dict, caution: str) -> dict:
+        """In the auto approval mode, whether an action the rules did not free can go ahead without the person:
+        it asks them when the rules already know what kind of action it is, or when the decision model's score
+        for one of the kinds it was asked about reaches the line for their caution (risk.CAUTION)."""
+        args = question.get("args") or {}
+        site, action = str(args.get("site") or ""), str(args.get("action") or "")
+        known = [k for k in args.get("known") or [] if k in risk.KINDS]
+        if known:
+            return {"answer": "ask", "why": f"the rules found it would {risk.phrase(known)}"}
+        page = args.get("page") if isinstance(args.get("page"), dict) else {"address": site}
+        asked = args.get("questions") if isinstance(args.get("questions"), list) else list(risk.KINDS)
+        key = (str(page.get("address")), action)
+        with self.lock:
+            scores = self.judged.get(key)
+        if scores is None:
+            scores = risk.scores(sdk, page, action, args.get("element"), asked)
+            with self.lock:
+                if len(self.judged) >= MOST_JUDGED:
+                    self.judged.pop(next(iter(self.judged)))
+                self.judged[key] = scores
+        line = risk.CAUTION.get(caution, risk.CAUTION["normal"])
+        found = [k for k, score in scores.items() if score >= line]
+        shown = ", ".join(f"{k} {score:.2f}" for k, score in scores.items()) or "nothing to ask the model"
+        if found:
+            return {"answer": "ask", "why": f"it may {risk.phrase(found)} ({shown}; caution {caution})"}
+        with self.lock:
+            if len(self.passed) >= MOST_TOLD:
+                self.passed.clear()                   # acts never answered: dropping them costs a note at most
+            self.passed.add(((question.get("context") or {}).get("call"), site, action))
+        return {"answer": "allow", "why": f"no kind reached {line} ({shown}; caution {caution})"}
 
     # --- the agent's tool ---------------------------------------------------------------------
 
@@ -412,29 +452,26 @@ class Browse(Plugin):
         return el
 
     def _judge(self, sdk, tab, act, element) -> None:
-        """Ask the person first when the action is one they should decide on (risk.py says which)."""
+        """Before an action the rules do not free (risk.py says which): browse.act, so the person decides, or
+        in the auto approval mode browse's auto policy. The agent is told how it went, unless the auto policy
+        let it through, which nobody was asked about."""
         if act is None:
             return
-        address, title = sdk.browser.url(tab), sdk.browser.title(tab)
-        key = (address, act["action"])
+        address = sdk.browser.url(tab)
+        site, action = _site(address), self._clean(sdk, act["action"][:900])
+        page = self._clean(sdk, {"address": address[:300], "title": sdk.browser.title(tab)[:200]})
+        asked = f'"On {site}, let the browser {action[:200]}"'
+        try:
+            sdk.browse.act(site, action, page, self._clean(sdk, _fit(element)), act["questions"], act.get("known") or [])
+        except sdk.Denied:
+            self._tell(sdk, f"{asked} needed approval, and it was refused.")
+            raise
+        key = (sdk.context.get("call"), site, action)
         with self.lock:
-            kinds = self.judged.get(key)
-        if kinds is None:
-            page = self._clean(sdk, {"address": address, "title": title})
-            kinds = risk.judge(sdk, page, self._clean(sdk, act), self._clean(sdk, element))
-            if "unjudged" not in kinds:
-                with self.lock:
-                    if len(self.judged) >= MOST_JUDGED:
-                        self.judged.pop(next(iter(self.judged)))
-                    self.judged[key] = kinds
-        if kinds:
-            question = self._clean(sdk, f'"On {_site(address)}, let the browser {risk.phrase(kinds)}" ({act["action"]})')
-            try:
-                sdk.browse.confirm(_site(address), kinds, self._clean(sdk, f"{act['action']}, on {address[:300]}"))
-            except sdk.Denied:
-                self._tell(sdk, f"{question} needed the person's approval, and it was refused.")
-                raise
-            self._tell(sdk, f"{question} needed the person's approval, and it was given.")
+            passed = key in self.passed
+            self.passed.discard(key)
+        if not passed:
+            self._tell(sdk, f"{asked} needed approval, and it was given.")
 
     def _clean(self, sdk, value):
         """value with every secret the person typed hidden: the kernel's way (sdk.config.hide), and the
@@ -458,6 +495,19 @@ class Browse(Plugin):
                 return [walk(x) for x in v]
             return v
         return walk(value)
+
+
+def _fit(element):
+    """The element short enough for an approval mode to get it whole: the kernel cuts an argument over 1,000
+    characters to text. A long form's last fields are left out, and counted."""
+    if not isinstance(element, dict) or len(repr(element)) <= FITS or not element.get("form"):
+        return element
+    form = dict(element["form"])
+    fitted, fields = {**element, "form": form}, list(form.get("fields") or [])
+    while fields and len(repr(fitted)) > FITS:
+        fields.pop()
+        form["fields"], form["more_fields"] = fields, form.get("more_fields", 0) + 1
+    return fitted
 
 
 def _site(url) -> str:

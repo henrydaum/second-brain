@@ -1339,6 +1339,44 @@ The kernel's own fs, net, proc, config, app and approvals are
 written with the same decorators and receive the same request, so
 kernel/syscalls/fs.py shows the contract you are writing to.
 
+### In the auto approval mode
+
+When the person has chosen the approval mode **auto** (the bundled
+auto_approve plugin), what your policy asks can be judged in their place by
+your plugin's **auto policy**, a member of auto_approve's closed kind
+`auto_policy`. Unlike a policy, it may call anything, a decision model
+included:
+
+```python
+    @capability("notes", kind="auto_policy", covers=["notes.delete"])
+    def judge(self, sdk, question: dict, caution: str) -> dict:
+        """Empty notes go; the rest ask, and all of them do when the person is careful."""
+        path = question["args"]["path"]
+        if caution != "careful" and sdk.fs.stat(path)["size"] == 0:
+            return {"answer": "allow", "why": f"{path} is empty"}
+        return {"answer": "ask", "why": f"{path} has something in it"}
+```
+
+- It is asked only in auto, and only about what your own policies asked
+  about your own methods. `covers` names those methods by full name, or
+  `"*"` (the default) for every method your plugin provides; one that names
+  the method wins over `"*"`. One that names another plugin's method is
+  never asked.
+- `question` is what an approval mode is given ("Offering an approval
+  mode"): `call`, `args`, `title`, `detail`, `caller`, `chain`, `context`
+  and the rest. `caution` is the person's setting, `"relaxed"`, `"normal"`
+  or `"careful"`: map it onto your own thresholds, or ignore it.
+- It answers `{"answer": "allow" | "ask" | "deny", "why": text}`: allow
+  lets the call go ahead, ask puts it to the person, deny refuses it
+  (`Denied`, code `refused`). `why` goes to the log.
+- It runs as the kernel's own work, where nothing can be put to the person:
+  a call that would ask is refused. It has 10 seconds. If it fails, overruns
+  or answers something else, auto's setting `when_a_policy_fails` decides:
+  the blanket judges the request as if you had no auto policy, or the
+  person is asked.
+- The person's standing answers, lockdown and a question only the person
+  may answer are settled before any approval mode, so they never reach it.
+
 ## Observing
 
 A method marked `@observe` hears about things after they happen: calls made

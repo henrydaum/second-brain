@@ -269,9 +269,18 @@ running plugin per mode name (the second to load fails). The method gets
 `Question.data()` and nothing it does itself may ask the person. The kind is
 closed: only the kernel calls these methods (`Denied`, code `closed`, for anyone else), and
 `approvals.modes()` lists them from the running members. The bundled
-`auto_approve` plugin offers one, `auto`, where a decision model approves a
-request when it is sure the request is safe to let through and asks the person
-otherwise; it never refuses.
+`auto_approve` plugin offers one, `auto`, which judges nothing itself. Each
+request goes to the auto policy of the plugin it is about (a member of
+auto_approve's closed kind `auto_policy`; docs/SDK.md, "In the auto approval
+mode"), and the rest to auto's blanket, which for now asks the person. A judge
+answers allow, ask or deny, and auto passes the answer on. A plugin may judge
+its own requests this way because the only ones that reach its auto policy
+are those its own `@policy` raised about its own methods. That policy could
+already have answered free or never, so an auto policy can allow only what its
+plugin could have freed, and refuse only what it could have refused. The
+kernel's built-ins, the question whether to run a plugin's code, and what the
+kernel settles before any mode (standing answers, lockdown, a question only
+the person may answer) never reach a plugin's auto policy.
 
 **Unattended work.** Whether the person is there is not a mode: it is a fact
 about the work, said where the work starts. A plugin whose work nobody is

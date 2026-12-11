@@ -40,6 +40,7 @@ CONTEXT = r"""
   const out = {role, tag, text, heading, editable: el.isContentEditable || tag === 'textarea' ||
                (tag === 'input' && role === 'textbox' || role === 'searchbox'), sensitive: secret(el)};
   if (el.getAttribute('href')) out.goes_to = clean(el.href);
+  if (el.hasAttribute('download')) out.download = true;  // the link saves a file rather than opening a page
   if (form) out.form = {sends_to: clean(form.action), method: (form.getAttribute('method') || 'get').toLowerCase(), fields,
                         person_typed: !!form.querySelector('[data-sb-secret]')};
   return out;

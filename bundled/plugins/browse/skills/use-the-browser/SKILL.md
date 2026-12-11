@@ -38,9 +38,10 @@ open until `close(tab)`. `pages()` lists the named tabs.
 
 ## What the person is asked
 
-The first time a tab goes to a site by its address, the person is asked. Following the page's own links
-is free. Then each click, Enter, upload or piece of JavaScript is judged by rules and the decision model,
-and the person is asked when it would:
+The first time a tab goes to a site by its address, the person is asked. Following a link to another
+page of the same site is free, and so is ticking a box or clicking into a field. Every other click, Enter,
+piece of typing, upload or piece of JavaScript needs approval. The person is asked, or in the auto approval
+mode the decision model judges it for them and asks them only when it would:
 
 1. enter a secret or change who can get in (passwords, card or ID numbers, codes, sharing, roles, 2FA,
    letting an app in),
@@ -49,11 +50,12 @@ and the person is asked when it would:
 4. delete or end something (deletes and cancellations, free or not),
 5. move data across or bring in software (uploads, personal details from elsewhere, downloads).
 
-The person can answer "always", for one kind on one site. When they refuse, the call raises
+The person can answer "always", for that action on that site. When they refuse, the call raises
 `sdk.Denied`: stop and tell them, don't look for another way. After the tool call, a note starting
 `[browse]` follows its result: whether each approval was given or refused, and any secret they typed.
 One given means they have already agreed, so don't ask them again. Typing changes nothing until it is sent,
-so `type` asks only when the text is a secret or data from elsewhere, or when `submit=True` sends it.
+so in the auto mode `type` asks only when the text is a secret or data from elsewhere, or when `submit=True`
+sends it.
 Say what you are doing plainly in your descriptions ("the Place order button"): the judging reads the
 page itself, not your words, so a vague description only makes finding the element harder.
 
