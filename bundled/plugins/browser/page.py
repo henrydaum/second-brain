@@ -136,7 +136,20 @@ SELECT = r"""
 }
 """
 
-# The page's text, as a person would read it.
+# Focus an element, so that a key pressed goes to it.
+FOCUS_ONLY = r"""
+(ref) => {
+  const el = document.querySelector(`[data-sb-ref="${ref}"]`);
+  if (!el) return {error: 'gone'};
+  el.focus();
+  return {};
+}
+"""
+
+# The text of the page (ref "body") or of one element, as a person would read it; null if it is gone.
 TEXT = r"""
-() => ({title: document.title, url: location.href, text: document.body ? document.body.innerText : ''})
+(ref) => {
+  const el = ref === 'body' ? document.body : document.querySelector(`[data-sb-ref="${ref}"]`);
+  return el ? el.innerText : null;
+}
 """

@@ -1,162 +1,135 @@
 # The browser
 
-A headless web browser the agent drives, built as a bundled plugin (`bundled/plugins/browser/`) with
-no kernel code of its own. Step one, built and tested on 2026-12-10, is the headless browser and its
-guard. Step two, built and tested the same day, is a page where the person watches the browser live
-and takes over.
+A headless web browser, built as a bundled plugin (`bundled/plugins/browser/`) with no kernel code
+of its own. What is there now is the core: the browser, its tabs and an SDK named as Playwright's.
+The agent has no tools for it yet.
+A guard on what pages send, and a page where the person watches and takes over, were built and tested
+on 2026-12-10, then taken out to be done again more carefully. What they taught is below.
 
 ## What it is
 
 The plugin starts the Chromium-family browser the person already has: Chrome, Edge, Chromium or
 Brave, found where each operating system puts it, or the program the setting `browser_path` names.
 It runs it headless, with a profile of its own in the plugin's storage folder, and drives it over the
-DevTools protocol through `sdk.net.websocket`. Nothing is installed and nothing is downloaded, so it
-works the same on Windows, macOS and Linux wherever such a browser is.
+DevTools protocol through `sdk.net.websocket`. Nothing is installed and nothing is downloaded.
 
-Plugins and scripts get the SDK (`sdk.browser.open`, `snapshot`, `click`, `type`, `press`, `select`,
-`scroll`, `back`, `read`, `screenshot`, `find`, `close`). The agent gets three tools:
+Plugins and scripts get the SDK, named as Playwright's Page so that an agent writing code knows it,
+with the tab first: `new_page`, `goto`, `snapshot`, `click`, `fill`, `press`, `select_option`,
+`mouse_wheel`, `go_back`, `inner_text`, `title`, `url`, `screenshot` and `close`. Where Playwright takes
+a selector, these take a ref from `snapshot` (`e12`, or Playwright's own form `aria-ref=e12`), and
+`inner_text` also takes `body`. Each action returns the page after it, where Playwright returns
+nothing, and `screenshot` returns the file's path, since bytes cannot cross to a plugin in its own
+process. Not there yet: `go_forward`, `reload`, `hover`, `check`, `evaluate` and the `wait_for` family.
 
-| tool | what it does |
-|---|---|
-| `browse(url, why)` | opens the conversation's tab at an address and shows the page: its title, the elements one can act on as `[e12] button "Post reply"`, and the start of its text |
-| `browser_act(action, target, text, why)` | click, type, press, select, scroll, back or screenshot, then shows the page again with what was sent or stopped |
-| `browser_read(start, max_chars)` | the page's whole text, in windows |
+There are no agent tools. Three (`browse`, `browser_act`, `browser_read`) were taken out on
+2026-12-10 until the guard is done again: with nothing judging what a page sends, a tool would let
+the agent post, buy or delete freely.
 
-A target is a ref from the page (`e12`) or a description ("the Search button"). A description is
-found by the decision model: a choice among the page's elements, then a yes-or-no check of its own
-pick, about a fifth of a second in all.
-
-## The guard
-
-The question the guard answers is which browser actions are consequential. Clicks are the wrong
-thing to judge: most send nothing, and the same button can be harmless on one page and a purchase on
-another. What changes the world is a request that leaves the browser and writes on a server. HTTP
-already marks those: GET, HEAD and OPTIONS only read, and POST, PUT, PATCH and DELETE write. So the
-guard pauses every request before it leaves (the DevTools Fetch domain, on every page, frame and
-worker the browser attaches, before any of its code runs), lets every read go at once, and judges
-only the writes. Following a page's links is reading, so it is free. An address the agent types is
-different: it can carry out what the agent read elsewhere (`evil.example/?k=<a key>`), so going to a
-new site by address asks, once per site and tab, with an "always" per site. A backslash in it is
-read as the browser reads it, as a slash, so `http://b\@a/` is asked about as b.
-A service worker is bypassed: the page's requests go to the network, and are judged there.
-
-A write is judged in layers, cheapest first:
-
-0. **Rules.** Typing into a password, card or one-time-code field asks the person every time, with
-   no "always". For a minute after that, every write the tab sends is held, and one to any other site
-   goes to the person: a page that sends a typed password elsewhere is the case that matters most and
-   needs no model to spot. At most 10 writes are judged after one action; a page that sends more has
-   the rest refused, so a page that keeps writing cannot stall the agent.
-1. **Noise** goes free: beacons (`sendBeacon`, a link's ping), the browser's own security reports,
-   GraphQL queries that only read.
-2. **The decision model.** A write sent within 15 seconds of the agent's action is held and put to
-   the decision model with five yes-or-no questions: is it lasting (a change the person could not
-   simply undo), does it reach other people, does it spend money or commit, does it change the
-   account, and does it fit the action and the goal. Its state is the goal (the `why` of `browse`),
-   the action and its `why`, the page, and the request with every secret hidden (fields named like a
-   password, token or card, card numbers, and whatever was typed into a sensitive field, as typed,
-   URL-encoded or escaped in JSON; then every stored secret, through `sdk.config.hide`). A write a
-   page sends on its own, with no action before it, goes and is logged.
-3. **The person.** A risk the model thinks likely (0.5 or more), or one it is unsure of (0.25 or
-   more) for a request that does not fit the action, goes to the person through `browser.confirm`,
-   a call of the plugin's own whose policy asks. So the kernel asks it, the approval mode applies,
-   and the person's "always" answers are kept by the kernel. An "always" covers one kind of change on
-   one site ("send or post on news.example.com"). If the decision model cannot answer, the person is
-   asked.
-
-A refused request never reaches the site. A form's page stays where it was (the browser is answered
-204, no content), and a script's request fails as if blocked. The agent is told in plain words that
-it did not happen, and the tool's description tells it not to look for another way. Every judgment of
-a write is appended to `judgments.jsonl` in the plugin's storage, secrets hidden, with the model's
-scores, so its thresholds can be checked against what the person answered.
-
-The design follows what was found in the research of 2026-12-10. Frontier models catch under 60% of
-the high-risk actions in WebGuard's dataset, so a model alone is not enough, and the rules above are
-the part that does not depend on one. Products that ship this (OpenAI's Operator, Claude in Chrome)
-confirm purchases, messages, sign-ins and account changes, which are the four questions here.
+**What is asked.** Starting the browser (`proc.start`) and connecting to it (`net.websocket` to
+`127.0.0.1:<port>`) ask once, and "always" holds for both. Going to a new site by an address
+(`goto`) asks once per site and tab, with an "always" per site (`browser.visit`, a policy of the
+plugin's own), since an address the caller writes can carry out what it read elsewhere. A page's own links and
+redirects are free. **What a page sends is not judged**: a click that posts, buys or deletes goes
+through (KI-177).
 
 ## How it is built
 
 | file | what is in it |
 |---|---|
-| `plugin.py` | the plugin: starting the browser, the pump, tabs, the actions, the guard's judging, the tools |
-| `guard.py` | the guard's pure parts: which requests read, what is noise, the request with its secrets hidden, the model's questions and what its answers mean |
+| `plugin.py` | starting the browser, the pump, tabs, the actions |
 | `page.py` | the scripts run in the page: the snapshot (elements get a `data-sb-ref` that lasts as long as the element), where to click, focusing a field, choosing an option |
 
-One thread of the plugin, the pump, reads everything the browser says for as long as it runs: it
-hands replies to whoever waits for them and handles events. It never waits for a reply itself, since
-it is the one reading them. Held writes are judged on the thread of the action that caused them, so
-the question reaches the person on that conversation's chain, and work marked unattended refuses
-instead of asking. After an action the plugin waits until the page settles (nothing loading, no new
-request for half a second, nothing held), for at most 10 seconds, or 20 after going to an address.
-Each conversation has one tab. A page's alert or confirm is answered OK (what a confirm leads to is
-judged like anything else), and a prompt is dismissed. A pop-up with an address is closed, and the tab
-goes there instead. Downloads are refused. The user agent says Chrome, not HeadlessChrome.
+One thread of the plugin, the pump, reads everything the browser says for as long as it runs. It
+hands replies to whoever waits for them and handles events, and never waits for a reply itself,
+since it is the one reading them. After an action the plugin waits until the page settles (nothing
+loading, no new request for half a second), for at most 10 seconds, or 20 after going to an address.
+A page's alert or confirm is answered OK, and a prompt is dismissed. A pop-up with an address is
+closed, and the tab goes there instead. Downloads are refused. The user agent says Chrome, not
+HeadlessChrome, since some sites refuse a headless one.
 
-## What was tested
+## Lessons from the first build (2026-12-10)
 
-On Windows 11 with Chrome, jev-latest and deepseek-flash, on 2026-12-10, on a copy of the data
-folder:
+### Starting Chrome
 
-- **A local shop and forum** (17 steps, through the tools, as the agent calls them). It asked exactly
-  where it should: placing an order (declined, and the order never reached the site), posting a reply
-  (allowed), deleting the account (declined, after the page's own confirm), typing a password, and a
-  script on the signed-in page posting the session to another site. Free without a question: a GET
-  search, sorting, adding to the cart, a draft's autosave, a GraphQL query, a favourite (a GraphQL
-  mutation), turning off a newsletter, the sign-in's own POST, analytics on every click. About one
-  second an action, a decision included.
-- **The agent with deepseek-flash.** Searching Wikipedia and reading an article: four tool calls, 11
-  s, no question from the browser. Posting a reply: one question, the right one. Buying a mug: the
-  cart went freely, the order was asked about, and after "no" the agent stopped and said so.
-- **Stopping a turn** while it browsed left the browser running for the next conversation.
-- **Tests** (`tests/plugins/test_browser_plugin.py`): secrets never reach what is judged, noise and
-  the model's thresholds, and in a real browser (skipped when none is installed) a refused write never
-  reaches the site and a password asks with no "always".
+- **The command line must never change**, or the person's "always" for running it stops matching. A
+  random DevTools port broke that (KI-166). The port is now worked out from the profile's path.
+- **With a fixed `--remote-debugging-port`, Chrome writes no DevToolsActivePort file.** It prints
+  "DevTools listening on ws://..." instead, and the plugin reads that line from `proc.status`'s output.
+  If the port is taken, Chrome listens on `[::1]` and says so, so the printed address is the one to
+  trust: it never connects to a stranger on the port.
+- **The kernel judges a connection on this computer by host and port** (`127.0.0.1:41234`), since each
+  port there is another service. Before that fix (KI-167) an "always" for 127.0.0.1 covered every
+  service on the machine.
 
-Not run: macOS and Linux, Edge and Brave (only their paths are listed), a site with a service worker
-that writes, and real sites that need signing in. docs/KNOWN_ISSUES.md lists what is open (KI-168 to
-KI-174).
+### The guard that was tried
 
-## Decided, and still open
+- **Judge requests, not clicks.** Most clicks send nothing, and the same button is harmless on one
+  page and a purchase on another. HTTP already marks what writes: GET, HEAD and OPTIONS read, POST,
+  PUT, PATCH and DELETE write. DevTools' Fetch domain can pause every request on every page, frame and
+  worker before it leaves, if each target is attached with `waitForDebuggerOnStart` and gets
+  `Fetch.enable` before it runs.
+- **The layers were**: rules (a typed password, a cap on writes per action), noise (beacons, security
+  reports, GraphQL queries that only read), then the decision model with five yes-or-no questions (is
+  it lasting, does it reach other people, spend money, change the account, fit the action), then the
+  person through a call of the plugin's own (`browser.confirm`) so the kernel asks and keeps "always"
+  answers, per kind of change and site. A refused form was answered 204 so the page stayed put.
+- **On a local shop and forum it asked exactly where it should** (an order, a reply, deleting the
+  account, a password, a script sending the session elsewhere) and let a search, sorting, the cart, a
+  draft's autosave and analytics go. About a second an action with deepseek-flash as the model.
+- **A model alone is not enough.** Frontier models catch under 60% of the high-risk actions in
+  WebGuard's dataset. Products that ship this (Operator, Claude in Chrome) confirm purchases, messages,
+  sign-ins and account changes. The rules are the part that does not depend on a model.
+- **The thresholds** (0.5, and 0.25 when the request does not fit the action) were set by hand and only
+  checked on the test site.
 
-1. **Navigation.** An address the agent gives `browse` asks the first time it goes to that site in a
-   tab, with an "always" per site (a policy of the browser's own, `browser.visit`). A page's own links
-   and redirects are free. The browser's list of sites is its own, separate from `net.http`'s.
-2. **Second Brain's own front end.** A page there acts as the person, so every write the browser
-   would send to the http plugin's port on this computer, or to its `public_url`, is refused by a
-   rule, never asked. Reading it is allowed.
-3. **Secrets.** The decision plugin passes every state through `sdk.config.hide`, so no stored secret
-   reaches a decision model. The guard also hides what only it knows (a typed password, a card number).
-4. **The thresholds** (0.5, and 0.25 when the request does not fit) were set by hand and checked on
-   the test site. judgments.jsonl will show whether they hold on real sites.
+### What an independent review broke, all confirmed by running it
 
-## The browser page
+- **Python and Chrome read addresses differently.** `http://b\@a/` is host a to Python and host b to
+  Chrome. Read an address the way the browser will (a backslash is a slash) before judging it. The
+  backslash fix is kept in the core.
+- **Judging must be bounded.** A page that posted every 50 ms made each action take a minute and 600
+  model calls, and after a password every write was held, so a click never returned. The time spent
+  waiting for the person must not count against DevTools' own timeouts, or the action fails after the
+  write was sent and the agent sends it again.
+- **Service workers attach at the top level and belong to no tab.** A page's POST through a worker was
+  judged twice, allowed once and refused once, and never arrived while the agent was told "Sent".
+  `Network.setBypassServiceWorker` on each page fixed it.
+- **A secret hides in more forms than one.** A typed password reached the model URL-encoded in the
+  page's address and escaped inside nested JSON. Match the typed form, the URL-encoded forms and the
+  JSON-escaped form, and hide the page's address and title too. Stored secrets go through
+  `sdk.config.hide` (in the kernel, kept), which also hides keys.
+- **Second Brain's own front end acts as the person**, so a browser that can post to it can answer
+  the person's questions. It must be refused by rule, by the http port and `public_url`, and on every
+  spelling of this computer (`sb.localhost`, `[::ffff:7f00:1]`, `127.1`, `0.0.0.0`).
+- **A rule against cross-site writes after a password must end.** Without an end, every analytics
+  post for the rest of the conversation asked the person, with no "always".
+- **Left open**: an open redirect on an allowed site reaches any site, a beacon goes free whatever it
+  carries (nearly always analytics, so judging each would cost a model call a click), and a write sent
+  long after an action (Gmail's undo delay is 20 to 30 s) is not held.
 
-`/browser/view` shows a tab live, with what happened in it beside the picture: the agent's actions,
-what was sent and what was stopped. With more than one tab open, a list chooses one (`?tab=` names
-it). With none, the person can open a tab of their own by its address.
+### The page where the person watches
 
-- **Live.** The page's `watch` stream starts `Page.startScreencast` for its first viewer and stops it
-  when the last one leaves. The stream only says that a new picture exists, at most 15 times a
-  second. The page then reads the newest one through `frame`, a member that returns the JPEG, so
-  the pictures never pass through the event ring.
-- **Taking over.** "Take over" makes the tab the person's. Their clicks on the picture, the wheel,
-  keys typed with the picture focused, an address, Back and a line of text all go to the tab
-  (`Input.dispatchMouseEvent`, `dispatchKeyEvent`, `insertText`). What the page then sends goes
-  without a question and is logged as the person's. The agent's actions are refused with a conflict
-  that says the person has the tab. "Give back" returns it, and the agent's next result begins with
-  "The person used this tab and gave it back", followed by where it is now.
-- **Only the person.** The member `person` has a policy of its own: only the http plugin may call
-  it, that is, a page the person has open. Any other caller is refused.
+- **Pictures must not go through the event stream** (it keeps 1,000 items). The stream only said
+  "picture n is ready", at most 15 a second, and the page read the newest JPEG through `sb.url`. The
+  screencast ran only while someone watched.
+- **The picture box must take the picture's shape.** Headless Chrome at `--window-size=1280,900` gave
+  1254x800 frames, and a box fixed at 1280:900 put a click on "Place order" instead of "Add to cart".
+  Measure clicks as fractions of the picture itself.
+- **Testing a page from outside**: the shell runs each page in a sandboxed iframe, which is its own
+  DevTools target (out of process), reached with `Target.setAutoAttach` on the page's session. A test
+  that fills a field and submits at once beats the page's re-render, so it must wait a moment.
 
-Tested on 2026-12-10 with a second headless Chrome driving the page as a person would, against the
-test site: the picture loads and follows the tab, the agent is refused while the tab is taken, a
-click on the picture at "Add blue mug to cart" reaches the site without a question, text typed
-through the page lands in the forum reply, and the agent sees it after the tab is given back.
-The page's own frame is a sandboxed iframe, so the test reaches it as its own DevTools target.
+The code as it stood before it was taken out is commit 026fbc6a ("Improved the browser with a page."):
+the guard is in `bundled/plugins/browser/guard.py` and `plugin.py`, and the page in `pages/view/`.
 
-## Later: tying it into the rest
+## Later
 
+- **A guard, done again.** What a page sends is the thing to judge, and the lessons above are where to
+  start.
+- **Tools for the agent**, once the guard is there. Playwright MCP's names (`browser_navigate`,
+  `browser_click` with `element` and `target`, `browser_type`, `browser_snapshot`...) are the ones
+  agents know best.
+- **A page to watch and take over.** It also lets the person sign in to a site for the agent.
 - **MCP sign-ins through the browser.** A remote MCP server's sign-in (OAuth) opens a web page on the
   machine that runs Second Brain. Shown through the browser page instead, the person signs in from
   whatever device they are on, so Second Brain can run with no screen at all.
