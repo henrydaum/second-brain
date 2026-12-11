@@ -470,8 +470,8 @@ single conversion described above, so they are now a little faster.
 plugin in one of two ways:
 
 - **Over stdio.** `proc.start(stdio=True)`, one line each way: about 0.1 ms
-  a round trip. Fastest, but starting a program by its path asks the person
-  every time.
+  a round trip. Fastest. Starting a program by its full path asks the person
+  until they always allow that path.
 - **Over HTTP.** `net.listen`, which asks once and can be always allowed. The
   program sends its input as POSTs, at about 0.8 ms each since every request
   is a new connection. It reads replies from one GET that the plugin keeps
@@ -773,7 +773,7 @@ one's design is in the docstring at the top of its `plugin.py`.
 | auto_approve | the approval mode `auto`: a decision model judges each request from a briefing on Second Brain's policy, the request, its chain, the conversation (the person's and the agent's words, marked; never a tool's result) and how the person answered requests like it before, and auto approves when its answers to the phrasings of its one question (the lowest, or the average: the `combine` setting) are at least the `confidence` setting, else asks; it never refuses. An observer on the kernel's calls that can ask records each outcome; `/judgments` shows them, and `/judgments replay` re-asks recorded requests. Nothing depends on it |
 | prompt | the system prompt |
 | tools, code, web, memory, skills | the model's tools (`code` runs Python against the SDK) |
-| browser | a headless Chrome, Edge, Chromium or Brave, the one installed, driven over the DevTools protocol through `net.websocket`, with no kernel code: the SDK `browser.open/click/type/...` and the tools `browse`, `browser_act`, `browser_read`. Its guard judges requests, not clicks: what only reads goes, and a write after an agent's action is held and judged, by rules (a password typed, noise), then a decision model, then the person through `browser.confirm`, whose "always" is per kind of change and site. Judgments go to `judgments.jsonl` in its storage, secrets hidden (docs/BROWSER_PLAN.md) |
+| browser | a headless Chrome, Edge, Chromium or Brave, the one installed, driven over the DevTools protocol through `net.websocket`, with no kernel code: the SDK `browser.open/click/type/...` and the tools `browse`, `browser_act`, `browser_read`. Its guard judges requests, not clicks: what only reads goes, and a write after an agent's action is held and judged, by rules (a password typed, noise), then a decision model, then the person through `browser.confirm`, whose "always" is per kind of change and site. Judgments go to `judgments.jsonl` in its storage, secrets hidden. Its page, `/browser/view`, shows a tab live, with what happened in it, and lets the person take the tab over and give it back (docs/BROWSER_PLAN.md) |
 | subagents, timekeeper | work nobody watches: the timekeeper's runs, and the subagents' tasks when its setting `unattended` is on, are marked `sdk.scope(unattended=True)`; subagents runs tasks in the background (`start_task`), and a task's report wakes the conversation that started it; a schedule's run reports to the main chat with a notice marked to push, or, for a silent job (`notify` off), nowhere |
 | push | Web Push: a front end that sends the notices marked `"push": true` to the person's devices (an iPhone's Home Screen app, Chrome), encrypted and signed in plain Python (`webpush.py`); the browser's side is the http shell's `push.js` and `push-sw.js`; `/push` lists the devices |
 | console | the terminal, requiring nothing: it answers the kernel's questions and runs commands, and loads a plugin that waited at startup for the person's yes; defines the kind `command` (`def name(self, sdk, args)`), open to any front end |

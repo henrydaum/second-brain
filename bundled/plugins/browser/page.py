@@ -66,7 +66,7 @@ SNAPSHOT = r"""
       if (el.options.length > 15) it.options.push('...');
     } else if (['textbox', 'searchbox', 'combobox'].includes(it.role)) {
       const v = el.isContentEditable ? el.innerText : el.value;
-      if (v) it.value = it.sensitive ? '(hidden)' : cut(clean(v), 60);
+      if (v) it.value = it.sensitive ? '(secret)' : cut(clean(v), 60);
     }
     if (it.role === 'link') {
       try { const u = new URL(el.href, location.href); it.to = u.host === location.host ? u.pathname + u.search : u.host + u.pathname; }

@@ -200,6 +200,13 @@ def test_reaches(caller, tmp_path):
         refused = rule({"url": url, "to_file": None})
         assert isinstance(refused, Refused) and "example.com" in refused.reason, url
     assert isinstance(rule({"url": "https://notexample.com/", "to_file": None}), Ask)
+    local = rule({"url": "ws://127.0.0.1:9222/devtools", "to_file": None})   # this computer: one service per port
+    assert local.grant == ("127.0.0.1:9222",)
+    security.remember("net.http", ["127.0.0.1:9222"])
+    assert rule({"url": "http://127.0.0.1:9222/", "to_file": None}) is FREE
+    assert isinstance(rule({"url": "http://127.0.0.1:8765/api", "to_file": None}), Ask)
+    security.remember("net.http", ["localhost"])                                # a bare host covers its ports
+    assert rule({"url": "http://localhost:8765/", "to_file": None}) is FREE
     security.remember("net.http", ["example.com"])
     security.remember("fs.write", [str(tmp_path / "dl")], kind="deny")
     assert isinstance(rule(download), Refused)                                    # a download into a denied folder

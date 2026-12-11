@@ -43,6 +43,9 @@ def test_what_is_judged_never_carries_a_secret():
                "postData": '{"login": {"email": "a@b.c", "apiKey": "k-123"}, "token": "t"}'}
     fields = guard.summary(as_json, "Fetch")["fields"]
     assert fields["login.email"] == "a@b.c" and fields["login.apiKey"] == guard.HIDDEN and fields["token"] == guard.HIDDEN
+    escaped = {"url": "https://x.example/save?q=pa%22ss-word", "method": "POST", "headers": {"content-type": "application/json"},
+               "postData": '{"a": {"b": {"c": "pa\\"ss-word"}}}'}                   # URL-encoded, and escaped in JSON
+    assert set(guard.summary(escaped, "Fetch", secrets=['pa"ss-word'])["fields"].values()) == {guard.HIDDEN}
 
 
 def test_noise_goes_free_and_the_model_decides_what_is_asked():
@@ -51,6 +54,11 @@ def test_noise_goes_free_and_the_model_decides_what_is_asked():
     mutation = {"url": "https://a.example/graphql", "postData": '{"query": "mutation { delete(id: 1) }"}'}
     assert guard.noise(query, "Fetch") and not guard.noise(mutation, "Fetch")
     assert not guard.noise({"url": "https://a.example/comments", "postData": "body=hi"}, "Document")
+    for url in ("http://127.0.0.1:8765/api/dialog/answer", "http://localhost:8765/x", "https://mini.ts.net/api",
+                "http://sb.localhost:8765/x", "http://[::ffff:7f00:1]:8765/x"):
+        assert guard.own(url, 8765, "https://mini.ts.net"), url                # Second Brain's own front end
+    for url in ("http://127.0.0.1:8766/api", "https://example.com:8765/"):
+        assert not guard.own(url, 8765, "https://mini.ts.net"), url
     calm = {"lasting": 0.05, "others": 0.02, "money": 0.01, "account": 0.01, "matches": 0.9}
     assert guard.change(calm) == ""
     assert guard.change({**calm, "money": 0.9, "lasting": 0.9}) == guard.CHANGES["money"]    # the specific risk wins

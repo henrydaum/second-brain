@@ -109,6 +109,8 @@ def test_secrets_are_never_observed(d, where, logfile):
     with pytest.raises(Failed, match=r"refused \(secret\)"):
         d.dispatch(Chain("user", ("agent",)), "watcher.blurt", [], {})
     assert "sending (secret)" in logfile.read_text() and "sk-12345678" not in logfile.read_text()
+    hidden = d.dispatch(Chain("user"), "config.hide", [{"state": ["Bearer sk-12345678", 7]}], {})
+    assert hidden == {"state": ["Bearer (secret)", 7]}                 # what a plugin sends on, hidden the same way
 
 
 @pytest.mark.parametrize("where", ("process", "inline"))

@@ -27,13 +27,15 @@ storage, with its secrets hidden.
 """
 
 import base64
+import hashlib
 import json
 import re
 import time
 import urllib.parse
+from collections import deque
 from threading import Condition, Event, RLock
 
-from kernel import Plugin, capability, handle, policy
+from kernel import Plugin, capability, handle, policy, when_closed
 
 from . import guard
 from .page import FOCUS, POINT, SELECT, SNAPSHOT, TEXT
@@ -53,10 +55,12 @@ BROWSERS = {
               "/usr/bin/chromium-browser", "/snap/bin/chromium", "/usr/bin/microsoft-edge",
               "/usr/bin/brave-browser"],
 }
-FLAGS = ["--headless=new", "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check",
+FLAGS = ["--headless=new", "--no-first-run", "--no-default-browser-check",
          "--window-size=1280,900", "--password-store=basic", "--use-mock-keychain"]
 HOLD_WINDOW = 15        # seconds after an action in which a write the page sends is held to be judged
 HOLD_MOST = 60          # seconds a held write may wait for its judgment, then it is refused
+MOST_JUDGED = 10        # writes judged after one action; a page that sends more has the rest refused
+SECRET_WINDOW = 60      # seconds after a password is typed in which every write is held, and one to another site asked
 QUIET = 0.5             # seconds without a request that make a page settled
 LONG_REQUEST = 3        # a request open longer (a long poll, a stream) no longer keeps a page busy
 MAX_ELEMENTS = 250
@@ -90,9 +94,18 @@ class Tab:
         self.notes = []                # what happened, for the next report
         self.secrets = []              # what was typed into sensitive fields
         self.secret_sites = set()      # the sites it was typed on
+        self.secret_at = -SECRET_WINDOW  # when one was last typed
+        self.judged = 0                # writes judged since the agent's last action
+        self.visits = set()            # the sites the person let it go to by address
         self.elements = {}             # the last snapshot's elements by ref
         self.lock = RLock()            # one action at a time
         self.closed = False
+        self.person = False            # the person has taken the tab over, from the browser page
+        self.events = deque(maxlen=60)  # what happened, for the browser page: {"at", "text"}
+        self.changes = 0               # counts what the page would want to know: a picture, an event
+        self.viewers = 0               # browser pages watching it
+        self.frame, self.frames = "", 0  # the last picture (JPEG, base64) and how many came
+        self.size = (1280, 900)        # the page's size in CSS pixels, from the pictures
 
 
 class Browser(Plugin):
@@ -153,13 +166,22 @@ class Browser(Plugin):
     def goto(self, sdk, tab, url: str) -> dict:
         """Go to an address. Returns {url, title, notes}."""
         url = _address(sdk, url)
+        site = guard.site_of(url)
         with tab.lock:
+            self._mine(sdk, tab)
             self._judge_held(sdk, tab)
-            got = self._cmd(sdk, "Page.navigate", tab.session, tab=tab, url=url)
-            if got.get("errorText"):
-                raise sdk.Failed(f"could not open {url}: {got['errorText']}", "unreachable", retryable=True)
-            self._settle(sdk, tab, 20)
+            if site not in tab.visits:                 # an address typed in can carry data out: a new site asks
+                sdk.browser.visit(site, url)
+                tab.visits.add(site)
+            self._note(tab, f"The agent: go to {url}", agent=False)
+            self._go(sdk, tab, url)
             return self._result(sdk, tab)
+
+    def _go(self, sdk, tab, url):
+        got = self._cmd(sdk, "Page.navigate", tab.session, tab=tab, url=url)
+        if got.get("errorText"):
+            raise sdk.Failed(f"could not open {url}: {got['errorText']}", "unreachable", retryable=True)
+        self._settle(sdk, tab, 20)
 
     @capability("browser", label="look at a page in the browser")
     def snapshot(self, sdk, tab) -> dict:
@@ -179,6 +201,7 @@ class Browser(Plugin):
             why: Why, in a few words. The guard judges what the click sends against it.
         """
         with tab.lock:
+            self._mine(sdk, tab)
             self._judge_held(sdk, tab)
             ref = self._target(sdk, tab, target)
             point = self._eval(sdk, tab, POINT, ref)
@@ -208,6 +231,7 @@ class Browser(Plugin):
         """
         text = str(text or "")
         with tab.lock:
+            self._mine(sdk, tab)
             self._judge_held(sdk, tab)
             ref = self._target(sdk, tab, target)
             field = self._eval(sdk, tab, FOCUS, ref)
@@ -225,7 +249,8 @@ class Browser(Plugin):
                 with self.cond:
                     tab.secrets.append(text)
                     tab.secret_sites.add(site)
-                shown = "(hidden)"
+                    tab.secret_at = time.monotonic()
+                shown = "(secret)"
             self._begin(tab, f'type "{shown}" into {self._named(tab, ref)}' + (" and press Enter" if submit else ""), why)
             if text:
                 self._cmd(sdk, "Input.insertText", tab.session, tab=tab, text=text)
@@ -249,6 +274,7 @@ class Browser(Plugin):
         if name not in KEYS:
             raise sdk.Failed(f"no key named {key!r}. Known: {', '.join(k for k, _, _ in KEYS.values())}", "invalid_argument")
         with tab.lock:
+            self._mine(sdk, tab)
             self._judge_held(sdk, tab)
             self._begin(tab, f"press {KEYS[name][0]}", why)
             self._key(sdk, tab, name)
@@ -265,6 +291,7 @@ class Browser(Plugin):
             why: Why, in a few words.
         """
         with tab.lock:
+            self._mine(sdk, tab)
             self._judge_held(sdk, tab)
             ref = self._target(sdk, tab, target)
             self._begin(tab, f'choose "{option}" in {self._named(tab, ref)}', why)
@@ -280,6 +307,7 @@ class Browser(Plugin):
         """Scroll the page by most of a screen: direction "down" or "up"."""
         sign = -1 if str(direction).lower().startswith("u") else 1
         with tab.lock:
+            self._mine(sdk, tab)
             self._judge_held(sdk, tab)
             self._cmd(sdk, "Input.dispatchMouseEvent", tab.session, tab=tab, type="mouseWheel", x=640, y=450,
                       deltaX=0, deltaY=sign * 700)
@@ -290,6 +318,7 @@ class Browser(Plugin):
     def back(self, sdk, tab) -> dict:
         """Go back one page."""
         with tab.lock:
+            self._mine(sdk, tab)
             self._judge_held(sdk, tab)
             self._eval(sdk, tab, "() => history.back()")
             self._settle(sdk, tab, 20)
@@ -334,6 +363,24 @@ class Browser(Plugin):
         the person's "always" answers: it returns True once allowed, and raises Denied otherwise."""
         return True
 
+    @capability("browser", label="go to a site in the browser")
+    def visit(self, sdk, site: str, url: str = "") -> bool:
+        """The question before the browser goes to an address on a site for the first time in a tab. A
+        page's own links and redirects are free: only an address given to goto (the agent's browse) is
+        judged, since one the agent writes can carry what it read elsewhere. Returns True once allowed,
+        and raises Denied otherwise."""
+        return True
+
+    @policy("browser.visit")
+    def visit_policy(self, sdk, request):
+        args = request["args"]
+        site = str(args.get("site") or "").lower()
+        allowed = [str(h).lower().lstrip(".") for h in request["standing"]["allow"]]
+        if site and any(site == h or site.endswith("." + h) for h in allowed):
+            return None
+        return sdk.ask(f"Let the browser go to {site}", f"{str(args.get('url') or site)[:300]} (a site covers its "
+                       "subdomains, and the page's own links are always followed)", grant=[site] if site else None)
+
     @policy("browser.confirm")
     def confirm_policy(self, sdk, request):
         args = request["args"]
@@ -357,9 +404,10 @@ class Browser(Plugin):
         Elements are listed as [e12] role "name", with their value, where a link goes, or whether a
         box is checked. Give the ref (e12) to browser_act.
 
-        Going to a page and reading it is always allowed. Whatever a page would send that changes
-        something (a form, a post, a purchase, a deletion) is judged first, and the person is
-        asked about what matters, so say truthfully in why what you are trying to do.
+        The person may be asked the first time you open a site by its address here. Links you click
+        on a page are followed freely, so prefer clicking to typing an address. Whatever a page would
+        send that changes something (a form, a post, a purchase, a deletion) is judged first, and the
+        person is asked about what matters, so say truthfully in why what you are trying to do.
 
         Args:
             url: The address, e.g. "https://example.com". "https://" is added if missing.
@@ -444,6 +492,165 @@ class Browser(Plugin):
             lines.append(f"\n(The page has {len(text)} characters. Read on with start={end}.)")
         return "\n".join(lines)
 
+    # --- the browser page: the person watches, and takes over ---------------------------------
+
+    @capability("browser", kind="page")
+    def tabs(self, sdk) -> list:
+        """For the browser page: the open tabs, newest first: {key, label, url, title, person, viewers, events}."""
+        with self.cond:
+            tabs = [t for t in self.tabs.values() if not t.closed]
+            out = [{"key": t.key, "url": t.url, "title": t.title, "person": t.person, "events": list(t.events)[-30:]}
+                   for t in tabs]
+        for row in out:
+            row["label"] = self._label(sdk, row["key"])
+        return out[::-1]
+
+    def _label(self, sdk, key) -> str:
+        if key.startswith("c:"):
+            try:
+                return sdk.conversations.info(key[2:]).get("title") or "a chat"
+            except sdk.Failed:
+                return "a chat"
+        return "your own tab" if key == "person" else "a plugin's tab"
+
+    @capability("browser", kind="page", shared=True)
+    def watch(self, sdk, key: str):
+        """For the browser page: {n, url, title, person} whenever the tab's picture or story changes (at most 15
+        times a second), until the page goes. The picture is frame(key). The tab is filmed only while watched."""
+        tab = self._open_tab(sdk, key)
+        gone = Event()
+
+        def close():
+            gone.set()
+            with self.cond:
+                self.cond.notify_all()
+
+        when_closed(close)
+        with self.cond:
+            tab.viewers += 1
+            first = tab.viewers == 1
+        try:
+            if first:
+                self._post(sdk, "Page.startScreencast", tab.session, format="jpeg", quality=70, maxWidth=1280,
+                           maxHeight=900)
+            seen = -1
+            while not gone.is_set() and not tab.closed:
+                with self.cond:
+                    self.cond.wait_for(lambda: tab.changes != seen or gone.is_set() or tab.closed, 15)
+                    seen = tab.changes
+                    item = {"n": tab.frames, "url": tab.url, "title": tab.title, "person": tab.person,
+                            "events": len(tab.events)}
+                if gone.is_set():
+                    return
+                yield item
+                time.sleep(1 / 15)
+        finally:
+            with self.cond:
+                tab.viewers -= 1
+                last = tab.viewers == 0
+            if last and not tab.closed:
+                self._post(sdk, "Page.stopScreencast", tab.session)
+
+    @capability("browser", kind="page")
+    def frame(self, sdk, key: str, n: int = 0) -> dict:
+        """For the browser page (sb.url): the tab's latest picture as a JPEG. n only makes each address new."""
+        tab = self._open_tab(sdk, key)
+        data = tab.frame or self._cmd(sdk, "Page.captureScreenshot", tab.session, format="jpeg", quality=70)["data"]
+        return {"data": base64.b64decode(data), "type": "image/jpeg"}
+
+    @capability("browser", kind="page")
+    def person(self, sdk, key: str, action: str, args: dict | None = None) -> dict:
+        """For the browser page: what the person does in a tab. take and give hand the tab over and back;
+        while it is theirs, click {x, y} (fractions of the picture), key {key, shift, ctrl, alt, meta}, text {text},
+        wheel {x, y, dy}, go {url}, back. key "" opens the person's own tab (with go). Only the web front end
+        may call it: the person's clicks are not judged, so no plugin may make them."""
+        args = args or {}
+        if not key and action == "go":
+            key = "person"
+            tab = self._tab(sdk, key)
+            tab.person = True
+        else:
+            tab = self._open_tab(sdk, key)
+        if action == "take":
+            with self.cond:
+                tab.person = True
+            self._note(tab, "You took the tab over.", agent=False)
+            self._judge_held(sdk, tab)                 # what the agent's last action sent: judged now, by you
+        elif action == "give":
+            with self.cond:
+                tab.person = False
+            self._note(tab, f"The person used this tab and gave it back. It is now at {tab.url}. Look at the page "
+                            "again before acting.")
+        elif not tab.person:
+            raise sdk.Failed("take the tab over first", "conflict")
+        elif action == "click":
+            w, h = tab.size
+            x, y = float(args.get("x", 0)) * w, float(args.get("y", 0)) * h
+            for kind in ("mouseMoved", "mousePressed", "mouseReleased"):
+                self._cmd(sdk, "Input.dispatchMouseEvent", tab.session, type=kind, x=x, y=y,
+                          button="none" if kind == "mouseMoved" else "left", clickCount=0 if kind == "mouseMoved" else 1)
+        elif action == "wheel":
+            w, h = tab.size
+            self._cmd(sdk, "Input.dispatchMouseEvent", tab.session, type="mouseWheel", x=float(args.get("x", 0.5)) * w,
+                      y=float(args.get("y", 0.5)) * h, deltaX=0, deltaY=float(args.get("dy", 0)))
+        elif action == "key":
+            self._person_key(sdk, tab, args)
+        elif action == "text":
+            self._cmd(sdk, "Input.insertText", tab.session, text=str(args.get("text") or ""))
+        elif action == "go":
+            self._go(sdk, tab, _address(sdk, args.get("url")))
+        elif action == "back":
+            self._eval(sdk, tab, "() => history.back()")
+        else:
+            raise sdk.Failed(f"no action {action!r}", "invalid_argument")
+        return {"key": tab.key, "person": tab.person}
+
+    @policy("browser.person")
+    def person_policy(self, sdk, request):
+        if request["caller"]["name"] != "http":
+            return sdk.never("only the person, from the browser page, acts as the person in the browser")
+        return None
+
+    def _person_key(self, sdk, tab, args):
+        """One key the person pressed on the browser page: a named key, or a character typed."""
+        key = str(args.get("key") or "")
+        mods = (1 if args.get("alt") else 0) | (2 if args.get("ctrl") else 0) | (4 if args.get("meta") else 0) | \
+            (8 if args.get("shift") else 0)
+        name = KEY_NAMES.get(key.lower(), key.lower())
+        if name in KEYS:
+            k, vk, text = KEYS[name]
+            down = {"key": " " if k == "Space" else k, "code": k, "windowsVirtualKeyCode": vk, "modifiers": mods}
+            self._cmd(sdk, "Input.dispatchKeyEvent", tab.session, type="keyDown" if text else "rawKeyDown",
+                      **({"text": text} if text else {}), **down)
+            self._cmd(sdk, "Input.dispatchKeyEvent", tab.session, type="keyUp", **down)
+        elif len(key) == 1:
+            vk = ord(key.upper()) if key.isalnum() else 0
+            down = {"key": key, "windowsVirtualKeyCode": vk, "modifiers": mods}
+            if mods & 6:                               # with Ctrl or Meta it is a shortcut (select all), not text
+                self._cmd(sdk, "Input.dispatchKeyEvent", tab.session, type="rawKeyDown", code=f"Key{key.upper()}", **down)
+            else:
+                self._cmd(sdk, "Input.dispatchKeyEvent", tab.session, type="keyDown", text=key, **down)
+            self._cmd(sdk, "Input.dispatchKeyEvent", tab.session, type="keyUp", **down)
+
+    def _open_tab(self, sdk, key) -> Tab:
+        with self.cond:
+            tab = self.tabs.get(str(key))
+        if tab is None or tab.closed:
+            raise sdk.Failed("that tab is closed", "not_found")
+        return tab
+
+    def _frame(self, sdk, session, p):
+        """A picture of a watched tab (on the pump's thread)."""
+        with self.cond:
+            tab = self.by_session.get(session)
+            if tab is not None and session == tab.session:
+                meta = p.get("metadata") or {}
+                tab.frame, tab.frames = p.get("data") or "", tab.frames + 1
+                tab.size = (meta.get("deviceWidth") or 1280, meta.get("deviceHeight") or 900)
+                tab.changes += 1
+                self.cond.notify_all()
+        self._post(sdk, "Page.screencastFrameAck", session, sessionId=p.get("sessionId"))
+
     # --- starting the browser ---------------------------------------------------------------
 
     def _ensure(self, sdk):
@@ -460,13 +667,13 @@ class Browser(Plugin):
             program = self._program(sdk)
             profile = sdk.paths.get("storage").rstrip("/\\") + "/profile"
             sdk.fs.mkdir(profile)
-            port_file = profile + "/DevToolsActivePort"
-            if sdk.fs.exists(port_file):
-                sdk.fs.delete(port_file)
-            started = sdk.proc.start([program, *FLAGS, f"--user-data-dir={profile}", "about:blank"],
-                                     label="the headless browser")
+            # The same port every time, so the person's "always" for 127.0.0.1:<port> lasts. If something
+            # else has it, the browser listens on [::1] instead, and says so: its own word is what is used.
+            port = 40000 + int(hashlib.sha256(profile.encode()).hexdigest()[:8], 16) % 9000
+            started = sdk.proc.start([program, *FLAGS, f"--remote-debugging-port={port}", f"--user-data-dir={profile}",
+                                      "about:blank"], label="the headless browser")
             self.proc = started["id"]
-            url = self._address_of(sdk, port_file)
+            url = self._address_of(sdk)
             self.ready.clear()
             self.problem = ""
             sdk.threading.start("_pump", {"url": url})
@@ -492,17 +699,16 @@ class Browser(Plugin):
         raise sdk.Failed("no Chrome, Edge, Chromium or Brave was found. Install one, or set the browser plugin's "
                          "browser_path setting to the program", "not_found")
 
-    def _address_of(self, sdk, port_file) -> str:
-        """The browser's DevTools address, from the file it writes once it listens."""
+    def _address_of(self, sdk) -> str:
+        """The browser's DevTools address, as it prints it once it listens ("DevTools listening on ws://...")."""
         end = time.monotonic() + 20
         while time.monotonic() < end:
-            if sdk.fs.exists(port_file):
-                lines = sdk.fs.read(port_file).split()
-                if len(lines) == 2:
-                    return f"ws://127.0.0.1:{lines[0]}{lines[1]}"
-            status = sdk.proc.status(self.proc)
+            status = sdk.proc.status(self.proc, tail=4000)
+            said = re.search(r"DevTools listening on (ws://\S+)", str(status.get("output") or ""))
+            if said:
+                return said.group(1)
             if not status.get("running"):
-                raise sdk.Failed(f"the browser stopped as it started: {str(status.get('tail') or '').strip()[-500:]}",
+                raise sdk.Failed(f"the browser stopped as it started: {str(status.get('output') or '').strip()[-500:]}",
                                  "unavailable")
             time.sleep(0.1)
         raise sdk.Failed("the browser did not start listening within 20 s", "timeout", retryable=True)
@@ -594,7 +800,9 @@ class Browser(Plugin):
                 self.waiting.pop(n, None)
                 raise sdk.Failed(f"the browser did not answer {method} within {timeout} s", "timeout", retryable=True)
             if tab is not None and tab.held:
+                began = time.monotonic()
                 self._judge_held(sdk, tab)
+                end += time.monotonic() - began        # waiting on a judgment (the person, perhaps) is not the browser's
         reply = slot[1]
         if reply is None:
             raise sdk.Failed("the browser stopped", "unavailable", retryable=True)
@@ -629,6 +837,8 @@ class Browser(Plugin):
             self._attached(sdk, session, p)
         elif method == "Target.detachedFromTarget":
             self._detached(p)
+        elif method == "Page.screencastFrame":
+            self._frame(sdk, session, p)
         elif method == "Page.javascriptDialogOpening":
             self._dialog(sdk, session, p)
         else:
@@ -656,7 +866,7 @@ class Browser(Plugin):
             self._post(sdk, "Target.closeTarget", targetId=target)
             self._post(sdk, "Page.navigate", tab.session, url=popup)
             with self.cond:
-                tab.notes.append(f"The page opened {popup} in a new window, and this tab went there instead.")
+                self._note(tab, f"The page opened {popup} in a new window, and this tab went there instead.")
             return
         if kind in ("page", "iframe", "worker", "shared_worker", "service_worker"):
             self._post(sdk, "Fetch.enable", child, patterns=[{"urlPattern": "*", "requestStage": "Request"}])
@@ -664,6 +874,8 @@ class Browser(Plugin):
             if kind == "page":
                 self._post(sdk, "Page.enable", child)
             self._post(sdk, "Network.enable", child)
+            # a service worker's own fetches belong to no tab, so they are refused: the page's go to the network
+            self._post(sdk, "Network.setBypassServiceWorker", child, bypass=True)
             if self.agent:
                 self._post(sdk, "Network.setUserAgentOverride", child, userAgent=self.agent)
             self._post(sdk, "Target.setAutoAttach", child, autoAttach=True, waitForDebuggerOnStart=True, flatten=True)
@@ -691,7 +903,7 @@ class Browser(Plugin):
         with self.cond:
             tab = self.by_session.get(session)
             if tab is not None and kind != "beforeunload":
-                tab.notes.append(f'The page showed a {kind}: "{text}". The browser '
+                self._note(tab, f'The page showed a {kind}: "{text}". The browser '
                                  + ("answered OK." if accept else "dismissed it, as it asks for text."))
 
     def _watch(self, session, method, p):
@@ -714,7 +926,7 @@ class Browser(Plugin):
             elif method == "Page.frameNavigated" and session == tab.session and not p.get("frame", {}).get("parentId"):
                 tab.url = p["frame"].get("url", tab.url)
             elif method == "Inspector.targetCrashed" and session == tab.session:
-                tab.notes.append("The page crashed.")
+                self._note(tab, "The page crashed.")
                 tab.loading.clear()
             else:
                 return
@@ -737,6 +949,14 @@ class Browser(Plugin):
             return
         s = guard.summary(request, kind, tab.secrets if tab else ())
         record = {"site": s["site"], "method": method, "to": s["to"], "kind": kind}
+        if guard.own(request.get("url", ""), sdk.config.read("http.port"), sdk.config.read("http.public_url")):
+            self._post(sdk, "Fetch.failRequest", session, requestId=rid, errorReason="BlockedByClient")
+            if tab is not None:
+                with self.cond:
+                    self._note(tab, f"STOPPED: the page would have sent {method} {s['to']}, to Second Brain's own "
+                                     "web front end, which acts as the person. The browser never does that.")
+            self._log(sdk, {**record, "verdict": "refused", "by": "rule", "why": "Second Brain's own front end"})
+            return
         if tab is None:
             self._post(sdk, "Fetch.failRequest", session, requestId=rid, errorReason="BlockedByClient")
             self._log(sdk, {**record, "verdict": "refused", "by": "rule", "why": "from a page no tab owns"})
@@ -747,7 +967,13 @@ class Browser(Plugin):
             self._log(sdk, {**record, "verdict": "free", "by": "rule", "why": noise})
             return
         with self.cond:
-            if time.monotonic() - tab.acted < HOLD_WINDOW or tab.secrets:
+            person = tab.person
+        if person:                                     # the person's own clicks: theirs to make, logged
+            self._post(sdk, "Fetch.continueRequest", session, requestId=rid)
+            self._log(sdk, {**record, "verdict": "free", "by": "person", "why": "the person was using the tab"})
+            return
+        with self.cond:
+            if time.monotonic() - tab.acted < HOLD_WINDOW or time.monotonic() - tab.secret_at < SECRET_WINDOW:
                 tab.held.append({"id": rid, "session": session, "request": request, "kind": kind,
                                  "at": time.monotonic(), "action": tab.action if time.monotonic() - tab.acted < HOLD_WINDOW else ""})
                 self.cond.notify_all()
@@ -770,14 +996,19 @@ class Browser(Plugin):
         record = {"site": s["site"], "method": s["method"], "to": s["to"], "kind": hold["kind"],
                   "action": _hide(action, tab.secrets), "goal": tab.goal}
         nouls, change, always, by, why = None, "", True, "model", ""
+        with self.cond:
+            tab.judged += 1
         if time.monotonic() - hold["at"] > HOLD_MOST:
             change, by, why = None, "rule", "it waited over a minute for a judgment"
-        elif tab.secret_sites and s["site"] not in tab.secret_sites:
+        elif tab.judged > MOST_JUDGED:
+            change, by, why = None, "rule", f"the page sent over {MOST_JUDGED} writes after one action"
+        elif time.monotonic() - tab.secret_at < SECRET_WINDOW and s["site"] not in tab.secret_sites:
             change, always, by = "send data after a password was typed on another site", False, "rule"
         else:
             state = {"goal": tab.goal or "(not given)",
                      "action": _hide(action, tab.secrets) or "(none: the page sent this on its own)",
-                     "page": {"site": _site(tab.url), "title": tab.title, "address": tab.url},
+                     "page": {"site": _site(tab.url), "title": _hide(tab.title, tab.secrets),
+                              "address": _hide(tab.url, tab.secrets)},
                      "request": {k: v for k, v in s.items() if k != "site"}}
             try:
                 got = sdk.decision.answer(state, guard.QUESTIONS)
@@ -808,19 +1039,19 @@ class Browser(Plugin):
         where = f"{s['method']} {s['to']}"
         with self.cond:
             if not allowed:
-                tab.notes.append(f"STOPPED: the page would have sent {where}, and {why or 'it was refused'}. It did "
+                self._note(tab, f"STOPPED: the page would have sent {where}, and {why or 'it was refused'}. It did "
                                  "not reach the site, so whatever it was meant to do did not happen.")
             elif "person" in by:
-                tab.notes.append(f"Sent {where}, which the person allowed ({change}).")
+                self._note(tab, f"Sent {where}, which the person allowed ({change}).")
             else:
-                tab.notes.append(f"Sent {where}.")
+                self._note(tab, f"Sent {where}.")
             tab.activity = time.monotonic()
             self.cond.notify_all()
         self._log(sdk, {**record, "verdict": "allowed" if allowed else "refused", "by": by, "change": change or "",
                         "scores": nouls, "why": why})
 
     def _log(self, sdk, record):
-        record = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), **record}
+        record = sdk.config.hide({"at": time.strftime("%Y-%m-%d %H:%M:%S"), **record})   # a stored key typed somewhere
         try:
             sdk.fs.write(sdk.paths.get("storage").rstrip("/\\") + "/judgments.jsonl", json.dumps(record) + "\n",
                          mode="append")
@@ -832,7 +1063,23 @@ class Browser(Plugin):
     def _begin(self, tab, what, why):
         with self.cond:
             tab.acted = tab.activity = time.monotonic()
+            tab.judged = 0
             tab.action = what + (f", because {why}" if why else "")
+            self._note(tab, f"The agent: {_hide(tab.action, tab.secrets)}", agent=False)
+
+    def _note(self, tab, text, agent=True):
+        """Something that happened on a tab: for the agent's next result (agent=True) and the browser page."""
+        with self.cond:
+            if agent:
+                tab.notes.append(text)
+            tab.events.append({"at": time.strftime("%H:%M:%S"), "text": text})
+            tab.changes += 1
+            self.cond.notify_all()
+
+    def _mine(self, sdk, tab):
+        if tab.person:
+            raise sdk.Failed("the person has taken over this browser tab. Wait until they give it back, or ask "
+                             "them what they want", "conflict")
 
     def _settle(self, sdk, tab, budget):
         """Wait until the page is quiet (nothing loading, no request begun for QUIET seconds, nothing
@@ -970,16 +1217,15 @@ def _site(url) -> str:
 
 
 def _hide(text, secrets) -> str:
-    for s in secrets:
-        if s:
-            text = text.replace(s, "(hidden)")
+    for s in sorted(guard.forms(secrets), key=len, reverse=True):
+        text = text.replace(s, "(secret)")
     return text
 
 
 def _address(sdk, url) -> str:
     """An address the browser may go to: http or https only (a file: address would read the disk
     past the kernel's rules)."""
-    url = str(url or "").strip()
+    url = str(url or "").strip().replace("\\", "/")         # as the browser reads it: http://b\@a goes to b
     if not url:
         raise sdk.Failed("give the address to open, e.g. https://example.com", "invalid_argument")
     if not re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", url) or re.match(r"^[^/:]+:\d+(/|$)", url):

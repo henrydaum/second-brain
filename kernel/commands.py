@@ -130,9 +130,12 @@ def command_prefix(argv: list[str]) -> str:
     for rm -rf x; '' when it has no honest name. It names both what an "always
     allow" stores and what a later command is matched by, so the two can't drift.
 
-    No name for: a program given by path (/tmp/x/git is not the git the person
-    meant), one the shell picks by pattern, one that runs anything
-    (RUNS_ANYTHING), or a word with a shell character. A second word that
+    A program given by its full path is named by that path, so the person can
+    always allow that one file (a browser in Program Files). No name for: a
+    relative path, or one in the data folder or the workspace, where the file
+    could be another program tomorrow; one the shell picks by pattern; one that
+    runs anything (RUNS_ANYTHING, by its file name wherever it is); or a word
+    with a shell character. A second word that
     names a file is not a sub-command: 'pytest test_x.py' is 'pytest'.
     """
     if not argv or any(METACHARACTERS & set(word) for word in argv):
@@ -153,13 +156,23 @@ def command_prefix(argv: list[str]) -> str:
 
 
 def _program(word: str) -> str:
-    """A program's bare name, lower-cased, without '.exe'; '' if it is a path or a pattern."""
-    if "/" in word or "\\" in word or _expands(word):
+    """A program's bare name, lower-cased, without '.exe'; a full path, as the file it reaches (a short
+    8.3 name, a trailing dot or a link resolved), lower-cased as standing answers are; '' for any other
+    path, or a pattern."""
+    if _expands(word):
         return ""
+    if "/" in word or "\\" in word:
+        path = os.path.realpath(word).lower()
+        mutable = [os.path.realpath(p).lower() for p in (paths.DATA_DIR, paths.WORKSPACE.path)]
+        if not os.path.isabs(word) or ".." in re.split(r"[\\/]", word) or \
+                any(path == m or path.startswith(m.rstrip(os.sep) + os.sep) for m in mutable):
+            return ""
+        return path
     return word.lower().removesuffix(".exe")
 
 
 def _runs_anything(program: str) -> bool:
+    program = re.split(r"[\\/]", program)[-1].lower().removesuffix(".exe")      # a path: its file's name
     return program in RUNS_ANYTHING or program.rstrip("0123456789.") in RUNS_ANYTHING
 
 

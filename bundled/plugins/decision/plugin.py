@@ -81,6 +81,7 @@ class Decision(Plugin):
         if member not in {m["name"] for m in sdk.kinds.list("decision_backend")}:
             raise sdk.Failed(f"profile {name!r} uses the backend {prof['backend']!r}, which is not running", "unavailable",
                              retryable=True)
+        state, questions = sdk.config.hide(state), sdk.config.hide(questions)   # no stored secret leaves for the model
         request = {"model": prof["model"], "state": state, "questions": questions, "provider": prof["provider"],
                    "base_url": prof["base_url"]}
         got = sdk.kinds.call("decision_backend", member, {"request": request})

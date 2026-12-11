@@ -1,0 +1,27 @@
+/* The browser page: the tab's picture, and beside it what happened. Blocky: 1px lines, nothing slides. */
+
+.sb-header h1 { text-transform: none; }
+.sb-subtitle { overflow-wrap: anywhere; }
+
+.browser { display: grid; grid-template-columns: minmax(0, 1fr) 20rem; gap: 1rem; align-items: start; }
+@media (max-width: 60rem) { .browser { grid-template-columns: minmax(0, 1fr); } }
+
+.screen { position: relative; border: var(--sb-hairline, 1px) solid var(--sb-line); background: var(--sb-card);
+  min-height: 12rem; outline: none; overflow: hidden; }
+.screen img { display: block; width: 100%; height: auto; user-select: none; -webkit-user-drag: none; }
+.screen.mine { border-color: var(--sb-accent); cursor: crosshair; }
+.screen.mine:focus { box-shadow: 0 0 0 2px var(--sb-accent); }
+.screen .hint { padding: 0.25rem 0.5rem; font-family: var(--sb-font-mono);
+  font-size: 0.8rem; background: var(--sb-bg); color: var(--sb-muted); border-top: var(--sb-hairline, 1px) solid var(--sb-line); }
+
+.bar { display: flex; gap: 0.5rem; margin-bottom: 0.5rem; }
+.bar input { flex: 1; min-width: 0; font-family: var(--sb-font-mono); }
+
+.story { border: var(--sb-hairline, 1px) solid var(--sb-line); max-height: 70vh; overflow: auto; font-size: 0.85rem; }
+.story h2 { margin: 0; padding: 0.5rem; font-size: 0.85rem; border-bottom: var(--sb-hairline, 1px) solid var(--sb-line); }
+.story ol { list-style: none; margin: 0; padding: 0; }
+.story li { padding: 0.4rem 0.5rem; border-bottom: var(--sb-hairline, 1px) solid var(--sb-divider, var(--sb-line)); overflow-wrap: anywhere; }
+.story li time { display: block; font-family: var(--sb-font-mono); color: var(--sb-muted); font-size: 0.75rem; }
+.story li.stopped { color: var(--sb-bad); }
+.story li.agent { color: var(--sb-muted); }
+.story .none { padding: 0.5rem; color: var(--sb-muted); }

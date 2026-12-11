@@ -543,9 +543,11 @@ string and `shell="default"`. Commands that only look — `git status`,
 `git log`, `git diff`, `ls`, `cat notes.txt`, `wc`, `head` — run without
 asking. Anything else asks the user, who can answer "always" for that command
 (`git push`, `make`); on a line with several commands every one of them must
-be read-only or allowed. Three things always ask and can't be always-allowed:
+be read-only or allowed. A program given by its full path can be always
+allowed as that one file (a browser in Program Files), unless it lies in the
+data folder or the workspace. Three things always ask and can't be always-allowed:
 a shell or interpreter (`sh -c`, `python x.py`, `env`, `xargs`, `sudo`), a
-program given by its path, and a line using redirection (`>`), `$VAR`,
+program given by a relative path, and a line using redirection (`>`), `$VAR`,
 `$(...)`, backticks or a backslash — write files with `sdk.fs.write` instead
 of `>`, and prefer plain commands joined by `&&` or `|`. A command that
 names one of Second Brain's own files (its code, settings.json and its
@@ -756,6 +758,7 @@ sdk.config.read("max_results")               # your own setting
 sdk.config.read("notes.max_results")         # another plugin's; "kernel.max_download_mb" the kernel's
 sdk.config.read()                            # all of yours
 sdk.config.write("max_results", 25)
+sdk.config.hide(value)                       # value with every secret the kernel knows read as "(secret)"
 ```
 
 **Declaring a value.** A setting and a question to the person
@@ -823,7 +826,11 @@ one the owner calls, reads only `"(set)"`, or the empty default while it is
 unset, so `if not sdk.config.read("notes.api_key")` still asks "is it set?".
 The name does not matter (the bundled plugins' start with `secret_` only by
 habit). Wherever the value turns up in the log, in an error's message or in
-what an observer hears, it reads `(secret)` ("Observing").
+what an observer hears, it reads `(secret)` ("Observing"). Before you send
+something on to be read elsewhere (a model, a service, a report), pass it
+through `sdk.config.hide`: every stored secret and every secret answer the
+person typed in it reads `(secret)`, in text, lists and dicts alike. The
+decision plugin does this to every state before a decision model sees it.
 
 ### Everything else
 

@@ -52,6 +52,25 @@ class Config:
         hidden = f"{owner}.{short}" in SECRETS and owner != caller.name and values[short]
         return "(set)" if hidden else values[short]
 
+    @capability("config", label="hide the secrets in a value")
+    def hide(self, caller: Caller, value: Any) -> Any:
+        """The value with every secret the kernel knows in it (a stored secret setting, an answer typed
+        into a secret question) read as "(secret)", as observers and the log see it: for what goes on
+        to be read elsewhere, such as a decision model's state. Lists and dicts are walked; a secret
+        shorter than 8 characters is not hidden (KI-96)."""
+        from kernel.observers import hide, known
+        secrets = known()
+
+        def walk(v: Any) -> Any:
+            if isinstance(v, str):
+                return hide(v, secrets)
+            if isinstance(v, dict):
+                return {walk(k) if isinstance(k, str) else k: walk(x) for k, x in v.items()}   # a key may be one
+            if isinstance(v, (list, tuple)):
+                return [walk(x) for x in v]
+            return "(secret)" if isinstance(v, (int, float)) and not isinstance(v, bool) and str(v) in secrets else v
+        return walk(value)
+
     @capability("config", label="change a setting")
     def write(self, caller: Caller, key: str, value: Any) -> None:
         """Store a setting's value: your own freely ('max_results'), another

@@ -202,7 +202,7 @@ def test_what_the_person_answered_is_heard_and_the_next_judgment_reads_it(life, 
     assert call(life, "screen.asked_count") == 3
     fetch(life, server, "harmless")
     before = SEEN[-1][1]["state"]["person_answered_before"]
-    assert before["requests_like_this"] == "reach a website: localhost"
+    assert before["requests_like_this"] == "reach a website: localhost:" + server.rsplit(":", 1)[1]   # a port on this computer
     assert before["the_person_allowed"] == 2 and before["the_person_refused"] == 1    # auto's own approval not counted
     assert before["their_last_answer"].startswith("allowed")
     shown = call(life, "auto_approve.judgments", "")

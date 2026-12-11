@@ -2,7 +2,8 @@
 
 A headless web browser the agent drives, built as a bundled plugin (`bundled/plugins/browser/`) with
 no kernel code of its own. Step one, built and tested on 2026-12-10, is the headless browser and its
-guard. Step two is a page where the person watches the browser live and takes over.
+guard. Step two, built and tested the same day, is a page where the person watches the browser live
+and takes over.
 
 ## What it is
 
@@ -33,14 +34,19 @@ another. What changes the world is a request that leaves the browser and writes 
 already marks those: GET, HEAD and OPTIONS only read, and POST, PUT, PATCH and DELETE write. So the
 guard pauses every request before it leaves (the DevTools Fetch domain, on every page, frame and
 worker the browser attaches, before any of its code runs), lets every read go at once, and judges
-only the writes. Going to an address is reading, so it is free, as reading is everywhere in Second
-Brain.
+only the writes. Following a page's links is reading, so it is free. An address the agent types is
+different: it can carry out what the agent read elsewhere (`evil.example/?k=<a key>`), so going to a
+new site by address asks, once per site and tab, with an "always" per site. A backslash in it is
+read as the browser reads it, as a slash, so `http://b\@a/` is asked about as b.
+A service worker is bypassed: the page's requests go to the network, and are judged there.
 
 A write is judged in layers, cheapest first:
 
 0. **Rules.** Typing into a password, card or one-time-code field asks the person every time, with
-   no "always". After that, a write from the tab to any other site goes to the person too: a page
-   that sends a typed password elsewhere is the case that matters most and needs no model to spot.
+   no "always". For a minute after that, every write the tab sends is held, and one to any other site
+   goes to the person: a page that sends a typed password elsewhere is the case that matters most and
+   needs no model to spot. At most 10 writes are judged after one action; a page that sends more has
+   the rest refused, so a page that keeps writing cannot stall the agent.
 1. **Noise** goes free: beacons (`sendBeacon`, a link's ping), the browser's own security reports,
    GraphQL queries that only read.
 2. **The decision model.** A write sent within 15 seconds of the agent's action is held and put to
@@ -48,7 +54,8 @@ A write is judged in layers, cheapest first:
    simply undo), does it reach other people, does it spend money or commit, does it change the
    account, and does it fit the action and the goal. Its state is the goal (the `why` of `browse`),
    the action and its `why`, the page, and the request with every secret hidden (fields named like a
-   password, token or card, card numbers, and whatever was typed into a sensitive field). A write a
+   password, token or card, card numbers, and whatever was typed into a sensitive field, as typed,
+   URL-encoded or escaped in JSON; then every stored secret, through `sdk.config.hide`). A write a
    page sends on its own, with no action before it, goes and is logged.
 3. **The person.** A risk the model thinks likely (0.5 or more), or one it is unsure of (0.25 or
    more) for a request that does not fit the action, goes to the person through `browser.confirm`,
@@ -107,29 +114,46 @@ folder:
   reaches the site and a password asks with no "always".
 
 Not run: macOS and Linux, Edge and Brave (only their paths are listed), a site with a service worker
-that writes, and real sites that need signing in. docs/KNOWN_ISSUES.md lists what is open (KI-166 to
-KI-171).
+that writes, and real sites that need signing in. docs/KNOWN_ISSUES.md lists what is open (KI-168 to
+KI-174).
 
-## Open questions for the owner
+## Decided, and still open
 
-1. **The launch question (KI-166).** Every start of the browser asks, with no "always", because it is
-   a program given by its path. A kernel change of about 5 lines would let an exact path be always
-   allowed.
-2. **Allowing 127.0.0.1 (KI-167).** The connection to the browser is a site question for 127.0.0.1,
-   and an "always" there covers every local service for every plugin.
-3. **Navigation is free.** That matches "reading is free", but `net.http` asks per site while the
-   browser goes anywhere without a question. A page can also leak through a GET (an address with data
-   in it). Judging GETs was left out because it would ask about every link.
+1. **Navigation.** An address the agent gives `browse` asks the first time it goes to that site in a
+   tab, with an "always" per site (a policy of the browser's own, `browser.visit`). A page's own links
+   and redirects are free. The browser's list of sites is its own, separate from `net.http`'s.
+2. **Second Brain's own front end.** A page there acts as the person, so every write the browser
+   would send to the http plugin's port on this computer, or to its `public_url`, is refused by a
+   rule, never asked. Reading it is allowed.
+3. **Secrets.** The decision plugin passes every state through `sdk.config.hide`, so no stored secret
+   reaches a decision model. The guard also hides what only it knows (a typed password, a card number).
 4. **The thresholds** (0.5, and 0.25 when the request does not fit) were set by hand and checked on
    the test site. judgments.jsonl will show whether they hold on real sites.
 
-## Next: the browser page
+## The browser page
 
-A page at `/browser/view` where the person sees the agent's tab live and can take it over. The
-DevTools protocol has what it needs: `Page.startScreencast` sends JPEG frames (about 90 a
-second from headless Edge through `net.websocket`, measured 2026-12-10), and `Input.dispatchMouseEvent` and
-`dispatchKeyEvent` let the person's clicks and keys into the same tab. Taking over pauses the agent.
-The guard stays on for the agent and steps aside for the person's own input.
+`/browser/view` shows a tab live, with what happened in it beside the picture: the agent's actions,
+what was sent and what was stopped. With more than one tab open, a list chooses one (`?tab=` names
+it). With none, the person can open a tab of their own by its address.
+
+- **Live.** The page's `watch` stream starts `Page.startScreencast` for its first viewer and stops it
+  when the last one leaves. The stream only says that a new picture exists, at most 15 times a
+  second. The page then reads the newest one through `frame`, a member that returns the JPEG, so
+  the pictures never pass through the event ring.
+- **Taking over.** "Take over" makes the tab the person's. Their clicks on the picture, the wheel,
+  keys typed with the picture focused, an address, Back and a line of text all go to the tab
+  (`Input.dispatchMouseEvent`, `dispatchKeyEvent`, `insertText`). What the page then sends goes
+  without a question and is logged as the person's. The agent's actions are refused with a conflict
+  that says the person has the tab. "Give back" returns it, and the agent's next result begins with
+  "The person used this tab and gave it back", followed by where it is now.
+- **Only the person.** The member `person` has a policy of its own: only the http plugin may call
+  it, that is, a page the person has open. Any other caller is refused.
+
+Tested on 2026-12-10 with a second headless Chrome driving the page as a person would, against the
+test site: the picture loads and follows the tab, the agent is refused while the tab is taken, a
+click on the picture at "Add blue mug to cart" reaches the site without a question, text typed
+through the page lands in the forum reply, and the agent sees it after the tab is given back.
+The page's own frame is a sandboxed iframe, so the test reaches it as its own DevTools target.
 
 ## Later: tying it into the rest
 

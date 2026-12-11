@@ -7,6 +7,7 @@ GET, HEAD and OPTIONS only read). Most clicks send nothing of the kind, and the 
 the ones that matter, so the guard judges requests, never clicks.
 """
 
+import ipaddress
 import json
 import re
 import urllib.parse
@@ -18,7 +19,7 @@ SECRET_NAME = re.compile(r"pass(word|wd|code)?|pwd|secret|token|auth|session|coo
                          r"card|cc.?(num|number|exp|csc)|cvv|cvc|security.?code|iban|ssn|otp|pin\b", re.I)
 MAX_FIELDS = 30
 MAX_VALUE = 200
-HIDDEN = "(hidden)"
+HIDDEN = "(secret)"
 
 # What the person is asked to allow, by the kind of risk the decision model saw. The order is the
 # order of precedence: a request that spends money and is lasting is asked about as spending.
@@ -67,6 +68,45 @@ def _reads(query) -> bool:
         return False
     text = re.sub(r"#[^\n]*", "", query).strip()
     return (text.startswith("query") or text.startswith("{")) and not re.search(r"\b(mutation|subscription)\b", text)
+
+
+def local(host: str) -> bool:
+    """Whether a host is this computer, however it is spelt (a.localhost, ::ffff:127.0.0.1, 0.0.0.0)."""
+    if host == "localhost" or host.endswith(".localhost") or host.startswith("127."):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return ip.is_loopback or ip.is_unspecified or bool(getattr(ip, "ipv4_mapped", None) and ip.ipv4_mapped.is_loopback)
+
+
+def site_of(url: str) -> str:
+    """The site an address is judged by: its host, or on this computer its host and port, since each
+    port there is another service (as the kernel judges sdk.net)."""
+    parts = urllib.parse.urlsplit(str(url))
+    host = (parts.hostname or "").rstrip(".").lower()
+    if host in ("localhost", "::1") or host.startswith("127."):
+        try:
+            return f"{f'[{host}]' if ':' in host else host}:{parts.port or (443 if parts.scheme == 'https' else 80)}"
+        except ValueError:
+            pass
+    return host
+
+
+def own(url: str, port, public_url: str = "") -> bool:
+    """Whether url is Second Brain's own web front end (the http plugin's port on this computer, or the
+    address a proxy gives it). A page there acts as the person, so the browser never writes to it."""
+    parts = urllib.parse.urlsplit(str(url))
+    host = (parts.hostname or "").rstrip(".").lower()
+    public = (urllib.parse.urlsplit(str(public_url or "")).hostname or "").rstrip(".").lower()
+    if public and host == public:
+        return True
+    try:
+        at = parts.port or (443 if parts.scheme == "https" else 80)
+    except ValueError:
+        return False
+    return bool(port) and at == port and local(host)
 
 
 def summary(request: dict, kind: str, secrets=()) -> dict:
@@ -128,9 +168,15 @@ def _flatten(value, prefix="", depth=0) -> dict:
 
 def _mask(name: str, value, secrets) -> str:
     text = value if isinstance(value, str) else str(value)
-    if SECRET_NAME.search(name.rsplit(".", 1)[-1]) or any(s and s in text for s in secrets) or _card(text):
+    if SECRET_NAME.search(name.rsplit(".", 1)[-1]) or any(f in text for f in forms(secrets)) or _card(text):
         return HIDDEN
     return text if len(text) <= MAX_VALUE else text[:MAX_VALUE] + "..."
+
+
+def forms(secrets) -> set:
+    """Each typed secret as a request may carry it: as typed, URL-encoded, or escaped inside JSON text."""
+    return {f for s in secrets if s for f in (s, urllib.parse.quote(s, safe=""), urllib.parse.quote_plus(s),
+                                              json.dumps(s, ensure_ascii=False)[1:-1]) if f}
 
 
 def _card(text: str) -> bool:

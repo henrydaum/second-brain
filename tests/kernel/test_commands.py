@@ -72,9 +72,17 @@ def test_a_line_whose_effect_is_in_no_command_name_is_not_split(line):
 def test_the_name_is_the_program_and_its_subcommand_and_interpreters_have_none():
     assert command_prefix(["git", "push", "--force"]) == "git push"
     assert command_prefix(["rm", "-rf", "/"]) == "rm"
-    for argv in (["python", "train.py"], ["sh", "-c", "x"], ["sudo", "rm"], ["/tmp/x/git", "status"],
+    for argv in (["python", "train.py"], ["sh", "-c", "x"], ["sudo", "rm"], ["x/git", "status"],
                  ["git", "push", "|", "tee"], ["cat", "*.json"]):
         assert command_prefix(argv) == "", argv
+
+
+def test_a_program_given_by_its_full_path_is_named_by_that_path(tmp_path):
+    browser = str(tmp_path / "Apps" / "Chrome.exe")              # KI-166: one file can be always allowed
+    assert command_prefix([browser, "--headless=new"]) == os.path.normpath(browser).lower() != "chrome"
+    for program in (tmp_path / "bin" / "python3.exe", paths.DATA_DIR / "tool", paths.WORKSPACE.path / "tool",
+                    tmp_path / ".." / "tool"):                      # an interpreter anywhere; a file that can change
+        assert command_prefix([str(program), "run"]) == "", program
 
 
 def test_only_commands_that_merely_read_are_read_only():

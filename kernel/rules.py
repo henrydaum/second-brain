@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import glob
 import itertools
+import urllib.parse
 import os
 import re
 import shlex
@@ -79,17 +80,29 @@ def move(caller, request: dict) -> Verdict:
 
 def reaches(caller, request: dict) -> Verdict:
     """net.http: free for a host on your allowed sites (a site covers its subdomains);
-    otherwise ask. A download (to_file) must also be a free write."""
+    otherwise ask. A download (to_file) must also be a free write. On this computer
+    each port is a service of its own, so the site asked about is '127.0.0.1:9222'
+    (KI-167); an answer for the bare host still covers all of its ports."""
     from kernel.syscalls.net import host_of
     args = request["args"]
-    host = host_of(args["url"])
+    host = site = host_of(args["url"])
+    if host in ("localhost", "::1") or host.startswith("127."):
+        try:
+            parts = urllib.parse.urlsplit(str(args["url"]))
+            port = parts.port or (443 if parts.scheme.lower() in ("https", "wss") else 80)
+            site = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+        except ValueError:
+            pass
+
+    def covers(h: str) -> bool:
+        return bool(host) and (site == h or host == h or host.endswith("." + h))
     allowed = [h.lower().lstrip(".") for h in request["standing"]["allow"]]
     denied = [h.lower().lstrip(".") for h in request["standing"]["deny"]]
-    refused = next((h for h in denied if host and (host == h or host.endswith("." + h))), None)
+    refused = next((h for h in denied if covers(h)), None)
     reach = Refused(f"you chose to always deny {refused}") if refused else \
-        FREE if host and any(host == h or host.endswith("." + h) for h in allowed) else \
-        Ask("Reach a site on the internet", f"{host or args['url']!r} is not on your allowed sites",
-            (host,) if host else None, always=False)
+        FREE if any(covers(h) for h in allowed) else \
+        Ask("Reach a site on the internet", f"{site or args['url']!r} is not on your allowed sites",
+            (site,) if site else None, always=False)
     to_file = args.get("to_file")
     # A download is a write too: fs.write's rule judges it, with fs.write's standing
     # answers (the request carries net.http's), so a folder always allowed for
