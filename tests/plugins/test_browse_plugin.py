@@ -5,7 +5,7 @@ Plugin test (see tests/README.md): an element is found by what it is in words; a
 site is freed by the rules; a click browse's auto policy finds harmless goes without a question, and one the
 model finds spends money asks the person first, and the agent is told so; a password field is refused to
 type and enter_secret has the person type it, hidden from what browse returns; and a raw browser action that
-skips browse asks the person.
+skips browse is judged by browser's own auto policy instead.
 """
 import json
 import re
@@ -143,7 +143,7 @@ def test_actions_are_judged_before_they_happen_and_a_secret_is_typed_by_the_pers
         ref = next(it["ref"] for it in call("browse.snapshot", tab)["items"] if it["name"] == "More mugs")
         assert not any("unjudged" in q for q in asked)                  # browse's own calls a layer down are free
         call("scripts.run_code", "def main(sdk, ref):\n    sdk.browser.click(sdk.browser.page('shop'), ref)\n", ref=ref)
-        assert "Let the script code click in the browser, unjudged" in asked     # the layer below skips the judging
+        assert not any("unjudged" in q for q in asked)                  # browser's auto policy found the raw click harmless
     finally:
         life.stop()
         life.dispatcher.close()

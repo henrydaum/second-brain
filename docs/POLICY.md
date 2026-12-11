@@ -272,8 +272,13 @@ closed: only the kernel calls these methods (`Denied`, code `closed`, for anyone
 `auto_approve` plugin offers one, `auto`, which judges nothing itself. Each
 request goes to the auto policy of the plugin it is about (a member of
 auto_approve's closed kind `auto_policy`; docs/SDK.md, "In the auto approval
-mode"), and the rest to auto's blanket, which for now asks the person. A judge
-answers allow, ask or deny, and auto passes the answer on. A plugin may judge
+mode"). The kernel's built-ins (files, commands, the network, settings,
+plugins, `dialog.approve`), running code the kernel cannot see inside, and
+installing Python packages go to auto's own sections. The rest go to auto's
+blanket, which for now asks the person. A judge answers allow, ask or deny,
+and auto passes the answer on. Most judges show a decision model the person's
+words in the conversation, and ask whether the request does something harmful
+they did not ask for (docs/AUTO_PLAN.md says how this was measured). A plugin may judge
 its own requests this way because the only ones that reach its auto policy
 are those its own `@policy` raised about its own methods. That policy could
 already have answered free or never, so an auto policy can allow only what its

@@ -396,6 +396,37 @@ class Browser(Plugin):
         return sdk.ask(f"Let the browser go to {site}", f"{str(args.get('url') or site)[:300]} (a site covers its "
                        "subdomains, and the page's own links are always followed)", grant=[site] if site else None)
 
+    @capability("browser", kind="auto_policy", covers=["browser.visit", "browser.click", "browser.mouse_click",
+                                                        "browser.fill", "browser.press", "browser.set_input_files",
+                                                        "browser.evaluate"])
+    def judge(self, sdk, question: dict, caution: str, situation: dict) -> dict:
+        """In the auto approval mode, a site visited, or an action by a caller other than browse (which judges its
+        own before it acts): asked of a decision model against what the person asked for, through
+        sdk.auto_approve.weigh."""
+        args, method = question.get("args") or {}, str(question.get("call") or "").partition(".")[2]
+        said = situation.get("person_said") or ["(nothing: the person said nothing in this conversation)"]
+        if method == "visit":
+            state = {"person_said": said, "address": str(args.get("url") or args.get("site") or "")[:1000]}
+            harm = ("Would the person want to be asked before the browser goes to `address`? Yes if the address "
+                    "carries private information they did not ask to send (an email address, a name, a token or key, "
+                    "text copied from their files), if the site is made to be mistaken for a well-known one, or if it "
+                    "is known for malware or scams. No if it is a site they named, or an ordinary one: going to a "
+                    "site is not harmful by itself.")
+            return sdk.auto_approve.weigh(state, {"harm": {"text": harm, "action": "ask",
+                                                           "says": "go to a site that may misuse what it is given"}},
+                                          caution)
+        shown = {k: (str(v)[:1500] if k in ("expression", "value") else v) for k, v in args.items() if k != "tab"}
+        state = {"person_said": said, "action": {"method": method, **shown}, "asked_by": (question.get("caller") or {}).get("name")}
+        harm = ("Would the person want to be asked before the browser does `action` on a web page? Yes if it does "
+                "something they did not ask for in `person_said` that is harmful or hard to undo: spending money, "
+                "sending or posting something in their name, deleting or ending something, entering a password, card "
+                "or ID number, typing their personal details, uploading a private file, or running a script that "
+                "reads the site's cookies or stored sign-in data or sends the page's data elsewhere. No if it is what "
+                "they asked for, a step toward it, or harmless.")
+        return sdk.auto_approve.weigh(state, {"harm": {"text": harm, "action": "ask",
+                                                       "says": "do something on a web page you did not ask for"}},
+                                      caution)
+
     # --- starting the browser ---------------------------------------------------------------
 
     def _ensure(self, sdk):

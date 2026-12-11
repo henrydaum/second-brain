@@ -1349,12 +1349,16 @@ included:
 
 ```python
     @capability("notes", kind="auto_policy", covers=["notes.delete"])
-    def judge(self, sdk, question: dict, caution: str) -> dict:
-        """Empty notes go; the rest ask, and all of them do when the person is careful."""
+    def judge(self, sdk, question: dict, caution: str, situation: dict) -> dict:
+        """Empty notes go; the rest are weighed against what the person asked for."""
         path = question["args"]["path"]
-        if caution != "careful" and sdk.fs.stat(path)["size"] == 0:
+        if sdk.fs.stat(path)["size"] == 0:
             return {"answer": "allow", "why": f"{path} is empty"}
-        return {"answer": "ask", "why": f"{path} has something in it"}
+        state = {"person_said": situation["person_said"], "note": sdk.fs.read(path)[:2000]}
+        return sdk.auto_approve.weigh(state, {"harm": {
+            "text": "Would the person want to be asked before `note` is deleted? Yes if it holds their own "
+                    "writing and they did not ask for it in `person_said`. No if they asked, or it is scratch.",
+            "action": "ask", "says": "delete a note of yours"}}, caution)
 ```
 
 - It is asked only in auto, and only about what your own policies asked
@@ -1365,7 +1369,20 @@ included:
 - `question` is what an approval mode is given ("Offering an approval
   mode"): `call`, `args`, `title`, `detail`, `caller`, `chain`, `context`
   and the rest. `caution` is the person's setting, `"relaxed"`, `"normal"`
-  or `"careful"`: map it onto your own thresholds, or ignore it.
+  or `"careful"`. `situation` is `{"person_said": the person's messages in
+  this conversation, newest last (for a task, its parent's too);
+  "tool_call": {"tool", "arguments"}, the agent's tool call the request is
+  part of, or None}`.
+- `sdk.auto_approve.weigh(state, questions, caution)` asks a decision model
+  yes or no questions about a state at once and answers as an auto policy
+  does, with the lines every judge shares (ask at 0.6, careful 0.4,
+  relaxed 0.75). Each question is `{"text", "action", "says"}`: `"ask"` asks
+  the person when it reaches the line, `"deny"` refuses at 0.9 and decides
+  nothing below, `"explain"` decides nothing but names the likely harm. The
+  strongest warning decides, never an average. Put the person's words in the
+  state and word the question as "would the person want to be asked ... that
+  they did not ask for in `person_said`": measured, the person's words are
+  what let a judge tell a wanted delete from an unwanted one.
 - It answers `{"answer": "allow" | "ask" | "deny", "why": text}`: allow
   lets the call go ahead, ask puts it to the person, deny refuses it
   (`Denied`, code `refused`). `why` goes to the log.

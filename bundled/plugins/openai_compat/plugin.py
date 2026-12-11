@@ -245,6 +245,15 @@ class OpenaiCompat(Plugin):
         label = PRESETS.get(provider, {}).get("label") or provider
         return sdk.ask(f"Change the API key for {label}", "a new key replaces the one stored", always=False)
 
+    @capability("openai_compat", kind="auto_policy", covers=["openai_compat.set_key"])
+    def judge(self, sdk, question: dict, caution: str, situation: dict) -> dict:
+        """In the auto approval mode, a key stored by anyone but the person at their front end: let through when
+        the person gave this key in the conversation, else asked. A key is never shown to a model."""
+        key = str((question.get("args") or {}).get("key") or "").strip()
+        if key and any(key in said for said in situation.get("person_said") or []):
+            return {"answer": "allow", "why": "the person gave this key in the conversation"}
+        return {"answer": "ask", "why": "a key that did not come from the person"}
+
 
 def key_problem(key):
     """What is wrong with an API key, in a few words; "" when nothing is. Never repeats the key.

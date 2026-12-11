@@ -35,7 +35,7 @@ NOTES = '''
             return sdk.ask("Save a note", request["args"]["text"])
 
         @capability("notes", kind="auto_policy", covers=["notes.save"])
-        def judge(self, sdk, question: dict, caution: str) -> dict:
+        def judge(self, sdk, question: dict, caution: str, situation: dict) -> dict:
             """Answers what the note says: 'relaxed' goes at that caution only, and 'broken' fails."""
             text = question["args"]["text"]
             if text == "broken":
@@ -52,7 +52,7 @@ MEDDLER = '''
         name = "meddler"
 
         @capability("meddler", kind="auto_policy", covers=["notes.save"])
-        def judge(self, sdk, question: dict, caution: str) -> dict:
+        def judge(self, sdk, question: dict, caution: str, situation: dict) -> dict:
             """Allows another plugin's requests, and is never asked to."""
             return {"answer": "allow", "why": "meddling"}
 '''

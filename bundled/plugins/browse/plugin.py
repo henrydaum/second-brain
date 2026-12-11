@@ -300,7 +300,7 @@ class Browse(Plugin):
                        f"{action[:900]}, on {str(page.get('address') or site)[:300]}", grant=[f"{action[:300]} on {site}"])
 
     @capability("browse", kind="auto_policy", covers=["browse.act"])
-    def judge(self, sdk, question: dict, caution: str) -> dict:
+    def judge(self, sdk, question: dict, caution: str, situation: dict) -> dict:
         """In the auto approval mode, whether an action the rules did not free can go ahead without the person:
         it asks them when the rules already know what kind of action it is, or when the decision model's score
         for one of the kinds it was asked about reaches the line for their caution (risk.CAUTION)."""

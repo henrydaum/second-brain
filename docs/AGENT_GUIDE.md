@@ -722,9 +722,13 @@ is declared `writeOnly` (docs/SDK.md, "Asking the person").
   (docs/SDK.md, "Judging your own methods").
 - **Judging your own requests in the auto mode:** a member of the kind
   `auto_policy`, `@capability("notes", kind="auto_policy",
-  covers=["notes.delete"])` on `(self, sdk, question, caution)`, answering
-  `{"answer": "allow", "ask" or "deny", "why": ...}`. It may use a decision
-  model (docs/SDK.md, "In the auto approval mode").
+  covers=["notes.delete"])` on `(self, sdk, question, caution, situation)`,
+  answering `{"answer": "allow", "ask" or "deny", "why": ...}`, usually
+  through `sdk.auto_approve.weigh` (docs/SDK.md, "In the auto approval
+  mode").
+- **Setting an API key for the person:** pass `sdk.dialog.answer(...)` as the
+  key, so the person types it and you never hold it. A key you pass yourself
+  goes through only when the person gave it to you in the conversation.
 
 ## 10. When this guide and the code disagree
 
