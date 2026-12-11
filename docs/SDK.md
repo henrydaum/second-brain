@@ -1209,14 +1209,19 @@ class Careful(Plugin):
 ```
 
 The method is written `(self, sdk, question)` and answers True, False or
-None; anything else counts as None and is logged. Its docstring is what
+None; anything else counts as None and is logged. It may say why, answering
+`{"answer": True, False or None, "why": "it deletes files you did not ask
+about"}`: the person's question then ends "Why the approval mode careful asks:
+...", and a refusal's error ends with it, so the agent knows what to change. Its docstring is what
 the person sees when choosing. `question` is plain data with everything
 needed to decide, in two forms: `text`, one plain sentence for a person or
 a language model ("'helper' wants to run a command: git push origin main"),
 and `label` ("run a command"); and for a deterministic rule `call`
 ("proc.run"), `capability`, `args` (the arguments by name), `caller`
-(name, tree, trusted, description), `chain`, `title`, `detail`,
-`options`, `grant` (what an "always" would cover), `person` and `mode`.
+(name, tree, trusted, description), `who`, `chain`, `context` (the chain's
+tags), `title`, `detail`, `options`, `grant` (what an "always" would cover),
+`person` and `mode`, and `reason`, empty here (the dialog's copy carries the
+mode's).
 Offering a mode is free; choosing it with
 `sdk.approvals.set_mode("careful")` always needs the person's permission.
 One plugin per mode name among the running plugins, and not one of the
@@ -1385,7 +1390,10 @@ included:
   what let a judge tell a wanted delete from an unwanted one.
 - It answers `{"answer": "allow" | "ask" | "deny", "why": text}`: allow
   lets the call go ahead, ask puts it to the person, deny refuses it
-  (`Denied`, code `refused`). `why` goes to the log.
+  (`Denied`, code `refused`). `why` is plain words for people: the person
+  reads it in the question when it asks, and the agent in the refusal's
+  error when it denies. Put numbers in an optional `"scores"`, which goes to
+  the log alone (`weigh` does).
 - It runs as the kernel's own work, where nothing can be put to the person:
   a call that would ask is refused. It has 10 seconds. If it fails, overruns
   or answers something else, auto's setting `when_a_policy_fails` decides:

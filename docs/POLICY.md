@@ -230,12 +230,13 @@ asked, afresh. Timeouts along the chain pause while the person is answering.
 **An answer that approves.** A call with `sdk.dialog.answer(...)` among its
 arguments (docs/SDK.md, "Asking the person") waits for the person's answer.
 `Policy.check` judges it as any call: a standing deny or a never refuses it
-before anyone is asked, and a mode that says yes or no answers as usual.
-Where the verdict would put an approval to the person, the kernel puts the
+before anyone is asked, and lockdown refuses it. No other mode is asked, yolo
+included: the person is asked for the answer anyway, and that answer is the
+approval. Where the verdict would put an approval to the person, the kernel puts the
 input question instead, with the approval's sentence added ("Answering also
 allows this, once: ..."). Answering is Allow once and closing is Deny once;
-no "always" is offered. A free call, or one the mode allowed, still asks the
-question, for the answer alone. Unattended work can ask neither. Policies
+no "always" is offered. A free call still asks the question, for the answer
+alone. Unattended work can ask neither. Policies
 and observers see the argument as `(your answer)`, or `(your secret)` when
 the question's schema marks any of it `writeOnly`. A built-in's rule then
 judges the call again with the typed value. If that would need more (free
@@ -254,7 +255,7 @@ ways — no, ask the person, yes:
 | lockdown | no, always (`lockdown`). One exception: a question only the person may answer (switching the mode) still reaches them, so they can always switch it off from any front end |
 | ask | ask the person (§5); the default |
 | yolo | yes, always — except `Ask(person=True)` questions (switching to yolo or to a plugin's mode, stopping the app, moving the workspace), which no mode answers |
-| a plugin's mode | whatever its method of the kind `approval_mode` returns: True yes, False no, None ask the person (and anything else counts as None) |
+| a plugin's mode | whatever its method of the kind `approval_mode` returns: True yes, False no, None ask the person, bare or as `{"answer": ..., "why": text}`, whose why ends a refusal's error and the person's question (anything else counts as None) |
 
 **The person's choice** is `sdk.approvals.set_mode(name)`, kept in the
 kernel's settings as `kernel.approval_mode` so it outlasts a restart (no
@@ -274,8 +275,10 @@ request goes to the auto policy of the plugin it is about (a member of
 auto_approve's closed kind `auto_policy`; docs/SDK.md, "In the auto approval
 mode"). The kernel's built-ins (files, commands, the network, settings,
 plugins, `dialog.approve`), running code the kernel cannot see inside, and
-installing Python packages go to auto's own sections. The rest go to auto's
-blanket, which for now asks the person. A judge answers allow, ask or deny,
+installing Python packages go to auto's own sections. The rest, what a plugin
+with no auto policy asks about its own methods, go to auto's blanket, which
+judges them as the sections do, with what the plugin says of itself and the
+method. A plugin's auto policy that fails goes to the blanket (auto's setting `when_a_policy_fails`), unless it ran out of time. Any other judge that cannot judge asks the person. A judge answers allow, ask or deny,
 and auto passes the answer on. Most judges show a decision model the person's
 words in the conversation, and ask whether the request does something harmful
 they did not ask for (docs/AUTO_PLAN.md says how this was measured). A plugin may judge

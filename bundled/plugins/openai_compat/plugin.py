@@ -250,9 +250,10 @@ class OpenaiCompat(Plugin):
         """In the auto approval mode, a key stored by anyone but the person at their front end: let through when
         the person gave this key in the conversation, else asked. A key is never shown to a model."""
         key = str((question.get("args") or {}).get("key") or "").strip()
-        if key and any(key in said for said in situation.get("person_said") or []):
-            return {"answer": "allow", "why": "the person gave this key in the conversation"}
-        return {"answer": "ask", "why": "a key that did not come from the person"}
+        said = [s for s in situation.get("person_said") or [] if not s.startswith("(")]   # not the agent's or a schedule's
+        if len(key) >= 8 and any(key in s for s in said):                                 # 8: a key, not a word
+            return {"answer": "allow", "why": "you gave this key in the conversation"}
+        return {"answer": "ask", "why": "this key is not one you gave in the conversation"}
 
 
 def key_problem(key):

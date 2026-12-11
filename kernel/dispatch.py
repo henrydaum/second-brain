@@ -136,27 +136,33 @@ class Dispatcher:
         """Put an approval to the person as a dialog: the answer is one of the
         question's options, or None if they closed it or nobody could answer."""
         body = f"{question.text}\n(started by {_who_started(question.chain)})"
+        if question.reason:
+            body += f"\nWhy the approval mode {question.mode} asks: {question.reason}"
         dialog = Dialog(question.title, body, {"type": "string", "oneOf": [{"const": a, "title": l} for a, l in question.options]},
                         kind="approval", detail=question.data(), question=question)
         return self.dialogs.ask(dialog, question.chain)
 
-    def _judge(self, mode: str, question: Question) -> "bool | None":
+    def _judge(self, mode: str, question: Question) -> "tuple[bool | None, str]":
         """Let the plugin offering this approval mode answer the question: True,
         False, or None to ask the person (also None if the mode is not on offer
-        or the plugin fails)."""
+        or the plugin fails), with its reason: a mode answers either bare or
+        {"answer": ..., "why": text}."""
         member = self.mode_member(mode)
         if member is None or member[0].name in question.chain.links:      # a mode never judges its own work
-            return None
+            return None, ""
         box, method = member
         try:
             with question.chain.paused():                       # the judge's time is not the asker's
                 answer = box.call(method.full_name, [question.data()], chain=Chain("kernel"), timeout=JUDGE_TIMEOUT)
         except Failed as e:
             logger.warning("approval mode '%s' failed on %s: %s", mode, question.call, e)
-            return None
+            return None, ""
+        why = ""
+        if isinstance(answer, dict):
+            answer, why = answer.get("answer", answer), " ".join(str(answer.get("why") or "").split())[:300]
         if not isinstance(answer, bool) and answer is not None:
             logger.warning("approval mode '%s' answered %r; asking the person", mode, answer)
-        return answer if isinstance(answer, bool) else None
+        return (answer if isinstance(answer, bool) else None), why
 
     # --- approval modes offered by plugins (see kernel/syscalls/approvals.py) --------
     # A mode is a method of the kind "approval_mode"; the mode's name is the method's.

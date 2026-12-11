@@ -539,8 +539,9 @@ The kernel judges every call your plugin makes, from its real arguments:
   **ask** (the default) puts it to the user, **lockdown** refuses without
   asking, **yolo** allows without asking, and a plugin's own mode decides for
   itself (**auto**: each plugin judges its own requests with its auto
-  policy, allowing, refusing or asking the user, and what no plugin judges
-  asks the user). Work a plugin marks unattended
+  policy, allowing, refusing or asking the user, and auto's own judges weigh
+  the rest against what the user said. Its reason for asking or refusing is
+  in the question, or in the error you get). Work a plugin marks unattended
   (`sdk.scope(unattended=True)`: a schedule's run) is answered by the same mode,
   but what it would put to the user is refused instead, unless the user always
   allowed it. The user's answers are Allow once, Deny once,
@@ -728,7 +729,8 @@ is declared `writeOnly` (docs/SDK.md, "Asking the person").
   mode").
 - **Setting an API key for the person:** pass `sdk.dialog.answer(...)` as the
   key, so the person types it and you never hold it. A key you pass yourself
-  goes through only when the person gave it to you in the conversation.
+  is put to the person, or in the auto approval mode goes through only when
+  they gave it to you in the conversation.
 
 ## 10. When this guide and the code disagree
 

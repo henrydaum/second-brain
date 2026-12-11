@@ -33,7 +33,9 @@ class Approvals:
     name = "approvals"
     # The kind a plugin marks an approval mode with (kernel/kinds.py). Only the kernel calls members.
     kinds = {"approval_mode": {"description": "Answers an approval question: True (allow), False (refuse) or None "
-                                              "(ask the person). The mode's name is the method's name.",
+                                              "(ask the person), bare or as {\"answer\": ..., \"why\": text}: a "
+                                              "refusal's error and the person's question then say why. The mode's "
+                                              "name is the method's name.",
                                "params": ["question"], "closed": True}}
 
     @capability("approvals", label="list the approval modes")

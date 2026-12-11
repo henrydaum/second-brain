@@ -3,7 +3,7 @@ answer on.
 
 Plugin test (see tests/README.md): a plugin's auto policy judges the requests its own policy raises, and its
 allow, ask and deny are what happens; it gets the person's caution; one that fails leaves the request to the
-blanket, which asks the person for now; and an auto policy that names another plugin's method is not asked.
+blanket, which asks the person when it cannot judge either; and an auto policy that names another plugin's method is not asked.
 """
 import textwrap
 
@@ -59,10 +59,11 @@ MEDDLER = '''
 
 
 def test_a_plugin_judges_its_own_requests_and_auto_passes_the_answer_on(tmp_path, logfile, monkeypatch):
-    asked = []
+    asked, bodies = [], []
 
     def person(dialog):
         asked.append(dialog.title)
+        bodies.append(dialog.body)
         return "once"
 
     paths.relocate(tmp_path / "data")
@@ -83,9 +84,10 @@ def test_a_plugin_judges_its_own_requests_and_auto_passes_the_answer_on(tmp_path
         assert save("allow") == "allow" and asked == []                 # its own auto policy let it through
         with pytest.raises(Denied, match="approval mode 'auto' did not allow") as refused:
             save("deny")
-        assert refused.value.code == "refused" and asked == []
+        assert refused.value.code == "refused" and asked == [] and "the note says so" in str(refused.value)
         assert save("ask") == "ask" and asked == ["Save a note"]       # meddler, first by name, was not asked
-        assert save("broken") == "broken" and len(asked) == 2           # it failed: the blanket asks, for now
+        assert bodies[-1].endswith("Why the approval mode auto asks: the note says so")
+        assert save("broken") == "broken" and len(asked) == 2           # it failed: the blanket, with no model here, asks
         assert save("relaxed") == "relaxed" and len(asked) == 3         # the caution is normal
         store.update("settings", lambda s: s.update({"auto_approve.caution": "relaxed"}))
         assert save("relaxed") == "relaxed" and len(asked) == 3

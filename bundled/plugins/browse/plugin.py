@@ -308,10 +308,10 @@ class Browse(Plugin):
         site, action = str(args.get("site") or ""), str(args.get("action") or "")
         known = [k for k in args.get("known") or [] if k in risk.KINDS]
         if known:
-            return {"answer": "ask", "why": f"the rules found it would {risk.phrase(known)}"}
+            return {"answer": "ask", "why": f"it would {risk.phrase(known)}"}
         page = args.get("page") if isinstance(args.get("page"), dict) else {"address": site}
         asked = args.get("questions") if isinstance(args.get("questions"), list) else list(risk.KINDS)
-        key = (str(page.get("address")), action)
+        key = (str(page.get("address")), action, json.dumps(args.get("element"), sort_keys=True, default=str), tuple(map(str, asked)))
         with self.lock:
             scores = self.judged.get(key)
         if scores is None:
@@ -324,12 +324,12 @@ class Browse(Plugin):
         found = [k for k, score in scores.items() if score >= line]
         shown = ", ".join(f"{k} {score:.2f}" for k, score in scores.items()) or "nothing to ask the model"
         if found:
-            return {"answer": "ask", "why": f"it may {risk.phrase(found)} ({shown}; caution {caution})"}
+            return {"answer": "ask", "why": f"it may {risk.phrase(found)}", "scores": f"{shown}; caution {caution}"}
         with self.lock:
             if len(self.passed) >= MOST_TOLD:
                 self.passed.clear()                   # acts never answered: dropping them costs a note at most
             self.passed.add(((question.get("context") or {}).get("call"), site, action))
-        return {"answer": "allow", "why": f"no kind reached {line} ({shown}; caution {caution})"}
+        return {"answer": "allow", "why": f"no kind reached {line}", "scores": f"{shown}; caution {caution}"}
 
     # --- the agent's tool ---------------------------------------------------------------------
 

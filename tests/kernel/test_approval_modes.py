@@ -28,6 +28,8 @@ class Careful(Plugin):
             return True
         if question.get("call") == "bad":
             return "maybe"
+        if question.get("call") == "proc.run":
+            return {"answer": False, "why": "it deletes\\n  your files"}
         return None
 '''
 
@@ -170,10 +172,11 @@ def test_the_kernel_runs_a_mode_and_checks_its_answer(life, caplog):
     assert box.call("careful.careful", [{"call": "net.http", "args": {}}]) is None
     judge = life.dispatcher._judge
     question = lambda call: Question("workspace:switcher", call, "t", "", {}, Chain("user", ("switcher",)), ())
-    assert judge("careful", question("fs.write")) is None   # the real question carries the args; none here
-    assert judge("nonesuch", question("fs.write")) is None
+    assert judge("careful", question("fs.write")) == (None, "")   # the real question carries the args; none here
+    assert judge("nonesuch", question("fs.write")) == (None, "")
+    assert judge("careful", question("proc.run")) == (False, "it deletes your files")    # with its reason, on one line
     with caplog.at_level("WARNING", logger="kernel.dispatch"):
-        assert judge("careful", question("bad")) is None      # "maybe" is not an answer: the person is asked
+        assert judge("careful", question("bad")) == (None, "")  # "maybe" is not an answer: the person is asked
     assert "maybe" in caplog.text
     with pytest.raises(Failed) as err:                        # a plugin cannot call a mode: the kernel alone does
         switch(life, "judge", chain=Chain("user", ("switcher",)))

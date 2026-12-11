@@ -255,6 +255,7 @@ class Question:
     caller: dict = field(default_factory=dict)           # facts about the plugin asking (see data())
     mode: str = "ask"              # the approval mode the person chose
     label: str = ""                # what the call does, in plain words ("run a command"); "" -> the call's name
+    reason: str = ""               # why the approval mode asks the person, in its words; "" when it gave none
 
     @property
     def text(self) -> str:
@@ -291,6 +292,7 @@ class Question:
                       method; None when no "always" is offered
           person      True if only a person may answer (never an approval mode)
           mode        the approval mode the person chose
+          reason      why that mode asks the person ("" when it gave no reason, or did not judge)
         """
         from kernel.observers import cut, known          # late: observers imports this module
         args = {k: v if len(repr(v)) <= 1000 else _short(v, 1000) for k, v in self.args.items()}
@@ -304,7 +306,7 @@ class Question:
                 "context": dict(self.chain.tags),
                 "options": [{"answer": a, "label": l} for a, l in self.options],
                 "grant": {"key": self.grant[0], "entries": list(self.grant[1])} if self.grant else None,
-                "person": self.person, "mode": self.mode}
+                "person": self.person, "mode": self.mode, "reason": self.reason}
 
 
 def _short(value: Any, limit: int = 100) -> str:
@@ -317,9 +319,9 @@ def _short(value: Any, limit: int = 100) -> str:
 # answered. The dispatcher's puts the question to the dialog answerers
 # (kernel/dialogs.py). The judge is a plugin's approval mode: it answers True
 # (allow), False (refuse) or None (ask the person), or None if no plugin offers
-# the mode just now.
+# the mode just now, with the mode's reason ("" for none).
 Approver = Callable[[Question], "str | None"]
-Judge = Callable[[str, Question], "bool | None"]
+Judge = Callable[[str, Question], "tuple[bool | None, str]"]
 
 
 class Policy:
@@ -395,8 +397,11 @@ class Policy:
             raise Denied(f"'{who}' needs approval for {call} ({_what(verdict)}), and the approval mode is "
                          f"lockdown: refused without asking", "lockdown")
         question = self._question(who, call, verdict, args, caller, chain, mode, key, covers, label)
-        if not verdict.person and self._mode_allows(question, who, call):
-            return "mode"
+        if not verdict.person and answering is None:     # the person is asked for an answer anyway: theirs approves
+            allowed, reason = self._mode_allows(question, who, call)
+            if allowed:
+                return "mode"
+            question = replace(question, reason=reason)
         if answering is not None:              # raises if they closed it: never allowed without their answer
             answering(question)
             return "person"
@@ -422,21 +427,25 @@ class Policy:
         return Question(who, call, verdict.title, verdict.detail, dict(args or {}), chain, tuple(options),
                         verdict.person, grant, dict(caller or {}), mode, label)
 
-    def _mode_allows(self, question: "Question", who: str, call: str) -> bool:
+    def _mode_allows(self, question: "Question", who: str, call: str) -> tuple[bool, str]:
         """The person's mode answers: yolo allows, a plugin's mode judges (its no
-        refuses), ask leaves it to the person (False)."""
+        refuses, with its reason in the error, for the agent to read), ask leaves it to
+        the person (False). Returns (allowed, the mode's reason)."""
         mode = question.mode
-        answer = True if mode == "yolo" else None
+        answer, reason = (True if mode == "yolo" else None), ""
         if mode not in BUILTIN_MODES and self.judge:
-            answer = self.judge(mode, question)
+            answer, reason = self.judge(mode, question)
         if answer is False:
-            raise Denied(f"approval mode '{mode}' did not allow '{who}' to {call}", "refused")
-        return answer is True
+            raise Denied(f"approval mode '{mode}' did not allow '{who}' to {call}" + (f": {reason}" if reason else ""),
+                         "refused")
+        return answer is True, reason
 
     def _ask_person(self, chain: Chain, question: "Question", who: str, call: str, verdict: Ask) -> str:
         if not chain.attended or self.approver is None or (self.can_ask and not self.can_ask(chain)):
             raise Denied(f"'{who}' needs your approval for {call} ({_what(verdict)}), and nobody was there "
-                         f"to give it{' (the work runs unattended)' if chain.unattended else ''}", "unattended")
+                         f"to give it{' (the work runs unattended)' if chain.unattended else ''}"
+                         + (f". Approval mode '{question.mode}' asked because {question.reason}" if question.reason else ""),
+                         "unattended")
         with chain.paused():
             answer = self.approver(question)
         if answer is None:
