@@ -20,7 +20,7 @@ import threading
 import time
 from typing import Any, TYPE_CHECKING
 
-from kernel import kinds, observers, syscalls, values
+from kernel import kinds, observers, syscalls, values, wire
 from kernel.handles import Handles
 from kernel import security
 from kernel.dialogs import Answerer, Dialog, Dialogs
@@ -300,7 +300,8 @@ class Dispatcher:
     def _judge_policy(self, box: "Box", method: str, named: dict, chain: Chain) -> Verdict:
         """Run the provider's @policy for this method in its own box, read-only, as a verdict. One that
         fails, overruns or answers nonsense leaves the question to the person: never a silent yes or no."""
-        request = self._request(chain, method, dict(named))     # a copy: a policy can't change the call it judges
+        shown = wire.walk(named, lambda h: "(a stream)" if h.stream else "(an object)")   # a handle is the caller's, not the policy's
+        request = self._request(chain, method, shown)     # a copy: a policy can't change the call it judges
         try:
             with chain.paused():                      # the policy's time is not the asker's
                 answer = box.call(f"policy:{method}", [request], chain=Chain("kernel", read_only=True),

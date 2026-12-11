@@ -17,7 +17,8 @@ SNAPSHOT = r"""
   const sensitive = el => {
     const t = (el.type || '').toLowerCase(), ac = (el.getAttribute('autocomplete') || '').toLowerCase();
     const n = ((el.name || '') + ' ' + (el.id || '')).toLowerCase();
-    return t === 'password' || /cc-|one-time-code|password/.test(ac) || /card.?num|cvv|cvc|security.?code|\bssn\b|\botp\b/.test(n);
+    return t === 'password' || el.hasAttribute('data-sb-secret')     // a field browse had the person type a secret into
+      || /cc-|one-time-code|password/.test(ac) || /card.?num|cvv|cvc|security.?code|\bssn\b|\botp\b/.test(n);
   };
   const role = el => {
     const r = el.getAttribute('role'); if (r) return r;
@@ -145,6 +146,18 @@ FOCUS_ONLY = r"""
 """
 
 # The text of the page (ref "body") or of one element, as a person would read it; null if it is gone.
+FILE_INPUT = r"""
+(ref) => {
+  const el = document.querySelector(`[data-sb-ref="${ref}"]`);
+  if (!el) return null;
+  if (el.matches('input[type=file]')) return el;
+  const near = el.querySelector('input[type=file]') || el.closest('form, label')?.querySelector('input[type=file]');
+  if (near) return near;
+  const all = document.querySelectorAll('input[type=file]');
+  return all.length === 1 ? all[0] : null;
+}
+"""
+
 TEXT = r"""
 (ref) => {
   const el = ref === 'body' ? document.body : document.querySelector(`[data-sb-ref="${ref}"]`);

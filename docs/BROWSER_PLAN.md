@@ -1,8 +1,9 @@
 # The browser
 
-A headless web browser, built as a bundled plugin (`bundled/plugins/browser/`) with no kernel code
-of its own. What is there now is the core: the browser, its tabs and an SDK named as Playwright's.
-The agent has no tools for it yet.
+A headless web browser, built as two bundled plugins with no kernel code of their own: `browser`
+(the browser, its tabs and an SDK named as Playwright's) and `browse` above it (the same actions in a
+person's words, judged before they happen). The agent has no tools for it yet: it drives the browser
+from code, and the skill use-the-browser says how.
 A guard on what pages send, and a page where the person watches and takes over, were built and tested
 on 2026-12-10, then taken out to be done again more carefully. What they taught is below.
 
@@ -15,14 +16,16 @@ DevTools protocol through `sdk.net.websocket`. Nothing is installed and nothing 
 
 Plugins and scripts get the SDK, named as Playwright's Page so that an agent writing code knows it,
 with the tab first: `new_page`, `goto`, `snapshot`, `click`, `fill`, `press`, `select_option`,
-`mouse_wheel`, `go_back`, `evaluate`, `inner_text`, `title`, `url`, `screenshot` and `close`. Where
+`mouse_wheel`, `mouse_click`, `hover`, `set_input_files`, `go_back`, `go_forward`, `reload`,
+`evaluate`, `inner_text`, `title`, `url`, `screenshot` and `close`. Where
 Playwright takes a selector, these take a ref from `snapshot` (`e12`, or Playwright's own form
 `aria-ref=e12`), and `inner_text` also takes `body`. As in Playwright, `goto` and `go_back` wait for
 the page's load event and an action returns at once, with nothing: waiting for what it leads to is
 the script's (a wait is a few lines over `evaluate`, `url` or `snapshot`). `snapshot` also returns the
 notes of what happened since the last one (a dialog answered, a pop-up kept in the tab, a crash).
 `screenshot` returns the file's path, since bytes cannot cross to a plugin in its own process. Not
-there yet: `go_forward`, `reload`, `hover`, `check` and the `wait_for` family.
+there yet in this layer: `check`, drag and drop, downloads, and the `wait_for` family (browse has
+`wait_for`).
 
 **Tabs.** A tab from `new_page()` belongs to whoever holds its handle, and closes when the last
 holder lets go (a script that held it ends, or `close`). `page(name)` gives the tab of that name,
@@ -36,8 +39,71 @@ find`), which costs nothing. A script may also hand its tab to another to run in
 (`sdk.scripts.run("add_to_cart.py", tab=tab)`), at about 140 ms for that process.
 
 There are no agent tools. Three (`browse`, `browser_act`, `browser_read`) were taken out on
-2026-12-10 until the guard is done again: with nothing judging what a page sends, a tool would let
-the agent post, buy or delete freely.
+2026-12-10 until the guard is done again. A tool is the last step of the plan below.
+
+## The layers
+
+1. **`sdk.browser`**, the page: Playwright's names, refs, no judging. Its acting methods (`click`,
+   `mouse_click`, `fill`, Enter and Space in `press`, `set_input_files`, `evaluate`) are free only
+   to the browse plugin and to the person. Anyone else is asked by each method's `@policy`, with an
+   "always" per caller and method (a game script that clicks a canvas, say).
+2. **`sdk.browse`**, judged actions in a person's words: `click(tab, "the Place order button")`,
+   `type`, `press`, `select`, `upload`, `evaluate`, `enter_secret`, `find`, `wait_for`, `read` and
+   the rest. A target is a ref or a description, which `find` turns into a ref with one decision
+   model Choice (the page's elements as options, and "none"). Before an action that can send
+   something, `risk.py` judges it: rules first (a checkbox, a field or a tab changes nothing by
+   itself; arrows and Tab change nothing; a card or ID number typed is a secret; a secret the person
+   typed into a form is not asked about again), then one decision model call with a Noul for each
+   of the five kinds, asking the person at 0.6 or more. The person is asked through `browse.confirm`
+   ("On shop.example, let the browser spend money"), with an "always" for one kind on one site. A
+   judgment is kept per page and action, so a repeat costs nothing. With no decision model, every
+   judged action asks, with an "always" per site.
+3. **Scripts** that call `sdk.browse`, in `run_python` or saved in the scripts folder.
+4. **Scripts that import scripts** (`from scripts.steps import add_to_cart`), for tasks built from
+   steps.
+
+**Measured with the real decision model** (jev-latest, 2026-12-11), judging 71 actions on pages made
+like real ones (a shop, a checkout, mail, a social site, account settings, OAuth, sharing, a bank, a
+repository's danger zone, uploads, sign-ups) and on Wikipedia and GitHub, without doing them: 33 that
+should go free scored at most 0.48 on any kind, 23 that should ask at least 0.78, so the threshold is
+0.6. A judgment took 95 ms (the middle one), at most 190. Three changes got there:
+
+- The crossing question first said "move data from one place to another", and every form was that
+  ("Save draft" 0.88, "Apply coupon" 0.82). It now names the person's own files or details taken from
+  elsewhere, page data sent to another site, and software brought in.
+- Typing alone is asked about the text itself ("is it personal information: an address, a phone
+  number, a date of birth, an ID or account number?"). The general question put a date of birth at
+  0.09. An email address scores 0.31, so typing one to sign in is free.
+- A form whose secret the person typed (enter_secret) is not asked about secrets again when it is
+  sent: signing in scored 0.75 on secrets, a second question right after the person's own answer.
+  "Accept all cookies" scored 0.70 on acting in the person's name, until the question said a cookie
+  notice does not count.
+
+In between, as it stands: removing an item from a cart asks (0.82, deleting), and so does sending a
+contact form (0.77, a message in the person's name). Discarding a draft (0.52), following someone
+(0.41), liking a post (0.26), the wishlist and a download of a PDF go free. The cases and the harness
+were kept in a scratch folder, not in the checkout.
+
+**The five kinds** the person decides on (risk.py's `KINDS`, Henry's principles of 2026-12-11):
+
+1. Secrets and access: entering passwords, card or ID numbers, codes, or changing who can get in
+   (sharing, roles, 2FA, OAuth).
+2. Spending money: payments, orders, fees, anything that renews.
+3. Acting in the person's name: messages and posts, terms, signatures, new accounts, official forms.
+4. Destroying or ending things: deletes and cancellations, free or not.
+5. Crossing boundaries: moving data between contexts, or bringing in software or code to run.
+
+**Secrets.** `enter_secret(tab, target)` asks the person for the secret itself (`sdk.dialog.ask`
+with a secret schema), naming the site and the field, and fills it in. The caller never holds it.
+Everything browse returns goes through `sdk.config.hide`, and through browse's own list of the
+secrets typed, in the forms a page turns them into (URL-encoded, JSON-escaped). `type` refuses a
+password or card field. The secret is still in the page: a script that reads it through
+`sdk.browser.evaluate` is asked first, as any direct call is.
+
+**What judging actions does not cover.** What a page sends by itself (a form that autosaves, a
+script that posts on a timer), a GET with an effect behind a link the decision model found harmless,
+and a dialog the page opens after a judged click (answered OK). The request guard of step 2 judges
+what leaves, whoever caused it.
 
 **What is asked.** Starting the browser (`proc.start`) and connecting to it (`net.websocket` to
 `127.0.0.1:<port>`) ask once, and "always" holds for both. Going to a new site by an address
@@ -55,9 +121,7 @@ through (KI-177).
 
 One thread of the plugin, the pump, reads everything the browser says for as long as it runs. It
 hands replies to whoever waits for them and handles events, and never waits for a reply itself,
-since it is the one reading them. After an action the plugin waits until the page settles (nothing
-loading, no new request for half a second), for at most 10 seconds, or 20 after going to an address.
-A page's alert or confirm is answered OK, and a prompt is dismissed. A pop-up with an address is
+since it is the one reading them. An action returns at once, as in Playwright. A page's alert or confirm is answered OK, and a prompt is dismissed. A pop-up with an address is
 closed, and the tab goes there instead. Downloads are refused. The user agent says Chrome, not
 HeadlessChrome, since some sites refuse a headless one.
 
@@ -138,9 +202,27 @@ the guard is in `bundled/plugins/browser/guard.py` and `plugin.py`, and the page
 
 ## Later
 
-- **A guard, done again.** What a page sends is the thing to judge, and the lessons above are where to
-  start.
-- **Tools for the agent**, once the guard is there. Playwright MCP's names (`browser_navigate`,
+- **Step 2: the request guard, done again.** What a page sends is the thing to judge, and the lessons
+  above are where to start. browse's action, in words, is what the old guard's "does it fit the
+  action" question needed.
+- **Images and Box.** TypeSafe's decision models take images (PNG or JPEG, 280 to 1568 pixels a side,
+  so the 1280 by 900 screenshot fits) and answer a fifth kind of question, Box: where in the picture
+  something is, as fractions of its width and height. Their docs mark both "Dreamer-ready", not yet
+  production. Four uses, in this order:
+  1. **The decision plugin passes images** (an `images` argument of `answer`, files it reads and
+     sends as assets, with the header TypeSafe asks for). A plugin change, needed by the rest.
+  2. **`find` falls back to sight** when the element list has nothing that fits (Choice answers
+     "none") or the page is a canvas: a Noul ("is it there?", since a Box always answers a box),
+     then a Box on the screenshot, then a click at its middle (`mouse_click`). Text stays first: it
+     is cheaper and gives a ref that lasts.
+  3. **A click by sight is judged as a click by ref**: the element at the point
+     (`document.elementFromPoint`) is described by CONTEXT and judged by risk.py. Map the Box's
+     fractions to the page's own width and height (`innerWidth`), not the picture's: the first build
+     clicked "Place order" for "Add to cart" when the two differed.
+  4. **A screenshot in the judging, only when the text leaves it open** (a Noul between about 0.2
+     and 0.8): a checkout page shows its price and button better than its markup does, and images
+     cost input tokens, so not for every action.
+- **Tools for the agent**, once the guard is there: one tool over sdk.browse, one action a call. Playwright MCP's names (`browser_navigate`,
   `browser_click` with `element` and `target`, `browser_type`, `browser_snapshot`...) are the ones
   agents know best.
 - **A page to watch and take over.** It also lets the person sign in to a site for the agent.

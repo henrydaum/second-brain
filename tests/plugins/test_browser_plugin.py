@@ -73,7 +73,7 @@ def test_the_sdk_drives_a_real_page_and_an_address_asks_once_per_site(tmp_path, 
     store.write("settings", {"browser.browser_path": BROWSER})
     life = Lifecycle(Dispatcher(answerer=person))
     life.start()
-    chain = Chain("user", links=("agent",), tags=MappingProxyType({"conversation": "c1"}))
+    chain = Chain("user", tags=MappingProxyType({"conversation": "c1"}))     # the person: the layer below browse is theirs
 
     def browser(name, *args):
         return life.dispatcher.dispatch(chain, f"browser.{name}", list(args), {})

@@ -1309,7 +1309,8 @@ class Notes(Plugin):
         return sdk.ask("Delete a note", f"{path} is not a draft", grant=[folder])
 ```
 
-`request` is plain data: `args`, the call's arguments by name; `caller`,
+`request` is plain data: `args`, the call's arguments by name (a handle
+reads `"(an object)"` or `"(a stream)"`); `caller`,
 who is asking (`name`, `tree`, `trusted`, `description`, and `chain` such as
 `"user → agent → notes"`); `context`, the tags on the call (see "Who called,
 and for what"); and `standing`, the user's standing answers for

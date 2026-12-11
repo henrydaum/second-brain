@@ -1,0 +1,97 @@
+description: Use the web browser from code (sdk.browse): open pages, find and click things by what they are, fill forms, sign in, and build reusable browser scripts that import each other.
+
+# Use the browser
+
+Second Brain has a real web browser (headless Chrome, Edge, Chromium or Brave). You drive it from
+Python, in `run_python` or in a saved script, through `sdk.browse`. Every action is judged before it
+happens, and the person is asked first when it matters, so you never need to ask them yourself.
+
+## The calls
+
+```python
+tab = sdk.browse.page("work")                 # the tab named work, opened if it is not
+sdk.browse.navigate(tab, "https://example.com")   # waits for the page to load
+page = sdk.browse.snapshot(tab)               # {title, url, items, text, notes}: what you can act on
+sdk.browse.click(tab, "the Sign in button")   # by what it is in words, or by a ref: "e12"
+sdk.browse.type(tab, "the search box", "blue mug", submit=True)
+sdk.browse.wait_for(tab, text="results")      # or gone="Loading", url="/cart"; fails after timeout
+sdk.browse.read(tab)                          # the page's text, or one element's: read(tab, "the price")
+```
+
+Also: `find(tab, description)` returns the ref of what a description names, `click_at(tab, x, y)`
+clicks a point (a canvas, a game), `select(tab, target, value)` picks from a drop-down,
+`press(tab, "Enter", target="")` presses a key (where the focus is when no target), `hover`, `scroll(tab, down=700)`, `back`, `forward`, `reload`, `url`, `title`,
+`screenshot(tab)` (a PNG's path), `upload(tab, target, path)`, `evaluate(tab, "() => ...")` for
+JavaScript, `enter_secret(tab, target)`, `pages()` and `close(tab)`.
+
+A target is a ref from the last `snapshot` ("e12"), or what the element is in words. Words cost a
+decision model call (about a tenth of a second) to find the element. Prefer words: they still work when
+the page changes, and a ref does not.
+
+## Tabs
+
+`run_python` runs each piece of code in a fresh process. A tab from `new_page()` closes when the code
+that opened it ends, so use a named tab, `page("work")`, to carry on from one run to the next. It stays
+open until `close(tab)`. `pages()` lists the named tabs.
+
+## What the person is asked
+
+The first time a tab goes to a site by its address, the person is asked. Following the page's own links
+is free. Then each click, Enter, upload or piece of JavaScript is judged by rules and the decision model,
+and the person is asked when it would:
+
+1. enter a secret or change who can get in (passwords, card or ID numbers, codes, sharing, roles, 2FA,
+   letting an app in),
+2. spend money (payments, orders, fees, anything that renews),
+3. act in their name (messages, posts, reviews, accepting terms, signing, new accounts, official forms),
+4. delete or end something (deletes and cancellations, free or not),
+5. move data across or bring in software (uploads, personal details from elsewhere, downloads).
+
+The person can answer "always", for one kind on one site. When they refuse, the call raises
+`sdk.Denied`: stop and tell them, don't look for another way. Typing changes nothing until it is sent,
+so `type` asks only when the text is a secret or data from elsewhere, or when `submit=True` sends it.
+Say what you are doing plainly in your descriptions ("the Place order button"): the judging reads the
+page itself, not your words, so a vague description only makes finding the element harder.
+
+## Passwords and other secrets
+
+Never type a password, card number or code yourself, and never ask the person for one in chat. Call
+`sdk.browse.enter_secret(tab, "the password field")` (or `what="card number"`, `what="one-time code"`).
+The person is asked for it, told the site and the field, and it goes straight into the page. You never
+see it: it reads `(secret)` in everything `sdk.browse` returns. `type` refuses a password or card field.
+
+## Scripts that build on each other
+
+For anything you will do again, write a script in the workspace's scripts folder, and build bigger
+ones out of smaller ones with plain imports:
+
+```python
+# scripts/steps.py: small steps, each a function taking sdk
+def add_to_cart(sdk, tab, item):
+    sdk.browse.click(tab, f"the Add to cart button for {item}")
+    sdk.browse.wait_for(tab, text="in your cart")
+
+# scripts/shop/main.py: a bigger task
+from scripts.steps import add_to_cart
+
+def main(sdk, items, shop="https://shop.example"):
+    tab = sdk.browse.page("shop")
+    sdk.browse.navigate(tab, shop)
+    for item in items:
+        add_to_cart(sdk, tab, item)
+    return sdk.browse.read(tab, "the cart total")
+```
+
+Run it with `sdk.scripts.run("shop", items=["blue mug"])`. A script imports only the scripts beside it
+in the scripts folder. Code in `run_python` cannot import them: it runs them with `sdk.scripts.run`.
+Keep steps small and named for what they do, and use the decision model inside them for judgments an
+`if` can't make (the skill use-decision-models): "is this the product page for a blue mug?"
+
+## When something goes wrong
+
+- `not_found`: the element is not on the page. Take a `snapshot` and look, or `wait_for` it first.
+- `conflict`: something covers the element, usually a cookie banner or a pop-up. Close it first.
+- `timeout` from `wait_for`: the page did not change as expected. Read it to see why.
+- Notes in a snapshot say what the browser did by itself: answered a dialog, kept a pop-up in the tab.
+- Use `sdk.browse`, not `sdk.browser`: the browser's own acting methods ask the person every time,
+  since nothing judges them.

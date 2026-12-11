@@ -4,18 +4,21 @@ The plugin starts the browser the person already has (or the one the browser_pat
 with its own profile in the plugin's storage, and drives it over the DevTools protocol through
 sdk.net.websocket. One thread of the plugin (the pump) reads everything the browser says.
 
-The SDK follows Playwright's Page: new_page, goto, go_back, click, fill, press, select_option,
-mouse_wheel, evaluate, inner_text, title, url, screenshot, close, each with the tab first. A tab
+The SDK follows Playwright's Page: new_page, goto, go_back, go_forward, reload, click, hover, fill,
+press, select_option, set_input_files, mouse_wheel, mouse_click, evaluate, inner_text, title, url,
+screenshot, close, each with the tab first. A tab
 from new_page closes when the last handle to it is let go; page(name) opens a named one instead,
 which any script reaches by its name and which stays open until close(), and pages() lists them. A selector
 is a ref from snapshot() ("e12", or Playwright's "aria-ref=e12"), and "body" for the whole page where
 Playwright would take any selector. As in Playwright, goto and go_back wait for the page's load
 event, and an action returns at once: waiting for what it leads to is the caller's.
 
-There are no agent tools yet: plugins and scripts drive it through the SDK. Going to a new site by
-an address (goto) asks the person, once per site and tab, as reaching a site with sdk.net.http
-does. What a page sends is not judged: docs/BROWSER_PLAN.md says what was tried, and what was
-learned.
+This is the bottom layer. Scripts and the agent use sdk.browse (the browse plugin), which judges an
+action before it happens and asks the person when it matters. The acting methods here (click, fill,
+press Enter or Space, evaluate, mouse_click, set_input_files) are free only to browse and to the
+person: anyone else calling them directly is asked by their policies, since nothing judges them. Going to a new site by an address (goto) asks the
+person, once per site and tab, as reaching a site with sdk.net.http does. What a page sends is not
+judged yet: docs/BROWSER_PLAN.md says what was tried, and what was learned.
 """
 
 import base64
@@ -28,7 +31,7 @@ from threading import Condition, Event, RLock
 
 from kernel import Plugin, capability, handle, policy
 
-from .page import FOCUS, FOCUS_ONLY, POINT, SELECT, SNAPSHOT, TEXT
+from .page import FILE_INPUT, FOCUS, FOCUS_ONLY, POINT, SELECT, SNAPSHOT, TEXT
 
 BROWSERS = {
     "win32": [r"C:\Program Files\Google\Chrome\Application\chrome.exe",
@@ -165,32 +168,40 @@ class Browser(Plugin):
             self._load(sdk, tab)
 
     @capability("browser", label="look at a page in the browser")
-    def snapshot(self, sdk, tab) -> dict:
+    def snapshot(self, sdk, tab, notes: bool = True) -> dict:
         """What is on the page: {title, url, items, more, text, scroll, notes}. items are the elements one
         could click or type into, those in view first: {ref, role, name, value?, checked?, options?, to?,
         sensitive?, disabled?, inView}. A ref ("e12") names the element in click, fill, press and
         select_option. notes are what happened since the last snapshot: a dialog the browser answered, a
-        pop-up it opened in this tab instead, a crash."""
+        pop-up it opened in this tab instead, a crash. notes=False leaves them for the next one."""
         with tab.lock:
             snap = self._snapshot(sdk, tab)
         with self.cond:
-            snap["notes"], tab.notes = tab.notes, []
+            snap["notes"] = list(tab.notes)
+            if notes:
+                tab.notes = []
         return snap
 
     @capability("browser", label="click in the browser")
     def click(self, sdk, tab, selector: str) -> None:
         """Click an element, given by its ref from snapshot() ("e12"). It is scrolled into view first."""
         with tab.lock:
-            ref = self._target(sdk, tab, selector)
-            point = self._eval(sdk, tab, POINT, ref)
-            if point.get("error"):
-                raise sdk.Failed(f"{ref} is {point['error']} now. Look at the page again", "not_found")
-            if not point.get("ok"):
-                raise sdk.Failed(f"{ref} is covered by {point.get('cover') or 'something else'}. Close what covers it "
-                                 "first (often a cookie banner or a pop-up)", "conflict")
-            for kind in ("mouseMoved", "mousePressed", "mouseReleased"):
-                self._cmd(sdk, "Input.dispatchMouseEvent", tab.session, type=kind, x=point["x"], y=point["y"],
-                          button="none" if kind == "mouseMoved" else "left", clickCount=0 if kind == "mouseMoved" else 1)
+            point = self._point(sdk, tab, selector)
+            self._mouse(sdk, tab, point["x"], point["y"])
+
+    @capability("browser", label="point at something in the browser")
+    def hover(self, sdk, tab, selector: str) -> None:
+        """Move the mouse over an element, given by its ref, as for a menu that opens on hover."""
+        with tab.lock:
+            point = self._point(sdk, tab, selector)
+            self._cmd(sdk, "Input.dispatchMouseEvent", tab.session, type="mouseMoved", x=point["x"], y=point["y"])
+
+    @capability("browser", label="click in the browser")
+    def mouse_click(self, sdk, tab, x: float, y: float) -> None:
+        """Click at a point of the page in view, in CSS pixels from its top left (Playwright's
+        page.mouse.click), for what has no ref: a canvas, a map, a game."""
+        with tab.lock:
+            self._mouse(sdk, tab, float(x), float(y))
 
     @capability("browser", label="type in the browser")
     def fill(self, sdk, tab, selector: str, value: str) -> None:
@@ -224,6 +235,20 @@ class Browser(Plugin):
                     raise sdk.Failed(f"{ref} is gone now. Look at the page again", "not_found")
             self._key(sdk, tab, name)
 
+    @capability("browser", label="choose a file to upload in the browser")
+    def set_input_files(self, sdk, tab, selector: str, files: list) -> None:
+        """Choose the files of a file field, given by its ref or by an element near it (an "Upload"
+        button, its label or its form), as Playwright's set_input_files. files are full paths on this
+        computer, read by the browser itself; [] empties the field."""
+        files = [files] if isinstance(files, str) else [str(f) for f in files or []]
+        with tab.lock:
+            ref = self._target(sdk, tab, selector)
+            got = self._cmd(sdk, "Runtime.evaluate", tab.session, expression=f"({FILE_INPUT})({json.dumps(ref)})")
+            found = (got.get("result") or {}).get("objectId")
+            if not found:
+                raise sdk.Failed(f"there is no file field at or near {self._named(tab, ref)}", "not_found")
+            self._cmd(sdk, "DOM.setFileInputFiles", tab.session, files=files, objectId=found)
+
     @capability("browser", label="choose from a list in the browser")
     def select_option(self, sdk, tab, selector: str, value: str) -> None:
         """Choose an option of a drop-down list, given by its ref, by the option's value or its text (or a
@@ -246,17 +271,18 @@ class Browser(Plugin):
     @capability("browser", label="go back in the browser")
     def go_back(self, sdk, tab) -> None:
         """Go back one page, and wait for its load event. Nothing happens when there is no page to go back to."""
+        self._history(sdk, tab, -1)
+
+    @capability("browser", label="go forward in the browser")
+    def go_forward(self, sdk, tab) -> None:
+        """Go forward one page, and wait for its load event. Nothing happens when there is none."""
+        self._history(sdk, tab, 1)
+
+    @capability("browser", label="reload a page in the browser")
+    def reload(self, sdk, tab) -> None:
+        """Load the page again, and wait for its load event."""
         with tab.lock:
-            history = self._cmd(sdk, "Page.getNavigationHistory", tab.session)
-            at = history.get("currentIndex", 0)
-            if at < 1:
-                return
-            with self.cond:
-                before = tab.navigations
-            self._cmd(sdk, "Page.navigateToHistoryEntry", tab.session, entryId=history["entries"][at - 1]["id"])
-            with self.cond:
-                self.cond.wait_for(lambda: tab.navigations != before or tab.closed, LOAD_TIMEOUT)
-            self._load(sdk, tab)
+            self._moved(sdk, tab, lambda: self._cmd(sdk, "Page.reload", tab.session))
 
     @capability("browser", label="run a script in a page in the browser")
     def evaluate(self, sdk, tab, expression: str, arg=None):
@@ -321,6 +347,41 @@ class Browser(Plugin):
         the caller writes can carry what it read elsewhere. Returns True once
         allowed, and raises Denied otherwise."""
         return True
+
+    # The acting methods are free to browse, which judges an action first, and to the person, whose own
+    # calls are never judged. Anyone else is asked, with an "always" per caller (a game script, say).
+
+    @policy("browser.click")
+    def click_policy(self, sdk, request):
+        return _unjudged(sdk, request, "click", f"click {request['args'].get('selector')}")
+
+    @policy("browser.mouse_click")
+    def mouse_click_policy(self, sdk, request):
+        args = request["args"]
+        return _unjudged(sdk, request, "click", f"click at {args.get('x')}, {args.get('y')}")
+
+    @policy("browser.fill")
+    def fill_policy(self, sdk, request):
+        args = request["args"]
+        return _unjudged(sdk, request, "type", f"type {str(args.get('value') or '')[:200]!r} into {args.get('selector')}")
+
+    @policy("browser.press")
+    def press_policy(self, sdk, request):
+        args = request["args"]
+        key = str(args.get("key") or "").strip().lower()
+        if KEY_NAMES.get(key, key) not in ("enter", "space"):    # the keys that can send something: the rest change nothing
+            return None
+        return _unjudged(sdk, request, "press a key", f"press {args.get('key')} on {args.get('selector') or 'the focused element'}")
+
+    @policy("browser.set_input_files")
+    def set_input_files_policy(self, sdk, request):
+        args = request["args"]
+        files = [args.get("files")] if isinstance(args.get("files"), str) else [str(f) for f in args.get("files") or []]
+        return _unjudged(sdk, request, "upload files", f"upload {', '.join(files)[:300]} with {args.get('selector')}")
+
+    @policy("browser.evaluate")
+    def evaluate_policy(self, sdk, request):
+        return _unjudged(sdk, request, "run JavaScript", f"run {str(request['args'].get('expression'))[:300]}")
 
     @policy("browser.visit")
     def visit_policy(self, sdk, request):
@@ -620,6 +681,40 @@ class Browser(Plugin):
         if not tab.closed:
             raise sdk.Failed(f"the page did not finish loading within {LOAD_TIMEOUT} s", "timeout", retryable=True)
 
+    def _point(self, sdk, tab, selector) -> dict:
+        """Where to click an element given by its ref, scrolled into view: {x, y}."""
+        ref = self._target(sdk, tab, selector)
+        point = self._eval(sdk, tab, POINT, ref)
+        if point.get("error"):
+            raise sdk.Failed(f"{ref} is {point['error']} now. Look at the page again", "not_found")
+        if not point.get("ok"):
+            raise sdk.Failed(f"{ref} is covered by {point.get('cover') or 'something else'}. Close what covers it "
+                             "first (often a cookie banner or a pop-up)", "conflict")
+        return point
+
+    def _mouse(self, sdk, tab, x, y):
+        for kind in ("mouseMoved", "mousePressed", "mouseReleased"):
+            self._cmd(sdk, "Input.dispatchMouseEvent", tab.session, type=kind, x=x, y=y,
+                      button="none" if kind == "mouseMoved" else "left", clickCount=0 if kind == "mouseMoved" else 1)
+
+    def _history(self, sdk, tab, step):
+        """Go back (-1) or forward (1) in the tab's history, if there is a page there."""
+        with tab.lock:
+            history = self._cmd(sdk, "Page.getNavigationHistory", tab.session)
+            at, entries = history.get("currentIndex", 0) + step, history.get("entries") or []
+            if 0 <= at < len(entries):
+                self._moved(sdk, tab, lambda: self._cmd(sdk, "Page.navigateToHistoryEntry", tab.session,
+                                                        entryId=entries[at]["id"]))
+
+    def _moved(self, sdk, tab, go):
+        """Do what moves the tab to another page, then wait until it has, and for its load event."""
+        with self.cond:
+            before = tab.navigations
+        go()
+        with self.cond:
+            self.cond.wait_for(lambda: tab.navigations != before or tab.closed, LOAD_TIMEOUT)
+        self._load(sdk, tab)
+
     def _key(self, sdk, tab, name):
         key, vk, text = KEYS[name]
         down = {"key": " " if key == "Space" else key, "code": key, "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk}
@@ -666,6 +761,17 @@ class Browser(Plugin):
         if ref not in tab.elements:
             raise sdk.Failed(f"the page has no {ref} now. Look at the page again", "not_found")
         return ref
+
+def _unjudged(sdk, request, verb: str, detail: str):
+    """A raw action's verdict: free to the bundled browse plugin, asked of any other caller."""
+    caller = request["caller"]
+    if caller["name"] == "browse" and caller.get("tree") == "bundled":
+        return None
+    who = f"the script {caller['name'][7:]}" if caller["name"].startswith("script:") else caller["name"]
+    return sdk.ask(f"Let {who} {verb} in the browser, unjudged",
+                   f"{detail[:400]}. sdk.browse judges an action before it happens and asks you only about what "
+                   "matters. A direct call to the browser skips that.", grant=[who])
+
 
 def _site(url) -> str:
     """The site an address is asked about: its host, or on this computer its host and port, since each

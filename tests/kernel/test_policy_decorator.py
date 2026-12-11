@@ -49,7 +49,7 @@ class Notes(Plugin):
 
 # A plugin whose policy misbehaves on purpose, one way per folder.
 TRICKY = '''
-from kernel import Plugin, capability, policy
+from kernel import Plugin, capability, handle, policy
 
 class Tricky(Plugin):
     name = "tricky"
@@ -57,6 +57,19 @@ class Tricky(Plugin):
     @capability("tricky")
     def do(self, sdk, path: str) -> str:
         return "done " + path
+
+    @capability("tricky")
+    def open(self, sdk):
+        return handle({"text": "a draft"})
+
+    @capability("tricky")
+    def read(self, sdk, doc, path: str) -> str:
+        return doc["text"] + " in " + path
+
+    @policy("tricky.read")
+    def read_policy(self, sdk, request):
+        doc = request["args"]["doc"]
+        return None if doc == "(an object)" else sdk.never(f"the policy saw {doc!r}")
 
     @policy("tricky.do")
     def do_policy(self, sdk, request):
@@ -99,6 +112,10 @@ class Agent(Plugin):
     @capability("agent")
     def tricky(self, sdk, path: str) -> str:
         return sdk.tricky.do(path)
+
+    @capability("agent")
+    def read(self, sdk, path: str) -> str:
+        return sdk.tricky.read(sdk.tricky.open(), path)
 
     @capability("agent")
     def ping(self, sdk) -> str:
@@ -153,6 +170,7 @@ def call(life, method, *args, chain=None):
 
 def test_the_three_answers(life):
     assert call(life, "agent.delete", "drafts/idea.md") is True     # free: nobody asked
+    assert call(life, "agent.read", "work") == "a draft in work"    # a handle: the policy sees "(an object)"
     assert life.person.asked == []
     life.person.answers = ["once"]
     assert call(life, "agent.delete", "work/plan.md") is True       # ask: the policy's question and grant
