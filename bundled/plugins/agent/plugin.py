@@ -528,11 +528,12 @@ class Agent(Plugin):
         return call, address, args, None
 
     def _after(self, sdk, conversation, plan, answer):
-        """after_tool: each hook sees a call's answer, the error too. A reply {"result": x} puts x in its
-        place (the last one wins); {"note": text} adds text after it, for the model to read."""
+        """after_tool: each hook sees a call's answer, the error too, and its ToolCalled node ("node": the
+        "call" tag the call's work carried). A reply {"result": x} puts x in its place (the last one wins);
+        {"note": text} adds text after it, for the model to read."""
         call, address, args, _ = plan
-        event = {"conversation": conversation, "call_id": call["id"], "tool": call["name"], "address": address,
-                 "args": args}
+        event = {"conversation": conversation, "call_id": call["id"], "node": call.get("node"), "tool": call["name"],
+                 "address": address, "args": args}
         event.update({"error": answer["error"]} if answer.get("error") is not None else {"result": answer.get("result")})
         notes = []
         for reply in sdk.conversations.fire("after_tool", event):

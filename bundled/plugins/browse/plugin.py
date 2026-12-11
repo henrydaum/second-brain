@@ -21,14 +21,17 @@ import re
 import time
 import urllib.parse
 from threading import Lock
+from typing import Literal
 
 from kernel import Plugin, capability, policy
 
-from . import risk
+from . import risk, view
 from .page import CONTEXT
 
 REF = re.compile(r"^(?:aria-ref=)?(e\d+)$")
 MOST_JUDGED = 500       # judgments kept, so the same action on the same page is judged once
+MOST_TOLD = 200         # tool calls whose notes wait for told(), should one never be answered
+SETTLE = 3              # seconds the agent's tool waits, at most, for what an action led to before it looks again
 
 
 class Browse(Plugin):
@@ -40,6 +43,7 @@ class Browse(Plugin):
         self.lock = Lock()
         self.judged = {}        # (address, action) -> the kinds found, for a repeat on the same page
         self.secrets = []       # what the person typed into the browser, hidden in everything returned
+        self.told = {}          # a tool call (its ToolCalled node) -> what told() says to the agent after it
 
     # --- tabs ------------------------------------------------------------------------------
 
@@ -237,6 +241,7 @@ class Browse(Plugin):
                                "The agent never sees it.", schema={"type": "string", "writeOnly": True})
         if not value:
             raise sdk.Failed(f"the person gave no {what}", "cancelled")
+        self._tell(sdk, f"The person typed their {what} for {_site(address)} into the page when asked. You never see it.")
         with self.lock:
             self.secrets.append(str(value))
         sdk.browser.fill(tab, ref, str(value))
@@ -281,10 +286,115 @@ class Browse(Plugin):
         site = str(args.get("site") or "a site")
         kinds = [k for k in args.get("kinds") or [] if k in risk.KINDS or k == "unjudged"] or ["unjudged"]
         grants = [f"{risk.phrase([k])} on {site}" for k in kinds]
-        if all(g in request["standing"]["allow"] for g in grants):
-            return None
         return sdk.ask(f"On {site}, let the browser {risk.phrase(kinds)}", str(args.get("action") or "")[:600],
                        grant=grants)
+
+    # --- telling the agent what the person was asked ------------------------------------
+
+    # --- the agent's tool ---------------------------------------------------------------------
+
+    @capability("browse", kind="tool", label="use the web browser")
+    def browser(self, sdk, action: Literal["navigate", "navigate_back", "navigate_forward", "reload", "snapshot",
+                                           "click", "type", "press_key", "hover", "select_option", "scroll",
+                                           "file_upload", "enter_secret", "wait_for", "read", "evaluate",
+                                           "take_screenshot", "tabs", "close"], tab: str = "main", url: str = "", target: str = "", text: str = "",
+                submit: bool = False, key: str = "", value: str = "", path: str = "", expression: str = "",
+                x: float | None = None, y: float | None = None, down: float = 700, what: str = "password",
+                gone: str = "", seconds: float = 10.0):
+        """Use the web browser, one action a call. It answers with the page after the action, one element a
+        line by its ref. What could send something (a click, Enter, an upload) is judged first and the person
+        is asked when it matters, so never ask them yourself: a note after the result says if they allowed
+        it. Never type a password, card number or code: enter_secret has the person type it. For a task of
+        many steps, or one to do again, write a script with sdk.browse (the skill use-the-browser).
+
+        Args:
+            action: What to do.
+            tab: The tab's name. It stays open across calls and turns until close, and scripts reach it by name.
+            url: For navigate, the address. For wait_for, part of the address to wait for.
+            target: The element, a ref ("e12") or what it is in words ("the Sign in button").
+            text: For type, the text. For wait_for, text to wait for.
+            submit: For type, press Enter after it, which sends it.
+            key: For press_key: Enter, Tab, Escape, Space, an arrow, PageDown and so on.
+            value: For select_option, the option's value or text.
+            path: For file_upload, the file's full path.
+            expression: For evaluate, JavaScript.
+            x: For click with no target, pixels from the left of the view.
+            y: For click with no target, pixels from the top of the view.
+            down: For scroll, pixels down. Negative goes up.
+            what: For enter_secret: password, card number, one-time code.
+            gone: For wait_for, text to wait to disappear.
+            seconds: For wait_for, the most to wait.
+        """
+        act = str(action or "").strip().lower().removeprefix("browser_")
+        if act not in view.ACTIONS:
+            raise sdk.Failed(f"no action {action!r}. The actions: {', '.join(view.ACTIONS)}", "invalid_argument")
+        if act == "tabs":
+            return [f"{t['name']}: {t['url']}" for t in self.pages(sdk)] or "No tabs are open."
+        name = str(tab or "main").strip() or "main"
+        page = self.page(sdk, name)
+        if act == "click" and not str(target or "").strip():
+            if x is None or y is None:
+                raise sdk.Failed("click needs a target, or x and y", "invalid_argument")
+            self.click_at(sdk, page, x, y)
+        elif act == "read":
+            return self.read(sdk, page, target or "body")
+        elif act == "evaluate":
+            return self.evaluate(sdk, page, expression)
+        elif act == "take_screenshot":
+            return {"text": f"What is in view on {self.url(sdk, page)}.", "attachments": [self.screenshot(sdk, page)]}
+        elif act == "close":
+            self.close(sdk, page)
+            return f"Closed the tab {name}."
+        elif act != "snapshot":
+            {"navigate": lambda: self.navigate(sdk, page, url),
+             "navigate_back": lambda: self.back(sdk, page),
+             "navigate_forward": lambda: self.forward(sdk, page),
+             "reload": lambda: self.reload(sdk, page),
+             "click": lambda: self.click(sdk, page, target),
+             "type": lambda: self.type(sdk, page, target, text, submit),
+             "press_key": lambda: self.press(sdk, page, key, target),
+             "hover": lambda: self.hover(sdk, page, target),
+             "select_option": lambda: self.select(sdk, page, target, value),
+             "scroll": lambda: self.scroll(sdk, page, down),
+             "file_upload": lambda: self.upload(sdk, page, target, path),
+             "enter_secret": lambda: self.enter_secret(sdk, page, target, what),
+             "wait_for": lambda: self.wait_for(sdk, page, text, gone, url, seconds)}[act]()
+        if act in view.ACTING:
+            self._settle(sdk, page)
+        return view.page_text(self.snapshot(sdk, page))
+
+    def _settle(self, sdk, tab):
+        """Wait, at most SETTLE seconds, until what an action led to has loaded: the page is complete and its
+        address stayed the same for a moment."""
+        end, last = time.monotonic() + SETTLE, None
+        while time.monotonic() < end:
+            time.sleep(0.25)
+            try:
+                now = (sdk.browser.url(tab), sdk.browser.evaluate(tab, "document.readyState"))
+            except sdk.Failed:                         # the page is being replaced
+                continue
+            if now == last and now[1] == "complete":
+                return
+            last = now
+
+    @capability("browse", kind="hook", points=["after_tool"], label="tell the agent what the person was asked")
+    def told(self, sdk, event: dict):
+        """After a tool call of the agent's: whether the approvals asked in it were given or refused, and the secrets
+        typed, as a note after its result. The note is kept with the answer, so what the model was sent before stays
+        the same (and the provider's cache of it)."""
+        with self.lock:
+            notes = self.told.pop(event.get("node"), [])
+        return {"note": "\n".join(notes)} if notes else None
+
+    def _tell(self, sdk, text):
+        """Keep a note for told() to give the agent after the tool call this one is part of."""
+        call = sdk.context.get("call")
+        if not call:
+            return
+        with self.lock:
+            if call not in self.told and len(self.told) >= MOST_TOLD:
+                self.told.pop(next(iter(self.told)))  # a call that was never answered
+            self.told.setdefault(call, []).append("[browse] " + text)
 
     # --- helpers -------------------------------------------------------------------------
 
@@ -318,7 +428,13 @@ class Browse(Plugin):
                         self.judged.pop(next(iter(self.judged)))
                     self.judged[key] = kinds
         if kinds:
-            sdk.browse.confirm(_site(address), kinds, self._clean(sdk, f"{act['action']}, on {address[:300]}"))
+            question = self._clean(sdk, f'"On {_site(address)}, let the browser {risk.phrase(kinds)}" ({act["action"]})')
+            try:
+                sdk.browse.confirm(_site(address), kinds, self._clean(sdk, f"{act['action']}, on {address[:300]}"))
+            except sdk.Denied:
+                self._tell(sdk, f"{question} needed the person's approval, and it was refused.")
+                raise
+            self._tell(sdk, f"{question} needed the person's approval, and it was given.")
 
     def _clean(self, sdk, value):
         """value with every secret the person typed hidden: the kernel's way (sdk.config.hide), and the

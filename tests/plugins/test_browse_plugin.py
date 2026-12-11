@@ -98,7 +98,7 @@ def test_actions_are_judged_before_they_happen_and_a_secret_is_typed_by_the_pers
                                                            "base_url": f"http://127.0.0.1:{servers[1].server_address[1]}"}}})
     life = Lifecycle(Dispatcher(answerer=person))
     life.start()
-    chain = Chain("user", tags=MappingProxyType({"conversation": "c1"}))
+    chain = Chain("user", tags=MappingProxyType({"conversation": "c1", "call": "n1"}))   # as in a tool call of the agent's
 
     def call(name, *args, **kwargs):
         return life.dispatcher.dispatch(chain, name, list(args), kwargs)
@@ -115,6 +115,8 @@ def test_actions_are_judged_before_they_happen_and_a_secret_is_typed_by_the_pers
 
         call("browse.click", tab, "the Place order button")              # the model finds it spends money: asked
         assert asked.count(money) == 1
+        [told] = [r["note"] for r in call("conversations.fire", "after_tool", {"conversation": "c1", "node": "n1"}) if r]
+        assert told.startswith(f'[browse] "{money}"') and told.endswith("needed the person's approval, and it was given.")
         end = time.monotonic() + 10
         while "/order" not in WRITES and time.monotonic() < end:
             time.sleep(0.05)
@@ -124,10 +126,16 @@ def test_actions_are_judged_before_they_happen_and_a_secret_is_typed_by_the_pers
             call("browse.type", tab, "the password field", "hunter2-secret")
         assert call("browse.enter_secret", tab, "the password field") is True
         assert f"Your password for {site}" in asked
+        [told] = [r["note"] for r in call("conversations.fire", "after_tool", {"conversation": "c1", "node": "n1"}) if r]
+        assert told == f"[browse] The person typed their password for {site} into the page when asked. You never see it."
         typed = call("browse.evaluate", tab, "() => document.querySelector('[name=pw]').value")
         assert typed == "(secret)"                                       # in the page, never in what comes back
         assert any(it.get("value") == "(secret)" for it in call("browser.snapshot", tab)["items"])  # nor a layer down
 
+        shown = call("browse.browser", "snapshot", tab="shop")                # the agent's tool: the page as text
+        assert shown.startswith("Shop\n") and 'link "More mugs"' in shown
+        assert "more" in call("browse.browser", "click", tab="shop", target="the More mugs link").splitlines()[1]
+        call("browse.browser", "navigate_back", tab="shop")
         call("browse.click_at", tab, 20, 20)                             # the heading, by a point: judged, harmless
         ref = next(it["ref"] for it in call("browse.snapshot", tab)["items"] if it["name"] == "More mugs")
         assert not any("unjudged" in q for q in asked)                  # browse's own calls a layer down are free

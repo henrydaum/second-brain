@@ -28,7 +28,7 @@ CANDIDATES = [r"C:\Program Files\Google\Chrome\Application\chrome.exe",
               "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"]
 BROWSER = next((p for p in CANDIDATES if os.path.exists(p)), None)
 
-WRITES = []
+WRITES, COOKIES = [], []
 PAGE = b"""<!doctype html><title>Notes</title>
 <form action="/notes" method="post"><input name="text" value="hello"><button>Save note</button></form>
 <a href="/more">More notes</a>"""
@@ -48,6 +48,7 @@ class Site(BaseHTTPRequestHandler):
     def do_POST(self):
         self.rfile.read(int(self.headers.get("Content-Length") or 0))
         WRITES.append(urllib.parse.urlsplit(self.path).path)
+        COOKIES.append(self.headers.get("Cookie") or "")
         self.send_response(200)
         self.send_header("Content-Length", "2")
         self.end_headers()
@@ -99,6 +100,7 @@ def test_the_sdk_drives_a_real_page_and_an_address_asks_once_per_site(tmp_path, 
         while not WRITES and time.monotonic() < end:
             time.sleep(0.05)
         assert WRITES == ["/notes"]
+        assert "second_brain_agent=1" in COOKIES[-1]          # on this computer, the browser says it is an agent's
         assert browser("evaluate", tab, "(n) => n * 2", 21) == 42
         with pytest.raises(Exception, match="http and https"):
             browser("goto", tab, "file:///C:/Windows/win.ini")

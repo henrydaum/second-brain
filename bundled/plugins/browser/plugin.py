@@ -18,7 +18,8 @@ action before it happens and asks the person when it matters. The acting methods
 press Enter or Space, evaluate, mouse_click, set_input_files) are free only to browse and to the
 person: anyone else calling them directly is asked by their policies, since nothing judges them. Going to a new site by an address (goto) asks the
 person, once per site and tab, as reaching a site with sdk.net.http does. What a page sends is not
-judged yet: docs/BROWSER_PLAN.md says what was tried, and what was learned.
+judged (docs/BROWSER_PLAN.md says what was tried). Its visits to this computer carry a cookie
+(AGENT_COOKIE) by which Second Brain's own front end knows an agent's browser from the person.
 """
 
 import base64
@@ -54,6 +55,8 @@ LOAD_TIMEOUT = 30       # seconds goto and go_back wait for the load event (Play
 MOST_NOTES = 20         # what happened on a tab, kept until the next snapshot
 MAX_ELEMENTS = 250
 REF = re.compile(r"^(?:aria-ref=)?(e\d+)$")
+AGENT_COOKIE = "second_brain_agent"     # on every visit to this computer: Second Brain's front end (the http plugin)
+                                        # knows an agent's browser by it, and does not let it act as the person
 KEYS = {"enter": ("Enter", 13, "\r"), "tab": ("Tab", 9, ""), "escape": ("Escape", 27, ""),
         "backspace": ("Backspace", 8, ""), "delete": ("Delete", 46, ""), "space": ("Space", 32, " "),
         "arrowup": ("ArrowUp", 38, ""), "arrowdown": ("ArrowDown", 40, ""), "arrowleft": ("ArrowLeft", 37, ""),
@@ -425,6 +428,8 @@ class Browser(Plugin):
                                  "unavailable", retryable=True)
             self.agent = self._cmd(sdk, "Browser.getVersion").get("userAgent", "").replace("HeadlessChrome", "Chrome")
             self._cmd(sdk, "Browser.setDownloadBehavior", behavior="deny")
+            self._cmd(sdk, "Storage.setCookies", cookies=[{"name": AGENT_COOKIE, "value": "1", "url": f"http://{host}/",
+                                                           "httpOnly": True} for host in ("127.0.0.1", "localhost", "[::1]")])
             self._cmd(sdk, "Target.setAutoAttach", autoAttach=True, waitForDebuggerOnStart=True, flatten=True)
 
     def _program(self, sdk) -> str:

@@ -210,6 +210,11 @@ def test_the_bridge_offers_only_the_kernel_calls_it_shows(base):
         status, answer, _ = ask(f"{base}/api/{call}", {})
         assert status == 404 and "not offered over HTTP" in answer["error"], call
     assert ask(f"{base}/api/nowhere/at/all")[0] == 404
+    agent = {"Cookie": "second_brain_agent=1"}                                            # the agent's browser reads,
+    assert ask(f"{base}/api/plugins/list", {}, agent)[0] == 200
+    assert ask(f"{base}/api/approvals/set_mode", {"name": "yolo"}, agent)[0] == 403         # but has none of the
+    change = {"plugin": "http", "method": "change_setting", "args": {"plugin": "http", "name": "port", "value": 0}}
+    assert ask(f"{base}/api/call", change, agent)[0] == 403                                # person's controls
 
 
 def test_a_question_reaches_every_device_closes_on_all_and_a_reconnect_catches_up(base):
@@ -224,6 +229,8 @@ def test_a_question_reaches_every_device_closes_on_all_and_a_reconnect_catches_u
     assert [d["id"] for d in ask(f"{base}/api/dialogs")[1]] == [id]
     status, answer, _ = ask(f"{base}/api/dialogs/{id}", {"answer": 5})                    # the kernel's own check
     assert status == 400 and "text" in answer["error"]
+    status, answer, _ = ask(f"{base}/api/dialogs/{id}", {"answer": "Ann"}, {"Cookie": "a=b; second_brain_agent=1"})
+    assert status == 403 and "agent's browser" in answer["error"]                         # never answers for the person
     assert ask(f"{base}/api/dialogs/{id}", {"answer": "Ann"})[0] == 200
     for device in (phone, desk):
         device.sees(lambda e: e["type"] == "dialog_closed" and e["id"] == id)

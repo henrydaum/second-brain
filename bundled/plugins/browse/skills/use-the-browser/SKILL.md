@@ -2,8 +2,10 @@ description: Use the web browser from code (sdk.browse): open pages, find and cl
 
 # Use the browser
 
-Second Brain has a real web browser (headless Chrome, Edge, Chromium or Brave). You drive it from
-Python, in `run_python` or in a saved script, through `sdk.browse`. Every action is judged before it
+Second Brain has a real web browser (headless Chrome, Edge, Chromium or Brave). For a step or two,
+use the `browser` tool: one action a call, and it answers with the page. For a task of many steps, or
+one to do again, write Python, in `run_python` or in a saved script, through `sdk.browse`. Both reach
+the same named tabs. Every action is judged before it
 happens, and the person is asked first when it matters, so you never need to ask them yourself.
 
 ## The calls
@@ -48,7 +50,9 @@ and the person is asked when it would:
 5. move data across or bring in software (uploads, personal details from elsewhere, downloads).
 
 The person can answer "always", for one kind on one site. When they refuse, the call raises
-`sdk.Denied`: stop and tell them, don't look for another way. Typing changes nothing until it is sent,
+`sdk.Denied`: stop and tell them, don't look for another way. After the tool call, a note starting
+`[browse]` follows its result: whether each approval was given or refused, and any secret they typed.
+One given means they have already agreed, so don't ask them again. Typing changes nothing until it is sent,
 so `type` asks only when the text is a secret or data from elsewhere, or when `submit=True` sends it.
 Say what you are doing plainly in your descriptions ("the Place order button"): the judging reads the
 page itself, not your words, so a vague description only makes finding the element harder.

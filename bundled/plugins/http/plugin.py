@@ -124,7 +124,9 @@ allowed_origins); a page from anywhere else is refused, so a site you visit cann
 scripts only: a request a browser says an image, a script, a style or a frame made (Sec-Fetch-Dest) is refused, unless
 the person typed it. Nobody else may put the shell in a frame (frame-ancestors). A request must name this computer as
 its Host (127.0.0.1 or localhost). A page's frame has no origin of its own ("null"): it may fetch its own files under
-/pages, and nothing under /api.
+/pages, and nothing under /api. An agent's browser (the browser plugin marks it with the cookie second_brain_agent) is
+not the person: it may look at every page and use it, but not answer a question nor use the person's controls
+(PERSON_ONLY).
 
 Kind defined here (open):
   page      a method a plugin's own pages may call through sb.call(name, args); any parameters, JSON in and out.
@@ -168,6 +170,9 @@ from kernel import Plugin, capability, observe
 LOCAL = re.compile(r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$")
 STATUS = {"not_found": 404, "invalid_argument": 400, "illegal": 409, "busy": 409, "unavailable": 503, "too_many": 503}
 HERE = ("127.0.0.1", "localhost", "[::1]")       # the Host names that mean this computer
+AGENT = re.compile(r"(?:^|;)\s*second_brain_agent=")   # the cookie an agent's browser carries (the browser plugin)
+PERSON_ONLY = {"config.write", "approvals.set_mode", "plugins.enable", "plugins.disable", "commands.run", "app.restart",
+               "app.shutdown", "http.change_setting", "http.take_back"}   # the person's controls, besides answering
 BEAT = 15                        # seconds between keep-alives, which is also how soon a closed tab is noticed
 WEB_CHECK = 2                    # seconds between looks at the shell's own files (an editor's edit is not heard)
 RING = 2000                      # events kept for a device that reconnects
@@ -413,6 +418,9 @@ class Http(Plugin):
         if method not in ("GET", "HEAD", "POST"):
             raise Refused(405, f"{method} is not used here; GET reads and POST acts", "invalid_argument")
         get = method != "POST"
+        if not get and AGENT.search(request["headers"].get("cookie", "")) and self._persons(parts, request):
+            raise Refused(403, "the agent's browser can look at Second Brain's pages, but not answer your questions or "
+                               "change your settings")
         if not parts and get:
             return 200, {"name": "Second Brain", "see": ["/api/health", "/api/events", "/api/dialogs"]}
         if parts == ["health"] and get:
@@ -457,6 +465,14 @@ class Http(Plugin):
                                "(sdk.plugins.describe('http'))", "not_found")
         raise Refused(404, f"there is no {method} {request['path']} here; the routes are in the http plugin's description "
                            "(sdk.plugins.describe('http'))", "not_found")
+
+    def _persons(self, parts, request):
+        """Whether a POST is one of the person's own controls: answering a question, or a call in PERSON_ONLY."""
+        if len(parts) == 2 and parts[0] == "dialogs":
+            return True
+        body = self._body(request) if parts == ["call"] else {}
+        name = f"{body.get('plugin')}.{body.get('method')}" if parts == ["call"] else ".".join(parts)
+        return name in PERSON_ONLY
 
     # --- the shell's files -------------------------------------------------------------------------
 

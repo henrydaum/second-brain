@@ -2,10 +2,11 @@
 
 A headless web browser, built as two bundled plugins with no kernel code of their own: `browser`
 (the browser, its tabs and an SDK named as Playwright's) and `browse` above it (the same actions in a
-person's words, judged before they happen). The agent has no tools for it yet: it drives the browser
-from code, and the skill use-the-browser says how.
+person's words, judged before they happen). The agent has one tool, `browser`, an action a call, and
+drives longer tasks from code, as the skill use-the-browser says.
 A guard on what pages send, and a page where the person watches and takes over, were built and tested
-on 2026-12-10, then taken out to be done again more carefully. What they taught is below.
+on 2026-12-10, then taken out. The guard was dropped on 2026-12-11: browse judges the agent's own
+actions, and what a page sends by itself is the site's doing. What they taught is below.
 
 ## What it is
 
@@ -38,8 +39,12 @@ to a small local page 80 ms. Scripts build on each other by importing (`from scr
 find`), which costs nothing. A script may also hand its tab to another to run in its own process
 (`sdk.scripts.run("add_to_cart.py", tab=tab)`), at about 140 ms for that process.
 
-There are no agent tools. Three (`browse`, `browser_act`, `browser_read`) were taken out on
-2026-12-10 until the guard is done again. A tool is the last step of the plan below.
+The agent's tool is `browser` (browse's, since 2026-12-11): one action a call, named as Playwright MCP's
+(`navigate`, `snapshot`, `click`, `type`, `press_key`, `select_option`, `file_upload`, `wait_for`,
+`take_screenshot`, `tabs`...), plus `enter_secret`, on a named tab that scripts reach too. After an
+action it waits up to 3 s for what the action led to, and answers with the page as text: one element
+a line by its ref. Three earlier tools (`browse`, `browser_act`, `browser_read`) were taken out on
+2026-12-10.
 
 ## The layers
 
@@ -58,7 +63,8 @@ There are no agent tools. Three (`browse`, `browser_act`, `browser_read`) were t
    ("On shop.example, let the browser spend money"), with an "always" for one kind on one site. A
    judgment is kept per page and action, so a repeat costs nothing. With no decision model, every
    judged action asks, with an "always" per site.
-3. **Scripts** that call `sdk.browse`, in `run_python` or saved in the scripts folder.
+3. **The agent's tool `browser`**, one action of browse a call, and **scripts** that call `sdk.browse`,
+   in `run_python` or saved in the scripts folder.
 4. **Scripts that import scripts** (`from scripts.steps import add_to_cart`), for tasks built from
    steps.
 
@@ -102,8 +108,8 @@ password or card field. The secret is still in the page: a script that reads it 
 
 **What judging actions does not cover.** What a page sends by itself (a form that autosaves, a
 script that posts on a timer), a GET with an effect behind a link the decision model found harmless,
-and a dialog the page opens after a judged click (answered OK). The request guard of step 2 judges
-what leaves, whoever caused it.
+and a dialog the page opens after a judged click (answered OK). Nothing judges those (KI-177). A guard
+on every request was dropped as more than it is worth.
 
 **What is asked.** Starting the browser (`proc.start`) and connecting to it (`net.websocket` to
 `127.0.0.1:<port>`) ask once, and "always" holds for both. Going to a new site by an address
@@ -111,6 +117,13 @@ what leaves, whoever caused it.
 plugin's own), since an address the caller writes can carry out what it read elsewhere. A page's own links and
 redirects are free. **What a page sends is not judged**: a click that posts, buys or deletes goes
 through (KI-177).
+
+**Second Brain's own front end** takes every request from this computer as the person's. The browser
+puts a cookie, `second_brain_agent`, on `127.0.0.1`, `localhost` and `[::1]` when it starts (HttpOnly,
+so no page script reads or removes it), and the http plugin refuses a request carrying it the person's
+controls: answering or closing a question, changing a setting or the approval mode, turning plugins on
+or off, running a command, restarting, and taking back an "always". Everything else works, so the agent
+can open its own pages and click through them to check them, and an "always" for the address is safe.
 
 ## How it is built
 
@@ -202,9 +215,6 @@ the guard is in `bundled/plugins/browser/guard.py` and `plugin.py`, and the page
 
 ## Later
 
-- **Step 2: the request guard, done again.** What a page sends is the thing to judge, and the lessons
-  above are where to start. browse's action, in words, is what the old guard's "does it fit the
-  action" question needed.
 - **Images and Box.** TypeSafe's decision models take images (PNG or JPEG, 280 to 1568 pixels a side,
   so the 1280 by 900 screenshot fits) and answer a fifth kind of question, Box: where in the picture
   something is, as fractions of its width and height. Their docs mark both "Dreamer-ready", not yet
@@ -222,9 +232,6 @@ the guard is in `bundled/plugins/browser/guard.py` and `plugin.py`, and the page
   4. **A screenshot in the judging, only when the text leaves it open** (a Noul between about 0.2
      and 0.8): a checkout page shows its price and button better than its markup does, and images
      cost input tokens, so not for every action.
-- **Tools for the agent**, once the guard is there: one tool over sdk.browse, one action a call. Playwright MCP's names (`browser_navigate`,
-  `browser_click` with `element` and `target`, `browser_type`, `browser_snapshot`...) are the ones
-  agents know best.
 - **A page to watch and take over.** It also lets the person sign in to a site for the agent.
 - **MCP sign-ins through the browser.** A remote MCP server's sign-in (OAuth) opens a web page on the
   machine that runs Second Brain. Shown through the browser page instead, the person signs in from
