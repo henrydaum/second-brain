@@ -5,9 +5,12 @@ with its own profile in the plugin's storage, and drives it over the DevTools pr
 sdk.net.websocket. One thread of the plugin (the pump) reads everything the browser says.
 
 The SDK follows Playwright's Page: new_page, goto, go_back, click, fill, press, select_option,
-mouse_wheel, inner_text, title, url, screenshot, close, each with the tab first. A selector is a
-ref from snapshot() ("e12", or Playwright's "aria-ref=e12"), and "body" for the whole page where
-Playwright would take any selector.
+mouse_wheel, evaluate, inner_text, title, url, screenshot, close, each with the tab first. A tab
+from new_page closes when the last handle to it is let go; page(name) opens a named one instead,
+which any script reaches by its name and which stays open until close(), and pages() lists them. A selector
+is a ref from snapshot() ("e12", or Playwright's "aria-ref=e12"), and "body" for the whole page where
+Playwright would take any selector. As in Playwright, goto and go_back wait for the page's load
+event, and an action returns at once: waiting for what it leads to is the caller's.
 
 There are no agent tools yet: plugins and scripts drive it through the SDK. Going to a new site by
 an address (goto) asks the person, once per site and tab, as reaching a site with sdk.net.http
@@ -44,8 +47,8 @@ BROWSERS = {
 }
 FLAGS = ["--headless=new", "--no-first-run", "--no-default-browser-check",
          "--window-size=1280,900", "--password-store=basic", "--use-mock-keychain"]
-QUIET = 0.5             # seconds without a request that make a page settled
-LONG_REQUEST = 3        # a request open longer (a long poll, a stream) no longer keeps a page busy
+LOAD_TIMEOUT = 30       # seconds goto and go_back wait for the load event (Playwright's default)
+MOST_NOTES = 20         # what happened on a tab, kept until the next snapshot
 MAX_ELEMENTS = 250
 REF = re.compile(r"^(?:aria-ref=)?(e\d+)$")
 KEYS = {"enter": ("Enter", 13, "\r"), "tab": ("Tab", 9, ""), "escape": ("Escape", 27, ""),
@@ -61,19 +64,26 @@ class Tab:
     """One page the plugin drives: its target in the browser, and the sessions that belong to it (the
     page, its frames and workers, a pop-up it opened)."""
 
-    def __init__(self, key: str):
+    def __init__(self, key: str, name: str = "", orphans: list | None = None):
         self.key = key
+        self.name = name               # a named tab stays open until close(); one without a name goes with its handles
+        self.orphans = orphans         # the plugin's list of tabs to close at its next call
         self.target = ""
         self.session = ""
         self.url, self.title = "about:blank", ""
         self.loading = set()           # frames loading
-        self.inflight = {}             # request id -> when it began
-        self.activity = 0.0            # when a request or load last began or ended
-        self.notes = []                # what happened, for the next report
+        self.navigations = 0           # how many times its page went somewhere (to tell go_back worked)
+        self.notes = []                # what happened, for the next snapshot
         self.visits = set()            # the sites the person let it go to by address
         self.elements = {}             # the last snapshot's elements by ref
         self.lock = RLock()            # one action at a time
         self.closed = False
+
+    def close(self):
+        """The kernel calls this when the last handle to the tab is let go. It has no SDK to close the tab
+        with here, so the plugin closes it at its next call."""
+        if not self.name and self.orphans is not None:
+            self.orphans.append(self)
 
 
 class Browser(Plugin):
@@ -100,6 +110,7 @@ class Browser(Plugin):
         self.by_session = {}           # session id -> Tab
         self.by_target = {}            # target id -> Tab
         self.unclaimed = {}            # target id -> session id, for a page attached before it was claimed
+        self.orphans = []              # tabs without a name whose handles were all let go: closed at the next call
         self.count = 0
 
     def on_unload(self, sdk):
@@ -116,16 +127,32 @@ class Browser(Plugin):
     @capability("browser", label="open a page in the browser")
     def new_page(self, sdk):
         """Open a new, empty tab (Playwright's browser.new_page). Returns a handle for the other methods.
-        Close it when done."""
+        It closes when the last handle to it is let go: when every script holding it has ended, or with
+        close()."""
         with self.cond:
             self.count += 1
             key = f"h{self.count}"
         return handle(self._tab(sdk, key))
 
+    @capability("browser", label="open a page in the browser")
+    def page(self, sdk, name: str):
+        """The tab called name, opened (empty) if it is not open. Any script reaches it by its name, so
+        one script can go somewhere and the next carry on there, and it stays open until close(). The
+        sites it was let go to stay allowed in it."""
+        name = str(name or "").strip()
+        if not name:
+            raise sdk.Failed("give the tab a name, e.g. page(\"shop\")", "invalid_argument")
+        return handle(self._tab(sdk, "n:" + name, name))
+
+    @capability("browser", label="list the pages in the browser")
+    def pages(self, sdk) -> list:
+        """The named tabs open now: [{name, url}] (Playwright's context.pages). page(name) reaches one."""
+        with self.cond:
+            return [{"name": t.name, "url": t.url} for t in self.tabs.values() if t.name and not t.closed]
+
     @capability("browser", label="go to an address in the browser")
-    def goto(self, sdk, tab, url: str) -> dict:
-        """Go to an address. Returns {url, title, notes, page}: where it ended, what the browser noticed on
-        the way (a dialog answered, a pop-up), and the page as snapshot() gives it. Every action returns that."""
+    def goto(self, sdk, tab, url: str) -> None:
+        """Go to an address, and wait for the page's load event."""
         url = _address(sdk, url)
         site = _site(url)
         with tab.lock:
@@ -135,19 +162,23 @@ class Browser(Plugin):
             got = self._cmd(sdk, "Page.navigate", tab.session, url=url)
             if got.get("errorText"):
                 raise sdk.Failed(f"could not open {url}: {got['errorText']}", "unreachable", retryable=True)
-            self._settle(tab, 20)
-            return self._result(sdk, tab)
+            self._load(sdk, tab)
 
     @capability("browser", label="look at a page in the browser")
     def snapshot(self, sdk, tab) -> dict:
-        """What is on the page: {title, url, items, more, text, scroll}. items are the elements one could
-        click or type into, those in view first: {ref, role, name, value?, checked?, options?, to?,
-        sensitive?, disabled?, inView}. A ref ("e12") names the element in click, type and select."""
+        """What is on the page: {title, url, items, more, text, scroll, notes}. items are the elements one
+        could click or type into, those in view first: {ref, role, name, value?, checked?, options?, to?,
+        sensitive?, disabled?, inView}. A ref ("e12") names the element in click, fill, press and
+        select_option. notes are what happened since the last snapshot: a dialog the browser answered, a
+        pop-up it opened in this tab instead, a crash."""
         with tab.lock:
-            return self._snapshot(sdk, tab)
+            snap = self._snapshot(sdk, tab)
+        with self.cond:
+            snap["notes"], tab.notes = tab.notes, []
+        return snap
 
     @capability("browser", label="click in the browser")
-    def click(self, sdk, tab, selector: str) -> dict:
+    def click(self, sdk, tab, selector: str) -> None:
         """Click an element, given by its ref from snapshot() ("e12"). It is scrolled into view first."""
         with tab.lock:
             ref = self._target(sdk, tab, selector)
@@ -160,11 +191,9 @@ class Browser(Plugin):
             for kind in ("mouseMoved", "mousePressed", "mouseReleased"):
                 self._cmd(sdk, "Input.dispatchMouseEvent", tab.session, type=kind, x=point["x"], y=point["y"],
                           button="none" if kind == "mouseMoved" else "left", clickCount=0 if kind == "mouseMoved" else 1)
-            self._settle(tab, 10)
-            return self._result(sdk, tab)
 
     @capability("browser", label="type in the browser")
-    def fill(self, sdk, tab, selector: str, value: str) -> dict:
+    def fill(self, sdk, tab, selector: str, value: str) -> None:
         """Fill a field, given by its ref, replacing what is in it. "" empties it. To send it after,
         press(tab, selector, "Enter")."""
         text = str(value or "")
@@ -179,11 +208,9 @@ class Browser(Plugin):
                 self._cmd(sdk, "Input.insertText", tab.session, text=text)
             else:
                 self._key(sdk, tab, "delete")
-            self._settle(tab, 10)
-            return self._result(sdk, tab)
 
     @capability("browser", label="press a key in the browser")
-    def press(self, sdk, tab, selector: str, key: str) -> dict:
+    def press(self, sdk, tab, selector: str, key: str) -> None:
         """Focus an element, given by its ref, and press a key: Enter, Tab, Escape, Backspace, Delete,
         Space, an arrow, PageUp, PageDown, Home or End. selector "" presses it where the focus is
         (Playwright's keyboard.press)."""
@@ -196,11 +223,9 @@ class Browser(Plugin):
                 if self._eval(sdk, tab, FOCUS_ONLY, ref).get("error"):
                     raise sdk.Failed(f"{ref} is gone now. Look at the page again", "not_found")
             self._key(sdk, tab, name)
-            self._settle(tab, 10)
-            return self._result(sdk, tab)
 
     @capability("browser", label="choose from a list in the browser")
-    def select_option(self, sdk, tab, selector: str, value: str) -> dict:
+    def select_option(self, sdk, tab, selector: str, value: str) -> None:
         """Choose an option of a drop-down list, given by its ref, by the option's value or its text (or a
         part of the text)."""
         with tab.lock:
@@ -209,26 +234,43 @@ class Browser(Plugin):
             if got.get("error"):
                 more = f". Its options: {', '.join(got['options'])}" if got.get("options") else ""
                 raise sdk.Failed(f"{self._named(tab, ref)}: {got['error']}{more}", "invalid_argument")
-            self._settle(tab, 10)
-            return self._result(sdk, tab)
 
     @capability("browser", label="scroll in the browser")
-    def mouse_wheel(self, sdk, tab, delta_x: float, delta_y: float) -> dict:
+    def mouse_wheel(self, sdk, tab, delta_x: float, delta_y: float) -> None:
         """Turn the mouse wheel over the middle of the page (Playwright's page.mouse.wheel): delta_y 700
         scrolls down by most of a screen, -700 up."""
         with tab.lock:
             self._cmd(sdk, "Input.dispatchMouseEvent", tab.session, type="mouseWheel", x=640, y=450,
                       deltaX=float(delta_x or 0), deltaY=float(delta_y or 0))
-            self._settle(tab, 5)
-            return self._result(sdk, tab)
 
     @capability("browser", label="go back in the browser")
-    def go_back(self, sdk, tab) -> dict:
-        """Go back one page."""
+    def go_back(self, sdk, tab) -> None:
+        """Go back one page, and wait for its load event. Nothing happens when there is no page to go back to."""
         with tab.lock:
-            self._eval(sdk, tab, "() => history.back()")
-            self._settle(tab, 20)
-            return self._result(sdk, tab)
+            history = self._cmd(sdk, "Page.getNavigationHistory", tab.session)
+            at = history.get("currentIndex", 0)
+            if at < 1:
+                return
+            with self.cond:
+                before = tab.navigations
+            self._cmd(sdk, "Page.navigateToHistoryEntry", tab.session, entryId=history["entries"][at - 1]["id"])
+            with self.cond:
+                self.cond.wait_for(lambda: tab.navigations != before or tab.closed, LOAD_TIMEOUT)
+            self._load(sdk, tab)
+
+    @capability("browser", label="run a script in a page in the browser")
+    def evaluate(self, sdk, tab, expression: str, arg=None):
+        """Run JavaScript in the page and return its value (Playwright's page.evaluate): an expression
+        ("document.readyState"), or a function, called with arg ("(n) => n * 2"). A promise is awaited.
+        The value comes back as JSON: an element or a window does not."""
+        call = f"(() => {{ const f = ({expression}); return typeof f === 'function' ? f({json.dumps(arg)}) : f; }})()"
+        with tab.lock:
+            got = self._cmd(sdk, "Runtime.evaluate", tab.session, expression=call, returnByValue=True, awaitPromise=True)
+        problem = got.get("exceptionDetails")
+        if problem:
+            text = (problem.get("exception") or {}).get("description") or problem.get("text") or "an error"
+            raise sdk.Failed(f"the page's script failed: {str(text)[:300]}", "bad_response")
+        return (got.get("result") or {}).get("value")
 
     @capability("browser", label="read a page in the browser")
     def inner_text(self, sdk, tab, selector: str = "body") -> str:
@@ -264,7 +306,7 @@ class Browser(Plugin):
 
     @capability("browser", label="close a tab in the browser")
     def close(self, sdk, tab) -> bool:
-        """Close a tab opened with new_page()."""
+        """Close a tab, from new_page() or page(name)."""
         with self.cond:
             self.tabs.pop(tab.key, None)
             tab.closed = True
@@ -353,7 +395,7 @@ class Browser(Plugin):
             time.sleep(0.1)
         raise sdk.Failed("the browser did not start listening within 20 s", "timeout", retryable=True)
 
-    def _tab(self, sdk, key) -> Tab:
+    def _tab(self, sdk, key, name="") -> Tab:
         """The tab of this key, opened if it is not."""
         self._ensure(sdk)
         with self.cond:
@@ -361,7 +403,7 @@ class Browser(Plugin):
             if tab is not None and not tab.closed:
                 return tab
         target = self._cmd(sdk, "Target.createTarget", url="about:blank")["targetId"]
-        tab = Tab(key)
+        tab = Tab(key, name, self.orphans)
         tab.target = target
         with self.cond:
             self.by_target[target] = tab
@@ -417,6 +459,10 @@ class Browser(Plugin):
 
     def _cmd(self, sdk, method, session=None, timeout=15, **params) -> dict:
         """Send a command and wait for its reply."""
+        while self.orphans:                            # tabs nobody holds any more
+            gone = self.orphans.pop()
+            if not gone.closed:
+                self.close(sdk, gone)
         slot = [Event(), None]
         with self.cond:
             if not self.ws:
@@ -497,9 +543,8 @@ class Browser(Plugin):
         if kind in ("page", "iframe"):
             if kind == "page":
                 self._post(sdk, "Page.enable", child)
-            self._post(sdk, "Network.enable", child)
             if self.agent:
-                self._post(sdk, "Network.setUserAgentOverride", child, userAgent=self.agent)
+                self._post(sdk, "Emulation.setUserAgentOverride", child, userAgent=self.agent)
             self._post(sdk, "Target.setAutoAttach", child, autoAttach=True, waitForDebuggerOnStart=True, flatten=True)
         self._post(sdk, "Runtime.runIfWaitingForDebugger", child)
 
@@ -524,55 +569,56 @@ class Browser(Plugin):
         with self.cond:
             tab = self.by_session.get(session)
         if tab is not None and kind != "beforeunload":
-            self._note(tab, f'The page showed a {kind}: "{text}". The browser '
+            self._note(tab, f'The page showed {"an" if kind == "alert" else "a"} {kind}: "{text}". The browser '
                             + ("answered OK." if accept else "dismissed it, as it asks for text."))
 
     def _watch(self, session, method, p):
-        """Loading and network events: what tells a page is still busy."""
+        """Loading events: what tells a page is still loading, and where it went."""
         with self.cond:
             tab = self.by_session.get(session)
-            if tab is None:
+            if tab is None or session != tab.session:
                 return
-            now = time.monotonic()
-            if method == "Network.requestWillBeSent":
-                tab.inflight[p.get("requestId")] = now
-                if len(tab.inflight) > 500:
-                    tab.inflight = {k: t for k, t in tab.inflight.items() if now - t < 60}
-            elif method in ("Network.loadingFinished", "Network.loadingFailed"):
-                tab.inflight.pop(p.get("requestId"), None)
-            elif method == "Page.frameStartedLoading" and session == tab.session:
+            if method == "Page.frameStartedLoading":
                 tab.loading.add(p.get("frameId"))
-            elif method == "Page.frameStoppedLoading" and session == tab.session:
+            elif method == "Page.frameStoppedLoading":
                 tab.loading.discard(p.get("frameId"))
-            elif method == "Page.frameNavigated" and session == tab.session and not p.get("frame", {}).get("parentId"):
+            elif method == "Page.frameNavigated" and not p.get("frame", {}).get("parentId"):
                 tab.url = p["frame"].get("url", tab.url)
-            elif method == "Inspector.targetCrashed" and session == tab.session:
-                tab.notes.append("The page crashed.")
+                tab.navigations += 1
+            elif method == "Page.navigatedWithinDocument":
+                tab.url = p.get("url", tab.url)
+                tab.navigations += 1
+            elif method == "Inspector.targetCrashed":
+                self._note(tab, "The page crashed.")
                 tab.loading.clear()
             else:
                 return
-            tab.activity = now
             self.cond.notify_all()
 
     # --- acting on a page ---------------------------------------------------------------------
 
     def _note(self, tab, text):
-        """Something that happened on a tab, for the next action's result."""
+        """Something that happened on a tab, for the next snapshot."""
         with self.cond:
-            tab.notes.append(text)
+            tab.notes = (tab.notes + [text])[-MOST_NOTES:]
 
-    def _settle(self, tab, budget):
-        """Wait until the page is quiet (nothing loading, no request begun for QUIET seconds), for at
-        most budget seconds."""
-        end = time.monotonic() + budget
-        with self.cond:
-            tab.activity = max(tab.activity, time.monotonic())
-            while True:
-                now = time.monotonic()
-                busy = tab.loading or any(now - t < LONG_REQUEST for t in tab.inflight.values())
-                if tab.closed or now >= end or (not busy and now - tab.activity >= QUIET):
-                    return
-                self.cond.wait(0.1)
+    def _load(self, sdk, tab):
+        """Wait for the page's load event: no frame loading, and its document complete."""
+        end = time.monotonic() + LOAD_TIMEOUT
+        while time.monotonic() < end and not tab.closed:
+            with self.cond:
+                loading = bool(tab.loading)
+            if not loading:
+                try:
+                    state = self._cmd(sdk, "Runtime.evaluate", tab.session, expression="document.readyState",
+                                      returnByValue=True)
+                    if (state.get("result") or {}).get("value") == "complete":
+                        return
+                except sdk.Failed:
+                    pass                                 # the document changed under it
+            time.sleep(0.05)
+        if not tab.closed:
+            raise sdk.Failed(f"the page did not finish loading within {LOAD_TIMEOUT} s", "timeout", retryable=True)
 
     def _key(self, sdk, tab, name):
         key, vk, text = KEYS[name]
@@ -591,8 +637,9 @@ class Browser(Plugin):
             problem = got.get("exceptionDetails")
             if not problem:
                 return (got.get("result") or {}).get("value")
-            if attempt == 1:
-                self._settle(tab, 5)
+            if attempt == 1:                             # the page changed under it: wait for the new one
+                with self.cond:
+                    self.cond.wait_for(lambda: not tab.loading or tab.closed, 5)
         text = (problem.get("exception") or {}).get("description") or problem.get("text") or "an error"
         raise sdk.Failed(f"the page's script failed: {str(text)[:300]}", "bad_response")
 
@@ -619,12 +666,6 @@ class Browser(Plugin):
         if ref not in tab.elements:
             raise sdk.Failed(f"the page has no {ref} now. Look at the page again", "not_found")
         return ref
-
-    def _result(self, sdk, tab) -> dict:
-        snap = self._snapshot(sdk, tab)
-        with self.cond:
-            notes, tab.notes = tab.notes, []
-        return {"url": snap.get("url"), "title": snap.get("title"), "notes": notes, "page": snap}
 
 def _site(url) -> str:
     """The site an address is asked about: its host, or on this computer its host and port, since each

@@ -89,7 +89,7 @@ _lock = threading.Lock()
 def load(package: str, root: str | Path, files: dict[str, str], entry: str) -> ModuleType:
     """Register package 'package' over 'files' (relative path -> sha256) under
     'root' and import 'entry'. Returns the entry module."""
-    if not package.startswith(PREFIX) or "." in package:
+    if not (package.startswith(PREFIX) or package == "scripts") or "." in package:      # scripts: a script's own process
         raise ValueError(f"package name must look like '{PREFIX}name', got {package!r}")
     with _lock:
         if _finder not in sys.meta_path:

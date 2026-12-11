@@ -110,12 +110,10 @@ FOCUS = r"""
   el.focus();
   if (el.isContentEditable) getSelection().selectAllChildren(el);
   else if (typeof el.select === 'function' && el.tagName !== 'SELECT') el.select();
-  const t = (el.type || '').toLowerCase(), ac = (el.getAttribute('autocomplete') || '').toLowerCase();
-  const n = ((el.name || '') + ' ' + (el.id || '')).toLowerCase();
+  const t = (el.type || '').toLowerCase();
   const typable = el.isContentEditable || el.tagName === 'TEXTAREA' ||
     (el.tagName === 'INPUT' && !['checkbox', 'radio', 'submit', 'button', 'reset', 'image', 'file'].includes(t));
-  return {focused: document.activeElement === el || el.contains(document.activeElement), typable,
-          sensitive: t === 'password' || /cc-|one-time-code|password/.test(ac) || /card.?num|cvv|cvc|security.?code|\bssn\b|\botp\b/.test(n)};
+  return {focused: document.activeElement === el || el.contains(document.activeElement), typable};
 }
 """
 

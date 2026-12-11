@@ -127,7 +127,7 @@ TIDY = {"main.py": '"""Tidy, with help."""\nfrom .words import shout\nfrom .more
 def test_a_folder_script_runs_with_its_helpers_and_a_bad_helper_is_refused(d):
     folder = folder_script("tidy", TIDY)
     sm = manifest.read_script(folder)
-    assert (sm.entry, list(sm.files)) == ("main.py", ["main.py", "words.py", "more/deep.py"])
+    assert (sm.entry, list(sm.files)) == ("tidy/main.py", ["tidy/main.py", "tidy/words.py", "tidy/more/deep.py"])
     for how in ("tidy", "tidy/main.py"):
         assert value(d, how, word="yo") == "YO!", how
     (folder / "words.py").write_text(TIDY["words.py"].replace("upper", "lower"))
@@ -138,6 +138,33 @@ def test_a_folder_script_runs_with_its_helpers_and_a_bad_helper_is_refused(d):
         call(d, "scripts.run", "tidy")
     assert err.value.code == "invalid" and "words.py:1" in str(err.value)
     assert not script_boxes(d)
+
+
+def test_a_script_imports_the_scripts_beside_it_and_their_edits_count(d):
+    scripts = paths.WORKSPACE.path / "scripts"
+    folder_script("shop", {"main.py": "from scripts.find import pick\nfrom .cart import add\n\n"
+                                      "def main(sdk):\n    return add(pick(sdk, 'mug')), sdk.paths.get('self')\n",
+                           "cart.py": "def add(item):\n    return item + ' added'\n"})
+    (scripts / "find.py").write_text("import scripts.util\n\ndef pick(sdk, item):\n    return scripts.util.shout(item)\n")
+    (scripts / "util.py").write_text("def shout(word):\n    return word.upper()\n")
+    sm = manifest.read_script(scripts / "shop")
+    assert list(sm.files) == ["shop/main.py", "find.py", "shop/cart.py", "util.py"]
+    assert value(d, "shop") == ["MUG added", str(scripts / "shop")]          # its own folder is still 'self'
+    (scripts / "util.py").write_text("def shout(word):\n    return word.title()\n")
+    assert manifest.read_script(scripts / "shop").digest != sm.digest        # an imported script's edit changes the hash
+    assert value(d, "shop")[0] == "Mug added"
+    (scripts / "later.py").write_text("from scripts.shop import main as shop\n\ndef main(sdk):\n    return shop.main(sdk)[0]\n")
+    assert value(d, "later.py") == "Mug added"                              # a folder script's main.py, by its folder
+    (scripts / "typo.py").write_text("\nfrom scripts.fnd import pick\n\ndef main(sdk):\n    return 1\n")
+    with pytest.raises(Failed, match=r"typo.py:2: 'from scripts.fnd import pick' names no script"):
+        call(d, "scripts.run", "typo.py")
+    (scripts / "util.py").write_text("import os\n\ndef shout(word):\n    return os.getcwd()\n")
+    with pytest.raises(Failed) as err:                                       # and it is validated as the script's own
+        call(d, "scripts.run", "shop")
+    assert err.value.code == "invalid" and "util.py:1" in str(err.value)
+    (scripts / "lone.py").write_text("from .util import shout\n\ndef main(sdk):\n    return 1\n")
+    with pytest.raises(Failed, match="single-file script"):                 # a file script names them: from scripts.util
+        call(d, "scripts.run", "lone.py")
 
 
 def test_list_names_every_script_and_what_is_wrong_with_it(d):

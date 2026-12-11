@@ -331,7 +331,11 @@ def test_a_write_tells_every_device_a_read_never_echoes_and_a_call_sent_again_is
         for device, count in zip((phone, desk), counts):
             device.sees(lambda e: [e for _, e in device.events].count(used) > count)
 
-    write("https://a.example")                               # whatever loading the plugins told has been told
+    write("https://a.example")
+    seen = -1
+    while seen != len(phone.events):                         # whatever loading the plugins told has been told: a
+        seen = len(phone.events)                             # second with nothing new (under load it comes late)
+        time.sleep(1)
     before = list(phone.events)
     for _ in range(3):                                                                    # reads: no news
         assert ask(f"{base}/api/call", {"plugin": "pagey", "method": "hello", "args": {"name": "Ann"}})[0] == 200

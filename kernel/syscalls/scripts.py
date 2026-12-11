@@ -78,7 +78,7 @@ class Scripts:
         for each .py file and each folder in the scripts folders, the workspace's
         first. 'functions' are the entries it offers, 'doc' is the first line of
         its docstring, and 'error' says why it can't be run ("" when it can); a
-        folder script also lists its 'files' (main.py first)."""
+        folder script also lists its 'files', from the scripts folder (<name>/main.py first)."""
         out = []
         for tree, folder in zip(paths.TREES, paths.dirs("scripts")):
             if not folder.is_dir():

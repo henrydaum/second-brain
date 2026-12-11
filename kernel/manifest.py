@@ -126,8 +126,9 @@ class Manifest:
 class ScriptManifest:
     """A script: a .py file with a module-level entry function, main(sdk, **kwargs),
     or a folder holding main.py and the helper files it imports (from .helper
-    import x), as a plugin folder holds plugin.py. It may declare its own limits
-    at module level: timeout = 300, memory_mb = 512."""
+    import x), as a plugin folder holds plugin.py. It may import the scripts
+    beside it too (from scripts.find import main), checked as its own files are.
+    It may declare its own limits at module level: timeout = 300, memory_mb = 512."""
     path: Path                            # the file, or the folder
     name: str                             # the file's stem, or the folder's name
     root: Path
@@ -243,7 +244,7 @@ def read_script(path: str | Path) -> ScriptManifest:
     timeout, memory_mb = _limits(path, *_declarations(path, tree, ("timeout", "memory_mb")), 60.0)
     grants = set().union(*(_grants(root / rel, t) for rel, t in trees.items()))
     files = {rel: _sha(root / rel) for rel in trees}
-    return ScriptManifest(path=root if folder else path, name=root.name if folder else path.stem, root=root,
+    return ScriptManifest(path=path.parent if folder else path, name=path.parent.name if folder else path.stem, root=root,
                           entry=entry, files=files, grants=tuple(sorted(grants)), functions=functions,
                           digest=_digest(files), doc=ast.get_docstring(tree) or "", timeout=float(timeout),
                           memory_mb=memory_mb)
@@ -258,6 +259,8 @@ def _collect(path: Path, kind: str = "plugin") -> tuple[Path, str, bool, dict[st
     root, entry = (path, entry) if folder else (path.parent, path.name)
     if folder and not (path / entry).is_file():
         raise ManifestError(f"{path}: a folder {kind} needs an entry file named {entry}")
+    if folder and kind == "script":       # a script's files are read from the scripts folder, so it reaches the scripts beside it
+        root, entry = path.parent, f"{path.name}/{entry}"
     layout = (f"make it a folder with {ENTRY} and its helpers" if kind == "plugin"
               else f"make it a folder: scripts/<name>/{SCRIPT_ENTRY} + helpers")
     trees: dict[str, ast.Module] = {}
@@ -271,8 +274,22 @@ def _collect(path: Path, kind: str = "plugin") -> tuple[Path, str, bool, dict[st
             raise ManifestError(f"{path}: the files may not be symlinks or lie outside the plugin's (or script's) folder")
         trees[rel] = tree = _parse(path)
         for node in ast.walk(tree):
+            # from scripts.x import y, or import scripts.x: the script x beside it, read as from .x import y in the scripts folder
+            if isinstance(node, ast.ImportFrom) and not node.level and (node.module or "").split(".")[0] == "scripts":
+                imports = [ast.ImportFrom(node.module[8:] or None, node.names, 1, lineno=node.lineno)]
+            elif isinstance(node, ast.Import):
+                imports = [ast.ImportFrom(a.name[8:], [], 1, lineno=node.lineno) for a in node.names if a.name.startswith("scripts.")]
+            else:
+                imports = []
+            if imports and kind == "plugin":
+                raise ManifestError(f"{path}:{node.lineno}: a plugin cannot import scripts; run one with sdk.scripts.run")
+            for imp in imports:
+                try:
+                    todo += _resolve(root, "", imp)
+                except ManifestError:
+                    raise ManifestError(f"{path}:{node.lineno}: '{ast.unparse(node)}' names no script in {root}") from None
             if isinstance(node, ast.ImportFrom) and node.level:
-                if not folder:
+                if Path(rel).parent == Path(".") and (kind == "script" or not folder):
                     raise ManifestError(f"{path}:{node.lineno}: a single-file {kind} has no files beside it to import; "
                                         f"{layout}")
                 todo += _resolve(root, rel, node)
@@ -292,16 +309,16 @@ def _resolve(root: Path, rel: str, node: ast.ImportFrom) -> list[str]:
     target = base.joinpath(*parts) if parts else base
     module = _module_file(root, target)
     if parts:
-        if module is None:
+        if module is None and not (root / target).is_dir():             # a folder without __init__.py: from .tidy import main
             raise ManifestError(f"{at}: cannot find '{'.' * node.level}{node.module}' beside it")
-        found.append(module)
+        found += [module] if module else []
     elif (root / target / "__init__.py").is_file():
         found.append((target / "__init__.py").as_posix())
     for alias in node.names:                    # from .pkg import sub  -> pkg/sub.py, if it is a module
         sub = _module_file(root, target / alias.name)
         if sub:
             found.append(sub)
-        elif not parts and not (root / target / "__init__.py").is_file():
+        elif (not parts or module is None) and not (root / target / "__init__.py").is_file():
             raise ManifestError(f"{at}: cannot find '{'.' * node.level}{alias.name}' beside it")
     return found
 

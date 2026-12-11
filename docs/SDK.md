@@ -47,6 +47,17 @@ is the entry, and the other `.py` files in the folder are imported as
 script by its name: `sdk.scripts.run("count", path="notes.md")` (also
 `"count/"` or `"count/main.py"`).
 
+A script also imports the scripts beside it, as plain Python:
+`from scripts.browser import find` (or `import scripts.browser`) loads
+`scripts/browser.py` into the same process, and `from scripts.count.words
+import split` reaches a helper of a folder script. `from scripts.count import
+main` gives a folder script's `main.py`, so call it as `main.main(sdk)`. The kernel reads, hashes and
+validates every script it imports, as if it were the importer's own file, so
+an edit to one is picked up by every script that imports it. This is how scripts
+build on each other: write a small step once, as a function taking `sdk`, and
+import it wherever it is needed. A script reaches only the scripts in its own
+folder, and a plugin can't import scripts (it runs one with `sdk.scripts.run`).
+
 A run may take 60 seconds and 4096 MB of memory. A script that needs something
 else says so at module level, as plain numbers:
 
@@ -622,7 +633,7 @@ it is (a skill's checker, say). Only the scripts folders are listed. `entry`
 belongs to `run`, so a script can't take a keyword argument with that name. `list` names every script there
 is to run, files and folders alike: `functions` are its entries, `error` says
 why it can't be run (`""` when it can), and a folder script also has
-`files` (`main.py` first). A folder without `main.py` is listed with an
+`files`, every file it reads, from the scripts folder (`count/main.py` first). A folder without `main.py` is listed with an
 error. When the work that ran a script is cancelled (see Threads), its
 process is ended and `run` raises `sdk.Failed`, code `cancelled`.
 
@@ -1755,7 +1766,7 @@ every edit:
 | a format string whose fields reach internals (`'{0.__init__.__globals__}'.format(o)`)                                                                                | format the values themselves                                                                            |
 | changing a shared module (`json.dumps = ...`, through another name too, or its own data: `mimetypes.types_map[...] = ...`, `knownfiles.append(...)`)             | keep your own state                                                                                     |
 | `path.read_text()`, `.write_text()`, `.mkdir()`, `.unlink()` on anything but the SDK                                                                           | `sdk.fs.read`, `sdk.fs.write`, `sdk.fs.mkdir`, `sdk.fs.delete`                                  |
-| a single-file plugin or script importing a sibling file                                                                                                                | make it a folder: `plugins/<name>/plugin.py` or `scripts/<name>/main.py` + helpers                  |
+| a single-file plugin or script importing a sibling file                                                                                                                | make it a folder: `plugins/<name>/plugin.py` or `scripts/<name>/main.py` + helpers. A script may import another script: `from scripts.<name> import x` |
 | a symlinked plugin file                                                                                                                                                | a real file                                                                                             |
 
 Allowed, with a warning, but **not trusted** — loading the plugin, and calling

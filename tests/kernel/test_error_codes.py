@@ -20,7 +20,7 @@ def table() -> dict:
     """{code: (class, retry)} from SDK.md's table."""
     text = (ROOT / "docs" / "SDK.md").read_text(encoding="utf-8")
     section = text.split("### Error codes", 1)[1].split("\n#", 1)[0]
-    rows = re.findall(r"^\| `([a-z_]+)` \| (Failed|Denied) \| (yes|no|depends) \|", section, re.M)
+    rows = re.findall(r"^\| `([a-z_]+)` +\| (Failed|Denied) +\| (yes|no|depends) +\|", section, re.M)
     assert rows, "SDK.md has no error-code table"
     return {code: (cls, retry) for code, cls, retry in rows}
 

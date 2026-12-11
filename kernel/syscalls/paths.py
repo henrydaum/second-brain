@@ -21,7 +21,8 @@ class Paths:
         if name == "storage" and not (box is not None and box.manifest and box.manifest.storage):
             raise Failed(f"'{caller.name}' has no storage folder: declare storage = True in its class", "invalid_argument")
         known = {
-            **({"self": box.root, "storage": paths.STORAGE / caller.name} if box is not None else {}),     # a plugin's own folder (a single-file plugin: the one it is in)
+            # a plugin's or script's own folder (a single file's: the one it is in), as a folder script's root is the scripts folder
+            **({"self": (box.root / box.entry).parent, "storage": paths.STORAGE / caller.name} if box is not None else {}),
             "workspace": paths.WORKSPACE.path,
             "scripts": paths.WORKSPACE.path / "scripts",
             "plugins": paths.WORKSPACE.path / "plugins",

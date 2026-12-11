@@ -1,6 +1,7 @@
 """Template for a script. Copy this file to <workspace>/scripts/<name>.py — or, if it
 needs helper files, to <workspace>/scripts/<name>/main.py with the helpers beside it
-(import them with 'from .helper import thing').
+(import them with 'from .helper import thing'). It may import any script beside it
+too: 'from scripts.other import thing'.
 
 Run it with sdk.scripts.run("<name>.py", path="notes.md") (a folder script by its
 name: "<name>"): the keyword arguments go to main, and the answer is {"value": what main returns, "printed": what it printed}.

@@ -406,6 +406,12 @@ A script is a file with a module-level `def main(sdk, **kwargs)` (any
 function whose first parameter is `sdk` can be the entry), or a folder
 holding `main.py` with helper files beside it, read exactly as a plugin
 folder is (every file hashed and validated; `from .helper import x`).
+A script also imports the scripts beside it (`from scripts.find import main`,
+`import scripts.find`): `manifest.py` reads that as `from .find import main`
+from the scripts folder, so a script's files are listed from there
+(`tidy/main.py`), and in the script's process the loader's package is named
+`scripts`. An imported script is read, hashed and validated as the importer's
+own file. A plugin can't import scripts.
 `scripts.run` takes one by its name in the workspace's `scripts/` folder (the
 scripts folders are where `scripts.list` looks) or by a full path anywhere: a
 skill's checker runs where it is. Where it lives decides its trust, as for a

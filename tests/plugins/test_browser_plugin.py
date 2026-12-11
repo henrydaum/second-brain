@@ -1,10 +1,12 @@
 """The browser plugin (bundled/plugins/browser), in a real headless browser (skipped when none is installed).
 
 Plugin tests (see tests/README.md): the SDK drives a real page (an address asks once per site and tab,
-filling and a click reach it), and a file: address is refused.
+filling and a click reach it, and an action returns without waiting for what it leads to), a named tab
+is the same tab to every caller, and a file: address is refused.
 """
 import os
 import threading
+import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import MappingProxyType
@@ -82,17 +84,22 @@ def test_the_sdk_drives_a_real_page_and_an_address_asks_once_per_site(tmp_path, 
     visits = lambda: [t for t in asked if t.startswith("Let the browser go to")]
     try:
         WRITES.clear()
-        tab = browser("new_page")
-        page = browser("goto", tab, base)["page"]
+        tab = browser("page", "notes")
+        browser("goto", tab, base)
         assert visits() == [f"Let the browser go to 127.0.0.1:{site.server_address[1]}"]
-        browser("goto", tab, base + "more")                                    # the same site: no second question
-        assert len(visits()) == 1
+        browser("goto", browser("page", "notes"), base + "more")              # the same tab, the same site: asked once
+        assert len(visits()) == 1 and browser("pages") == [{"name": "notes", "url": base + "more"}]
 
-        page = browser("goto", tab, base)["page"]
-        page = browser("fill", tab, ref(page, "textbox"), "bought milk")["page"]
-        assert any(it.get("value") == "bought milk" for it in page["items"])
-        browser("click", tab, ref(page, "button"))
+        browser("goto", tab, base)
+        page = browser("snapshot", tab)
+        browser("fill", tab, ref(page, "textbox"), "bought milk")
+        assert any(it.get("value") == "bought milk" for it in browser("snapshot", tab)["items"])
+        browser("click", tab, ref(page, "button"))                             # returns at once: the post follows
+        end = time.monotonic() + 10
+        while not WRITES and time.monotonic() < end:
+            time.sleep(0.05)
         assert WRITES == ["/notes"]
+        assert browser("evaluate", tab, "(n) => n * 2", 21) == 42
         with pytest.raises(Exception, match="http and https"):
             browser("goto", tab, "file:///C:/Windows/win.ini")
     finally:

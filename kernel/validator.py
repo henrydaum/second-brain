@@ -324,6 +324,8 @@ class _Checker(ast.NodeVisitor):
 
     def visit_Import(self, node: ast.Import) -> None:
         for alias in node.names:
+            if alias.name.split(".")[0] == "scripts":
+                continue                             # a script beside a script, checked itself
             if self._module(node, alias.name) in ("pure", "api"):
                 if alias.asname:
                     self.aliases[alias.asname] = alias.name
@@ -332,8 +334,8 @@ class _Checker(ast.NodeVisitor):
                     self.aliases[top] = top
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
-        if node.level or not node.module:
-            return                                   # the plugin's own files, checked themselves
+        if node.level or not node.module or node.module.split(".")[0] == "scripts":
+            return                                   # the plugin's own files, or the scripts beside a script, checked themselves
         for alias in node.names:
             full = f"{node.module}.{alias.name}"
             if (node.module, alias.name) in PURE_NAMES:

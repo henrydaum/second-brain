@@ -289,10 +289,10 @@ def test_tasks_run_unattended_when_set(tmp_path, logfile, monkeypatch, locked):
     try:
         c = call(life, "conversations.create", "chat")
         call(life, "agent.say", c, "RUN please")
-        settle(life, lambda: call(life, "subagents.tasks", c) and
-               call(life, "subagents.tasks", c)[0]["state"] == "paused")
-        task = call(life, "subagents.tasks", c)[0]["task"]
-        [answer] = [n["body"] for n in call(life, "conversations.read", task) if n["kind"] == "ToolAnswered"]
+        answered = lambda: [n["body"] for t in call(life, "subagents.tasks", c)              # the task's tool was
+                            for n in call(life, "conversations.read", t["task"]) if n["kind"] == "ToolAnswered"]
+        settle(life, answered)                                                                # answered, whatever it reads as now
+        [answer] = answered()
         if locked:                                             # refused without a word to the person
             assert "unattended" in answer["error"] and life.asked == []
         else:                                                  # asked, as the main agent's turn would be
@@ -347,7 +347,8 @@ def test_after_tool_replaces_an_answer_and_adds_a_note(life):
 def test_turn_starting_adds_a_note_before_the_model_or_ends_the_turn_without_it(life):
     c = call(life, "conversations.create", "chat")
     call(life, "agent.say", c, "AUTO then you")
-    settle(life, lambda: "re: set up by the hook" in said(life, c))      # the model read the note, after the words
+    settle(life, lambda: "re: set up by the hook" in said(life, c)       # the model read the note, after the words,
+           and not call(life, "agent.status", c)["running"])               # and the turn ended before the next one
     call(life, "agent.say", c, "AUTO alone")
     settle(life, lambda: [n for n in call(life, "conversations.read", c) if n["kind"] == "TurnEnded"][1:])
     nodes = call(life, "conversations.read", c)

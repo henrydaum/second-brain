@@ -15,11 +15,25 @@ DevTools protocol through `sdk.net.websocket`. Nothing is installed and nothing 
 
 Plugins and scripts get the SDK, named as Playwright's Page so that an agent writing code knows it,
 with the tab first: `new_page`, `goto`, `snapshot`, `click`, `fill`, `press`, `select_option`,
-`mouse_wheel`, `go_back`, `inner_text`, `title`, `url`, `screenshot` and `close`. Where Playwright takes
-a selector, these take a ref from `snapshot` (`e12`, or Playwright's own form `aria-ref=e12`), and
-`inner_text` also takes `body`. Each action returns the page after it, where Playwright returns
-nothing, and `screenshot` returns the file's path, since bytes cannot cross to a plugin in its own
-process. Not there yet: `go_forward`, `reload`, `hover`, `check`, `evaluate` and the `wait_for` family.
+`mouse_wheel`, `go_back`, `evaluate`, `inner_text`, `title`, `url`, `screenshot` and `close`. Where
+Playwright takes a selector, these take a ref from `snapshot` (`e12`, or Playwright's own form
+`aria-ref=e12`), and `inner_text` also takes `body`. As in Playwright, `goto` and `go_back` wait for
+the page's load event and an action returns at once, with nothing: waiting for what it leads to is
+the script's (a wait is a few lines over `evaluate`, `url` or `snapshot`). `snapshot` also returns the
+notes of what happened since the last one (a dialog answered, a pop-up kept in the tab, a crash).
+`screenshot` returns the file's path, since bytes cannot cross to a plugin in its own process. Not
+there yet: `go_forward`, `reload`, `hover`, `check` and the `wait_for` family.
+
+**Tabs.** A tab from `new_page()` belongs to whoever holds its handle, and closes when the last
+holder lets go (a script that held it ends, or `close`). `page(name)` gives the tab of that name,
+opened if it is not: any script reaches it by name, so one script can go somewhere and the next carry
+on there, even in a later turn of the agent's. It stays open, with the sites it was let go to, until
+`close`. `pages()` lists the named tabs, as Playwright's `context.pages` lists a context's pages.
+
+Measured from inside a script on 2026-12-10: a key press about 2 ms, `evaluate` about 1 ms, `goto`
+to a small local page 80 ms. Scripts build on each other by importing (`from scripts.browser import
+find`), which costs nothing. A script may also hand its tab to another to run in its own process
+(`sdk.scripts.run("add_to_cart.py", tab=tab)`), at about 140 ms for that process.
 
 There are no agent tools. Three (`browse`, `browser_act`, `browser_read`) were taken out on
 2026-12-10 until the guard is done again: with nothing judging what a page sends, a tool would let

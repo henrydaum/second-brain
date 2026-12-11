@@ -165,7 +165,8 @@ class Box:
         raise NotImplementedError
 
     def _start_message(self) -> dict:
-        return {"k": "start", "mode": self.mode, "name": self.name, "package": self.package,
+        return {"k": "start", "mode": self.mode, "name": self.name,       # a script's files are the package 'scripts'
+                "package": "scripts" if self.mode == "script" else self.package,
                 "root": str(self.root), "files": self.files, "entry": self.entry,
                 "class_name": self.class_name, "methods": list(self.methods), "settings": self.settings,
                 "policies": [p.method for p in self.manifest.policies] if self.manifest else []}
