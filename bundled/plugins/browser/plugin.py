@@ -2,7 +2,7 @@
 
 The plugin starts the browser the person already has (or the one the browser_path setting names)
 with its own profile in the plugin's storage, and drives it over the DevTools protocol through
-sdk.net.websocket. One thread of the plugin (the pump) reads everything the browser says.
+sdk.net.websocket. The low_memory setting starts it in about half the memory, for a capped container. One thread of the plugin (the pump) reads everything the browser says.
 
 The SDK follows Playwright's Page: new_page, goto, go_back, go_forward, reload, click, hover, fill,
 press, select_option, set_input_files, mouse_wheel, mouse_click, evaluate, inner_text, title, url,
@@ -51,6 +51,13 @@ BROWSERS = {
 }
 FLAGS = ["--headless=new", "--no-first-run", "--no-default-browser-check",
          "--window-size=1280,900", "--password-store=basic", "--use-mock-keychain"]
+# The low_memory setting's flags. Measured on Windows 11 with Chrome, 2026-12-11 (private memory, 10 s after the
+# load): a blank page 350 MB to 195, a Wikipedia article 490 to 325, BBC News 1,270 MB in 39 processes to 475 in 10.
+# Most comes from one renderer for every site (no site isolation) and no GPU process.
+LOW_MEMORY = ["--renderer-process-limit=1", "--disable-site-isolation-trials",
+              "--disable-features=site-per-process,IsolateOrigins,Translate,OptimizationHints,MediaRouter",
+              "--disable-gpu", "--disable-extensions", "--disable-background-networking", "--disable-component-update",
+              "--disable-dev-shm-usage", "--js-flags=--max-old-space-size=256"]
 LOAD_TIMEOUT = 30       # seconds goto and go_back wait for the load event (Playwright's default)
 MOST_NOTES = 20         # what happened on a tab, kept until the next snapshot
 MAX_ELEMENTS = 250
@@ -100,6 +107,11 @@ class Browser(Plugin):
         "browser_path": {"type": "string", "format": "file", "default": "",
                          "description": "The Chrome, Edge, Chromium or Brave program to run. Leave empty to use the "
                                         "first one found in the usual places."},
+        "low_memory": {"type": "boolean", "default": False,
+                       "description": "Run the browser in about half the memory, for a computer or container with "
+                                      "little to spare. Sites then share one process, which weakens the wall "
+                                      "between them, and pages that need a graphics card (3D games, some maps) may "
+                                      "not work. Takes effect the next time the browser starts."},
     }
 
     def on_load(self, sdk):
@@ -446,7 +458,8 @@ class Browser(Plugin):
             # The same port every time, so the person's "always" for 127.0.0.1:<port> lasts. If something
             # else has it, the browser listens on [::1] instead, and says so: its own word is what is used.
             port = 40000 + int(hashlib.sha256(profile.encode()).hexdigest()[:8], 16) % 9000
-            started = sdk.proc.start([program, *FLAGS, f"--remote-debugging-port={port}", f"--user-data-dir={profile}",
+            flags = FLAGS + (LOW_MEMORY if self.settings.get("low_memory") else [])
+            started = sdk.proc.start([program, *flags, f"--remote-debugging-port={port}", f"--user-data-dir={profile}",
                                       "about:blank"], label="the headless browser")
             self.proc = started["id"]
             url = self._address_of(sdk)

@@ -14,6 +14,12 @@ The plugin starts the Chromium-family browser the person already has: Chrome, Ed
 Brave, found where each operating system puts it, or the program the setting `browser_path` names.
 It runs it headless, with a profile of its own in the plugin's storage folder, and drives it over the
 DevTools protocol through `sdk.net.websocket`. Nothing is installed and nothing is downloaded.
+The setting `low_memory` (off by default) starts it with flags that about halve its memory, for a
+computer or container with a cap: one renderer for every site, no GPU process. Measured on Windows
+11 with Chrome on 2026-12-11 (private memory): a blank page 350 MB to 195, a Wikipedia article 490
+to 325, BBC News 1,270 MB to 475. The cost is a weaker wall between sites, and pages that need a
+graphics card. The kernel's memory ceiling for a process box never applies to the browser: the
+plugin runs inline, and the browser is a program the kernel starts.
 
 Plugins and scripts get the SDK, named as Playwright's Page so that an agent writing code knows it,
 with the tab first: `new_page`, `goto`, `snapshot`, `click`, `fill`, `press`, `select_option`,
