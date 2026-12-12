@@ -15,6 +15,13 @@ uninstall); every run's task carries the job's id as meta "job", and the newest 
 at once (run_now: a one-time job run so has had its run) and removes them. Times are the computer's local time;
 when.py reads schedules. Each run's task is told which job it is and whether the person started it by hand.
 
+A job may run a script instead of a brief: the script's main(sdk), from the workspace's scripts folder, with no
+model and no task. It runs on a thread of its own (a script may take minutes; the tick must not wait), unattended
+the same way. Its runs are kept in the table timekeeper_runs (the newest RUNS a job), since no conversation is
+made: when it started and ended, what it returned (or printed) and the error, if any. With notify on, each run
+ends with a notice marked to push: what it returned, or why it failed. A run still going when the job falls due
+again makes the new run wait, tick by tick, until it ends.
+
 A job's next run is worked out and stored before its task starts, so a start that fails is not retried
 every tick. Runs missed while Second Brain was closed are not replayed: a job that fell due runs once,
 then keeps to its schedule.
@@ -32,16 +39,22 @@ from .when import ScheduleError, describe, first_run, next_run, parse
 TICK = 30                                        # seconds between checks for due jobs
 SHOWN_CHARS = 100                                # how much of a brief, or of a run's last words, schedules() shows
 TITLE_CHARS = 40                                 # an automatic title: the prompt's first words, at most this long
-RUNS = 10                                        # a job's latest runs jobs_list gives
+RUNS = 10                                        # a job's latest runs jobs_list gives (and a script job's runs kept)
+SAID_CHARS = 2000                                # how much of what a script run returned is kept
+NOTICE_CHARS = 500                               # how much of it a script run's notice carries
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS timekeeper_jobs (
     id INTEGER PRIMARY KEY, title TEXT NOT NULL, prompt TEXT NOT NULL, schedule TEXT NOT NULL,
     rule TEXT NOT NULL, next_run REAL, enabled INTEGER NOT NULL DEFAULT 1,
-    last_run REAL, created REAL NOT NULL, notify INTEGER NOT NULL DEFAULT 1)
+    last_run REAL, created REAL NOT NULL, notify INTEGER NOT NULL DEFAULT 1, script TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS timekeeper_runs (
+    id INTEGER PRIMARY KEY, job INTEGER NOT NULL, started REAL NOT NULL, ended REAL,
+    said TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '')
 """
-DROP = "DROP TABLE IF EXISTS timekeeper_jobs"
-COLUMNS = "id, title, prompt, schedule, rule, next_run, enabled, last_run, created, notify"
+DROP = "DROP TABLE IF EXISTS timekeeper_jobs; DROP TABLE IF EXISTS timekeeper_runs"
+COLUMNS = "id, title, prompt, schedule, rule, next_run, enabled, last_run, created, notify, script"
+CUT_SHORT = "interrupted: Second Brain closed during the run"
 
 
 class Timekeeper(Plugin):
@@ -58,13 +71,17 @@ class Timekeeper(Plugin):
     def on_load(self, sdk):
         self._lock = Lock()                      # title checks and inserts as one step
         self._ticking = Lock()                   # one tick at a time, the timer's or anyone's
+        self._running = set()                    # script jobs whose run is going, by id: one run of each at a time
+        sdk.db.write("UPDATE timekeeper_runs SET ended = ?, error = ? WHERE ended IS NULL",
+                     params=[time.time(), CUT_SHORT])  # runs the last close cut short
         sdk.timers.every(TICK, "_tick")
 
     # --- the tools --------------------------------------------------------------------------------
 
     @capability("timekeeper", kind="tool", label="schedule a task")
-    def schedule(self, sdk, prompt: str, when: str, title: str = "", notify: bool = True) -> str:
-        """Schedule a task to start by itself later, once or again and again, without the person there.
+    def schedule(self, sdk, prompt: str = "", when: str = "", title: str = "", notify: bool = True,
+                 script: str = "") -> str:
+        """Schedule a task, or a script, to run by itself later, once or again and again, without the person there.
 
         Use it when the person asks for something at a later time or on a schedule: "every morning,
         summarize my inbox", "remind me at 17:00 to call Ann", "check the build every 2 hours". Turn
@@ -79,6 +96,10 @@ class Timekeeper(Plugin):
         it asks. It does the work for real. A reminder, or work that needs no approval, needs no trial.
         Times are the computer's local time.
 
+        Or give a script instead of a prompt, when code does the whole job the same way each time: its
+        main(sdk) runs with no model, and what it returns, or its error, is the notification. Try it by
+        hand first (scripts.run).
+
         Args:
             prompt: The brief, complete in itself: say exactly what to do, where, and what to report,
                 briefly, leading with what matters. E.g. "Read notes/todo.md and list what is due this
@@ -86,23 +107,31 @@ class Timekeeper(Plugin):
             when: The schedule in plain words: "every 30m", "every 2h", "every day at 08:00",
                 "every weekday at 09:00", "every monday at 09:00", "at 2026-11-24 09:00" (once) or
                 "at 17:30" (once, the next time it is 17:30). At least 5 minutes apart.
-            title: A short name for the job; "" takes the prompt's first words. Titles are unique.
+            title: A short name for the job; "" takes the prompt's first words, or the script's name.
+                Titles are unique.
             notify: False for a job the person does not want to hear from each time (filing their email
                 every hour, tidying a folder): its runs report nowhere, with no notification. Only when they
                 say so; they can switch it on the schedules list.
+            script: Instead of a prompt, a script in the workspace's scripts folder ("label_email.py").
 
         Returns:
             What was scheduled and when it first runs.
         """
-        prompt = str(prompt or "").strip()
-        if not prompt:
-            raise sdk.Failed("the prompt is empty: say what the run should do", "invalid_argument")
+        prompt, script = str(prompt or "").strip(), str(script or "").strip()
+        if prompt and script:
+            raise sdk.Failed("give a prompt or a script, not both: a job runs one of them", "invalid_argument")
+        if script:
+            script = self._script(sdk, script)
+        elif not prompt:
+            raise sdk.Failed("the prompt is empty: say what the run should do, or give a script", "invalid_argument")
+        if not str(when or "").strip():
+            raise sdk.Failed("say when it runs, e.g. \"every day at 08:00\"", "invalid_argument")
         now = time.time()
         try:
             rule = parse(when, datetime.datetime.fromtimestamp(now))
         except ScheduleError as exc:
             raise sdk.Failed(str(exc), "invalid_argument") from None
-        title = " ".join(str(title or "").split()) or first_words(prompt)
+        title = " ".join(str(title or "").split()) or (script_title(script) if script else first_words(prompt))
         first = first_run(rule, now)
         with self._lock:
             taken = sdk.db.query("SELECT id FROM timekeeper_jobs WHERE lower(title) = lower(?)", params=[title], max_rows=1)
@@ -110,8 +139,13 @@ class Timekeeper(Plugin):
                 raise sdk.Failed(f"a job called {title!r} already exists; give this one another title, "
                                  f"or unschedule that one first", "invalid_argument")
             sdk.db.write("INSERT INTO timekeeper_jobs (title, prompt, schedule, rule, next_run, enabled, created, "
-                         "notify) VALUES (?, ?, ?, ?, ?, 1, ?, ?)",
-                         params=[title, prompt, describe(rule), json.dumps(rule), first, now, 1 if notify else 0])
+                         "notify, script) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)",
+                         params=[title, prompt, describe(rule), json.dumps(rule), first, now, 1 if notify else 0, script])
+        if script:
+            told = ("what it returns comes to the person as a notification" if notify else
+                    "it runs silently: no notification")
+            return (f"Scheduled {title!r}: {describe(rule)}, first run {local(first, now)}. Each run runs the script "
+                    f"{script} with no model; {told}. Anything that needs approval is refused during a run.")
         told = ("its report is shown to the person there, with a notification" if notify else
                 "it runs silently: no report, no notification")
         return (f"Scheduled {title!r}: {describe(rule)}, first run {local(first, now)}. Each run is a fresh task "
@@ -125,9 +159,9 @@ class Timekeeper(Plugin):
         scheduled.
 
         Returns:
-            One entry per job, oldest first: "1. <title> - <schedule>", then what it does, its next
-            run (local time) and its last run's task: its state and last words. One-time jobs that have
-            run are listed as done until unscheduled.
+            One entry per job, oldest first: "1. <title> - <schedule>", then what it does (its brief, or
+            the script it runs), its next run (local time) and its last run: its state and last words (a
+            script's: what it returned). One-time jobs that have run are listed as done until unscheduled.
         """
         jobs = self.jobs_list(sdk)
         if not jobs:
@@ -135,7 +169,8 @@ class Timekeeper(Plugin):
         out = []
         for job in jobs:
             out.append(f"{job['number']}. {job['title']} - {job['schedule']}" + ("" if job["notify"] else " (silent)"))
-            out.append(f"   does: {cut(job['prompt'], SHOWN_CHARS)}")
+            out.append(f"   does: runs the script {job['script']}" if job["script"] else
+                       f"   does: {cut(job['prompt'], SHOWN_CHARS)}")
             out.append(f"   next: {job['next_text']}" if job["next_text"] else "   done: a one-time job that has run")
             if not job["last_text"]:
                 out.append("   last: not run yet")
@@ -146,7 +181,7 @@ class Timekeeper(Plugin):
 
     @capability("timekeeper", kind="tool", label="change a scheduled job")
     def reschedule(self, sdk, title_or_number: str, when: str = "", prompt: str = "", title: str = "",
-                   notify: bool | None = None) -> str:
+                   notify: bool | None = None, script: str = "") -> str:
         """Change a scheduled job: its schedule, what it does, its name, or whether it notifies. What you leave ""
         (or notify null) stays as it is.
 
@@ -157,14 +192,15 @@ class Timekeeper(Plugin):
             prompt: Its new brief, complete in itself.
             title: Its new name; titles are unique.
             notify: True to report each run with a notification, False to run silently.
+            script: A script to run instead of the brief.
 
         Returns:
             The job as it now stands and when it next runs.
         """
         job = self._find(sdk, title_or_number)
-        if not any(str(x or "").strip() for x in (when, prompt, title)) and notify is None:
-            raise sdk.Failed("say what to change: when, prompt, title or notify", "invalid_argument")
-        got = self.edit(sdk, job["id"], title, prompt, when, notify)
+        if not any(str(x or "").strip() for x in (when, prompt, title, script)) and notify is None:
+            raise sdk.Failed("say what to change: when, prompt, script, title or notify", "invalid_argument")
+        got = self.edit(sdk, job["id"], title, prompt, when, notify, script)
         return f"Changed {got['title']!r}: {got['schedule']}" + ("" if got["notify"] else ", silent") + ", " + (
             f"next run {got['next_text']}." if got["next_text"] else "not running (paused, or a one-time job that has run).")
 
@@ -180,7 +216,7 @@ class Timekeeper(Plugin):
             Which job was removed.
         """
         job = self._find(sdk, title_or_number)
-        sdk.db.write("DELETE FROM timekeeper_jobs WHERE id = ?", params=[job["id"]])
+        self._delete(sdk, job["id"])
         return f"Unscheduled {job['title']!r} ({job['schedule']})."
 
     # --- for pages and the person's command -----------------------------------------------------
@@ -190,48 +226,61 @@ class Timekeeper(Plugin):
         """The scheduled jobs, oldest first.
 
         Returns:
-            [{id, number, title, prompt, schedule, paused, notify, next_run, next_text, last_run, last_text, task,
-            state, why, said, runs}]: id names the job for edit, pause, run_now and remove; notify False for a job
+            [{id, number, title, prompt, script, schedule, paused, notify, next_run, next_text, last_run, last_text,
+            task, state, why, said, runs}]: id names the job for edit, pause, run_now and remove; script is the
+            script a script job runs ("" for a brief's job, whose brief is prompt); notify False for a job
             whose runs report nowhere; next_text and last_text are
             local times in words ("" for none: paused, or a one-time job that has run; not run yet); task is the
-            last run's task ("" for none), with its state and why (subagents.tasks) and said, its last words;
-            runs its latest runs' tasks, newest first: [{task, at, at_text, state, why}].
+            last run's task ("" for none, and for a script job), with its state and why (subagents.tasks) and said,
+            its last words (a script run's: what it returned); runs its latest runs, newest first:
+            [{task, run, at, at_text, state, why}], task for a brief's run, run (its id) for a script's. A script
+            run's state is running or stopped, and its why "finished" or what went wrong.
         """
         jobs, now = self._jobs(sdk), time.time()
         tasks, made = {}, {}
-        if jobs:
+        if any(not job["script"] for job in jobs):
             try:
                 main = sdk.agent.main()
                 tasks = {t["task"]: t for t in sdk.subagents.tasks(main, scheduled=True)}
                 for job in jobs:                                 # each job's newest runs
-                    made[job["id"]] = sdk.conversations.list(kind="task", parent=main, meta={"job": job["id"]})
+                    if not job["script"]:
+                        made[job["id"]] = sdk.conversations.list(kind="task", parent=main, meta={"job": job["id"]})
             except sdk.Failed:
                 tasks, made = {}, {}
         out = []
         for i, job in enumerate(jobs, 1):
-            latest = made.get(job["id"]) or []
-            task = tasks.get(latest[-1]["conversation"] if latest else "") or {}
-            if task.get("state") == "stopped":                   # its last words, read for this one alone
-                task = next(iter(sdk.subagents.tasks(main, scheduled=True, task=task["task"])), task)
+            if job["script"]:
+                runs = [{"task": "", "run": r["id"], "at": r["started"], "at_text": local(r["started"], now),
+                         **run_state(r)} for r in self._runs(sdk, job["id"])]
+                last = runs[0] if runs else {}
+                task = {"state": last.get("state"), "why": last.get("why"), "doing": last.get("said")}
+            else:
+                latest = made.get(job["id"]) or []
+                task = tasks.get(latest[-1]["conversation"] if latest else "") or {}
+                if task.get("state") == "stopped":               # its last words, read for this one alone
+                    task = next(iter(sdk.subagents.tasks(main, scheduled=True, task=task["task"])), task)
+                runs = [{"task": c["conversation"], "at": c["created"], "at_text": local(c["created"], now),
+                         "state": (tasks.get(c["conversation"]) or {}).get("state") or "",
+                         "why": (tasks.get(c["conversation"]) or {}).get("why") or ""}
+                        for c in reversed(made.get(job["id"], [])[-RUNS:])]
             running = job["enabled"] and job["next_run"] is not None
-            runs = [{"task": c["conversation"], "at": c["created"], "at_text": local(c["created"], now),
-                     "state": (tasks.get(c["conversation"]) or {}).get("state") or "",
-                     "why": (tasks.get(c["conversation"]) or {}).get("why") or ""}
-                    for c in reversed(made.get(job["id"], [])[-RUNS:])]
             out.append({"id": job["id"], "number": i, "title": job["title"], "prompt": job["prompt"],
+                        "script": job["script"],
                         "schedule": job["schedule"], "paused": not job["enabled"] and job["next_run"] is not None,
                         "notify": bool(job["notify"]),
                         "next_run": job["next_run"] if running else None,
                         "next_text": local(job["next_run"], now) if running else "",
                         "last_run": job["last_run"], "last_text": local(job["last_run"], now) if job["last_run"] else "",
                         "task": task.get("task") or "", "state": task.get("state") or ("gone" if job["last_run"] else ""),
-                        "why": task.get("why") or "", "said": task.get("doing") or "", "runs": runs})
+                        "why": task.get("why") or "", "said": task.get("doing") or "",
+                        "runs": [{k: v for k, v in r.items() if k != "said"} for r in runs]})
         return out
 
     @capability("timekeeper", label="change a scheduled job")
-    def edit(self, sdk, job: int, title: str = "", prompt: str = "", when: str = "", notify: bool | None = None) -> dict:
-        """Change a job's title, brief, schedule or notify; what is "" (notify None) stays as it is. A new schedule
-        starts from now.
+    def edit(self, sdk, job: int, title: str = "", prompt: str = "", when: str = "", notify: bool | None = None,
+             script: str = "") -> dict:
+        """Change a job's title, brief or script, schedule or notify; what is "" (notify None) stays as it is. A new
+        schedule starts from now. A new brief makes a script job a brief's, and a new script the other way round.
 
         Args:
             job: The job's id (jobs_list).
@@ -239,13 +288,20 @@ class Timekeeper(Plugin):
             prompt: Its new brief.
             when: Its new schedule, as schedule() takes it.
             notify: Whether its runs report, with a notification (False: they run silently).
+            script: The script it runs instead, from the workspace's scripts folder.
 
         Returns:
             {title, schedule, next_text, notify}.
         """
         row, now = self._by_id(sdk, job), time.time()
         title = " ".join(str(title or "").split()) or row["title"]
-        prompt = str(prompt or "").strip() or row["prompt"]
+        prompt, script = str(prompt or "").strip(), str(script or "").strip()
+        if prompt and script:
+            raise sdk.Failed("give a prompt or a script, not both: a job runs one of them", "invalid_argument")
+        if script:
+            script = self._script(sdk, script)
+        elif not prompt:
+            prompt, script = row["prompt"], row["script"]
         rule, schedule, upcoming, enabled = json.loads(row["rule"]), row["schedule"], row["next_run"], row["enabled"]
         if str(when or "").strip():
             try:
@@ -261,8 +317,8 @@ class Timekeeper(Plugin):
                 raise sdk.Failed(f"a job called {title!r} already exists; give this one another title", "invalid_argument")
             notifies = row["notify"] if notify is None else (1 if notify else 0)
             sdk.db.write("UPDATE timekeeper_jobs SET title = ?, prompt = ?, schedule = ?, rule = ?, next_run = ?, "
-                         "enabled = ?, notify = ? WHERE id = ?",
-                         params=[title, prompt, schedule, json.dumps(rule), upcoming, enabled, notifies, row["id"]])
+                         "enabled = ?, notify = ?, script = ? WHERE id = ?",
+                         params=[title, prompt, schedule, json.dumps(rule), upcoming, enabled, notifies, script, row["id"]])
         return {"title": title, "schedule": schedule, "next_text": local(upcoming, now) if upcoming and enabled else "",
                 "notify": bool(notifies)}
 
@@ -285,14 +341,16 @@ class Timekeeper(Plugin):
 
     @capability("timekeeper", label="run a scheduled job now")
     def run_now(self, sdk, job: int) -> dict:
-        """Start a job's task now, by hand. A repeating job keeps its schedule; a one-time job has had its run
-        (it is done, as if it had run at its time).
+        """Start a job's task (or its script) now, by hand. A repeating job keeps its schedule; a one-time job has
+        had its run (it is done, as if it had run at its time). A script job whose last run is still going is
+        refused ("busy").
 
         Args:
             job: The job's id (jobs_list).
 
         Returns:
-            {task, number, title}: the task it started.
+            {task, number, title}: the task it started; for a script job {run, title}: the run it started,
+            which goes on in the background.
         """
         row, now = self._by_id(sdk, job), time.time()
         once = json.loads(row["rule"])["kind"] == "once"
@@ -313,7 +371,7 @@ class Timekeeper(Plugin):
         Args:
             job: The job's id (jobs_list).
         """
-        sdk.db.write("DELETE FROM timekeeper_jobs WHERE id = ?", params=[self._by_id(sdk, job)["id"]])
+        self._delete(sdk, self._by_id(sdk, job)["id"])
 
     @capability("timekeeper", kind="command")
     def jobs(self, sdk, args):
@@ -343,7 +401,8 @@ class Timekeeper(Plugin):
 
     def _run(self, sdk, job, now):
         """One job's run: advance it, then start its task; what became of the start, in a few words. A start
-        refused for now (six tasks run already) is tried again at the next tick, the job as it was."""
+        refused for now (six tasks run already, or the script's last run still goes on) is tried again at the next
+        tick, the job as it was."""
         rule = json.loads(job["rule"])
         later = next_run(rule, job["next_run"], now)
         sdk.db.write("UPDATE timekeeper_jobs SET next_run = ?, enabled = ?, last_run = ? WHERE id = ?",
@@ -358,15 +417,90 @@ class Timekeeper(Plugin):
                 return f"waiting ({exc.code}): {exc}"
             sdk.log.warning(f"timekeeper: {job['title']!r} did not start: {exc}")
             return f"failed ({exc.code}): {exc}"
-        sdk.log.info(f"timekeeper: started {job['title']!r} as task {made['number']}")
-        return f"started as task {made['number']}"
+        started = f"the script {job['script']}" if job["script"] else f"task {made['number']}"
+        sdk.log.info(f"timekeeper: started {job['title']!r} as {started}")
+        return f"started as {started}"
 
     def _start(self, sdk, job, how):
-        """Start a job's task, marked as the job's run (meta "job"). how: what the task is told of this run, after
-        which job it is. Nobody watches it: the run is unattended."""
+        """Start a job's task, marked as the job's run (meta "job"), or its script's run. how: what the task is told
+        of this run, after which job it is. Nobody watches it: the run is unattended."""
+        if job["script"]:
+            return self._start_script(sdk, job)
         with sdk.scope(unattended=True):
             return sdk.subagents.start(job["title"], job["prompt"], job=job["id"], notify=bool(job["notify"]),
                                        note=f"This is a run of the scheduled job {job['title']!r} ({job['schedule']}). {how}")
+
+    # --- script jobs -------------------------------------------------------------------------------
+
+    def _start_script(self, sdk, job):
+        """Record a script job's run and start it on a thread, unattended; {run, title}. One run of a job at a
+        time: while its last run goes on, Failed "busy" (the tick tries again at the next one)."""
+        with self._lock:
+            if job["id"] in self._running:
+                raise sdk.Failed(f"its last run of {job['script']} is still going", "busy")
+            self._running.add(job["id"])
+        run = None
+        try:
+            run = sdk.db.write("INSERT INTO timekeeper_runs (job, started) VALUES (?, ?)",
+                               params=[job["id"], time.time()])["last_id"]
+            with sdk.scope(unattended=True):
+                sdk.threading.start("_run_script", {"job": job["id"], "run": run, "script": job["script"],
+                                                    "title": job["title"], "notify": bool(job["notify"])})
+        except BaseException:
+            with self._lock:
+                self._running.discard(job["id"])
+            if run is not None:
+                sdk.db.write("DELETE FROM timekeeper_runs WHERE id = ?", params=[run])
+            raise
+        return {"run": run, "title": job["title"]}
+
+    def _run_script(self, sdk, job, run, script, title, notify):
+        """One script run, on its own thread: run main(sdk), keep what came of it (and only the job's newest RUNS
+        runs), and tell the person with a notice unless the job is silent."""
+        said, error = "", ""
+        try:
+            try:
+                got = sdk.scripts.run(script)
+                said = shown(got.get("value"), got.get("printed"))
+            except Exception as exc:                         # what went wrong is the run's record, not a crash
+                error = " ".join(str(exc).split()) or type(exc).__name__
+            sdk.db.write("UPDATE timekeeper_runs SET ended = ?, said = ?, error = ? WHERE id = ?",
+                         params=[time.time(), said[:SAID_CHARS], error[:SAID_CHARS], run])
+            sdk.db.write("DELETE FROM timekeeper_runs WHERE job = ? AND id NOT IN "
+                         "(SELECT id FROM timekeeper_runs WHERE job = ? ORDER BY id DESC LIMIT ?)",
+                         params=[job, job, RUNS])
+        finally:
+            with self._lock:
+                self._running.discard(job)
+        if error:
+            sdk.log.warning(f"timekeeper: {title!r} ran {script} and it failed: {error}")
+        if notify:
+            text = f"Failed: {error}" if error else (" ".join(said.split()) or f"{script} ran, and returned nothing.")
+            sdk.conversations.notify(sdk.agent.main(), {
+                "type": "notice", "title": title, "text": cut(text, NOTICE_CHARS), "url": "/chat",
+                "push": True, "origin": "schedule"})
+
+    def _script(self, sdk, name):
+        """The script a job may run, by its name as scripts.list gives it ("label_email.py", "tidy"), from the
+        workspace's scripts folder; Failed when there is none, or it cannot run."""
+        want = name.replace("\\", "/").strip("/")
+        want = want[len("scripts/"):] if want.startswith("scripts/") else want
+        want = want[:-len("/main.py")] if want.endswith("/main.py") else want
+        stem = want[:-3] if want.endswith(".py") else want
+        found = [s for s in sdk.scripts.list() if s["tree"] == "workspace" and s["name"] in (stem, stem + ".py")]
+        if not found:
+            raise sdk.Failed(f"no script called {name!r} in the workspace's scripts folder; write it there first "
+                             f"(scripts/<name>.py, or scripts/<name>/main.py)", "not_found")
+        if found[0]["error"]:
+            raise sdk.Failed(f"{found[0]['name']} cannot run: {found[0]['error']}", "invalid")
+        if "main" not in found[0]["functions"]:
+            raise sdk.Failed(f"{found[0]['name']} has no main(sdk) for a run to call", "invalid")
+        return found[0]["name"]
+
+    def _runs(self, sdk, job):
+        """A script job's runs, newest first."""
+        return sdk.db.query("SELECT id, started, ended, said, error FROM timekeeper_runs WHERE job = ? "
+                            "ORDER BY id DESC", params=[job], max_rows=RUNS)
 
     # --- the table ---------------------------------------------------------------------------------
 
@@ -378,6 +512,10 @@ class Timekeeper(Plugin):
         if not rows:
             raise sdk.Failed("that job is gone", "not_found")
         return rows[0]
+
+    def _delete(self, sdk, job):
+        sdk.db.write("DELETE FROM timekeeper_jobs WHERE id = ?", params=[job])
+        sdk.db.write("DELETE FROM timekeeper_runs WHERE job = ?", params=[job])
 
     def _jobs(self, sdk):
         return sdk.db.query(f"SELECT {COLUMNS} FROM timekeeper_jobs ORDER BY id")
@@ -420,6 +558,25 @@ def local(ts, now):
     if t.year != today.year:
         return f"{t:%a} {t.day} {t:%b %Y} {clock}"
     return f"{t:%a} {t.day} {t:%b} {clock}"
+
+
+def run_state(run):
+    """A script run as jobs_list tells it: {state, why, said}, in the words a task's run is told in."""
+    if run["ended"] is None:
+        return {"state": "running", "why": "", "said": ""}
+    return {"state": "stopped", "why": cut(run["error"], 200) if run["error"] else "finished", "said": run["said"]}
+
+
+def shown(value, printed):
+    """What a script run said: what main returned, or, when that is None, what it printed."""
+    if value is None:
+        return str(printed or "").strip()
+    return value.strip() if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+
+
+def script_title(script):
+    """A script job's automatic title: the script's name, without .py."""
+    return script[:-3] if script.endswith(".py") else script
 
 
 def cut(text, limit):

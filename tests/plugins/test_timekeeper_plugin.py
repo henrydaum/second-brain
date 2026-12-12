@@ -9,6 +9,7 @@ import datetime
 import importlib.util
 import json
 import textwrap
+import time
 from pathlib import Path
 
 import pytest
@@ -156,3 +157,38 @@ def test_a_due_job_starts_a_fresh_task_under_the_main_chat(life):
     [job] = call(life, "timekeeper.jobs_list")
     assert job["task"] == task["task"] and job["next_run"] > later
     assert tick(life, later) == []                                         # not due again until its next run
+
+
+def settled(life, title):
+    """The job once its last run has ended (a script runs on a thread of its own)."""
+    for _ in range(300):
+        job = next(j for j in call(life, "timekeeper.jobs_list") if j["title"] == title)
+        if job["state"] != "running":
+            return job
+        time.sleep(0.05)
+    raise AssertionError(f"{title}'s run never ended")
+
+
+def test_a_script_job_runs_its_script_with_no_task(life):
+    scripts = paths.WORKSPACE.path / "scripts"
+    scripts.mkdir(parents=True, exist_ok=True)
+    (scripts / "tally.py").write_text("def main(sdk):\n    return {'labelled': 3}\n")
+    (scripts / "broken.py").write_text("def main(sdk):\n    raise ValueError('no inbox')\n")
+    with pytest.raises(Failed, match="no script called 'nope.py'"):
+        call(life, "timekeeper.schedule", when="every 2h", script="nope.py")
+    with pytest.raises(Failed, match="not both"):
+        call(life, "timekeeper.schedule", "say hi", "every 2h", script="tally.py")
+    call(life, "timekeeper.schedule", when="every 2h", script="tally")                     # titled for its script
+    call(life, "timekeeper.schedule", when="every 2h", script="broken.py", notify=False)
+    assert "does: runs the script tally.py" in call(life, "timekeeper.schedules")
+    later = max(j["next_run"] for j in jobs(life)) + 1
+    assert tick(life, later) == [{"title": "tally", "result": "started as the script tally.py"},
+                                 {"title": "broken", "result": "started as the script broken.py"}]
+    tally, broken = settled(life, "tally"), settled(life, "broken")
+    assert (tally["state"], tally["why"], tally["said"]) == ("stopped", "finished", '{"labelled": 3}')
+    assert broken["state"] == "stopped" and "no inbox" in broken["why"]
+    assert call(life, "subagents.tasks", call(life, "agent.main")) == []                  # no task, no model
+    notices = [n for n in call(life, "driver.notices") if n.get("type") == "notice"]
+    assert [(n["title"], n["text"]) for n in notices] == [("tally", '{"labelled": 3}')]    # broken is silent
+    call(life, "timekeeper.reschedule", "tally", prompt="say hi")                          # a brief's job now
+    assert call(life, "timekeeper.jobs_list")[0]["script"] == ""

@@ -69,3 +69,20 @@ site not visited before, most commands. The person's "Always allow" answers stil
   builds on the last run should keep its state in a file, named in the brief ("append today's
   figure to reports/build.csv, then compare with the last line").
 - A job asked for from a side chat still reports in the main chat.
+
+## A script instead of a brief
+
+When the work is the same every time and code can do all of it (file the new email by its
+labels, tidy a folder, fetch a figure), schedule a script rather than a brief: no model runs,
+so each run is quick and costs nothing.
+
+    schedule(script="label_email.py", when="every 30m", notify=False)
+
+- The script lives in the workspace's scripts folder and has a main(sdk); a run calls it with
+  nothing else. It may use the whole SDK: sdk.decision for judgments (the use-decision-models
+  skill), sdk.llm.ask when it needs words.
+- Try it once by hand first, scripts.run("label_email.py"), while the person is here: the same
+  approvals as for a brief's try (step 3) come up, and they answer "Always" to what it needs.
+- What main returns is the notification, so return a line the person wants to read ("Labelled 4:
+  3 bills, 1 newsletter"), or nothing much and notify=False. An error is a notification too.
+- A run still going when the next falls due makes the next wait until it ends.

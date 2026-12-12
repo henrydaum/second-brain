@@ -422,6 +422,11 @@ Things to know about this harness:
   turn there. `schedule(..., notify=False)` (or `reschedule`) makes a job
   silent, for routine work the person does not want to hear about each time:
   its runs report nowhere. The person can switch it on the schedules list.
+  `schedule(when=..., script="label_email.py")` runs a script from the
+  workspace's scripts folder instead of a task: its `main(sdk)`, with no
+  model, unattended the same way; what it returns, or its error, comes as a
+  notification (none for a silent job). Use it when a script does the whole
+  job the same way every time, and try the script by hand first.
   A plugin reaches the person's devices with `sdk.push.send(title, body,
   url)`, or by marking a notice `"push": true` (`sdk.conversations.notify`);
   keep that for what they would want to hear with the app closed. Making and changing jobs is yours: the chat page
