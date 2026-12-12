@@ -1370,8 +1370,7 @@ class Http(Plugin):
     @capability("http", kind="page")
     def pre_approvals(self, sdk) -> dict:
         """For the page /http/permissions: what plugins and scripts ask to be always allowed ahead of time (their
-        pre_approve) that is not yet, {"asked": [{who, what, calls, lines}]}, and what can be added by hand,
-        {"addable": [{key, label, hint}]}: the calls a person names an entry for, those running now."""
+        pre_approve) that is not yet, {"asked": [{who, what, calls, lines}]}."""
         table = sdk.config.read("kernel.standing") or {}
         asked = []
         for entry in sdk.plugins.list():
@@ -1383,9 +1382,7 @@ class Http(Plugin):
                 asked.append({"who": script["name"], "what": "script", "calls": script["unapproved"]})
         for one in asked:
             one["lines"] = [{"label": _label(sdk, key), "entries": entries} for key, entries in one["calls"].items()]
-        addable = [{"key": key, "label": _label(sdk, key), "hint": hint} for key, hint in ENTRY_HINTS.items()
-                 if _label(sdk, key) != key]                     # its plugin is running: the method is known
-        return {"asked": asked, "addable": addable}
+        return {"asked": asked}
 
     @capability("http", kind="page")
     def pre_approve(self, sdk, calls: dict, asked_for: str = "") -> dict:
@@ -1436,10 +1433,6 @@ def _bytes_of(name, got, args):
 
 
 STANDING_WORDS = {"code": "run code that uses", "pip": "install Python packages"}   # keys that are not methods
-# What a person types to always allow a call by hand, on the permissions page: the calls whose "always" stands for a
-# name of theirs. Others are asked for in a question, or by a plugin's or script's pre_approve.
-ENTRY_HINTS = {"mcp.mcp_call": "A server and tool: gmail/get_thread", "proc.run": "A command: git push",
-               "net.http": "A site: example.com", "fs.write": "A folder: C:/Users/me/notes"}
 
 
 def _unapproved(table, calls):
