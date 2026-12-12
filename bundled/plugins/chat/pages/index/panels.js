@@ -271,8 +271,9 @@ function useJobs(tick) {
 }
 
 // The list, laid out as the tasks are: those still to run on top, newest first; the done ones (a one-time job that has
-// run, its run over) folded under "Done (N)" below, newest first. A row is the job's name and one word on how it
-// stands; a click opens the job.
+// run, its run over) folded under "Done (N)" below, newest first. A row is drawn as a task's is: the job's name on
+// top, with a word when something is up (working, paused, failed, done), and its next run (or its last) beneath, in
+// grey; a click opens the job.
 function Scheduled({ openView, tick }) {
   const { got, problem, setProblem } = useJobs(tick);
   const [shown, setShown] = useKept("jobs-done-open", false);
@@ -283,13 +284,15 @@ function Scheduled({ openView, tick }) {
   const done = got.jobs.filter(over).sort((a, b) => (b.last_run || 0) - (a.last_run || 0));
   const row = (j) => {
     const bad = j.last_text && failed(j);
-    const word = j.state === "running" ? "working" : j.paused ? "paused" : bad ? "failed" : j.next_text ? `next ${j.next_text}` : "done";
+    const word = j.state === "running" ? "working" : j.paused ? "paused" : bad ? "failed" : j.next_text ? "" : "done";
+    const when = j.next_text ? `next ${j.next_text}` : j.last_text ? `last ran ${j.last_text}` : "";
     return html`<li key=${j.id}>
       <button type="button" class="row" onClick=${() => openView({ j: j.id })}>
         <span class="row-top"><span class="num">#${j.number}</span><span class="row-title">${j.title}</span>
           ${j.script ? html`<span class="job-kind" title="Runs a script, with no model">script</span>` : null}
           ${j.state === "running" ? html`<span class="sb-spinner" aria-hidden="true"></span>` : null}
-          <span class=${`state${j.paused ? " paused" : j.state === "running" ? " running" : bad ? " failed" : ""}`}>${word}</span></span>
+          ${word ? html`<span class=${`state${j.paused ? " paused" : j.state === "running" ? " running" : bad ? " failed" : ""}`}>${word}</span>` : null}</span>
+        ${when ? html`<span class="row-detail">${when}</span>` : null}
       </button>
     </li>`;
   };
