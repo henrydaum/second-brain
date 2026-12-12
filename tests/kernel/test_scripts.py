@@ -181,3 +181,78 @@ def test_list_names_every_script_and_what_is_wrong_with_it(d):
     assert "broken.py:1" in listed[("workspace", "broken.py")]["error"]
     assert listed[("workspace", "empty")]["error"] and listed[("workspace", "helped")]["error"] == ""
     assert value(d, listed[("bundled", "report.py")]["path"]) == "bundled"   # a listed path is one run() takes
+
+
+# --- approving ahead of time ------------------------------------------------------
+
+class Person:
+    def __init__(self, *answers):
+        self.answers, self.asked = list(answers), []
+
+    def __call__(self, dialog):
+        self.asked.append(dialog.question)
+        return self.answers.pop(0)
+
+
+GITS = ('pre_approve = {"proc.run": ["git push"]}\n\n'
+        'def main(sdk, push=False):\n    sdk.fs.write("ran.md", "x")\n    return push and sdk.proc.run(["git", "push"])\n')
+ASKS = 'def main(sdk):\n    return sdk.approvals.pre_approve({"proc.run": ["git push"]}, asked_for="gits.py")\n'
+
+
+def test_pre_approve_is_asked_of_the_person_alone_and_an_unattended_script_waits_for_it(data_dir):
+    """Tenet 4: what a script declares in pre_approve becomes a standing "always" only on the
+    person's own answer: one question, which no approval mode answers and unattended work never
+    asks. Until then the script is refused before its first line when nobody is there."""
+    from kernel import security
+    from kernel.sdk import UNATTENDED
+    person = Person("no", "once")
+    d = Dispatcher(answerer=person)
+    try:
+        assert manifest.read_script(script("gits.py", GITS)).pre_approve == {"proc.run": ("git push",)}
+        for wrong in ('{"proc.run": ["*"]}', '{"net.http": ["example.com"]}', '{"proc.run": []}'):
+            with pytest.raises(ManifestError, match="pre_approve"):      # the whole method; a call it never makes
+                manifest.read_script(script("bad.py", f"pre_approve = {wrong}\n\n" + GITS.split("\n\n", 1)[1]))
+        away = USER.tagged({UNATTENDED: True})
+        with pytest.raises(Denied) as err:
+            call(d, "scripts.run", "gits.py", chain=away)
+        assert err.value.code == "unattended" and not (paths.WORKSPACE.path / "ran.md").exists()
+        assert next(s for s in call(d, "scripts.list") if s["name"] == "gits.py")["unapproved"] == {"proc.run": ["git push"]}
+        script("asks.py", ASKS)
+        with pytest.raises(Denied) as err:                              # unattended work never asks
+            call(d, "scripts.run", "asks.py", chain=away)
+        assert err.value.code == "unattended" and person.asked == []
+        d.policy.choose("yolo")                                          # no approval mode answers it
+        with pytest.raises(Denied):
+            call(d, "scripts.run", "asks.py")
+        assert len(person.asked) == 1 and security.standing("proc.run")["allow"] == []
+        assert value(d, "asks.py") == {"proc.run": ["git push"]}         # the person's yes
+        assert security.standing("proc.run")["allow"] == ["git push"] and len(person.asked) == 2
+        assert value(d, "asks.py") == {}                                 # nothing missing: not asked again
+        call(d, "scripts.run", "gits.py", chain=away)                    # and the unattended run goes ahead
+        assert (paths.WORKSPACE.path / "ran.md").exists() and len(person.asked) == 2
+    finally:
+        d.close()
+
+
+def test_pre_approve_is_never_answered_by_anything_else(data_dir):
+    """Tenet 4: no other answer stands in for the person's own Allow (not text typed into a
+    dialog.answer); lockdown puts nothing to them; what they always denied is not asked again."""
+    from kernel import security
+    person = Person("no", "Bob")
+    d = Dispatcher(answerer=person)
+    try:
+        script("typed.py", 'def main(sdk):\n    return sdk.approvals.pre_approve({"proc.run": ["git push"]}, '
+                           'asked_for=sdk.dialog.answer("Your name?"))\n')
+        with pytest.raises(Denied):
+            call(d, "scripts.run", "typed.py")
+        assert getattr(person.asked[0], "options", None) and security.standing("proc.run")["allow"] == []
+        script("asks.py", ASKS)
+        security.remember("proc.run", ["git push"], kind="deny")
+        assert value(d, "asks.py") == {} and len(person.asked) == 1      # denied: not asked again
+        security.forget("proc.run", "git push")
+        d.policy.choose("lockdown")
+        with pytest.raises(Denied) as err:
+            call(d, "scripts.run", "asks.py")
+        assert err.value.code == "never" and len(person.asked) == 1
+    finally:
+        d.close()

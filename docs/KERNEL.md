@@ -88,7 +88,7 @@ box. `kernel.manifest.read(path)` gives `requires`; `provides` (from the
 `@capability` marks); `methods` with their parameters, return annotation,
 docstring, `kind` and `meta`; `kinds` (the kinds it defines); `files` (every file reached by relative import, with its sha256);
 `grants`; `policies`; and the other declarations (`pip`, `settings`, `hooks`,
-`subprocess`, `timeout`, `memory_mb`, `storage`).
+`subprocess`, `timeout`, `memory_mb`, `storage`, `pre_approve`).
 
 Rules, each refused with a message naming the file and line:
 

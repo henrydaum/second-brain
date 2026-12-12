@@ -66,6 +66,14 @@ timeout = 300        # seconds one run may take (at most 3600)
 memory_mb = 512      # its memory ceiling (64 to 16384)
 ```
 
+A script that will run with nobody there (scheduled) may also say which
+standing answers it relies on, so the person can allow them ahead of time,
+once (docs/POLICY.md §4). Optional: without it, each call asks as it happens.
+
+```python
+pre_approve = {"mcp.mcp_call": ["gmail/get_thread", "gmail/create_draft"]}   # methods it calls; never "*"
+```
+
 ### A plugin
 
 ```python
@@ -88,6 +96,9 @@ class Notes(Plugin):
     # memory_mb = 4096                   # its memory ceiling in its own process (64 to 16384)
     # storage = False                    # True: a folder of its own, sdk.paths.get("storage"), made at install
     #                                      and deleted with everything in it at uninstall
+    # pre_approve = {}                   # the standing answers its work relies on, to allow ahead of time:
+    #                                      {"net.http": ["mail.example.com"]} (methods it calls; never "*").
+    #                                      Granted only by the person (docs/POLICY.md §4)
 
     def on_load(self, sdk):              # optional: runs when everything in requires is available
         sdk.log.info("notes ready")
@@ -616,7 +627,7 @@ merely reads: a variable can make `git diff` run another program
 ```python
 sdk.scripts.run(path, entry="main", **kwargs)          # runs entry(sdk, **kwargs) in a fresh process
 sdk.scripts.run_code(source, entry="main", **kwargs)   # the same for source text: no file needed
-sdk.scripts.list()                                     # [{name, tree, path, functions, doc, error, files?}]
+sdk.scripts.list()                                     # [{name, tree, path, functions, doc, error, files?, pre_approve, unapproved}]
 ```
 
 `run` waits for the script and always returns a dict: `{"value": what the function returned, "printed": what it printed}` (the last 1 MB of print, if
@@ -852,7 +863,7 @@ sdk.paths.get(name)                          # self (your plugin's own folder), 
                                              # temp, data, installed, bundled, python (use it for pip), platform
 sdk.plugins.list()                           # every plugin: its state, and why if it isn't running
 sdk.plugins.describe(name)                   # its capabilities, methods and their parameters
-sdk.plugins.validate(path)                   # check a plugin before it is loaded; changes nothing
+sdk.plugins.validate(path)                   # check a plugin before it is loaded; changes nothing ('unapproved': of its pre_approve)
 sdk.plugins.load(name)                       # load a pending or failed plugin
 sdk.plugins.unload(name)                     # unload it (what needs it unloads first); stays unloaded
 sdk.plugins.reload(name)                     # unload, then load
@@ -867,6 +878,8 @@ sdk.approvals.modes()                        # the approval modes: lockdown, ask
 sdk.approvals.mode()                         # the person's choice; it outlasts a restart
 sdk.approvals.set_mode(name)                 # tightening is free (to lockdown; to ask, unless from lockdown); anything looser asks
 sdk.approvals.forget(key, entry)             # take back one standing answer ("proc.run", "git push"); only the person may allow it
+sdk.approvals.pre_approve(calls, asked_for="")  # ask the person, once, to always allow {"proc.run": ["git push"]} ahead of time;
+                                             # only they may answer; lockdown refuses; answers what was added ({} if nothing was missing)
 sdk.dialog.ask(title, body="", schema=None)  # ask the person; the answer, or None. See "Asking the person"
 sdk.dialog.answer(title, body="", schema=None)  # an argument the person types straight into the call that holds it
 sdk.dialog.approve(reason)                   # yes or no from the person: True / False; grants nothing

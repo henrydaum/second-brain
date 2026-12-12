@@ -426,7 +426,13 @@ Things to know about this harness:
   workspace's scripts folder instead of a task: its `main(sdk)`, with no
   model, unattended the same way; what it returns, or its error, comes as a
   notification (none for a silent job). Use it when a script does the whole
-  job the same way every time, and try the script by hand first.
+  job the same way every time, and try the script by hand first. A script
+  whose calls need approval says so at its top, `pre_approve = {"mcp.mcp_call":
+  ["gmail/get_thread"]}` (methods it calls, entries as an "Always allow" names
+  them); scheduling it then asks the person for all of it at once, and only they
+  can allow it. Until they do, its runs are refused before they start. The
+  validate tool names what is not allowed yet (`validate("scripts/x.py")`) and
+  changes nothing; the person can also allow it on the Permissions page.
   A plugin reaches the person's devices with `sdk.push.send(title, body,
   url)`, or by marking a notice `"push": true` (`sdk.conversations.notify`);
   keep that for what they would want to hear with the app closed. Making and changing jobs is yours: the chat page
@@ -553,6 +559,9 @@ The kernel judges every call your plugin makes, from its real arguments:
   Always allow and Always deny — the "always" ones about a capability
   method (`calculator.add`) or a grant within it (`proc.run: git push`, a
   folder for `fs.write`, a site for `net.http`), for every plugin from then on.
+  A question only the user may answer has just Allow and Deny. Work that will
+  run unattended can be allowed ahead of time: a plugin's or script's
+  `pre_approve`, put to the user by `sdk.approvals.pre_approve`.
 - **Never:** Second Brain's own files; the permission lists. (Another
   plugin's secret is not refused: it reads only as `"(set)"`.)
 

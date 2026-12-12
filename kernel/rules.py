@@ -24,6 +24,7 @@ from typing import Any
 
 from kernel import commands, paths, security, values
 from kernel.security import FREE, Ask, Never, Refused, Verdict, strictest
+from kernel.sdk import Failed
 
 MAX_GLOB = 2000            # files a command's wildcard is followed to, looking for one of Second Brain's own
 
@@ -205,6 +206,24 @@ def writes_setting(caller, request: dict) -> Verdict:
         return FREE
     shown = "(hidden)" if f"{owner}.{short}" in values.SECRETS else repr(args.get("value"))
     return Ask("Change another plugin's setting", f"{owner}.{short} = {shown}", (f"{owner}.{short}",), always=False)
+
+
+def pre_approves(caller, missing: dict, asked_for: Any) -> Verdict:
+    """approvals.pre_approve: free when nothing is missing; otherwise one question, for all of it,
+    that only the person may answer. Each method must be one that can be called now."""
+    if not missing:
+        return FREE
+    if caller.dispatcher.policy.chosen() == "lockdown":
+        return Never("the approval mode is lockdown: nothing is asked for")
+    from kernel.syscalls.info import _methods
+    labels = {m["name"]: m.get("label") or m["name"] for m in _methods(caller.dispatcher)}
+    for key in missing:
+        if key not in labels:
+            raise Failed(f"pre_approve: nothing called '{key}' can be called now", "not_found")
+    lines = [f"{labels[key]}: {', '.join(entries)}" for key, entries in missing.items()]
+    asked_for = " ".join(asked_for.split())[:100] if isinstance(asked_for, str) else ""
+    shown = f" for {asked_for}" if asked_for else ""
+    return Ask(f"Always allow these{shown}", "\n".join(lines), person=True)
 
 
 def forgets_answer(caller, request: dict) -> Verdict:

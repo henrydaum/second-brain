@@ -147,6 +147,28 @@ that code is what runs.
 
 Removing entries: edit settings.json while the app is stopped.
 
+**Approving ahead of time.** Work nobody watches (a scheduled script) cannot
+ask, so what it needs must stand before it runs. A plugin (in its class) or a
+script (at module level) may declare it, optionally:
+
+```python
+pre_approve = {"mcp.mcp_call": ["gmail/get_thread", "gmail/create_draft"]}
+```
+
+Each key is a method the code calls, each entry a grant in that method's
+words; never `"*"`. Declaring grants nothing. `approvals.pre_approve(calls,
+asked_for)` puts what is missing to the person as one question ("Always allow
+these for the script label_email.py"), which only they may answer, never a
+mode; under lockdown it is refused without asking. Their Allow adds every
+entry to the allow lists, as "always" answers. Entries already answered either
+way are not asked again (a denied one stays denied); the match is exact, so a
+broader answer (`git`) still asks once for `git push`. The timekeeper asks when
+a script is scheduled, and the Permissions page lists what plugins and scripts
+ask for, with an Allow for each, and adds an entry typed in by hand. Until it
+is allowed, an unattended script that declares one is refused before it
+starts, rather than halfway (unless the mode is yolo); a plugin's calls ask as
+they happen.
+
 ## 4a. A plugin's own policy (`@policy`)
 
 A plugin may pair a capability method with a rule of its own, written the
@@ -197,6 +219,9 @@ raises and is passed over. Every dialog plugin is trusted with this, wherever it
 | no | Deny once | this call refused |
 | never | Always deny <what> | adds the same to the method's deny list; this call refused |
 
+A question only the person may answer offers two answers instead, Allow and
+Deny: it is never "once" about anything.
+
 Both "always" answers only touch requests that need approval — what is free
 stays free. The order in `Policy.check`: a standing deny first; then a
 standing allow, which outranks every mode and every plugin — your lockdown
@@ -236,7 +261,9 @@ approval. Where the verdict would put an approval to the person, the kernel puts
 input question instead, with the approval's sentence added ("Answering also
 allows this, once: ..."). Answering is Allow once and closing is Deny once;
 no "always" is offered. A free call still asks the question, for the answer
-alone. Unattended work can ask neither. Policies
+alone. A question only the person may answer is never folded into the
+input question: it is put to them as itself first. Unattended work can ask
+neither. Policies
 and observers see the argument as `(your answer)`, or `(your secret)` when
 the question's schema marks any of it `writeOnly`. A built-in's rule then
 judges the call again with the typed value. If that would need more (free
@@ -252,7 +279,7 @@ ways — no, ask the person, yes:
 
 | mode | its answer |
 |---|---|
-| lockdown | no, always (`lockdown`). One exception: a question only the person may answer (switching the mode) still reaches them, so they can always switch it off from any front end |
+| lockdown | no, always (`lockdown`). One exception: a question only the person may answer (switching the mode) still reaches them, so they can always switch it off from any front end. Approving ahead of time (`approvals.pre_approve`) is refused, not asked |
 | ask | ask the person (§5); the default |
 | yolo | yes, always — except `Ask(person=True)` questions (switching to yolo or to a plugin's mode, stopping the app, moving the workspace), which no mode answers |
 | a plugin's mode | whatever its method of the kind `approval_mode` returns: True yes, False no, None ask the person, bare or as `{"answer": ..., "why": text}`, whose why ends a refusal's error and the person's question (anything else counts as None) |

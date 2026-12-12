@@ -169,7 +169,8 @@ class Mcp(Transport, Plugin):
 
     @policy("mcp.mcp_call")
     def call_policy(self, sdk, request):
-        """A call asks once per server and tool; "always" stands for that pair."""
+        """A call asks once per server and tool; "always" stands for that pair, written <server>/<tool>
+        ("gmail/get_thread"), as a pre_approve lists it."""
         server, _, tool = str(request["args"].get("tool") or "").partition("/")
         grant = f"{server}/{tool}"
         if "*" in request["standing"]["allow"] or grant in request["standing"]["allow"]:

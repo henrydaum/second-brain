@@ -33,7 +33,7 @@ from kernel.security import Cancel, Chain
 from kernel import loader, wire
 from kernel.sandbox import OWN, Owned, invoke, prepare
 from kernel.manifest import Manifest, read_script
-from kernel.sdk import SDK, Failed, Terminated
+from kernel.sdk import SDK, Denied, Failed, Terminated
 
 logger = logging.getLogger("kernel.boxes")
 
@@ -589,6 +589,11 @@ def run_script(path: str | Path, dispatcher: Dispatcher, entry: str = "main", ch
     dispatcher.policy.check(chain, dispatcher.caller(chain).key, f"run {shown or sm.path.name}",
                             security.code(name, tree, report, "it" if shown else ""),
                             label=f"run {shown or 'the script ' + sm.path.name}")
+    if not chain.attended and dispatcher.policy.chosen() != "yolo" and (missing := security.unapproved(sm.pre_approve)):
+        # stopped before it starts, not halfway: what it declares would be put to the person, and nobody is there
+        raise Denied(f"{sm.path.name} runs unattended and its pre_approve is not all allowed yet: "
+                     + "; ".join(f"{key}: {', '.join(e)}" for key, e in missing.items())
+                     + ". Approve it ahead of time (the Permissions page, or when scheduling it)", "unattended")
     with _naming:
         if name in dispatcher.boxes:                   # the same script already running: number this run
             name = f"{name}_{next(_numbers)}"

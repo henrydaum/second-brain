@@ -13,7 +13,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from kernel import paths, validator
+from kernel import paths, security, validator
 from kernel.syscalls import Caller, resolve_path
 from kernel.manifest import SCRIPT_ENTRY, ManifestError, read_script
 from kernel.plugin import capability
@@ -78,7 +78,8 @@ class Scripts:
         for each .py file and each folder in the scripts folders, the workspace's
         first. 'functions' are the entries it offers, 'doc' is the first line of
         its docstring, and 'error' says why it can't be run ("" when it can); a
-        folder script also lists its 'files', from the scripts folder (<name>/main.py first)."""
+        folder script also lists its 'files', from the scripts folder (<name>/main.py first).
+        'pre_approve' is what it asks to be always allowed, 'unapproved' what of that is not yet."""
         out = []
         for tree, folder in zip(paths.TREES, paths.dirs("scripts")):
             if not folder.is_dir():
@@ -94,7 +95,9 @@ class Scripts:
                         raise ManifestError(f"{file}: {SCRIPT_ENTRY} alone is a folder script's entry file, not a "
                                             f"script; put it in a folder: scripts/<name>/{SCRIPT_ENTRY}")
                     sm = read_script(file)
-                    entry |= {"functions": list(sm.functions), "doc": (sm.doc.splitlines() or [""])[0]}
+                    entry |= {"functions": list(sm.functions), "doc": (sm.doc.splitlines() or [""])[0],
+                              "pre_approve": {k: list(v) for k, v in sm.pre_approve.items()},
+                              "unapproved": {k: list(v) for k, v in security.unapproved(sm.pre_approve).items()}}
                     if file.is_dir():
                         entry["files"] = list(sm.files)
                     report = validator.validate({rel: sm.root / rel for rel in sm.files})

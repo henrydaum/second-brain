@@ -1,0 +1,4 @@
+/* The permissions page: the kit's look, and the form that always allows a call by hand on one line when it fits. */
+.add { display: grid; grid-template-columns: minmax(12rem, 1fr) minmax(0, 1fr) auto; gap: 0.75rem; align-items: start; }
+.add > .sb-btn { margin-top: 1.5rem; }
+@media (max-width: 40rem) { .add { grid-template-columns: 1fr; } .add > .sb-btn { margin-top: 0; justify-self: start; } }

@@ -223,6 +223,39 @@ def remember(key: str, entries: Iterable[str], kind: str = "allow") -> None:
         store.update("settings", change)
 
 
+def pre_approval(calls: Any) -> dict[str, tuple[str, ...]]:
+    """What a pre_approve declaration (or approvals.pre_approve) asks to be always allowed, checked:
+    {"mcp.mcp_call": ["gmail/get_thread", ...]}, each entry what the method's policy offers "always"
+    for. Never "*": a whole method is not asked for ahead of time. ValueError says what is wrong."""
+    if not isinstance(calls, dict):
+        raise ValueError("it must be a dict of {'capability.method': ['entry', ...]}")
+    out = {}
+    for method, entries in calls.items():
+        if not isinstance(method, str) or method.count(".") != 1 or not all(method.split(".")):
+            raise ValueError(f"{method!r} is not a method like 'mcp.mcp_call'")
+        if not isinstance(entries, list) or not entries or not all(isinstance(e, str) and e.strip() for e in entries):
+            raise ValueError(f"'{method}' must list what to allow, like ['gmail/get_thread']")
+        entries = [e.strip() for e in entries]
+        if WHOLE in entries:
+            raise ValueError(f"'{method}' lists '*', the whole method; name what it needs instead")
+        if any(len(e) > 200 or not e.isprintable() for e in entries):     # shown to the person as it is: one plain line
+            raise ValueError(f"'{method}' lists an entry that is not one short line")
+        out[method] = tuple(dict.fromkeys(entries))
+    return out
+
+
+def unapproved(calls: dict[str, tuple[str, ...]]) -> dict[str, tuple[str, ...]]:
+    """Of a pre_approval, what the person has answered neither "always allow" nor "always deny" to, by
+    exact entry: a broader answer ("git" for "git push") is asked for once more. A denied one stays denied."""
+    out = {}
+    for key, entries in calls.items():
+        held = standing(key)
+        answered = held["allow"] + held["deny"]
+        if WHOLE not in answered and (rest := tuple(e for e in entries if e not in answered)):
+            out[key] = rest
+    return out
+
+
 def forget(key: str, entry: str) -> bool:
     """Take one standing answer back (approvals.forget, on the person's own say-so): True if it was there."""
     with _lists_lock:
@@ -402,7 +435,7 @@ class Policy:
             if allowed:
                 return "mode"
             question = replace(question, reason=reason)
-        if answering is not None:              # raises if they closed it: never allowed without their answer
+        if answering is not None and not verdict.person:     # raises if they closed it; the person's own is asked as itself
             answering(question)
             return "person"
         answer = self._ask_person(chain, question, who, call, verdict)
@@ -414,14 +447,14 @@ class Policy:
         """The question as the person (or a mode) sees it, with its four answers:
         Allow once; Always allow (the grants the policy offered, else the whole
         method); Deny once; Always deny (the same). A question only the person
-        may answer, or one nothing can stand for, offers no "always"."""
+        may answer, or one nothing can stand for, offers no "always"; the person's own says plain Allow and Deny."""
         grant = (key, tuple(covers)) if covers and not verdict.person else None
-        options = [("once", "Allow once")]
+        options = [("once", "Allow" if verdict.person else "Allow once")]     # the person's own: no "once" about it
         shown = _shown_grant(label, *grant) if grant else ""
         shown = shown if shown.startswith(":") else f" {shown}"
         if grant:
             options.append(("always", f"Always allow{shown}"))
-        options.append(("no", "Deny once"))
+        options.append(("no", "Deny" if verdict.person else "Deny once"))
         if grant:
             options.append(("never", f"Always deny{shown}"))
         return Question(who, call, verdict.title, verdict.detail, dict(args or {}), chain, tuple(options),

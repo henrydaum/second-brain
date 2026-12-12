@@ -72,6 +72,25 @@ class Approvals:
         ('git push', or '*' for the whole method). Only the person may approve it. True if it was there."""
         return security.forget(key, entry)
 
+    @capability("approvals", label="always allow calls ahead of time")
+    def pre_approve(self, caller: Caller, calls: dict, asked_for: str = "") -> dict:
+        """Ask the person, once, to always allow calls before they happen, so that work nobody
+        watches (a scheduled script) does not stop on them: {"mcp.mcp_call": ["gmail/get_thread"]},
+        each entry what that method's "always" covers; a plugin or script declares the same as
+        pre_approve. Only the person may answer, never an approval mode; what is already allowed is
+        not asked again. 'asked_for': what wants them, for the question ("the script label_email.py").
+        Answers what was added: {} when nothing was missing."""
+        missing = security.unapproved(_checked(calls))
+        for key, entries in missing.items():
+            security.remember(key, entries)
+        return {key: list(entries) for key, entries in missing.items()}
+
+    @policy("approvals.pre_approve")
+    def pre_approve_policy(self, caller: Caller, request: dict) -> Verdict:
+        """Free when everything asked for is allowed already; otherwise only the person may allow it (kernel/rules.py)."""
+        args = request["args"]
+        return rules.pre_approves(caller, security.unapproved(_checked(args.get("calls"))), args.get("asked_for"))
+
     @policy("approvals.forget")
     def forget_policy(self, caller: Caller, request: dict) -> Verdict:
         """Only the person decides what stands for them (kernel/rules.py)."""
@@ -81,3 +100,10 @@ class Approvals:
     def set_mode_policy(self, caller: Caller, request: dict) -> Verdict:
         """Tightening is free; loosening only the person may allow (kernel/rules.py)."""
         return rules.switches_mode(caller, request)
+
+
+def _checked(calls) -> dict[str, tuple[str, ...]]:
+    try:
+        return security.pre_approval(calls)
+    except ValueError as e:
+        raise Failed(f"pre_approve: {e}", "invalid_argument") from None

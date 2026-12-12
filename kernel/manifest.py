@@ -21,12 +21,13 @@ from typing import Any
 
 from kernel.plugin import EVENTS, MAX_LABEL, MAX_MEMORY_MB, MAX_TIMEOUT, NAME_RE, OBSERVED_RE, Plugin
 from kernel.sdk import SDK
-from kernel import values
+from kernel import security, values
 
 ENTRY = "plugin.py"                        # the entry file of a folder plugin
 SCRIPT_ENTRY = "main.py"                   # the entry file of a folder script
 DECLARATIONS = ("name", "description", "requires", "pip", "settings", "subprocess", "timeout", "memory_mb",
-                "kinds", "storage")
+                "kinds", "storage", "pre_approve")
+SCRIPT_DECLARATIONS = ("timeout", "memory_mb", "pre_approve")     # a script's, at module level
 
 BASE_NAMES = ("Plugin", "kernel.Plugin", "kernel.plugin.Plugin")
 CAPABILITY_NAMES = ("capability", "kernel.capability", "kernel.plugin.capability")
@@ -120,6 +121,7 @@ class Manifest:
     timeout: float | None = None          # seconds one call into it may run; None: the kernel's CALL_TIMEOUT
     memory_mb: int = 4096                 # its memory ceiling in its own process
     storage: bool = False                 # True: a folder of its own, made at install, deleted at uninstall
+    pre_approve: dict[str, tuple[str, ...]] = field(default_factory=dict)   # what it asks to be always allowed (_pre_approve)
 
 
 @dataclass(frozen=True)
@@ -128,7 +130,8 @@ class ScriptManifest:
     or a folder holding main.py and the helper files it imports (from .helper
     import x), as a plugin folder holds plugin.py. It may import the scripts
     beside it too (from scripts.find import main), checked as its own files are.
-    It may declare its own limits at module level: timeout = 300, memory_mb = 512."""
+    It may declare its own limits at module level: timeout = 300, memory_mb = 512,
+    and what it asks to be always allowed: pre_approve = {...}, as a plugin does."""
     path: Path                            # the file, or the folder
     name: str                             # the file's stem, or the folder's name
     root: Path
@@ -140,6 +143,7 @@ class ScriptManifest:
     doc: str = ""                         # the module docstring: what the script is for
     timeout: float = 60.0                 # seconds one run may take
     memory_mb: int = 4096                 # its memory ceiling (the same default as a plugin's)
+    pre_approve: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 def read(path: str | Path) -> Manifest:
@@ -163,7 +167,7 @@ def read(path: str | Path) -> Manifest:
     cls = classes[0]
     for n in tree.body:                   # a script's limits are module-level lines; a plugin's are in its class
         for t in (n.targets if isinstance(n, ast.Assign) else [n.target] if isinstance(n, ast.AnnAssign) else ()):
-            if isinstance(t, ast.Name) and t.id in ("timeout", "memory_mb"):
+            if isinstance(t, ast.Name) and t.id in SCRIPT_DECLARATIONS:
                 raise ManifestError(f"{where}:{n.lineno}: '{t.id}' at module level is ignored; declare it inside class {cls.name}")
 
     decl, lines = _declarations(where, cls)
@@ -213,6 +217,7 @@ def read(path: str | Path) -> Manifest:
         raise ManifestError(f"{where}: '{name}' requires '{cap}', which it provides itself")
 
     grants = set().union(*(_grants(root / rel, t) for rel, t in trees.items()))
+    pre_approve = _pre_approve(at("pre_approve"), decl.get("pre_approve", {}), grants)
     files = {rel: _sha(root / rel) for rel in trees}
     return Manifest(
         path=path, name=name, class_name=cls.name, root=root, entry=entry, files=files,
@@ -220,7 +225,7 @@ def read(path: str | Path) -> Manifest:
         methods=tuple(methods), grants=tuple(sorted(grants)), pip=tuple(pip), settings=settings,
         hooks=tuple(hooks), digest=_digest(files), kinds=kinds, policies=tuple(policies), observers=tuple(observers),
         subprocess=subprocess, timeout=timeout and float(timeout), memory_mb=memory_mb,
-        storage=decl.get("storage", False),
+        storage=decl.get("storage", False), pre_approve=pre_approve,
     )
 
 
@@ -241,13 +246,15 @@ def read_script(path: str | Path) -> ScriptManifest:
         _not_async(f"{path}:{n.lineno}", n, f"def {n.name}(sdk, ...):")
     functions = tuple(n.name for n in entries)
     # Its limits are module-level literals (timeout = 300), read the way a plugin's class attributes are.
-    timeout, memory_mb = _limits(path, *_declarations(path, tree, ("timeout", "memory_mb")), 60.0)
+    decl, lines = _declarations(path, tree, SCRIPT_DECLARATIONS)
+    timeout, memory_mb = _limits(path, decl, lines, 60.0)
     grants = set().union(*(_grants(root / rel, t) for rel, t in trees.items()))
+    pre_approve = _pre_approve(f"{path}:{lines.get('pre_approve', 1)}", decl.get("pre_approve", {}), grants)
     files = {rel: _sha(root / rel) for rel in trees}
     return ScriptManifest(path=path.parent if folder else path, name=path.parent.name if folder else path.stem, root=root,
                           entry=entry, files=files, grants=tuple(sorted(grants)), functions=functions,
                           digest=_digest(files), doc=ast.get_docstring(tree) or "", timeout=float(timeout),
-                          memory_mb=memory_mb)
+                          memory_mb=memory_mb, pre_approve=pre_approve)
 
 
 # --- files -------------------------------------------------------------------
@@ -385,6 +392,19 @@ def _declarations(path: Path, cls: ast.ClassDef | ast.Module, names: tuple = DEC
         decl[key] = _literal(value, f"{path}:{node.lineno}: '{key}' must be a literal")
         lines[key] = node.lineno
     return decl, lines
+
+
+def _pre_approve(at: str, value: Any, grants: set[str]) -> dict[str, tuple[str, ...]]:
+    """'pre_approve': the standing answers the code asks the person for ahead of time
+    (approvals.pre_approve), for methods it calls. Optional: without it, each call asks when it happens."""
+    try:
+        calls = security.pre_approval(value)
+    except ValueError as e:
+        raise ManifestError(f"{at}: 'pre_approve': {e}") from None
+    for method in calls:
+        if method not in grants:
+            raise ManifestError(f"{at}: 'pre_approve' names {method}, which the code never calls")
+    return calls
 
 
 def _names(path: Path | str, key: str, value: Any) -> list[str]:

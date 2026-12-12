@@ -334,19 +334,24 @@ class Tools(Plugin):
         hint = "pass name= for one entry" if not name else "ask for a smaller part (a subsection, or one method)"
         return cap_head(answer, INFO_CAP, hint)
 
-    @capability("tools", kind="tool", label="check a plugin's code")
+    @capability("tools", kind="tool", label="check a plugin's or script's code")
     def validate(self, sdk, path: str) -> str:
         """Check a plugin file or folder the way Second Brain will before loading it, and say
-        whether it is loaded. Run it after every change to a plugin: a broken plugin does not
-        load, and nothing else tells you.
+        whether it is loaded; or a script, before it runs. Run it after every change to a plugin: a
+        broken plugin does not load, and nothing else tells you. It changes nothing: what the code
+        declares in pre_approve and is not allowed yet, it names; the person allows it on the
+        Permissions page (/http/permissions), or when a script is scheduled.
 
         Args:
             path: The plugin file or folder; a relative path is inside the plugins folder
-                ("notes.py", "notes/"); "plugins/notes.py" works too.
+                ("notes.py", "notes/"); "plugins/notes.py" works too. A script is
+                "scripts/<name>.py" or "scripts/<name>/".
         """
         if not isinstance(path, str) or not path.strip():
             raise sdk.Failed("path must name a plugin file or folder", "invalid_argument")
         target = path.strip()
+        if target.replace("\\", "/").startswith("scripts/"):
+            return self._validate_script(sdk, path, target.replace("\\", "/")[len("scripts/"):].strip("/"))
         if target.startswith("plugins/") or target.startswith("plugins\\"):
             target = target[len("plugins/"):]
         report = sdk.plugins.validate(target)
@@ -372,7 +377,19 @@ class Tools(Plugin):
             lines.append(f"The plugin '{name}' is {entry['state']}; check again in a second or two.")
         for note in report.get("notes") or []:             # such as a kind nobody defines (a misspelt one)
             lines.append(f"note: {note}")
-        return "\n".join(lines)
+        return "\n".join(lines + _unapproved(report.get("unapproved")))
+
+    @staticmethod
+    def _validate_script(sdk, path, name):
+        """validate() for a script: what scripts.list says of it."""
+        stem = name[:-len("/main.py")] if name.endswith("/main.py") else name
+        found = next((s for s in sdk.scripts.list() if s["tree"] == "workspace" and s["name"] in (stem, stem + ".py")), None)
+        if found is None:
+            raise sdk.Failed(f"{path}: no script by that name in the workspace's scripts folder", "not_found")
+        if found["error"]:
+            raise sdk.Failed(f"{path}: {found['error']}", "invalid")
+        entries = ", ".join(found["functions"]) or "none: give it a def main(sdk)"
+        return "\n".join([f"{path}: passes. Entry functions: {entries}."] + _unapproved(found.get("unapproved")))
 
     # --- the person, the plan, the database ------------------------------------------------
 
@@ -524,3 +541,12 @@ def _plan_items(items):
             raise ValueError(f'item {i}: status must be "todo", "doing" or "done", not "{status}"')
         plan.append({"text": " ".join(item["text"].split()), "status": status})
     return plan
+
+
+def _unapproved(calls):
+    """validate()'s line about what the code declares in pre_approve and is not always allowed yet."""
+    if not calls:
+        return []
+    shown = "; ".join(f"{key}: {', '.join(entries)}" for key, entries in calls.items())
+    return [f"Not allowed yet, of what it declares in pre_approve: {shown}. Only the person can allow it, on the "
+            "Permissions page (/http/permissions) or when a script is scheduled; until then each call asks as it happens."]

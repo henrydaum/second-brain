@@ -99,7 +99,8 @@ class Timekeeper(Plugin):
 
         Or give a script instead of a prompt, when code does the whole job the same way each time: its
         main(sdk) runs with no model, and what it returns, or its error, is the notification. Try it by
-        hand first (scripts.run).
+        hand first (scripts.run). A script that declares pre_approve (the calls it needs always allowed)
+        has the person asked for them here, once, since nobody is there during a run.
 
         Args:
             prompt: The brief, complete in itself: say exactly what to do, where, and what to report,
@@ -146,7 +147,8 @@ class Timekeeper(Plugin):
             told = ("what it returns comes to the person as a notification" if notify else
                     "it runs silently: no notification")
             return (f"Scheduled {title!r}: {describe(rule)}, first run {local(first, now)}. Each run runs the script "
-                    f"{script} with no model; {told}. Anything that needs approval is refused during a run.")
+                    f"{script} with no model; {told}. Anything that needs approval is refused during a run."
+                    + self._pre_approve(sdk, script))
         told = ("its report is shown to the person there, with a notification" if notify else
                 "it runs silently: no report, no notification")
         return (f"Scheduled {title!r}: {describe(rule)}, first run {local(first, now)}. Each run is a fresh task "
@@ -499,6 +501,20 @@ class Timekeeper(Plugin):
         if "main" not in found[0]["functions"]:
             raise sdk.Failed(f"{found[0]['name']} has no main(sdk) for a run to call", "invalid")
         return found[0]["name"]
+
+    def _pre_approve(self, sdk, script):
+        """Ask the person, while they are here, for what the script declares in pre_approve and is not always
+        allowed yet: one question for all of it. A sentence for the agent; "" when nothing was missing."""
+        found = next((s for s in sdk.scripts.list() if s["tree"] == "workspace" and s["name"] == script), {})
+        if not found.get("unapproved"):
+            return ""
+        try:
+            sdk.approvals.pre_approve(found["unapproved"], asked_for=f"the script {script}")
+        except sdk.Failed as exc:                # they said no, or it could not be asked (its plugin is not running)
+            why = "the person did not allow it" if isinstance(exc, sdk.Denied) else str(exc)
+            return (f" What it declares in pre_approve is not allowed yet ({why}), so its runs are refused until the "
+                    "person allows it on the Permissions page (/http/permissions).")
+        return " The person allowed what it declares in pre_approve."
 
     def _runs(self, sdk, job):
         """A script job's runs, newest first."""

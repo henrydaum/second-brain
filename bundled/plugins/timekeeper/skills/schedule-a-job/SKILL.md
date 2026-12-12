@@ -83,6 +83,11 @@ so each run is quick and costs nothing.
   skill), sdk.llm.ask when it needs words.
 - Try it once by hand first, scripts.run("label_email.py"), while the person is here: the same
   approvals as for a brief's try (step 3) come up, and they answer "Always" to what it needs.
+- Better, when you write the script: list what it needs at its top, pre_approve =
+  {"mcp.mcp_call": ["gmail/get_thread", "gmail/label_thread"]} (the methods it calls, each entry
+  as the "Always allow" button names it). Scheduling it then asks the person for all of it in one
+  question, and runs are refused before they start until they allow it. validate("scripts/x.py")
+  shows what is not allowed yet.
 - What main returns is the notification, so return a line the person wants to read ("Labelled 4:
   3 bills, 1 newsletter"), or nothing much and notify=False. An error is a notification too.
 - A run still going when the next falls due makes the next wait until it ends.
