@@ -1,7 +1,7 @@
 // The side panels, in the kit's Blocky look. The left one lists the chats: the main chat, then the side chats.
 // The right one shows what grew out of the open chat, in three tabs: its tasks (one opens in the panel, with its
-// own transcript and a box to message it), the scheduled jobs (whose runs open the same way; the agent makes and
-// changes them, when asked) and its files.
+// own transcript and a box to message it), the scheduled jobs (one opens in the panel as pages, a level deeper each:
+// the job, its past runs, a run; the agent makes and changes them, when asked) and its files.
 
 import { html, useState, useEffect, useRef, useKept, Icon } from "/kit/v1/ui.js";
 import { useConversation, Messages, Composer, Latest, useEnd, usePrefs, stateWord, plain, ago, viewFile, openFolder, CHANGES } from "./chat.js";
@@ -97,8 +97,11 @@ export function LeftPanel({ chats: read, current, go }) {
 
 // tasks: what tasks() gave ({tasks, done}); more() asks for more of the done ones; chat: the open chat's id; files:
 // the files of its turns on screen, from its transcript (a changed list is also the cue to read the tab's again).
-export function RightPanel({ tab, setTab, task, openTask, closeTask, openChat, tasks, more, chat, files, tick }) {
-  if (task) return html`<div class="panel-body"><${TaskView} id=${task} back=${closeTask} openChat=${openChat} tick=${tick} /></div>`;
+// view: where the panel is, from the address ({j, p, r, t}: see Scheduled); openView goes there, back one level up.
+export function RightPanel({ tab, setTab, view, openView, back, openTask, openChat, tasks, more, chat, files, tick }) {
+  if (view.t) return html`<div class="panel-body"><${TaskView} id=${view.t} back=${back} openChat=${openChat} tick=${tick}
+    backTitle=${view.j ? (view.p ? "Back to the runs" : "Back to the job") : "Back to the tasks"} /></div>`;
+  if (view.j) return html`<div class="panel-body"><${JobPages} id=${view.j} runs=${view.p === "runs"} run=${view.r} openView=${openView} back=${back} tick=${tick} /></div>`;
   const tabs = [{ id: "tasks", label: "Tasks" }, { id: "scheduled", label: "Scheduled" }, { id: "files", label: "Files" }];
   return html`<div class="panel-body">
     <header class="panel-head tabs-head">
@@ -108,7 +111,7 @@ export function RightPanel({ tab, setTab, task, openTask, closeTask, openChat, t
     </header>
     <div class="panel-scroll">
       ${tab === "tasks" ? html`<${Tasks} tasks=${tasks.tasks} done=${tasks.done} more=${more} open=${openTask} />` : null}
-      ${tab === "scheduled" ? html`<${Scheduled} open=${openTask} tick=${tick} />` : null}
+      ${tab === "scheduled" ? html`<${Scheduled} openView=${openView} tick=${tick} />` : null}
       ${tab === "files" ? html`<${Files} chat=${chat} cue=${files} />` : null}
     </div>
   </div>`;
@@ -188,7 +191,7 @@ const TICK = [[1, 4], [2, 5], [3, 6], [4, 5], [5, 4], [6, 3], [7, 2]].map(([x, y
 // about it, done or not, and the way to make it a side chat; its plan in one line, opened on a click; then its
 // transcript and a box to message it. Whether it is working shows in its transcript, and the box's Stop stops it
 // (nothing goes back to the chat that started it).
-function TaskView({ id, back, openChat, tick }) {
+function TaskView({ id, back, backTitle, openChat, tick }) {
   const conv = useConversation(id, { onGone: back });
   const prefs = usePrefs();
   const scroller = useRef(null);
@@ -208,7 +211,7 @@ function TaskView({ id, back, openChat, tick }) {
   const now = plan.find((s) => s.status === "doing") || plan.find((s) => s.status !== "done");
   return html`<div class="task-view">
     <header class="panel-head">
-      <button type="button" class="text-btn task-back" onClick=${back} title="Back to the tasks">
+      <button type="button" class="text-btn task-back" onClick=${back} title=${backTitle}>
         <span>${"<"}</span>${t && t.number ? html`<span class="num">#${t.number}</span>` : null}<span class="task-title">${data ? data.title : ""}</span>
       </button>
     </header>
@@ -244,60 +247,149 @@ function TaskView({ id, back, openChat, tick }) {
 
 // --- scheduled jobs ---------------------------------------------------------------------------------------------
 
-// The jobs, laid out as the tasks are: those still to run on top, newest first; the done ones (a one-time job that has
-// run, its run over) folded under "Done (N)" below, newest first. Opened, a job shows what it does, run now, pause or
-// resume, delete, and its runs. Making and changing jobs is the agent's (or a task's): the person says what they want
-// in their own words.
-function Scheduled({ open, tick }) {
+// A job is opened as pages in the panel, each a level deeper, and back goes one level up: the job (what it does,
+// what to do about it, its last run), its past runs, and one run (a brief's opens its task; a script's shows what it
+// returned). Where the panel is comes from the address: j (a job), p=runs (its past runs), r (a script's run), t (a
+// task); see app.js. Making and changing jobs is the agent's (or a task's): the person says what they want in their
+// own words.
+
+// What the last run, or a run, came to: working, failed or done. A run failed when it ended for a reason other than
+// finishing, or the person or the agent stopping it.
+const FINE = ["finished", "ready", "stopped by you", "stopped by the agent"];
+const failed = (r) => r.state !== "running" && Boolean(r.why) && !FINE.includes(r.why);
+const runWord = (r) => (r.state === "running" ? "working" : failed(r) ? "failed" : "done");
+
+// The jobs (timekeeper.jobs_list), read again when something changes: {got, problem, act}. act calls one of the page's
+// methods and reads the jobs again.
+function useJobs(tick) {
   const [got, setGot] = useState(null);
-  const [expanded, setExpanded] = useState(null);
-  const [asking, setAsking] = useState(null);                    // a job's id: delete it?
   const [problem, setProblem] = useState("");
-  const [shown, setShown] = useKept("jobs-done-open", false);
   const load = () => sb.call("schedules").then((g) => { setGot(g); setProblem(""); }, (e) => setProblem(e.message));
   useEffect(() => { load(); }, [tick]);
-  const act = (name, args) => sb.call(name, args).then(load, (e) => setProblem(e.message));
-  if (!got) return html`<p class="quiet pad"><span class="sb-spinner"></span></p>`;
+  const act = (name, args) => sb.call(name, args).then((r) => { load(); return r; }, (e) => { setProblem(e.message); return null; });
+  return { got, problem, setProblem, act };
+}
+
+// The list, laid out as the tasks are: those still to run on top, newest first; the done ones (a one-time job that has
+// run, its run over) folded under "Done (N)" below, newest first. A row is the job's name and one word on how it
+// stands; a click opens the job.
+function Scheduled({ openView, tick }) {
+  const { got, problem, setProblem } = useJobs(tick);
+  const [shown, setShown] = useKept("jobs-done-open", false);
+  if (!got) return problem ? html`<p class="problem" role="alert">${problem}</p>` : html`<p class="quiet pad"><span class="sb-spinner"></span></p>`;
   if (!got.on) return html`<p class="quiet pad">Scheduling is off: the timekeeper plugin isn't running.</p>`;
   const over = (j) => !j.next_run && !j.paused && j.state !== "running";
   const active = got.jobs.filter((j) => !over(j)).reverse();
   const done = got.jobs.filter(over).sort((a, b) => (b.last_run || 0) - (a.last_run || 0));
   const row = (j) => {
-    const on = expanded === j.id;
-    return html`<li key=${j.id} class=${on ? "open" : ""}>
-      <button type="button" class="row" aria-expanded=${on} onClick=${() => setExpanded(on ? null : j.id)}>
+    const bad = j.last_text && failed(j);
+    const word = j.state === "running" ? "working" : j.paused ? "paused" : bad ? "failed" : j.next_text ? `next ${j.next_text}` : "done";
+    return html`<li key=${j.id}>
+      <button type="button" class="row" onClick=${() => openView({ j: j.id })}>
         <span class="row-top"><span class="num">#${j.number}</span><span class="row-title">${j.title}</span>
+          ${j.script ? html`<span class="job-kind" title="Runs a script, with no model">script</span>` : null}
           ${j.state === "running" ? html`<span class="sb-spinner" aria-hidden="true"></span>` : null}
-          <span class=${`state${j.paused ? " paused" : j.state === "running" ? " running" : ""}`}>${j.paused ? "paused"
-            : j.state === "running" ? "working" : j.next_text ? `next ${j.next_text}` : "done"}</span></span>
-        <span class="row-detail">${j.schedule}${j.notify ? "" : " - silent"}${j.last_text ? ` - last ${j.last_text}${j.state && j.state !== "gone" && j.state !== "running" ? `, ${stateWord(j)}` : ""}` : ""}</span>
+          <span class=${`state${j.paused ? " paused" : j.state === "running" ? " running" : bad ? " failed" : ""}`}>${word}</span></span>
       </button>
-      ${on ? html`<div class="job">
-        <p class="job-prompt">${j.prompt}</p>
-        <div class="task-acts">
-          <button type="button" class="text-btn" onClick=${() => act("run_schedule", { job: j.id })}>[ run now ]</button>
-          ${j.next_run || j.paused ? html`<button type="button" class="text-btn" onClick=${() => act("pause_schedule", { job: j.id, paused: !j.paused })}>${j.paused ? "[ resume ]" : "[ pause ]"}</button>` : null}
-          <button type="button" class="text-btn" aria-pressed=${j.notify} title=${j.notify ? "Each run reports in the main chat, with a notification" : "Runs report nowhere: no message, no notification"}
-            onClick=${() => act("notify_schedule", { job: j.id, notify: !j.notify })}>${j.notify ? "[ notify: on ]" : "[ notify: off ]"}</button>
-          ${asking === j.id
-            ? html`<span class="ask">delete it? <button type="button" class="text-btn bad" onClick=${() => { setAsking(null); act("remove_schedule", { job: j.id }); }}>yes</button> <button type="button" class="text-btn" onClick=${() => setAsking(null)}>no</button></span>`
-            : html`<button type="button" class="text-btn" onClick=${() => setAsking(j.id)}>[ delete ]</button>`}
-        </div>
-        ${j.runs.length ? html`<h3 class="eyebrow">Runs</h3><ul class="rows runs">${j.runs.map((r) => html`<li key=${r.task}>
-          <button type="button" class="row run" onClick=${() => open(r.task)}>
-            <span class="row-top"><span class="row-title">${r.at_text}</span>
-            ${r.state === "running" ? html`<span class="sb-spinner" aria-hidden="true"></span>` : null}
-            <span class=${`state ${r.state}`}>${stateWord(r)}</span><span class="run-open" aria-hidden="true">[ open ]</span></span>
-          </button></li>`)}</ul>` : html`<p class="quiet">It hasn't run yet.</p>`}
-      </div>` : null}
     </li>`;
   };
   return html`<div>
     ${problem ? html`<p class="problem" role="alert" onClick=${() => setProblem("")}>${problem}</p>` : null}
-    ${!got.jobs.length ? html`<p class="quiet pad">Nothing is scheduled. To schedule something, ask the agent, in your own words ("every weekday at 8, sum up my inbox", "remind me tomorrow at noon to call Ann"). A job runs a task by itself at its times, and its result shows in the main chat.</p>`
+    ${!got.jobs.length ? html`<p class="quiet pad">Nothing is scheduled. To schedule something, ask the agent, in your own words ("every weekday at 8, sum up my inbox", "remind me tomorrow at noon to call Ann"). A job runs a task, or a script, by itself at its times, and its result comes as a notification.</p>`
       : active.length ? html`<ul class="rows">${active.map(row)}</ul>` : html`<p class="quiet pad">Nothing left to run. The done jobs are below.</p>`}
     ${done.length ? html`<${Fold} open=${shown} set=${setShown}>Done (${done.length})</${Fold}>` : null}
     ${done.length && shown ? html`<ul class="rows folded">${done.map(row)}</ul>` : null}
     ${got.jobs.length ? html`<p class="quiet pad">To add a job or change one, ask the agent.</p>` : null}
+  </div>`;
+}
+
+// A job opened in the panel: the job's own page, its past runs (runs), or a script's run (run: its id). openView goes
+// a level deeper, back one level up.
+function JobPages({ id, runs, run, openView, back, tick }) {
+  const { got, problem, setProblem, act } = useJobs(tick);
+  const job = got && got.on ? got.jobs.find((j) => String(j.id) === String(id)) : null;
+  const head = html`<header class="panel-head">
+    <button type="button" class="text-btn task-back" onClick=${back} title=${run ? "Back to the runs" : runs ? "Back to the job" : "Back to the scheduled jobs"}>
+      <span>${"<"}</span>${job ? html`<span class="num">#${job.number}</span>` : null}<span class="task-title">${job ? job.title : ""}</span>
+    </button>
+  </header>`;
+  const body = !got ? (problem ? null : html`<p class="quiet pad"><span class="sb-spinner"></span></p>`)
+    : !job ? html`<p class="quiet pad">That job is gone.</p>`
+    : run ? html`<${ScriptRun} job=${job} run=${job.runs.find((r) => String(r.run) === String(run))} />`
+    : runs ? html`<${PastRuns} job=${job} openView=${openView} />`
+    : html`<${Job} job=${job} act=${act} openView=${openView} back=${back} />`;
+  return html`<div class="task-view">
+    ${head}
+    ${problem ? html`<p class="problem" role="alert" onClick=${() => setProblem("")}>${problem}</p>` : null}
+    <div class="panel-scroll">${body}</div>
+  </div>`;
+}
+
+// Opens one of a job's runs: a brief's run is a task; a script's run is shown here.
+const runView = (job, r, runs) => (r.task ? { j: job.id, ...(runs ? { p: "runs" } : {}), t: r.task }
+  : { j: job.id, ...(runs ? { p: "runs" } : {}), r: r.run });
+
+// The job's own page: four keys in a square (run now, pause, notify, delete), when it runs, what it does (the brief,
+// folded to a few lines, or the script, which opens in the viewer), its last run, and the way to its past runs.
+function Job({ job, act, openView, back }) {
+  const [asking, setAsking] = useState(false);              // delete it?
+  const [whole, setWhole] = useState(false);                // the whole brief, not its first lines
+  const last = job.runs[0];
+  const canPause = Boolean(job.next_run || job.paused);
+  const when = job.paused ? `${job.schedule}, paused` : job.next_text ? `${job.schedule}, next ${job.next_text}`
+    : `${job.schedule}, done: a one-time job that has run`;
+  return html`<div class="job-page">
+    <div class="job-keys">
+      <button type="button" class="text-btn" onClick=${() => act("run_schedule", { job: job.id })}>[ run now ]</button>
+      <button type="button" class="text-btn" disabled=${!canPause} title=${canPause ? "" : "A one-time job that has run: ask the agent for a new time"}
+        onClick=${() => act("pause_schedule", { job: job.id, paused: !job.paused })}>${job.paused ? "[ resume ]" : "[ pause ]"}</button>
+      <button type="button" class="text-btn" aria-pressed=${job.notify} title=${job.notify ? "Each run ends with a notification" : "Runs report nowhere: no message, no notification"}
+        onClick=${() => act("notify_schedule", { job: job.id, notify: !job.notify })}>${job.notify ? "[ notify: on ]" : "[ notify: off ]"}</button>
+      ${asking
+        ? html`<span class="ask">delete it? <button type="button" class="text-btn bad" onClick=${() => { setAsking(false); act("remove_schedule", { job: job.id }).then((r) => r !== null && back()); }}>yes</button> <button type="button" class="text-btn" onClick=${() => setAsking(false)}>no</button></span>`
+        : html`<button type="button" class="text-btn" onClick=${() => setAsking(true)}>[ delete ]</button>`}
+    </div>
+    <p class="job-when">${when}</p>
+    ${job.script ? html`<h3 class="eyebrow">Script</h3>
+      <p class="job-script"><button type="button" class="file-name" onClick=${() => viewFile(job.script_path)} title=${job.script_path}>${job.script}</button></p>`
+    : html`<button type="button" class="eyebrow job-fold" aria-expanded=${whole} onClick=${() => setWhole(!whole)}>
+        <span>Brief</span><span>${whole ? "-" : "+"}</span></button>
+      <p class=${`job-prompt${whole ? "" : " clamped"}`} onClick=${() => !whole && setWhole(true)}>${job.prompt}</p>`}
+    <h3 class="eyebrow">Last run</h3>
+    ${last ? html`<button type="button" class="row run" onClick=${() => openView(runView(job, last, false))}>
+        <span class="row-top"><span class="row-title">${last.at_text}</span>
+          ${last.state === "running" ? html`<span class="sb-spinner" aria-hidden="true"></span>` : null}
+          <span class=${`state${failed(last) ? " failed" : ""}`}>${runWord(last)}</span><span class="run-open" aria-hidden="true">${">"}</span></span>
+        ${failed(last) ? html`<span class="row-detail">${last.why}</span>`
+          : job.said ? html`<span class="run-said">${plain(job.said)}</span>` : null}
+      </button>
+      ${job.runs.length > 1 ? html`<button type="button" class="text-btn job-more" onClick=${() => openView({ j: job.id, p: "runs" })}>[ See past runs (${job.runs.length}) ]</button>` : null}`
+    : html`<p class="quiet">It hasn't run yet.</p>`}
+  </div>`;
+}
+
+// A job's past runs, newest first; each opens: a brief's in its task, a script's in what it returned.
+function PastRuns({ job, openView }) {
+  return html`<div>
+    <h3 class="eyebrow">Past runs</h3>
+    ${job.runs.length ? html`<ul class="rows">${job.runs.map((r) => html`<li key=${r.task || r.run}>
+      <button type="button" class="row run" onClick=${() => openView(runView(job, r, true))}>
+        <span class="row-top"><span class="row-title">${r.at_text}</span>
+          ${r.state === "running" ? html`<span class="sb-spinner" aria-hidden="true"></span>` : null}
+          <span class=${`state${failed(r) ? " failed" : ""}`}>${runWord(r)}</span><span class="run-open" aria-hidden="true">${">"}</span></span>
+        ${failed(r) ? html`<span class="row-detail">${r.why}</span>` : r.said ? html`<span class="row-detail">${plain(r.said)}</span>` : null}
+      </button></li>`)}</ul>` : html`<p class="quiet">It hasn't run yet.</p>`}
+  </div>`;
+}
+
+// One run of a script job: when, how it went, and what it returned (or why it failed), whole.
+function ScriptRun({ job, run }) {
+  if (!run) return html`<p class="quiet pad">That run is no longer kept: a job keeps its last 10 runs.</p>`;
+  return html`<div class="job-page">
+    <h3 class="eyebrow">Run</h3>
+    <p class="job-when">${run.at_text}, ${run.state === "running" ? "working" : failed(run) ? "failed" : "finished"}
+      ${run.state === "running" ? html` <span class="sb-spinner" aria-hidden="true"></span>` : null}</p>
+    ${run.state === "running" ? null : html`<h3 class="eyebrow">${failed(run) ? "What went wrong" : "What it returned"}</h3>
+      ${run.said ? html`<pre class="run-output">${run.said}</pre>` : html`<p class="quiet">Nothing.</p>`}`}
   </div>`;
 }

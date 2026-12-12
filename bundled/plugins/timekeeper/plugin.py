@@ -29,6 +29,7 @@ then keeps to its schedule.
 
 import datetime
 import json
+import posixpath
 import time
 from threading import Lock
 
@@ -226,18 +227,20 @@ class Timekeeper(Plugin):
         """The scheduled jobs, oldest first.
 
         Returns:
-            [{id, number, title, prompt, script, schedule, paused, notify, next_run, next_text, last_run, last_text,
-            task, state, why, said, runs}]: id names the job for edit, pause, run_now and remove; script is the
-            script a script job runs ("" for a brief's job, whose brief is prompt); notify False for a job
+            [{id, number, title, prompt, script, script_path, schedule, paused, notify, next_run, next_text, last_run,
+            last_text, task, state, why, said, runs}]: id names the job for edit, pause, run_now and remove; script is
+            the script a script job runs ("" for a brief's job, whose brief is prompt), script_path its file (a folder
+            script's main.py); notify False for a job
             whose runs report nowhere; next_text and last_text are
             local times in words ("" for none: paused, or a one-time job that has run; not run yet); task is the
             last run's task ("" for none, and for a script job), with its state and why (subagents.tasks) and said,
             its last words (a script run's: what it returned); runs its latest runs, newest first:
-            [{task, run, at, at_text, state, why}], task for a brief's run, run (its id) for a script's. A script
-            run's state is running or stopped, and its why "finished" or what went wrong.
+            [{task, run, at, at_text, state, why, said}], task for a brief's run; run (its id) for a script's, with
+            said, what it returned (a failed run's: its whole error). A script run's state is running or stopped, and
+            its why "finished" or what went wrong.
         """
         jobs, now = self._jobs(sdk), time.time()
-        tasks, made = {}, {}
+        tasks, made, folder = {}, {}, sdk.paths.get("scripts") if any(job["script"] for job in jobs) else ""
         if any(not job["script"] for job in jobs):
             try:
                 main = sdk.agent.main()
@@ -265,7 +268,7 @@ class Timekeeper(Plugin):
                         for c in reversed(made.get(job["id"], [])[-RUNS:])]
             running = job["enabled"] and job["next_run"] is not None
             out.append({"id": job["id"], "number": i, "title": job["title"], "prompt": job["prompt"],
-                        "script": job["script"],
+                        "script": job["script"], "script_path": script_path(folder, job["script"]) if job["script"] else "",
                         "schedule": job["schedule"], "paused": not job["enabled"] and job["next_run"] is not None,
                         "notify": bool(job["notify"]),
                         "next_run": job["next_run"] if running else None,
@@ -273,7 +276,7 @@ class Timekeeper(Plugin):
                         "last_run": job["last_run"], "last_text": local(job["last_run"], now) if job["last_run"] else "",
                         "task": task.get("task") or "", "state": task.get("state") or ("gone" if job["last_run"] else ""),
                         "why": task.get("why") or "", "said": task.get("doing") or "",
-                        "runs": [{k: v for k, v in r.items() if k != "said"} for r in runs]})
+                        "runs": runs})
         return out
 
     @capability("timekeeper", label="change a scheduled job")
@@ -477,7 +480,7 @@ class Timekeeper(Plugin):
         if notify:
             text = f"Failed: {error}" if error else (" ".join(said.split()) or f"{script} ran, and returned nothing.")
             sdk.conversations.notify(sdk.agent.main(), {
-                "type": "notice", "title": title, "text": cut(text, NOTICE_CHARS), "url": "/chat",
+                "type": "notice", "title": title, "text": cut(text, NOTICE_CHARS), "url": f"/chat?j={job}&r={run}",
                 "push": True, "origin": "schedule"})
 
     def _script(self, sdk, name):
@@ -561,10 +564,13 @@ def local(ts, now):
 
 
 def run_state(run):
-    """A script run as jobs_list tells it: {state, why, said}, in the words a task's run is told in."""
+    """A script run as jobs_list tells it: {state, why, said}, in the words a task's run is told in; a failed run's
+    said is its whole error, which why gives cut short."""
     if run["ended"] is None:
         return {"state": "running", "why": "", "said": ""}
-    return {"state": "stopped", "why": cut(run["error"], 200) if run["error"] else "finished", "said": run["said"]}
+    if run["error"]:
+        return {"state": "stopped", "why": cut(run["error"], 200), "said": run["error"]}
+    return {"state": "stopped", "why": "finished", "said": run["said"]}
 
 
 def shown(value, printed):
@@ -572,6 +578,11 @@ def shown(value, printed):
     if value is None:
         return str(printed or "").strip()
     return value.strip() if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+
+
+def script_path(folder, script):
+    """A script's file in the scripts folder: the .py itself, or a folder script's main.py."""
+    return posixpath.join(folder, script) if script.endswith(".py") else posixpath.join(folder, script, "main.py")
 
 
 def script_title(script):

@@ -421,7 +421,7 @@ Things to know about this harness:
   notification on their devices (the `push` plugin): you see it at your next
   turn there. `schedule(..., notify=False)` (or `reschedule`) makes a job
   silent, for routine work the person does not want to hear about each time:
-  its runs report nowhere. The person can switch it on the schedules list.
+  its runs report nowhere. The person can switch it on the job's page (the chat's Scheduled tab).
   `schedule(when=..., script="label_email.py")` runs a script from the
   workspace's scripts folder instead of a task: its `main(sdk)`, with no
   model, unattended the same way; what it returns, or its error, comes as a

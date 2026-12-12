@@ -1,4 +1,5 @@
-// The chat page, at /chat (the main chat) and /chat?c=<id> (a side chat); &t=<id> opens a task in the right panel.
+// The chat page, at /chat (the main chat) and /chat?c=<id> (a side chat); &t=<id> opens a task in the right panel, and
+// &j=<id> a scheduled job (with &p=runs its past runs, and &r=<id> one of a script's runs, or &t= one of a brief's).
 //
 // Three zones. The centre is the open chat and nothing else: no header, the messages, and the box to write in, which
 // sits in the middle under the logo while the chat is empty. The left panel lists the chats; the right one holds the
@@ -35,6 +36,8 @@ function App() {
   const [params, go] = useAddress();
   const chosen = params.get("c") || "";                   // "" is the main chat
   const task = params.get("t") || "";
+  const view = { j: params.get("j") || "", p: params.get("p") || "", r: params.get("r") || "", t: task };
+  const inView = Boolean(view.t || view.j);                // something is open in the right panel
   const phone = useMedia(PHONE);
   const narrow = useMedia(NARROW);
   const [left, setLeft] = useKept("left", true);           // the columns, on a wide screen
@@ -75,6 +78,14 @@ function App() {
     return next;
   };
   const closeTask = () => go(address(chosen, ""), { replace: true });
+  // What is open in the right panel, kept in the address beside the chat: going deeper adds a level, back takes the
+  // deepest off (a run or a task, then the past runs, then the job).
+  const toView = (v) => {
+    const next = address(chosen, v.t);
+    for (const k of ["j", "p", "r"]) if (v[k]) next[k] = String(v[k]);
+    return next;
+  };
+  const back = () => go(toView(view.t || view.r ? { j: view.j, p: view.p } : view.p ? { j: view.j } : {}), { replace: true });
 
   // A task in the address (?t=) is shown: its panel opens with it, and hiding the panel takes it out of the address,
   // so a link to it opens it again.
@@ -82,21 +93,22 @@ function App() {
   const rightShown = rightSheet ? sheet === "right" : right;
   const showLeft = (on) => (leftSheet ? setSheet(on ? "left" : "") : setLeft(on));
   const showRight = (on) => {
-    if (!on && task) closeTask();
+    if (!on && inView) closeTask();
     if (rightSheet) setSheet(on ? "right" : ""); else setRight(on);
   };
   const shutSheet = () => (sheet === "right" ? showRight(false) : setSheet(""));
-  useEffect(() => { if (task) showRight(true); }, [task]);
-  useEffect(() => { setSheet(task && narrow ? "right" : ""); }, [phone, narrow]);
+  useEffect(() => { if (inView) showRight(true); }, [inView]);
+  useEffect(() => { setSheet(inView && narrow ? "right" : ""); }, [phone, narrow]);
   useEffect(() => {
     if (!sheet) return undefined;
     const key = (e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); shutSheet(); } };
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
-  }, [sheet, task]);
+  }, [sheet, inView]);
 
   const goChat = (c) => { go(address(c === mainId ? "" : c, "")); if (leftSheet) setSheet(""); };
   const openTask = (t) => { go(address(chosen, t)); showRight(true); };
+  const openView = (v) => { go(toView(v)); showRight(true); };
 
 
   const width = (side) => (dragging && dragging.side === side ? dragging.px : side === "left" ? leftWidth : rightWidth);
@@ -117,7 +129,7 @@ function App() {
     <${Centre} key=${id} id=${id} main=${!id || id === mainId} tasks=${tasks} onTask=${openTask}
       gone=${() => goChat("")} setFiles=${setFiles} />
     ${panel("right", rightSheet, rightShown, html`<${RightPanel} tab=${tab} setTab=${setTab}
-        task=${task} openTask=${openTask} closeTask=${closeTask} openChat=${(c) => go(address(c, ""))} tasks=${taskList} more=${() => setDoneCount((n) => n + DONE)} chat=${id} files=${files}
+        view=${view} openView=${openView} back=${back} openTask=${openTask} openChat=${(c) => go(address(c, ""))} tasks=${taskList} more=${() => setDoneCount((n) => n + DONE)} chat=${id} files=${files}
         tick=${tick} />`)}
     ${sheet ? html`<div class="scrim" onClick=${shutSheet}></div>` : null}
     <${Toggle} side="right" shown=${rightShown} show=${showRight} count=${tasks.filter((t) => t.state === "running").length} />

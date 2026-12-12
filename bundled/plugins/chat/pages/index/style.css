@@ -12,7 +12,7 @@ button { font: inherit; color: inherit; }
 /* The page's own buttons start from nothing: not the kit's filled, padded, centred button. Each rule below sets
    what its button needs. */
 .text-btn, .row, .chat-row, .chat-open, .file-name, .file-folder, .line, .toggle, .tool, .send, .files-btn, .done-key, .thumb, .latest, .plan-line, .fold,
-.chip, .chip > button, .pop-menu > button, .pick-act, .pick-foot > button, .scheduled-head, .tabs > button {
+.chip, .chip > button, .pop-menu > button, .pick-act, .pick-foot > button, .scheduled-head, .tabs > button, .job-fold {
   min-height: 0; padding: 0; gap: 0; border-radius: 0; font-size: inherit; font-weight: inherit;
   justify-content: flex-start; align-items: center; text-align: left;
 }
@@ -189,24 +189,37 @@ button.row:hover, button.row:focus-visible, .rows > li.open > .row { background:
 .plan { list-style: none; margin: 0.5rem 0 0; padding: 0; font-size: var(--sb-text-xs); color: var(--sb-muted); }
 .plan li { white-space: pre-wrap; }
 .plan li.doing { color: var(--sb-fg); }
-.task-acts { display: flex; flex-wrap: wrap; gap: 0.25rem; margin: 0.5rem -0.375rem 0; align-items: center; }
-.task-acts .ask { font-size: var(--sb-text-xs); color: var(--sb-bad); padding-left: 0.375rem; }
 .task-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0.75rem 0.75rem 0; }
 .task-scroll .messages { gap: 1rem; }
 .task-composer { position: relative; padding: 0.5rem 0.75rem 0.75rem; }
 
-/* jobs */
-.job { padding: 0 0.75rem 0.75rem; background: var(--sb-surface); }
-.job-prompt { margin: 0; padding-top: 0.25rem; white-space: pre-wrap; font-size: var(--sb-text-xs); line-height: 1.6; }
-.job .eyebrow { margin-left: 0; }
-.job .rows { border-top: 1px solid var(--sb-divider); }
-.job .row { padding-left: 0; padding-right: 0; }
-/* a run opens its transcript: [ open ] says so, as the job's own actions do, and the hover shows against the job */
-.job button.row.run { margin: 0 -0.75rem; padding: 0.5rem 0.75rem; width: calc(100% + 1.5rem); }
-.job button.row.run:hover, .job button.row.run:focus-visible { background: var(--sb-bg); }
+/* a scheduled job opened in the panel: its pages (the job, its past runs, a script's run) */
+.job-kind { flex: none; font-size: var(--sb-text-xs); color: var(--sb-muted); }
+.job-kind::before { content: "["; } .job-kind::after { content: "]"; }
+.state.failed { color: var(--sb-bad); }
+.job-page { padding-bottom: 0.75rem; }
+/* the four keys, two by two, in square cells split by 1px lines */
+.job-keys { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--sb-line); border-bottom: 1px solid var(--sb-line); }
+.job-keys > * { display: flex; align-items: center; justify-content: center; min-height: 2.5rem; background: var(--sb-bg); }
+.job-keys > .text-btn:hover:not(:disabled), .job-keys > .text-btn:focus-visible { background: var(--sb-surface); }
+.job-keys > .text-btn[aria-pressed="true"] { color: var(--sb-fg); }
+.job-keys .ask { gap: 0.25rem; font-size: var(--sb-text-xs); color: var(--sb-bad); }
+.job-when { margin: 0.75rem 0.75rem 0; font-size: var(--sb-text-xs); color: var(--sb-muted); }
+.job-fold { display: flex; gap: 1ch; width: calc(100% - 1.5rem); border: 0; background: none; cursor: pointer; text-align: left; }
+.job-fold:hover, .job-fold:focus-visible { color: var(--sb-fg); }
+.job-prompt { margin: 0 0.75rem; white-space: pre-wrap; font-size: var(--sb-text-xs); line-height: 1.6; }
+.job-prompt.clamped { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; }
+.job-script { margin: 0 0.75rem; font-size: var(--sb-text-xs); }
+.job-script .file-name { max-width: 100%; text-decoration: underline; text-underline-offset: 0.2em; }   /* it opens: a link */
+/* a run opens: the > says so, and the hover shows it */
+.row.run { border-top: 1px solid var(--sb-divider); border-bottom: 1px solid var(--sb-divider); }
+.rows .row.run { border: 0; }
 .run-open { flex: none; color: var(--sb-muted); }
 .run:hover .run-open, .run:focus-visible .run-open { color: var(--sb-fg); }
-.job .quiet { margin-left: 0; }
+.run-said { font-size: var(--sb-text-xs); color: var(--sb-muted); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; }
+.job-more { margin: 0.5rem 0.375rem 0; }
+.run-output { margin: 0 0.75rem; padding: 0.5rem 0.625rem; border: 1px solid var(--sb-line); background: var(--sb-surface);
+  white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--sb-text-xs); line-height: 1.6; }
 
 /* --- the centre ---------------------------------------------------------------------------------------------- */
 

@@ -82,14 +82,16 @@ class Chat(Plugin):
         return None
 
     @observe("conversations.create", "conversations.act", "conversations.set", "conversations.title",
-             "conversations.delete", "conversations.fork", "conversations.undo", "conversations.redo", "timekeeper.*")
+             "conversations.delete", "conversations.fork", "conversations.undo", "conversations.redo", "timekeeper.*",
+             "scripts.run")
     def heard(self, sdk, event):
         """Something changed a conversation or a scheduled job: wake the pages watching. Of the nodes, only those
-        that change what the lists show (a turn begins or ends, words are said, a task starts or reports)."""
+        that change what the lists show (a turn begins or ends, words are said, a task starts or reports). A script
+        run ending, well or not, may be a script job's run, which the timekeeper records with no call of its own."""
         args = event.get("args") or {}
         if event["observed"] == "conversations.act" and args.get("kind") not in LISTED:
             return
-        if event["ok"]:
+        if event["ok"] or event["observed"] == "scripts.run":
             with self._heard:
                 self._count += 1
                 self._heard.notify_all()
