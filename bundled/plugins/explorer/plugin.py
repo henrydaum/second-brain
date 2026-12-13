@@ -11,8 +11,8 @@ Any page may open a folder here, with sb.open or as a popup with sb.panel:
 The page follows the folder: it reads it again when Second Brain changes something in it (heard after the fact,
 with @observe), and when the tab comes back into view. Listing is free, so browsing never asks.
 
-It also changes them: a new folder, a rename, moving or copying to another folder, deleting, and files uploaded from
-the person's device. Each is the person's own act, so it is free in the workspace and asks elsewhere, as any write
+It also changes them: a new folder, a rename, moving or copying to another folder, deleting, and files (or a whole
+folder) uploaded from the person's device. Each is the person's own act, so it is free in the workspace and asks elsewhere, as any write
 does; a batch stops at the first "no" rather than asking again for every item. Nothing is ever replaced without
 being asked for: a move or copy onto a name already there is skipped, and an upload onto one is refused unless the
 page says to replace it. An upload arrives in parts into a scratch file, then is moved in place once whole, so it
@@ -178,11 +178,12 @@ class Explorer(Plugin):
 
     @capability("explorer", kind="page")
     def upload(self, sdk, folder: str, name: str, data: str, token: str = "", last: bool = True,
-               replace: bool = False) -> dict:
+               replace: bool = False, under: str = "") -> dict:
         """One part of a file from the person's device, as base64 (2 MiB of the file at most). The first part
         (no token) names the folder and the file, and is refused (exists) if something has that name there, unless
         replace; it is answered {token}, which the other parts carry. The last part (last=True) puts the file in
-        place: {path}. A file of one part is both."""
+        place: {path}. A file of one part is both. A file of an uploaded folder says where in it it was with under
+        ("plaid/pages/index", slashes either way): those folders are made in 'folder' as it lands."""
         try:
             chunk = base64.b64decode(data, validate=True)
         except ValueError:
@@ -198,7 +199,9 @@ class Explorer(Plugin):
         if token and upload is None:
             raise Failed("that upload is over or was given up; start it again", "not_found")
         if upload is None:
-            path = _join(sdk.fs.stat(folder)["path"], _name(name))
+            path = sdk.fs.stat(folder)["path"]
+            for part in [p for p in str(under).replace("\\", "/").split("/") if p] + [name]:
+                path = _join(path, _name(part))              # each a plain name: never "..", so it stays in 'folder'
             if sdk.fs.exists(path) and (not replace or sdk.fs.stat(path)["is_dir"]):
                 raise Failed(f"there is already something called {_base(path)} here", "exists")
             upload = {"temp": sdk.fs.temp(), "path": path, "at": time.time()}

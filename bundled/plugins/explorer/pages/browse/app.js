@@ -3,7 +3,8 @@
 // plugin's follow stream) and when the tab comes back into view.
 //
 // It changes them too: a new folder, rename, move and copy (to a folder the shell's picker gives), delete (asked
-// here first), and upload (a button, or files dropped on the page), a part at a time with its progress shown.
+// here first), and upload (files or a whole folder, from the Upload menu or dropped on the page), a part at a time
+// with its progress shown. A folder keeps its shape: each file says where in it it was (under).
 
 import {
   html, mount, useState, useEffect, useRef, Page, List, Button, IconButton, Select, Switch, Callout, Empty, Spinner,
@@ -70,9 +71,10 @@ function Folder({ here, open, read, places }) {
   const [naming, setNaming] = useState(null);        // "new" (a folder), or the path being renamed
   const [doomed, setDoomed] = useState(null);        // paths to delete, once the person says so
   const [status, setStatus] = useState(null);        // what the last act did: {busy} or {tone, title, lines}
-  const [uploads, setUploads] = useState([]);        // [{key, file, share, error, exists, path}]
+  const [uploads, setUploads] = useState([]);        // [{key, file, under, share, error, exists, path}]
   const [dropping, setDropping] = useState(false);
   const picker = useRef(null);
+  const folderPicker = useRef(null);
   useEffect(() => { setFilter(""); setFound(null); setChosen(new Set()); setNaming(null); setDoomed(null); setStatus(null); setUploads([]); }, [here.path]);
 
   const text = filter.trim().toLowerCase();
@@ -132,7 +134,8 @@ function Folder({ here, open, read, places }) {
         const part = item.file.slice(at, at + PART);
         const data = await base64(part);
         at += part.size;
-        const answer = await sb.call("upload", { folder: here.path, name: item.file.name, data, token, last: at >= item.file.size, replace });
+        const answer = await sb.call("upload", { folder: here.path, name: item.file.name, under: item.under, data, token,
+          last: at >= item.file.size, replace });
         token = answer.token || token;
         update({ share: item.file.size ? at / item.file.size : 1, path: answer.path || null });
       } while (at < item.file.size);
@@ -141,8 +144,13 @@ function Folder({ here, open, read, places }) {
     }
     read();
   };
+  // list: Files (from a picker: a folder's carry webkitRelativePath) or [{file, under}] (dropped). A folder plugin's
+  // or script's entry (plugin.py, main.py) goes last, so it is loaded once, with its helpers already there.
   const upload = async (list) => {
-    const items = [...list].map((file, i) => ({ key: `${Date.now()}-${i}`, file, share: null }));
+    const entry = (u) => u.under && (u.file.name === "plugin.py" || u.file.name === "main.py");
+    const items = [...list].map((f) => (f instanceof File ? { file: f, under: folderOf(f.webkitRelativePath || "") } : f))
+      .sort((a, b) => entry(a) - entry(b))
+      .map((u, i) => ({ ...u, key: `${Date.now()}-${i}`, share: null }));
     if (!items.length) return;
     setUploads((all) => all.filter((u) => u.share !== 1).concat(items));
     for (const item of items) await send(item);
@@ -154,7 +162,15 @@ function Folder({ here, open, read, places }) {
     const files = (e) => e.dataTransfer && [...e.dataTransfer.types].includes("Files");
     const over = (e) => { if (files(e)) { e.preventDefault(); setDropping(true); } };
     const leave = (e) => { if (!e.relatedTarget) setDropping(false); };
-    const drop = (e) => { if (files(e)) { e.preventDefault(); setDropping(false); uploadNow.current(e.dataTransfer.files); } };
+    const drop = (e) => {
+      if (!files(e)) return;
+      e.preventDefault();
+      setDropping(false);
+      const entries = [...e.dataTransfer.items].map((i) => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
+      if (!entries.length) { uploadNow.current(e.dataTransfer.files); return; }    // read now: the drop's items go after it
+      Promise.all(entries.map((en) => walk(en, ""))).then((all) => uploadNow.current(all.flat()),
+        (error) => setStatus({ tone: "bad", title: "Could not read what was dropped", lines: [error.message] }));
+    };
     addEventListener("dragover", over);
     addEventListener("dragleave", leave);
     addEventListener("drop", drop);
@@ -206,8 +222,11 @@ function Folder({ here, open, read, places }) {
     ${places.length ? html`<${Menu} label="Drives" icon="hard-drive" items=${places.map((p, i) => ({
       label: p.name, icon: p.folder ? "folder" : "hard-drive", onClick: () => open(i ? p.path : "") }))} />` : null}
     <${IconButton} icon="folder-plus" label="New folder" onClick=${() => setNaming("new")} />
-    <${IconButton} icon="upload" label="Upload files" onClick=${() => picker.current.click()} />
+    <${Menu} label="Upload" icon="upload" items=${[
+      { label: "Files", icon: "file", onClick: () => picker.current.click() },
+      { label: "A folder", icon: "folder", onClick: () => folderPicker.current.click() }]} />
     <input type="file" multiple hidden ref=${picker} onChange=${(e) => { upload(e.currentTarget.files); e.currentTarget.value = ""; }} />
+    <input type="file" webkitdirectory hidden ref=${folderPicker} onChange=${(e) => { upload(e.currentTarget.files); e.currentTarget.value = ""; }} />
   <//>`;
 
   return html`<${Page} title=${here.name} subtitle=${html`<span class="where">${here.path}</span>`} actions=${actions}>
@@ -230,8 +249,10 @@ function Folder({ here, open, read, places }) {
         <${NameField} value="" done=${name} label="The new folder's name" />
       </li><//>` : null}
     ${here.entries.length === 0 && naming !== "new" ? html`<${Empty} title="This folder is empty"
-        action=${html`<${Button} variant="secondary" icon="upload" onClick=${() => picker.current.click()}>Upload files<//>`}>
-        Drop files here, or upload them.<//>`
+        action=${html`<${Cluster} gap="0.5rem">
+          <${Button} variant="secondary" icon="upload" onClick=${() => picker.current.click()}>Upload files<//>
+          <${Button} variant="secondary" icon="folder" onClick=${() => folderPicker.current.click()}>Upload a folder<//><//>`}>
+        Drop files or a folder here, or upload them.<//>`
       : shown.length === 0 && naming !== "new" ? html`<${Empty} title="Nothing here matches" action=${html`<${Button} variant="secondary" icon="search" onClick=${findBelow}>Look in every folder below<//>`} />`
       : shown.length ? html`<${Entries} entries=${shown} ...${rows} />` : null}
     ${text && shown.length > 0 && !found ? html`<p><${Button} variant="ghost" size="sm" icon="search" onClick=${findBelow}>Look in every folder below for "${filter.trim()}"<//></p>` : null}
@@ -303,10 +324,15 @@ function Status({ status, close }) {
 function Uploads({ uploads, send, close }) {
   if (!uploads.length) return null;
   const busy = uploads.some((u) => u.share !== null && u.share < 1);
+  const there = uploads.filter((u) => u.exists);
+  const replaceAll = async () => { for (const u of there) await send(u, true); };
   return html`<div class="uploads">
-    <div class="uploads-head"><h2 class="sb-eyebrow">Uploads</h2>${busy ? null : html`<${IconButton} icon="x" label="Dismiss" onClick=${close} />`}</div>
+    <div class="uploads-head"><h2 class="sb-eyebrow">Uploads</h2>
+      ${busy ? null : html`<${Cluster} gap="0.5rem">
+        ${there.length > 1 ? html`<${Button} size="sm" variant="secondary" onClick=${replaceAll}>Replace all ${there.length}<//>` : null}
+        <${IconButton} icon="x" label="Dismiss" onClick=${close} /><//>`}</div>
     ${uploads.map((u) => html`<div class="upload" key=${u.key}>
-      <span class="upload-name">${u.file.name}</span>
+      <span class="upload-name">${u.under ? `${u.under}/` : ""}${u.file.name}</span>
       ${u.exists ? html`<span class="upload-said">is here already
           <${Button} size="sm" variant="secondary" onClick=${() => send(u, true)}>Replace it<//></span>`
         : u.error ? html`<span class="upload-said sb-problem">${u.error}</span>`
@@ -341,6 +367,23 @@ function useFollow(path, changed) {
     return () => { items.return(); document.removeEventListener("visibilitychange", seen); };
   }, [path]);
 }
+
+// A dropped file or folder, as [{file, under}]: every file in a folder, with the folders it is in from the one
+// dropped down ("plaid/pages").
+async function walk(entry, under) {
+  if (entry.isFile) return [{ file: await new Promise((ok, no) => entry.file(ok, no)), under }];
+  const inside = under ? `${under}/${entry.name}` : entry.name;
+  const reader = entry.createReader();
+  const out = [];
+  for (;;) {                                       // a folder is read a batch at a time, until a batch is empty
+    const batch = await new Promise((ok, no) => reader.readEntries(ok, no));
+    if (!batch.length) return out;
+    for (const child of batch) out.push(...await walk(child, inside));
+  }
+}
+
+// The folders in a picked file's path within the folder picked ("plaid/pages/index/app.js" to "plaid/pages/index").
+const folderOf = (relative) => relative.split("/").slice(0, -1).join("/");
 
 // A part of a file as base64, for the plugin.
 function base64(blob) {

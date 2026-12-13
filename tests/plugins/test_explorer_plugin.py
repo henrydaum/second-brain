@@ -159,6 +159,16 @@ def test_an_upload_arrives_in_parts_and_replaces_only_when_told(life):
     assert getattr(over.value, "code", "") == "not_found"
 
 
+def test_a_folder_upload_keeps_its_shape_and_stays_in_the_folder(life):
+    folder = call(life, "explorer.folder")["path"]
+    done = call(life, "explorer.upload", folder, "app.js", "AA==", under="plaid/pages\\index")    # either slash
+    assert call(life, "fs.read_bytes", "plaid/pages/index/app.js") == b"\x00" and done["path"].endswith("app.js")
+    for under in ("../out", "plaid/../../out", "a:b"):
+        with pytest.raises(Exception) as refused:
+            call(life, "explorer.upload", folder, "x.bin", "AA==", under=under)
+        assert getattr(refused.value, "code", "") == "invalid_argument", under
+
+
 def test_a_batch_stops_at_the_first_no(life, tmp_path):
     outside = tmp_path / "outside"                                     # writing here asks; lockdown says no
     outside.mkdir()
