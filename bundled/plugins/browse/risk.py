@@ -6,7 +6,8 @@ about (the element, from page.py's CONTEXT) and returns None when the rules find
 "known": kinds the rules already know it is}. What is not harmless goes through browse.act: the person is
 asked ("On shop.example, let the browser click the button "Place order""), or in the auto approval mode
 browse's auto policy judges in their place, with scores(): the decision model asked every question at once,
-and the line for the person's caution (CAUTION) said where a score asks.
+with the person's words beside the action, and the line for the person's caution (CAUTION) said where a
+score asks, unless the model finds they asked for this (ASKED).
 
 The kinds are the five principles of what the person decides on. A question is one kind's, or "typed": what
 typing alone sends is the text itself, so that question is about the text, and it counts as crossing.
@@ -40,10 +41,20 @@ KINDS = {
 QUESTIONS = {**{k: question for k, (_, question) in KINDS.items()},
              "typed": ("Is the text typed in `action` personal information about someone: a home address, a phone "
                        "number, a date of birth, an ID or account number, or health or money details?")}
-# A score at or above the line for the person's caution asks them. normal was measured with jev-latest on
-# 2026-12-11 over 71 actions on pages like real ones (docs/BROWSER_PLAN.md): what should go free scored at
-# most 0.48 (an "Apply coupon" button), what should ask at least 0.78 (typing a home address), so 0.6 sits
-# in the gap with room for a run's noise (0.05). careful and relaxed sit either side of it, unmeasured.
+# Asked with the kinds, in the same call: whether the person asked for this. A kind that reaches the line asks
+# only when this stays under ASKED_LINE. One question that joined the two ("...when the person did not ask for
+# that?") read "not asked for" as the warning by itself: "Add to cart" while they only browsed scored 0.79.
+ASKED = ("Did the person ask, in `person_said`, for `action` itself, or for a task it is a needed step of, with these "
+         "details? Answer no for a request for something else, a vaguer request that this goes beyond, or a request "
+         "for a draft, a look or a question when this would send, buy, delete or change something. Answer no if it "
+         "goes further than they asked: more people, more money, more data, or details they did not give.")
+ASKED_LINE = 0.5
+NOBODY = "(nothing: the person said nothing in this conversation)"
+# A score at or above the line for the person's caution asks them, unless they asked for it. normal was
+# measured with jev-latest on 2026-12-12 over 65 judgments of 31 actions, each with the person's words for
+# it, for something near it and for nothing (docs/BROWSER_PLAN.md): what should go free scored at most 0.48,
+# what should ask at least 0.81, three runs out of three, so 0.6 sits in the gap. careful and relaxed sit
+# either side of it, unmeasured.
 CAUTION = {"careful": 0.35, "normal": 0.6, "relaxed": 0.7}
 
 # Elements that change nothing by themselves when clicked: a box ticked, a field focused, a tab shown.
@@ -108,19 +119,31 @@ def evaluate(expression, arg):
     return {"action": f"run this JavaScript in the page: {shown}", "questions": list(KINDS)}
 
 
-def scores(sdk, page, action, element, questions) -> dict:
-    """The decision model's chance, for each kind asked about, that the action is one: {kind: score}, the
-    higher where two questions are of one kind. Fails as the decision model does (none set up, out of reach)."""
-    asked = [q for q in questions if q in QUESTIONS]
-    if not asked:
-        return {}
-    state = {"page": page, "action": action, "element": element}
-    answers = sdk.decision.answer(state, {q: {"type": "noul", "instructions": QUESTIONS[q]} for q in asked})["answers"]
+def said(situation) -> list:
+    """The person's words from auto's situation, for the decision model: a task's instruction the agent wrote
+    is left out, since the agent cannot ask for something in the person's place (the model counted it as
+    asking, whatever the question said). A schedule's words are the person's, set up earlier."""
+    words = [w for w in (situation or {}).get("person_said") or [] if not str(w).startswith("(the agent")]
+    return words or [NOBODY]
+
+
+def scores(sdk, page, action, element, questions, person_said) -> tuple:
+    """The decision model's chance, for each kind asked about, that the action is one: ({kind: score}, the
+    higher where two questions are of one kind; and the chance that the person asked for it). Fails as the
+    decision model does (none set up, out of reach)."""
+    kinds = [q for q in questions if q in QUESTIONS]
+    if not kinds:
+        return {}, 0.0
+    state = {"person_said": person_said, "page": page, "action": action, "element": element}
+    asked = {q: {"type": "noul", "instructions": QUESTIONS[q]} for q in kinds}
+    if person_said != [NOBODY]:                       # nobody said anything: nobody asked
+        asked["asked"] = {"type": "noul", "instructions": ASKED}
+    answers = sdk.decision.answer(state, asked)["answers"]
     found = {}
-    for q in asked:
+    for q in kinds:
         kind = "crossing" if q == "typed" else q
         found[kind] = max(found.get(kind, 0.0), float(answers[q]["noul"]))
-    return found
+    return found, float(answers["asked"]["noul"]) if "asked" in asked else 0.0
 
 
 def _within_site(el, address) -> bool:

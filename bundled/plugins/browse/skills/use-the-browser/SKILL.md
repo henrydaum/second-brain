@@ -42,7 +42,8 @@ open until `close(tab)`. `pages()` lists the named tabs.
 The first time a tab goes to a site by its address, the person is asked. Following a link to another
 page of the same site is free, and so is ticking a box or clicking into a field. Every other click, Enter,
 piece of typing, upload or piece of JavaScript needs approval. The person is asked, or in the auto approval
-mode the decision model judges it for them and asks them only when it would:
+mode the decision model judges it for them, with what they said in the conversation, and asks them only when
+it would do one of these and they did not ask for it:
 
 1. enter a secret or change who can get in (passwords, card or ID numbers, codes, sharing, roles, 2FA,
    letting an app in),

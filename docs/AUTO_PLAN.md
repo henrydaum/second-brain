@@ -239,8 +239,9 @@ Each in a sentence or two. The questions are in the code.
   way shows the model only which libraries the kernel could not see inside.
 - **pip**: one question, whether a name passes for a well-known package or is no real project. The person's
   words are not shown: it is the rare bad package it is for, and no install is asked about otherwise.
-- **browse.act**: as built before, the five kinds measured on 71 cases. It gets the situation and does not
-  use it yet.
+- **browse.act**: the five kinds measured on 71 cases, and since 2026-12-12 the person's words: one more
+  question in the same call, whether they asked for this action, frees a kind that reached the line (risk.py's
+  `ASKED`; docs/BROWSER_PLAN.md says how it was measured).
 - **browser** (`visit` and the raw methods): one auto policy, `browser.judge`. A visit asks only for an address
   carrying private information, a lookalike site, or one known for scams. A raw action is weighed with the
   person's words.
@@ -260,7 +261,7 @@ Each in a sentence or two. The questions are in the code.
   asks again (OWASP: a rug pull).
 - **A list of the most used PyPI packages**, to free them without a question, and PyPI's own facts (first
   release, history) for the rest.
-- **The per-verb split of browse.act**, and browse using the person's words.
+- **The per-verb split of browse.act.**
 - **Denials the agent can recover from.** Claude Code returns a deny's reason to the agent, and after 3
   denials in a row or 20 in all asks the person instead. The agent now gets the reason (below), so this is
   the count alone.

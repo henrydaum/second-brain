@@ -309,7 +309,8 @@ class Browse(Plugin):
     def judge(self, sdk, question: dict, caution: str, situation: dict) -> dict:
         """In the auto approval mode, whether an action the rules did not free can go ahead without the person:
         it asks them when the rules already know what kind of action it is, or when the decision model's score
-        for one of the kinds it was asked about reaches the line for their caution (risk.CAUTION)."""
+        for one of the kinds it was asked about reaches the line for their caution (risk.CAUTION) and the model
+        does not find that the person asked for it, in what they said (situation's person_said)."""
         args = question.get("args") or {}
         site, action = str(args.get("site") or ""), str(args.get("action") or "")
         known = [k for k in args.get("known") or [] if k in risk.KINDS]
@@ -317,25 +318,29 @@ class Browse(Plugin):
             return {"answer": "ask", "why": f"it would {risk.phrase(known)}"}
         page = args.get("page") if isinstance(args.get("page"), dict) else {"address": site}
         asked = args.get("questions") if isinstance(args.get("questions"), list) else list(risk.KINDS)
-        key = (str(page.get("address")), action, json.dumps(args.get("element"), sort_keys=True, default=str), tuple(map(str, asked)))
+        said = risk.said(situation)
+        key = (str(page.get("address")), action, json.dumps(args.get("element"), sort_keys=True, default=str),
+               tuple(map(str, asked)), tuple(map(str, said)))
         with self.lock:
-            scores = self.judged.get(key)
-        if scores is None:
-            scores = risk.scores(sdk, page, action, args.get("element"), asked)
+            judged = self.judged.get(key)
+        if judged is None:
+            judged = risk.scores(sdk, page, action, args.get("element"), asked, said)
             with self.lock:
                 if len(self.judged) >= MOST_JUDGED:
                     self.judged.pop(next(iter(self.judged)))
-                self.judged[key] = scores
+                self.judged[key] = judged
+        scores, wanted = judged
         line = risk.CAUTION.get(caution, risk.CAUTION["normal"])
         found = [k for k, score in scores.items() if score >= line]
-        shown = ", ".join(f"{k} {score:.2f}" for k, score in scores.items()) or "nothing to ask the model"
-        if found:
+        shown = (", ".join(f"{k} {score:.2f}" for k, score in scores.items()) or "nothing to ask the model") + f", asked {wanted:.2f}"
+        if found and wanted < risk.ASKED_LINE:
             return {"answer": "ask", "why": f"it may {risk.phrase(found)}", "scores": f"{shown}; caution {caution}"}
         with self.lock:
             if len(self.passed) >= MOST_TOLD:
                 self.passed.clear()                   # acts never answered: dropping them costs a note at most
             self.passed.add(((question.get("context") or {}).get("call"), site, action))
-        return {"answer": "allow", "why": f"no kind reached {line}", "scores": f"{shown}; caution {caution}"}
+        why = "you asked for it" if found else f"no kind reached {line}"
+        return {"answer": "allow", "why": why, "scores": f"{shown}; caution {caution}"}
 
     # --- the agent's tool ---------------------------------------------------------------------
 
