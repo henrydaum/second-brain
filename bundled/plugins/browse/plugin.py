@@ -28,12 +28,13 @@ from typing import Literal
 from kernel import Plugin, capability, policy
 
 from . import risk, view
-from .page import CONTEXT
+from .page import BLOCK_TEXT, BLOCKS, CONTEXT, CSS_REF, CSS_TEXT
 
 REF = re.compile(r"^(?:aria-ref=)?(e\d+)$")
 MOST_JUDGED = 500       # judgments kept, so the same action on the same page is scored once
 MOST_TOLD = 200         # tool calls whose notes wait for told(), should one never be answered
 SETTLE = 3              # seconds the agent's tool waits, at most, for what an action led to before it looks again
+MOST_BLOCKS = 80        # headings, lists and tables read() offers the decision model besides the controls
 FITS = 950              # characters of an element the question carries whole (the kernel cuts an argument at 1,000)
 
 
@@ -83,9 +84,27 @@ class Browse(Plugin):
 
     @capability("browse", label="read a page in the browser")
     def read(self, sdk, tab, target: str = "body") -> str:
-        """The text of the page, or of one element (a ref, or what it is in words), as a person reads it."""
-        ref = "body" if str(target or "").strip().lower() in ("", "body") else self._ref(sdk, tab, target)
-        return self._clean(sdk, sdk.browser.inner_text(tab, ref))
+        """The text of the page, or of one part of it, as a person reads it: a ref, a CSS selector
+        ("css:#price"), or what it is in words ("the ingredients list", "the shipping section"). Words find
+        a control, a heading's section, a list or a table."""
+        given = str(target or "").strip()
+        if given.lower() in ("", "body"):
+            return self._clean(sdk, sdk.browser.inner_text(tab, "body"))
+        if given.lower().startswith("css:"):
+            text = sdk.browser.evaluate(tab, CSS_TEXT, given[4:].strip())
+            if text is None:
+                raise sdk.Failed(f"nothing on the page matches {given!r}", "not_found")
+            return self._clean(sdk, text)
+        if REF.match(given):
+            return self._clean(sdk, sdk.browser.inner_text(tab, REF.match(given).group(1)))
+        blocks = sdk.browser.evaluate(tab, BLOCKS, MOST_BLOCKS) or []
+        picked = self._pick(sdk, tab, given, {b["ref"]: b["what"] for b in blocks})
+        if picked.startswith("b"):
+            text = sdk.browser.evaluate(tab, BLOCK_TEXT, picked)
+            if text is None:
+                raise sdk.Failed(f"{given} is gone now. Look at the page again", "not_found")
+            return self._clean(sdk, text)
+        return self._clean(sdk, sdk.browser.inner_text(tab, picked))
 
     @capability("browse", label="read a page in the browser")
     def url(self, sdk, tab) -> str:
@@ -105,15 +124,24 @@ class Browse(Plugin):
     @capability("browse", label="look at a page in the browser")
     def find(self, sdk, tab, description: str) -> str:
         """The ref of the element description names ("the Add to cart button for the blue mug"), picked
-        by the decision model from what the page lists. Fails with not_found when nothing on it fits."""
+        by the decision model from what the page lists, or the one a CSS selector names ("css:#cart").
+        Fails with not_found when nothing on it fits."""
+        if str(description or "").strip().lower().startswith("css:"):
+            return self._ref(sdk, tab, description)
+        return self._pick(sdk, tab, description)
+
+    def _pick(self, sdk, tab, description, more=None) -> str:
+        """The ref of what description names, the decision model choosing among the page's controls and
+        more ({ref: what it is}: read()'s headings, lists and tables)."""
         description = str(description or "").strip()
         if not description:
             raise sdk.Failed("say what to find, e.g. \"the Sign in button\"", "invalid_argument")
         snap = sdk.browser.snapshot(tab, notes=False)
         options = {}
-        for it in snap["items"][:254]:
+        for it in snap["items"][:254 - len(more or {})]:
             words = f'{it["role"]} "{it["name"]}"' + (f' holding "{it["value"]}"' if it.get("value") else "")
             options[it["ref"]] = words + ("" if it.get("inView") else " (out of view)")
+        options.update(more or {})
         if not options:
             raise sdk.Failed("the page has nothing to click or type into. Wait for it, or scroll", "not_found")
         options["none"] = "nothing on the page is what `wanted` describes"
@@ -124,23 +152,37 @@ class Browse(Plugin):
         return picked["choice"]
 
     @capability("browse", label="wait in the browser")
-    def wait_for(self, sdk, tab, text: str = "", gone: str = "", url: str = "", timeout: float = 10.0) -> bool:
-        """Wait until text is on the page, gone is no longer on it, and the address holds url (give any of
-        them), as Playwright MCP's browser_wait_for. With none given, just wait timeout seconds. Fails with
-        timeout after timeout seconds (at most 120)."""
+    def wait_for(self, sdk, tab, text: str = "", gone: str = "", url: str = "", until: str = "",
+                 steady: float = 0.0, timeout: float = 10.0):
+        """Wait until text is on the page, gone is no longer on it, the address holds url, and until (a
+        JavaScript function, "() => document.querySelectorAll('.result').length >= 10") returns something
+        truthy, for whichever are given. With steady, wait until until's value (or with no until, the page's
+        text) has stayed the same for that many seconds: an animation over, a list done filling in. Returns
+        until's last value when until is given, else True. With nothing given, just wait timeout seconds.
+        Fails with timeout after timeout seconds (at most 120). until is judged once, as evaluate is."""
         end = time.monotonic() + min(max(float(timeout), 0.0), 120.0)
-        if not (text or gone or url):
+        steady = min(max(float(steady or 0), 0.0), 60.0)
+        if not (text or gone or url or until or steady):
             time.sleep(max(end - time.monotonic(), 0))
             return True
+        if until:
+            self._judge(sdk, tab, risk.evaluate(str(until), None), None)
+        held, since = object(), time.monotonic()
         while True:
-            page = sdk.browser.inner_text(tab) if text or gone else ""
-            if (not text or text in page) and (not gone or gone not in page) and (not url or url in sdk.browser.url(tab)):
-                return True
+            page = sdk.browser.inner_text(tab) if text or gone or (steady and not until) else ""
+            value = self._clean(sdk, sdk.browser.evaluate(tab, until)) if until else page
+            if steady and value != held:
+                held, since = value, time.monotonic()
+            if ((not text or text in page) and (not gone or gone not in page) and (not url or url in sdk.browser.url(tab))
+                    and (not until or value) and time.monotonic() - since >= steady):
+                return value if until else True
             if time.monotonic() >= end:
                 wanted = " and ".join(w for w in (text and f"{text!r} to appear", gone and f"{gone!r} to go",
-                                                  url and f"the address to hold {url!r}") if w)
+                                                  url and f"the address to hold {url!r}",
+                                                  until and "until to return something true",
+                                                  steady and f"it to hold still for {steady:g} s") if w)
                 raise sdk.Failed(f"waited {timeout} s for {wanted}", "timeout", retryable=True)
-            time.sleep(0.1)
+            time.sleep(0.05 if until else 0.1)
 
     # --- moving about: free (a new site by its address asks, in the browser) ------------------
 
@@ -228,10 +270,11 @@ class Browse(Plugin):
     @capability("browse", label="press a key in the browser")
     def press(self, sdk, tab, key: str, target: str = "") -> None:
         """Press a key (Enter, Tab, Escape, Backspace, Delete, Space, an arrow, PageUp, PageDown, Home,
-        End) on an element (a ref, or what it is in words), or where the focus is when target is "".
-        Enter, which sends a form or a message, is judged as a click is; the other keys are free."""
+        End, or one character for a page's shortcut: "r", "5", "/") on an element (a ref, or what it is in
+        words), or where the focus is when target is "". Enter and Space, which send a form or press a
+        button, are judged as a click is; the other keys are free. To type text, use type."""
         ref = self._ref(sdk, tab, target) if str(target or "").strip() else ""
-        if str(key).strip().lower() in ("enter", "return", "space", " "):     # the keys that can send something
+        if (str(key) if str(key) == " " else str(key).strip().lower()) in ("enter", "return", "space", " "):   # what can send
             el = self._element(sdk, tab, ref)
             self._judge(sdk, tab, risk.press(el, key), el)
         sdk.browser.press(tab, ref, key)
@@ -362,13 +405,14 @@ class Browse(Plugin):
             action: What to do.
             tab: The tab's name. It stays open across calls and turns until close, and scripts reach it by name.
             url: For navigate, the address. For wait_for, part of the address to wait for.
-            target: The element, a ref ("e12") or what it is in words ("the Sign in button").
+            target: The element, a ref ("e12"), what it is in words ("the Sign in button") or a CSS selector
+                ("css:#login"). For read, words also find a heading's section, a list or a table.
             text: For type, the text. For wait_for, text to wait for.
             submit: For type, press Enter after it, which sends it.
-            key: For press_key: Enter, Tab, Escape, Space, an arrow, PageDown and so on.
+            key: For press_key: Enter, Tab, Escape, Space, an arrow, PageDown and so on, or one character.
             value: For select_option, the option's value or text.
             path: For file_upload, the file's full path.
-            expression: For evaluate, JavaScript.
+            expression: For evaluate, JavaScript. For wait_for, a function to wait to return something true.
             x: For click with no target, pixels from the left of the view.
             y: For click with no target, pixels from the top of the view.
             down: For scroll, pixels down. Negative goes up.
@@ -409,7 +453,8 @@ class Browse(Plugin):
              "scroll": lambda: self.scroll(sdk, page, down),
              "file_upload": lambda: self.upload(sdk, page, target, path),
              "enter_secret": lambda: self.enter_secret(sdk, page, target, what),
-             "wait_for": lambda: self.wait_for(sdk, page, text, gone, url, seconds)}[act]()
+             "wait_for": lambda: self.wait_for(sdk, page, text=text, gone=gone, url=url, until=expression,
+                                               timeout=seconds)}[act]()
         if act in view.ACTING:
             self._settle(sdk, page)
         return view.page_text(self.snapshot(sdk, page))
@@ -450,10 +495,25 @@ class Browse(Plugin):
     # --- helpers -------------------------------------------------------------------------
 
     def _ref(self, sdk, tab, target) -> str:
-        """A ref as given, or the one find() picks for words."""
+        """A ref as given, the one a CSS selector ("css:#place-order") names, or the one find() picks for
+        words."""
         given = str(target or "").strip()
         found = REF.match(given)
-        return found.group(1) if found else self.find(sdk, tab, given)
+        if found:
+            return found.group(1)
+        if not given.lower().startswith("css:"):
+            return self.find(sdk, tab, given)
+        selector = given[4:].strip()
+        got = sdk.browser.evaluate(tab, CSS_REF, selector)
+        if not got.get("error") and not got.get("ref"):
+            sdk.browser.snapshot(tab, notes=False)            # it may not have a ref yet: the snapshot gives them
+            got = sdk.browser.evaluate(tab, CSS_REF, selector)
+        if got.get("error"):
+            raise sdk.Failed(f"{given!r}: {got['error']}", "invalid_argument" if "not a CSS" in got["error"] else "not_found")
+        if not got.get("ref"):
+            raise sdk.Failed(f"{given!r} is not something to click or type into. read() takes any element; "
+                             "for a canvas or a game, click_at", "invalid_argument")
+        return got["ref"]
 
     def _element(self, sdk, tab, ref) -> dict:
         """What the element is (page.py's CONTEXT): the one at a point for [x, y], the focused one for ""."""

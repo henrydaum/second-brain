@@ -114,7 +114,24 @@ FOCUS = r"""
   const t = (el.type || '').toLowerCase();
   const typable = el.isContentEditable || el.tagName === 'TEXTAREA' ||
     (el.tagName === 'INPUT' && !['checkbox', 'radio', 'submit', 'button', 'reset', 'image', 'file'].includes(t));
-  return {focused: document.activeElement === el || el.contains(document.activeElement), typable};
+  return {focused: document.activeElement === el || el.contains(document.activeElement), typable,
+          picker: el.tagName === 'INPUT' &&
+            ['date', 'time', 'datetime-local', 'month', 'week', 'color'].includes(t) ? t : ''};
+}
+"""
+
+# A field that takes its value from a picker rather than from keys (a date, a time, a color): typing into it
+# sets nothing in Chrome, so its value is set, with the events a person's choice would fire. The browser
+# drops a value in the wrong form, which is reported with the form it wants.
+SET_VALUE = r"""
+([ref, value]) => {
+  const el = document.querySelector(`[data-sb-ref="${ref}"]`);
+  if (!el) return {error: 'gone'};
+  const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+  set.call(el, value);                     // past a framework's own setter (React), as a person's input is
+  el.dispatchEvent(new Event('input', {bubbles: true}));
+  el.dispatchEvent(new Event('change', {bubbles: true}));
+  return {value: el.value};
 }
 """
 

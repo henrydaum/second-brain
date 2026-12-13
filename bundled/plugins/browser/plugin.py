@@ -32,7 +32,7 @@ from threading import Condition, Event, RLock
 
 from kernel import Plugin, capability, handle, policy
 
-from .page import FILE_INPUT, FOCUS, FOCUS_ONLY, POINT, SELECT, SNAPSHOT, TEXT
+from .page import FILE_INPUT, FOCUS, FOCUS_ONLY, POINT, SELECT, SET_VALUE, SNAPSHOT, TEXT
 
 BROWSERS = {
     "win32": [r"C:\Program Files\Google\Chrome\Application\chrome.exe",
@@ -50,7 +50,8 @@ BROWSERS = {
               "/usr/bin/brave-browser"],
 }
 FLAGS = ["--headless=new", "--no-first-run", "--no-default-browser-check",
-         "--window-size=1280,900", "--password-store=basic", "--use-mock-keychain"]
+         "--window-size=1280,900", "--password-store=basic", "--use-mock-keychain",
+         "--mute-audio"]                          # a page's sounds (a game, a video) never reach the speakers
 MIDDLE = (640, 450)                       # of the window above
 # The low_memory setting's flags. Measured on Windows 11 with Chrome, 2026-12-11 (private memory, 10 s after the
 # load): a blank page 350 MB to 195, a Wikipedia article 490 to 325, BBC News 1,270 MB in 39 processes to 475 in 10.
@@ -70,6 +71,9 @@ KEYS = {"enter": ("Enter", 13, "\r"), "tab": ("Tab", 9, ""), "escape": ("Escape"
         "arrowup": ("ArrowUp", 38, ""), "arrowdown": ("ArrowDown", 40, ""), "arrowleft": ("ArrowLeft", 37, ""),
         "arrowright": ("ArrowRight", 39, ""), "pageup": ("PageUp", 33, ""), "pagedown": ("PageDown", 34, ""),
         "home": ("Home", 36, ""), "end": ("End", 35, "")}
+# The form a picker field's value takes, for when the browser drops one in another form.
+PICKER_FORMS = {"date": "YYYY-MM-DD", "time": "HH:MM (24 hours)", "datetime-local": "YYYY-MM-DDTHH:MM",
+                "month": "YYYY-MM", "week": "YYYY-Www", "color": "#rrggbb"}
 KEY_NAMES = {"esc": "escape", "return": "enter", "up": "arrowup", "down": "arrowdown", "left": "arrowleft",
              "right": "arrowright", " ": "space"}
 
@@ -232,7 +236,14 @@ class Browser(Plugin):
                 raise sdk.Failed(f"{ref} is {field['error']} now. Look at the page again", "not_found")
             if not field.get("typable"):
                 raise sdk.Failed(f"{self._named(tab, ref)} is not a field to type into. Click it instead", "invalid_argument")
-            if text:
+            if field.get("picker"):                       # a date, a time, a color: keys set nothing in it
+                got = self._eval(sdk, tab, SET_VALUE, [ref, text])
+                if got.get("error"):
+                    raise sdk.Failed(f"{ref} is {got['error']} now. Look at the page again", "not_found")
+                if got.get("value") != text:
+                    raise sdk.Failed(f"{self._named(tab, ref)} takes a {field['picker']} as "
+                                     f"{PICKER_FORMS[field['picker']]}, not {text!r}", "invalid_argument")
+            elif text:
                 self._cmd(sdk, "Input.insertText", tab.session, text=text)
             else:
                 self._key(sdk, tab, "delete")
@@ -240,11 +251,14 @@ class Browser(Plugin):
     @capability("browser", label="press a key in the browser")
     def press(self, sdk, tab, selector: str, key: str) -> None:
         """Focus an element, given by its ref, and press a key: Enter, Tab, Escape, Backspace, Delete,
-        Space, an arrow, PageUp, PageDown, Home or End. selector "" presses it where the focus is
-        (Playwright's keyboard.press)."""
-        name = KEY_NAMES.get(str(key).strip().lower(), str(key).strip().lower())
-        if name not in KEYS:
-            raise sdk.Failed(f"no key named {key!r}. Known: {', '.join(k for k, _, _ in KEYS.values())}", "invalid_argument")
+        Space, an arrow, PageUp, PageDown, Home or End, or one character ("r", "R", "5", "/"), as a page's
+        shortcut hears it. selector "" presses it where the focus is (Playwright's keyboard.press)."""
+        given = str(key)
+        plain = given if given == " " else given.strip().lower()
+        name = given if len(given) == 1 and given.isprintable() and given != " " else KEY_NAMES.get(plain, plain)
+        if name not in KEYS and len(name) != 1:
+            raise sdk.Failed(f"no key named {key!r}. Known: {', '.join(k for k, _, _ in KEYS.values())}, "
+                             "or one character", "invalid_argument")
         with tab.lock:
             if str(selector or "").strip():
                 ref = self._target(sdk, tab, selector)
@@ -404,7 +418,8 @@ class Browser(Plugin):
     @policy("browser.press")
     def press_policy(self, sdk, request):
         args = request["args"]
-        key = str(args.get("key") or "").strip().lower()
+        key = str(args.get("key") or "")
+        key = key if key == " " else key.strip().lower()
         if KEY_NAMES.get(key, key) not in ("enter", "space"):    # the keys that can send something: the rest change nothing
             return None
         return _unjudged(sdk, request, "press a key", f"press {args.get('key')} on {args.get('selector') or 'the focused element'}")
@@ -786,8 +801,14 @@ class Browser(Plugin):
         self._load(sdk, tab)
 
     def _key(self, sdk, tab, name):
-        key, vk, text = KEYS[name]
-        down = {"key": " " if key == "Space" else key, "code": key, "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk}
+        if name in KEYS:
+            key, vk, text = KEYS[name]
+            down = {"key": " " if key == "Space" else key, "code": key, "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk}
+        else:                                             # one character: the key that types it on a US keyboard
+            text, upper = name, name.upper()
+            code = f"Key{upper}" if "A" <= upper <= "Z" else f"Digit{name}" if name in "0123456789" else ""
+            vk = ord(upper) if code else 0
+            down = {"key": name, "code": code, "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk}
         if text:
             self._cmd(sdk, "Input.dispatchKeyEvent", tab.session, type="keyDown", text=text, unmodifiedText=text, **down)
         else:

@@ -17,19 +17,31 @@ page = sdk.browse.snapshot(tab)               # {title, url, items, text, notes}
 sdk.browse.click(tab, "the Sign in button")   # by what it is in words, or by a ref: "e12"
 sdk.browse.type(tab, "the search box", "blue mug", submit=True)
 sdk.browse.wait_for(tab, text="results")      # or gone="Loading", url="/cart"; fails after timeout
-sdk.browse.read(tab)                          # the page's text, or one element's: read(tab, "the price")
+sdk.browse.read(tab)                          # the page's text, or a part: read(tab, "the ingredients list")
 ```
 
 Also: `find(tab, description)` returns the ref of what a description names, `click_at(tab, x, y)`
 clicks a point (a canvas, a game), `select(tab, target, value)` picks from a drop-down,
-`press(tab, "Enter", target="")` presses a key (where the focus is when no target), `hover`, `scroll(tab, down=700)`, `resize(tab, 390, 844, mobile=True)` to see pages as a phone does
+`press(tab, "Enter", target="")` presses a key (where the focus is when no target; one character, "r",
+for a page's shortcut or a game), `hover`, `scroll(tab, down=700)`, `resize(tab, 390, 844, mobile=True)` to see pages as a phone does
 (`resize(tab, 0, 0)` for the usual size), `back`, `forward`, `reload`, `url`, `title`,
 `screenshot(tab)` (a PNG's path), `upload(tab, target, path)`, `evaluate(tab, "() => ...")` for
 JavaScript, `enter_secret(tab, target)`, `pages()` and `close(tab)`.
 
-A target is a ref from the last `snapshot` ("e12"), or what the element is in words. Words cost a
-decision model call (about a tenth of a second) to find the element. Prefer words: they still work when
-the page changes, and a ref does not.
+A target is a ref from the last `snapshot` ("e12"), what the element is in words, or a CSS selector
+("css:#place-order"). Words cost a decision model call (about a tenth of a second) to find the element.
+Prefer words: they still work when the page changes, and a ref does not. A selector is for a script
+written for one page whose markup it knows: exact, free, and good across reloads. For `read`, words also
+find a heading's section, a list or a table, not only what can be clicked.
+
+## Waiting for a page that changes by itself
+
+`wait_for(tab, until="() => ...")` waits until a JavaScript function returns something true, and returns
+its value: `until="() => document.querySelectorAll('.result').length >= 10"`. With `steady=0.5`, it waits
+until that value (or, with no `until`, the page's text) has stayed the same for half a second: an
+animation over, a list done filling in, a game's board at rest. Prefer it to a loop of `evaluate` and
+`time.sleep`: it is judged once, polls every 50 ms, and fails with `timeout` when the page never gets
+there.
 
 ## Tabs
 

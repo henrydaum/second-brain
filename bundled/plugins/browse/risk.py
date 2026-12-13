@@ -93,7 +93,7 @@ def click(el, address):
 def press(el, key):
     """Enter in a field or on a button sends what it belongs to, and Space presses a button. Any other key
     (an arrow, Tab, Escape) changes nothing by itself."""
-    key = str(key).strip().lower()
+    key = str(key) if str(key) == " " else str(key).strip().lower()
     if key in ("enter", "return") and (el.get("editable") or el.get("role") in ("button", "link")):
         return {"action": f"press Enter in {named(el)}", "questions": sending(el)}
     if key in ("space", " ") and el.get("role") in ("button", "link"):
