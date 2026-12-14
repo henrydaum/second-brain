@@ -347,6 +347,13 @@ img.addEventListener("wheel", (e) => {
 
 let touch = null;
 
+// A finger lifted is the tap's end: left to it, iOS moves the focus to what was tapped, the picture, which takes no
+// keys, and so takes the keys' focus away, and the keyboard that came up for it goes down again. Ours (touchUp).
+img.addEventListener("touchend", (e) => {
+  e.preventDefault();
+  keys.focus({ preventScroll: true });
+}, { passive: false });
+
 function touchDown(e) {
   touch = { x: e.clientX, y: e.clientY, lastX: e.clientX, lastY: e.clientY, moved: false, id: e.pointerId };
 }
