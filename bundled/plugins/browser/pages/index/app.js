@@ -228,6 +228,7 @@ level.addEventListener("click", () => zoomBy(0));
 // two screens watch it (a computer and a phone), the one used last sets it (claim), and the other shows it
 // letterboxed.
 let fitting = 0;
+let tall = 0;                            // a phone's: the window's height with no keyboard up
 function fit(now) {
   clearTimeout(fitting);
   fitting = setTimeout(fitNow, now ? 0 : 200);
@@ -237,7 +238,14 @@ async function fitNow() {
   clearTimeout(fitting);
   const box = screen.getBoundingClientRect();
   if (!tab || box.width <= 0 || box.height <= 0) return;
-  const width = Math.floor(box.width) - 2, height = Math.floor(box.height) - 2;
+  const width = Math.floor(box.width) - 2;
+  let height = Math.floor(box.height) - 2;
+  // A phone's keyboard takes the bottom of its screen while it is up (for the address line or the tab's own fields):
+  // the tab keeps the height it had without it, or a new tab, fitted with the keyboard up, would be short and wide,
+  // and a page laid out again each time it came and went. It is fitted again as the keyboard goes (below).
+  const typing = !fine && (document.activeElement === at || document.activeElement === keys);
+  if (!typing || height > tall) tall = height;
+  else height = tall;
   const k = 100 / zoom;
   wanted = [width, height].map((n) => Math.max(200, Math.min(4000, Math.round(n * k))));
   img.style.width = width + "px";
@@ -260,6 +268,10 @@ function claim() {
   if (tab && stale()) fit(true);
 }
 new ResizeObserver(() => fit(false)).observe(screen);
+if (!fine) {                             // a phone's keyboard gone: the window is its whole height again
+  for (const field of [at, keys]) field.addEventListener("blur", () => setTimeout(() => fit(true), 400));
+  if (window.visualViewport) visualViewport.addEventListener("resize", () => fit(false));
+}
 zoomTo(zoom);
 
 // --- sending what the person does --------------------------------------------------------------------
