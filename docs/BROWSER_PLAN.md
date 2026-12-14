@@ -155,11 +155,19 @@ can open its own pages and click through them to check them, and an "always" for
 
 ## The browser page
 
-`/browser?tab=NAME` (the browser plugin's page, `pages/index`) is a tab, live, and nothing else: one
-line with back, forward and its address, and the tab under it, which the person uses as they would any
-browser, with mouse, wheel, keys, paste and a phone's touch. The browser's own back and forward (the
-mouse's side buttons, Alt with an arrow, Cmd with a bracket on a Mac) step the tab, never the person's page. The agent can work in the same tab at the same time.
-Without `tab` it shows the tab last gone to or looked at.
+`/browser?tab=NAME` (the browser plugin's page, `pages/index`) is a tab, live, and nothing else: one line
+with back, forward, reload, its address and a zoom, and the tab under it, which the person uses as they
+would any browser, with mouse, wheel, keys, paste and a phone's touch. The browser's own back and forward
+(the mouse's side buttons, Alt with an arrow, Cmd with a bracket on a Mac) step the tab, never the person's
+page. The address line takes an address or words to search for (DuckDuckGo), as a browser's does, http and
+https only. What the person types there goes through `browser.input` like their clicks, so it asks nothing,
+and it does not count as the site having been asked about for the agent's own `goto`. The agent can work in
+the same tab at the same time. Without `tab` it shows the tab last gone to or looked at. On the page itself,
+a tab strip above that line lists every tab open (`tabs_open`, titles read from the page once it loads,
+since the browser tells them late or never), marks the one the agent used last, and has + for a new tab of
+the person's own ("new tab", then "new tab 2") and an x on each to close it. The tab shown is the person's
+pick, kept in the address, and stays when the agent moves to another. A popup (a chat card, a sign-in) shows
+only the tab it opened on.
 
 **No handover.** There is one browser, one profile and many tabs, with no lock and no button. Both may act
 at once, and nothing needs to say whose turn it is: a handover is a question, not a mode. In the chat the
@@ -181,9 +189,11 @@ allow. The screencast runs only while someone watches, at quality 70, with the n
 slow reader skips pictures rather than falling behind. A page out of sight (`sb.on("seen")`, another page
 or a closed popup) drops its picture. The page fits the tab to its own size
 (`Emulation.setDeviceMetricsOverride`). The browser films at one pixel a CSS pixel whatever the device scale,
-so on a denser screen the tab is made the window's size times the square root of the density: half way
-between a stretched, blurry picture and the screen's real pixels, which were sharp but too small to read. A
-phone keeps its CSS size. A sharp screenshot after each stop was tried and works, but it was dropped for this
+so the page's zoom sets how many of the tab's pixels the window holds, never the window's size: at 100% the
+tab is the window's CSS size, and on a dense screen its picture is stretched and blurry, while lower the
+picture is sharper and the type smaller. A computer starts at the step nearest 100 over the square root of
+its density (80% at 1.5), half way between, and a phone at 100%. The person's choice is kept on that device
+(`sb.keep`). A sharp screenshot after each stop was tried and works, but it was dropped for this
 simpler fit. A click is a fraction of the picture, which is the tab.
 
 **Two screens on one tab.** A tab has one size. A page out of sight lets go of its tab, and the screen the
@@ -206,6 +216,10 @@ tools.
 
 **Lessons:**
 
+- **A browser draws only the front tab of each window.** With every tab in one window, two tabs shown at
+  once (two cards in the chat) froze all but the newest: its address still changed, its picture did not, and
+  a tab behind is hidden to its own page too, so its timers slow. Each tab opens in a window of its own
+  (`newWindow`), so each is in front and drawn. The browser is headless, so the windows are never seen.
 - **A browser shows a part of Motion JPEG only once the next part's head has come.** With each picture
   sent as a whole part, Chrome showed the first never and each later one a picture late. Each picture is
   sent followed at once by the next part's head (`live.part`), and each shows as it lands.

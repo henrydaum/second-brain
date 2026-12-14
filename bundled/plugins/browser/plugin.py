@@ -57,13 +57,15 @@ BROWSERS = {
 }
 FLAGS = ["--headless=new", "--no-first-run", "--no-default-browser-check",
          "--window-size=1280,900", "--password-store=basic", "--use-mock-keychain",
-         "--mute-audio"]                          # a page's sounds (a game, a video) never reach the speakers
+         "--mute-audio",                          # a page's sounds (a game, a video) never reach the speakers
+         "--disable-features=WebUIOmniboxPopup"]  # each tab's window would hold an address bar's popup: 20 MB each
 MIDDLE = (640, 450)                       # of the window above
 # The low_memory setting's flags. Measured on Windows 11 with Chrome, 2026-12-11 (private memory, 10 s after the
 # load): a blank page 350 MB to 195, a Wikipedia article 490 to 325, BBC News 1,270 MB in 39 processes to 475 in 10.
 # Most comes from one renderer for every site (no site isolation) and no GPU process.
 LOW_MEMORY = ["--renderer-process-limit=1", "--disable-site-isolation-trials",
-              "--disable-features=site-per-process,IsolateOrigins,Translate,OptimizationHints,MediaRouter",
+              "--disable-features=site-per-process,IsolateOrigins,Translate,OptimizationHints,MediaRouter,"
+              "WebUIOmniboxPopup",                 # Chrome reads only the last --disable-features: FLAGS' again
               "--disable-gpu", "--disable-extensions", "--disable-background-networking", "--disable-component-update",
               "--disable-dev-shm-usage", "--js-flags=--max-old-space-size=256"]
 LOAD_TIMEOUT = 30       # seconds goto and go_back wait for the load event (Playwright's default)
@@ -112,6 +114,7 @@ class Tab:
         self.fitted = None             # (width, height) the browser page last made it
         self.told = False              # the agent was told the person used it, and has not looked since
         self.context = ""              # a private tab's own browser context (sign_in), thrown away when it closes
+        self.titled = ""               # the address its title was read at (tabs_open)
 
     def close(self):
         """The kernel calls this when the last handle to the tab is let go. It has no SDK to close the tab
@@ -198,7 +201,7 @@ class Browser(Plugin):
         if open_now is not None and not open_now.closed and not open_now.context:
             raise sdk.Failed(f"a tab named {name!r} is open, and it is not private", "conflict")
         tab = self._tab(sdk, "n:" + name, name, private=True)
-        self.latest = tab
+        self._went(tab)
         with tab.lock:
             tab.visits.add(_site(url))
             got = self._cmd(sdk, "Page.navigate", tab.session, url=url)
@@ -217,7 +220,7 @@ class Browser(Plugin):
         """Go to an address, and wait for the page's load event."""
         url = _address(sdk, url)
         site = _site(url)
-        self.latest = tab
+        self._went(tab)
         with tab.lock:
             if site not in tab.visits:                 # an address typed in can carry data out: a new site asks
                 sdk.browser.visit(site, url)
@@ -234,7 +237,7 @@ class Browser(Plugin):
         sensitive?, disabled?, inView}. A ref ("e12") names the element in click, fill, press and
         select_option. notes are what happened since the last snapshot: a dialog the browser answered, a
         pop-up it opened in this tab instead, a crash. notes=False leaves them for the next one."""
-        self.latest = tab
+        self._went(tab)
         with tab.lock:
             snap = self._snapshot(sdk, tab)
         with self.cond:
@@ -471,6 +474,7 @@ class Browser(Plugin):
         with self.cond:
             self.tabs.pop(tab.key, None)
             tab.closed = True
+            self.cond.notify_all()
         if tab.target and self.ws:
             self._post(sdk, "Target.closeTarget", targetId=tab.target)
             if tab.context:                            # a private tab's profile goes with it
@@ -488,18 +492,77 @@ class Browser(Plugin):
     # --- the browser page (pages/index): the person's own window onto a tab ------------------
 
     @capability("browser", kind="page")
-    def view(self, sdk, tab: str = "") -> dict | None:
-        """For the browser page: the tab of that name, or with none the one last gone to or looked at (else the
-        newest): {key, name, url}. None when it is not open."""
+    def view(self, sdk, tab: str = "", key: str = "") -> dict | None:
+        """For the browser page: the tab of that key or name, or with neither the one last gone to or looked at
+        (else the newest): {key, name, url}. None when it is not open."""
         with self.cond:
-            if tab:
-                found = self.tabs.get("n:" + tab)
+            if key or tab:
+                found = self.tabs.get(key or "n:" + tab)
             else:
                 found = self.latest if self.latest is not None and not self.latest.closed else None
                 found = found or next((t for t in reversed(list(self.tabs.values())) if not t.closed), None)
             if found is None or found.closed:
                 return None
             return {"key": found.key, "name": found.name, "url": found.url}
+
+    @capability("browser", kind="page")
+    def tabs_open(self, sdk):
+        """For the browser page's tab strip: the tabs open now, in the order they opened, and again whenever one
+        opens, closes, or changes its title or address, or another becomes the one last gone to or looked at:
+        [{key, name, title, url, private, latest}]. It runs until the page lets it go."""
+        gone = Event()
+
+        def stop():
+            gone.set()
+            with self.cond:
+                self.cond.notify_all()
+
+        when_closed(stop)
+        shown = None
+        while not gone.is_set():
+            with self.cond:
+                self.cond.wait_for(lambda: gone.is_set() or self._listing() != shown or self._untitled(), 60)
+                untitled = self._untitled()
+            for tab in untitled:                       # the browser tells a title late or never: read once loaded
+                try:
+                    got = self._cmd(sdk, "Runtime.evaluate", tab.session, expression="document.title",
+                                    returnByValue=True)
+                    tab.title = str((got.get("result") or {}).get("value") or "")[:300]
+                except sdk.Failed:
+                    pass                               # gone somewhere else meanwhile: the browser may tell it
+                tab.titled = tab.url
+            with self.cond:
+                now = self._listing()
+            if not gone.is_set() and now != shown:
+                shown = now
+                yield now
+
+    def _untitled(self) -> list:
+        """The tabs loaded at an address their title was not read at (called holding self.cond)."""
+        return [t for t in self.tabs.values() if not t.closed and not t.loading and t.titled != t.url]
+
+    def _listing(self) -> list:
+        """The tabs open, for tabs_open (called holding self.cond)."""
+        return [{"key": t.key, "name": t.name, "title": t.title, "url": t.url, "private": bool(t.context),
+                 "latest": t is self.latest} for t in self.tabs.values() if not t.closed]
+
+    @capability("browser", kind="page")
+    def new_tab(self, sdk) -> dict:
+        """For the browser page's +: a new empty tab for the person, named "new tab" (or "new tab 2", and so on),
+        open until it is closed as any named tab is: {key, name, url}."""
+        with self.cond:
+            taken = {t.name for t in self.tabs.values() if not t.closed}
+        name = next(n for n in ["new tab"] + [f"new tab {i}" for i in range(2, 1000)] if n not in taken)
+        tab = self._tab(sdk, "n:" + name, name)
+        return {"key": tab.key, "name": tab.name, "url": tab.url}
+
+    @capability("browser", kind="page")
+    def close_tab(self, sdk, key: str) -> None:
+        """For the browser page's tab strip: close a tab, as the person's own x on it."""
+        with self.cond:
+            tab = self.tabs.get(str(key))
+        if tab is not None and not tab.closed:
+            self.close(sdk, tab)
 
     @capability("browser", kind="page")
     def follow(self, sdk, key: str):
@@ -574,6 +637,9 @@ class Browser(Plugin):
                 acted = True
             elif kind == "go":
                 self._step(sdk, tab, ev.get("to"))
+                acted = True
+            elif kind == "open" and (url := live.address(ev.get("text"))):   # their own typing: nothing asked
+                self._post(sdk, "Page.navigate", tab.session, url=url)
                 acted = True
         if acted and not tab.told:
             tab.told = True
@@ -715,6 +781,7 @@ class Browser(Plugin):
             self._cmd(sdk, "Browser.setDownloadBehavior", behavior="deny")
             self._cmd(sdk, "Storage.setCookies", cookies=_agent_cookies())
             self._cmd(sdk, "Target.setAutoAttach", autoAttach=True, waitForDebuggerOnStart=True, flatten=True)
+            self._cmd(sdk, "Target.setDiscoverTargets", discover=True)     # targetInfoChanged: each tab's title
 
     def _program(self, sdk) -> str:
         own = str(self.settings.get("browser_path") or "").strip()
@@ -756,8 +823,8 @@ class Browser(Plugin):
         if private:                                    # Second Brain's own pages know it as the agent's, as the rest
             context = self._cmd(sdk, "Target.createBrowserContext")["browserContextId"]
             self._cmd(sdk, "Storage.setCookies", browserContextId=context, cookies=_agent_cookies())
-        target = self._cmd(sdk, "Target.createTarget", url="about:blank",
-                           **({"browserContextId": context} if context else {}))["targetId"]
+        target = self._cmd(sdk, "Target.createTarget", url="about:blank", newWindow=True,   # each in front in its
+                           **({"browserContextId": context} if context else {}))["targetId"]    # own: all are drawn
         tab = Tab(key, name, self.orphans)
         tab.target, tab.context = target, context
         with self.cond:
@@ -771,6 +838,7 @@ class Browser(Plugin):
             if not tab.session:
                 raise sdk.Failed("the browser opened a tab but did not attach it", "timeout", retryable=True)
             self.tabs[key] = tab
+            self.cond.notify_all()
         return tab
 
     # --- talking to the browser -------------------------------------------------------------
@@ -868,6 +936,13 @@ class Browser(Plugin):
             self._detached(p)
         elif method == "Page.javascriptDialogOpening":
             self._dialog(sdk, session, p)
+        elif method == "Target.targetInfoChanged":        # a title changed: the browser page lists tabs by it
+            info = p.get("targetInfo") or {}
+            with self.cond:
+                tab = self.by_target.get(info.get("targetId"))
+                if tab is not None and (info.get("title") or "") != tab.title:
+                    tab.title = info.get("title") or ""
+                    self.cond.notify_all()
         elif method == "Page.screencastFrame":           # taken at once: the browser films on, and the newest is kept
             self._post(sdk, "Page.screencastFrameAck", session, sessionId=p.get("sessionId"))
             meta = p.get("metadata") or {}
@@ -1043,6 +1118,13 @@ class Browser(Plugin):
         view = self._cmd(sdk, "Page.getLayoutMetrics", tab.session).get("cssLayoutViewport") or {}
         tab.size = (view.get("clientWidth") or MIDDLE[0] * 2, view.get("clientHeight") or MIDDLE[1] * 2)
         return tab.size
+
+    def _went(self, tab):
+        """The tab was gone to or looked at: the browser page shows it by default and marks it in its tabs."""
+        with self.cond:
+            if self.latest is not tab:
+                self.latest = tab
+                self.cond.notify_all()
 
     def _open_tab(self, sdk, key) -> Tab:
         """An open tab by its key, never opened here."""

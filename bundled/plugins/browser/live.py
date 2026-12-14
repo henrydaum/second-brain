@@ -9,7 +9,11 @@ What the page sends (pages/index/app.js), a batch at a time, in order:
                                          when it was held with the person's own shortcut key (Ctrl, or Cmd on a Mac)
     {t: "text", text}                    text typed by a phone's keyboard or an input method, or pasted
     {t: "go", to}                        back (-1), forward (1), or reload (0)
+    {t: "open", text}                    what the person typed in the address line (address())
 """
+
+import re
+import urllib.parse
 
 BOUNDARY = b"frame"
 LIVE_TYPE = "multipart/x-mixed-replace; boundary=frame"
@@ -64,6 +68,24 @@ def part(jpeg: bytes) -> bytes:
 
 def opening() -> bytes:
     return b"--%s\r\nContent-Type: image/jpeg\r\n\r\n" % BOUNDARY
+
+
+def address(text) -> str | None:
+    """What the person typed in the address line, as a browser reads it: an address (https:// added, or http:// for
+    this computer's own), or words to search for (no dot, or a space). None for anything but http and https: a
+    file: address would read the disk past the kernel's rules."""
+    text = str(text or "").strip()[:4000]
+    if not text:
+        return None
+    if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", text):
+        return text if urllib.parse.urlsplit(text).scheme.lower() in ("http", "https") else None
+    if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:(?!\d)\S*$", text):
+        return None                        # javascript:, mailto:, about: and their kind (a port is a digit)
+    host = re.split(r"[/?#]", text, maxsplit=1)[0]
+    if re.search(r"\s", text) or not ("." in host or re.match(r"^localhost(:\d+)?$", host, re.I)):
+        return "https://duckduckgo.com/?q=" + urllib.parse.quote_plus(text)
+    own = re.match(r"^(localhost|127\.\d+\.\d+\.\d+|\[::1\])(:\d+)?$", host, re.I)
+    return ("http://" if own else "https://") + text
 
 
 def mouse(ev: dict, size: tuple) -> dict:

@@ -1,7 +1,10 @@
-// The browser page: one tab of Second Brain's browser, live, to use as any browser is used, while the agent may be
-// using it too. ?tab=<name> picks the tab; with none, the one the agent last used. Nothing else is on the page: the
-// picture, and one line with back, forward and where the tab is (so a sign-in page shows its real address). Back and
-// forward by mouse button or key, anywhere on the page, are the tab's too, never the person's own browser's.
+// The browser page: Second Brain's browser, live, to use as any browser is used, while the agent may be using it
+// too. ?tab=<name> picks the tab; with none, the one the agent last used. Nothing else is on the page: the tab strip
+// (every tab open, + for a new one, x to close one; the page itself only, since a popup shows one tab, the one a
+// chat card or a sign-in opened it on), the picture, and one line with back, forward, reload, the address (so a
+// sign-in page shows its real one, and to type another: Enter goes, Escape leaves it) and the zoom. The tab shown is
+// the person's to pick: it stays when the agent moves to another. Back and forward by mouse button or key, anywhere
+// on the page, are the tab's too, never the person's own browser's.
 //
 // The picture is the tab filmed (the plugin's picture member, read through sb.url as a live JPEG stream: each frame
 // is the newest the network can carry). What the person does goes to the plugin's input member in batches, in order,
@@ -16,14 +19,25 @@ const at = document.getElementById("at");
 const bar = document.getElementById("bar");
 const back = document.getElementById("back");
 const forward = document.getElementById("forward");
+const again = document.getElementById("again");
 const none = document.getElementById("none");
+const smaller = document.getElementById("smaller");
+const larger = document.getElementById("larger");
+const level = document.getElementById("zoom");
+const strip = document.getElementById("strip");
+const list = document.getElementById("tabs");
+const plus = document.getElementById("plus");
 
 const ctx = await sb.ready();
-const asked = new URLSearchParams(ctx.url.search).get("tab") || "";
+const full = ctx.displayMode !== "popup";  // the page itself, with every tab; a popup has the one it opened on
+if (full) none.textContent = "No tab is open. Open one with +, or ask the agent to.";
 const mac = /Mac|iPhone|iPad/.test(navigator.platform);
 const fine = matchMedia("(pointer: fine)").matches;
 
 let tab = null;                          // {key, name, url}: the tab shown
+let chosen = { key: "", name: new URLSearchParams(ctx.url.search).get("tab") || "" };   // which: none, the latest
+let listing = null;                      // the tabs open as they change (the tabs_open stream), on the page itself
+let listed = [];
 let run = 0;                             // which showing this is: one that was replaced stops
 let following = null;                    // the tab's address as it changes (the follow stream)
 let queue = [];                          // what the person did, not yet sent
@@ -32,13 +46,16 @@ let selection = "";                      // what is selected in the tab now, for
 let editable = false;                    // whether a field in the tab has the focus (a Mac's Cmd+Left is then a key)
 let clicks = { n: 0, at: 0, x: 0, y: 0, button: -1 };
 let wanted = [0, 0];                     // the size this page last gave the tab
+let address = "";                        // where the tab is: the address line shows it unless the person is typing
 
 // --- showing a tab ---------------------------------------------------------------------------------
 
 async function show() {
   const mine = ++run;
-  tab = await sb.call("view", { tab: asked }).catch(() => null);
+  tab = await sb.call("view", { tab: chosen.name, key: chosen.key }).catch(() => null);
   if (mine !== run) return;
+  if (!tab && full && (chosen.key || chosen.name)) return choose(null);   // it closed: the latest instead
+  drawTabs();
   if (!tab) {
     img.removeAttribute("src");
     bar.hidden = true;
@@ -46,18 +63,19 @@ async function show() {
     setTimeout(() => { if (mine === run) show(); }, 2000);
     return;
   }
+  chosen = { key: tab.key, name: tab.name };
   none.hidden = true;
   bar.hidden = false;
-  at.textContent = tab.url;
+  showAddress(tab.url);
   fit(true);
   img.src = await picture();
-  if (fine) keys.focus({ preventScroll: true });
+  if (fine && document.activeElement !== at) keys.focus({ preventScroll: true });
   if (following) following.return();
   following = sb.stream("follow", { key: tab.key });
   try {
     for await (const now of following) {
       if (mine !== run) return;
-      at.textContent = now.url;
+      showAddress(now.url);
       back.disabled = !now.back;
       forward.disabled = !now.forward;
     }
@@ -65,12 +83,102 @@ async function show() {
     // the tab or the connection went: looked at again below
   }
   if (mine !== run) return;
-  if (ctx.displayMode === "popup" && await sb.call("view", { tab: tab.name }).catch(() => null) === null) {
+  if (!full && await sb.call("view", { key: tab.key }).catch(() => null) === null) {
     sb.close();                          // its tab closed (a sign-in done): the popup has nothing more to show
     return;
   }
   show();
 }
+
+// The person picks a tab (t), or none (the latest). Its name goes in the page's address, so a reload keeps it.
+function choose(t) {
+  chosen = t ? { key: t.key, name: t.name } : { key: "", name: "" };
+  if (full) sb.go(t && t.name ? "?tab=" + encodeURIComponent(t.name) : "", { replace: true });
+  show();
+}
+
+sb.on("address", ({ search }) => {
+  chosen = { key: "", name: new URLSearchParams(search).get("tab") || "" };
+  show();
+});
+
+// --- the tab strip -----------------------------------------------------------------------------------
+
+async function watchTabs() {
+  if (!full || listing) return;
+  const mine = listing = sb.stream("tabs_open");
+  strip.hidden = false;
+  try {
+    for await (const now of mine) {
+      listed = now;
+      drawTabs();
+    }
+  } catch {
+    // the connection went: asked again below, if still wanted
+  }
+  if (listing === mine) {
+    listing = null;
+    setTimeout(watchTabs, 2000);
+  }
+}
+
+// A tab's label: its title, else its site; a blank one is a new tab.
+function labelOf(t) {
+  if (!t.url || t.url === "about:blank") return "New tab";
+  if (t.title && t.title !== t.url.replace(/^[a-z]+:\/\//, "")) return t.title;
+  try {
+    return new URL(t.url).host || t.url;
+  } catch {
+    return t.url;
+  }
+}
+
+const LOCK = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" '
+  + 'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10"/>'
+  + '<path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
+const CROSS = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" '
+  + 'stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+
+function drawTabs() {
+  if (!full) return;
+  list.replaceChildren(...listed.map((t) => {
+    const label = labelOf(t);
+    const item = document.createElement("div");
+    item.className = "tab" + (tab && t.key === tab.key ? " on" : "");
+    const pick = document.createElement("button");
+    pick.type = "button";
+    pick.className = "tab-pick";
+    pick.setAttribute("role", "tab");
+    pick.setAttribute("aria-selected", String(Boolean(tab && t.key === tab.key)));
+    pick.title = label + (t.url && t.url !== "about:blank" ? "\n" + t.url : "")
+      + (t.private ? "\nPrivate: a sign-in, forgotten when it closes" : "")
+      + (t.latest ? "\nThe one the agent used last" : "");
+    if (t.latest) pick.append(Object.assign(document.createElement("span"), { className: "tab-latest" }));
+    if (t.private) pick.insertAdjacentHTML("beforeend", LOCK);
+    pick.append(Object.assign(document.createElement("span"), { className: "tab-name", textContent: label }));
+    pick.addEventListener("click", () => { if (!tab || t.key !== tab.key) choose(t); });
+    const shut = document.createElement("button");
+    shut.type = "button";
+    shut.className = "tab-close";
+    shut.title = "Close";
+    shut.setAttribute("aria-label", "Close " + label);
+    shut.innerHTML = CROSS;
+    shut.addEventListener("click", () => {
+      sb.call("close_tab", { key: t.key }).catch(() => {});
+      if (fine) keys.focus({ preventScroll: true });     // the keys go back to the tab, not a button soon gone
+    });
+    item.append(pick, shut);
+    return item;
+  }));
+}
+
+plus.addEventListener("click", async () => {
+  const t = await sb.call("new_tab").catch(() => null);
+  if (!t) return;
+  at.value = "";
+  at.focus();                            // the address line, empty, for where it should go
+  choose(t);
+});
 
 // A picture that broke (the connection dropped): asked for again, if this is still the tab shown.
 img.addEventListener("error", () => {
@@ -86,11 +194,35 @@ function picture() {
   return sb.url("picture", { key: tab.key, n: ++pictures });
 }
 
-// The tab takes the size of the window onto it, so its pages lay out for it. A tab has one size: when two screens
-// watch it (a computer and a phone), the one used last sets it (claim), and the other shows it letterboxed. On a
-// dense screen the tab is made the window's size times the square root of the density: half way between the
-// person's own size (sharp type stretched blurry) and the screen's real pixels (sharp, but small). A phone keeps
-// its own size, since its type would be too small.
+// The zoom: how large the tab's pages look here, as a browser's zoom does. It never changes the window onto the tab,
+// only how many of the tab's pixels it holds: at 100% the tab is the window's own size, and on a dense screen the
+// picture is stretched (sharp type made blurry); lower, the tab is larger and its picture sharper, but its type
+// smaller. A computer starts near the square root of its density, half way between; a phone at 100%, since its type
+// would be too small. Kept on this device, as the person's own choice for this screen.
+const ZOOMS = [50, 67, 75, 80, 90, 100, 110, 125, 150];
+const half = 100 / Math.sqrt(window.devicePixelRatio || 1);
+const usual = fine ? ZOOMS.reduce((a, b) => (Math.abs(b - half) < Math.abs(a - half) ? b : a)) : 100;
+let zoom = ZOOMS.includes(sb.keep("zoom")) ? sb.keep("zoom") : usual;
+
+function zoomTo(z) {
+  zoom = z;
+  sb.keep("zoom", z === usual ? undefined : z);
+  level.textContent = z + "%";
+  smaller.disabled = z === ZOOMS[0];
+  larger.disabled = z === ZOOMS[ZOOMS.length - 1];
+  fit(true);
+}
+function zoomBy(to) {
+  zoomTo(to === 0 ? usual : ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, ZOOMS.indexOf(zoom) + to))]);
+  if (fine) keys.focus({ preventScroll: true });       // the keys go back to the tab
+}
+smaller.addEventListener("click", () => zoomBy(-1));
+larger.addEventListener("click", () => zoomBy(1));
+level.addEventListener("click", () => zoomBy(0));
+
+// The tab takes the size of the window onto it, at the zoom, so its pages lay out for it. A tab has one size: when
+// two screens watch it (a computer and a phone), the one used last sets it (claim), and the other shows it
+// letterboxed.
 let fitting = 0;
 function fit(now) {
   clearTimeout(fitting);
@@ -98,7 +230,7 @@ function fit(now) {
     const box = screen.getBoundingClientRect();
     if (tab && box.width > 0 && box.height > 0) {
       const width = Math.floor(box.width) - 2, height = Math.floor(box.height) - 2;
-      const k = fine ? Math.sqrt(window.devicePixelRatio || 1) : 1;
+      const k = 100 / zoom;
       wanted = [width, height].map((n) => Math.max(200, Math.min(4000, Math.round(n * k))));
       img.style.width = width + "px";
       sb.call("fit", { key: tab.key, width: wanted[0], height: wanted[1] }).catch(() => {});
@@ -117,6 +249,7 @@ function claim() {
   if (tab && stale()) fit(true);
 }
 new ResizeObserver(() => fit(false)).observe(screen);
+zoomTo(zoom);
 
 // --- sending what the person does --------------------------------------------------------------------
 
@@ -306,7 +439,25 @@ for (const kind of ["copy", "cut"]) {
   });
 }
 
-// --- back and forward ----------------------------------------------------------------------------------
+// --- the address line --------------------------------------------------------------------------------
+
+function showAddress(url) {
+  address = url === "about:blank" ? "" : url;
+  if (document.activeElement !== at) at.value = address;
+}
+
+at.addEventListener("focus", () => at.select());
+at.addEventListener("blur", () => { at.value = address; });
+at.addEventListener("keydown", (e) => {
+  if (e.isComposing || (e.key !== "Enter" && e.key !== "Escape")) return;
+  e.preventDefault();
+  if (e.key === "Enter" && at.value.trim() && at.value !== address) send({ t: "open", text: at.value });
+  at.value = address;
+  if (fine) keys.focus({ preventScroll: true });
+  else at.blur();
+});
+
+// --- back, forward and reload ------------------------------------------------------------------------
 
 function step(to) {
   send({ t: "go", to });
@@ -314,6 +465,7 @@ function step(to) {
 }
 back.addEventListener("click", () => step(-1));
 forward.addEventListener("click", () => step(1));
+again.addEventListener("click", () => step(0));
 
 // The mouse's back and forward buttons, anywhere on the page: the tab steps, and the person's own browser, which
 // would step on their release, is stopped.
@@ -333,12 +485,19 @@ function stepOf(e) {
   if (e.key === "BrowserForward") return 1;
   const only = mac ? e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey : e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey;
   if (!only) return 0;
-  if ((mac && e.key === "[") || (e.key === "ArrowLeft" && !(mac && editable))) return -1;
-  if ((mac && e.key === "]") || (e.key === "ArrowRight" && !(mac && editable))) return 1;
+  const typing = editable || document.activeElement === at;
+  if ((mac && e.key === "[") || (e.key === "ArrowLeft" && !(mac && typing))) return -1;
+  if ((mac && e.key === "]") || (e.key === "ArrowRight" && !(mac && typing))) return 1;
   return 0;
 }
 
 window.addEventListener("keydown", (e) => {
+  const primary = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+  if (e.key === "F6" || (primary && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "l")) {
+    e.preventDefault();                  // a browser's own key for its address line: this one's
+    e.stopImmediatePropagation();
+    return at.focus();
+  }
   const to = stepOf(e);
   if (!to) return;
   e.preventDefault();
@@ -355,7 +514,14 @@ function hide() {
   img.removeAttribute("src");            // the picture's connection closes, and the tab is filmed no more
   tab = null;                            // nor sized to this page while it is out of sight
   queue = [];
+  if (listing) listing.return();
+  listing = null;
 }
 
-sb.on("seen", ({ seen }) => (seen ? show() : hide()));
+sb.on("seen", ({ seen }) => {
+  if (!seen) return hide();
+  show();
+  watchTabs();
+});
 show();
+watchTabs();

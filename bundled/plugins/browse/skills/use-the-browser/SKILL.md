@@ -52,7 +52,8 @@ open until `close(tab)`. `pages()` lists the named tabs.
 ## Showing the person, and handing over
 
 The person sees the same tabs, live, on the browser page, and can use a tab there with their own mouse and keys
-while you work. To show them one in the chat, put this on a line of its own in your answer:
+while you work. They can also open tabs of their own there (named "new tab", "new tab 2" and so on: `pages()` lists
+them) and close yours. A tab of yours they closed opens again, empty, the next time you reach it by name. To show them one in the chat, put this on a line of its own in your answer:
 
 ```
 ![Filling in the application](/browser?tab=work)

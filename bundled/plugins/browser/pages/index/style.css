@@ -1,6 +1,56 @@
 /* The browser page: nothing but the tab, and one line with back, forward and where it is. Blocky: no motion. */
 html, body { height: 100%; margin: 0; overflow: hidden; }
 body { display: flex; flex-direction: column; background: var(--sb-surface); }
+/* The tab strip: the full page's only (a popup shows one tab). The tab shown has the bar's colour, as if one piece
+   with it; the agent's latest has a small square, a private sign-in tab a lock. */
+.strip { display: flex; align-items: stretch; background: var(--sb-bg); border-bottom: 1px solid var(--sb-divider); }
+.strip[hidden] { display: none; }
+.tabs { display: flex; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.tabs::-webkit-scrollbar { display: none; }
+.tab {
+  flex: 0 1 auto;
+  width: 13rem;                       /* shrunk toward 6rem only when the strip runs out of room */
+  min-width: 6rem;
+  display: flex;
+  align-items: stretch;
+  border-right: 1px solid var(--sb-divider);
+  color: var(--sb-muted);
+}
+.tab.on { background: var(--sb-surface); color: var(--sb-fg); }
+.tab:hover:not(.on) { color: var(--sb-fg); }
+.tab-pick {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.375rem;
+  padding: 0.3rem 0.25rem 0.3rem 0.5rem;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font: var(--sb-text-xs) / 1.5 var(--sb-font);
+  text-align: left;
+  cursor: pointer;
+}
+.tab-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tab-latest { flex: none; width: 0.375rem; height: 0.375rem; background: var(--sb-accent); }
+.tab-pick svg { flex: none; }
+.tab-close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 1.5rem;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.tab-close:hover, .tab-close:focus-visible { background: var(--sb-bg); color: var(--sb-fg); }
+.tab.on .tab-close:hover { background: var(--sb-bg); }
 .bar { display: flex; align-items: center; border-bottom: 1px solid var(--sb-divider); }
 .bar[hidden] { display: none; }
 .step {
@@ -18,17 +68,36 @@ body { display: flex; flex-direction: column; background: var(--sb-surface); }
 }
 .step:hover:not(:disabled), .step:focus-visible { background: var(--sb-bg); }
 .step:disabled { color: var(--sb-muted); opacity: 0.4; cursor: default; }
+.level {
+  flex: none;
+  align-self: stretch;
+  min-width: 3.25rem;
+  padding: 0 0.25rem;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  font: var(--sb-text-xs) / 1.5 var(--sb-font-mono);
+  color: var(--sb-muted);
+  cursor: pointer;
+}
+.level:hover, .level:focus-visible { background: var(--sb-bg); color: var(--sb-fg); }
 .at {
   flex: 1;
   min-width: 0;
+  align-self: stretch;
   margin: 0;
   padding: 0.25rem 0.5rem 0.25rem 0.25rem;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  background: none;
   font: var(--sb-text-xs) / 1.5 var(--sb-font-mono);
   color: var(--sb-muted);
-  white-space: nowrap;
-  overflow: hidden;
   text-overflow: ellipsis;
 }
+.at:hover { color: var(--sb-fg); }
+.at:focus { background: var(--sb-bg); color: var(--sb-fg); }
+.at::placeholder { color: var(--sb-muted); }
 .screen {
   position: relative;
   flex: 1;
