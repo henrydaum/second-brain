@@ -58,6 +58,11 @@ BROWSERS = {
 FLAGS = ["--headless=new", "--no-first-run", "--no-default-browser-check",
          "--window-size=1280,900", "--password-store=basic", "--use-mock-keychain",
          "--mute-audio",                          # a page's sounds (a game, a video) never reach the speakers
+         # Each tab has a window of its own, never on a screen: macOS counts such a window as covered, and the browser
+         # would stop drawing a covered or background page, so the person's picture of it froze (Puppeteer's and
+         # Playwright's defaults too).
+         "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding",
+         "--disable-background-timer-throttling",
          "--disable-features=WebUIOmniboxPopup"]  # each tab's window would hold an address bar's popup: 20 MB each
 MIDDLE = (640, 450)                       # of the window above
 # The low_memory setting's flags. Measured on Windows 11 with Chrome, 2026-12-11 (private memory, 10 s after the

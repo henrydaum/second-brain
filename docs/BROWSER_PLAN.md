@@ -219,7 +219,11 @@ tools.
 - **A browser draws only the front tab of each window.** With every tab in one window, two tabs shown at
   once (two cards in the chat) froze all but the newest: its address still changed, its picture did not, and
   a tab behind is hidden to its own page too, so its timers slow. Each tab opens in a window of its own
-  (`newWindow`), so each is in front and drawn. The browser is headless, so the windows are never seen.
+  (`newWindow`), so each is in front and drawn. The browser is headless, so the windows are never seen. On the
+  Mac (2026-12-14) the person's pictures still froze while the agent worked on: macOS probably counts a window
+  that is never on a screen as covered, and the browser stops drawing a covered window. The flags Puppeteer and
+  Playwright start with (`--disable-backgrounding-occluded-windows` and two more) keep it drawn. Not yet
+  confirmed on the Mac.
 - **A browser shows a part of Motion JPEG only once the next part's head has come.** With each picture
   sent as a whole part, Chrome showed the first never and each later one a picture late. Each picture is
   sent followed at once by the next part's head (`live.part`), and each shows as it lands.
