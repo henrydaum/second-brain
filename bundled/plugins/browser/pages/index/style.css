@@ -29,7 +29,15 @@ body { display: flex; flex-direction: column; background: var(--sb-surface); }
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.screen { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; overflow: hidden; }
+.screen {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);   /* the picture's max-height is the box's, not its own */
+  place-items: center;
+  overflow: hidden;
+}
 .screen img {
   display: block;
   max-width: 100%;

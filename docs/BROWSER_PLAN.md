@@ -179,12 +179,17 @@ the agent's own browser: http tags everything that browser calls (the cookie `se
 read through `sb.url` from the member `picture`, which yields its bytes as http's streamed replies now
 allow. The screencast runs only while someone watches, at quality 70, with the newest picture only, so a
 slow reader skips pictures rather than falling behind. A page out of sight (`sb.on("seen")`, another page
-or a closed popup) drops its picture. The page fits the tab to its own size in the screen's real
-pixels (`Emulation.setDeviceMetricsOverride`). The browser films at one pixel a CSS pixel whatever the device
-scale, so this is the one way the picture is never stretched: on a denser screen the page lays out wider, at
-smaller type. A phone keeps its CSS size and a stretched picture, since its type would be too small. A sharp
-screenshot after each stop was tried and works, but it was dropped for this simpler fit. A click is a
-fraction of the picture, which is the tab.
+or a closed popup) drops its picture. The page fits the tab to its own size
+(`Emulation.setDeviceMetricsOverride`). The browser films at one pixel a CSS pixel whatever the device scale,
+so on a denser screen the tab is made the window's size times the square root of the density: half way
+between a stretched, blurry picture and the screen's real pixels, which were sharp but too small to read. A
+phone keeps its CSS size. A sharp screenshot after each stop was tried and works, but it was dropped for this
+simpler fit. A click is a fraction of the picture, which is the tab.
+
+**Two screens on one tab.** A tab has one size. A page out of sight lets go of its tab, and the screen the
+person reaches for (the pointer comes onto the picture, a finger touches it) gives the tab its size again,
+while the other shows it letterboxed. A click on a picture still of the other size is not sent, since it
+would land where the tab no longer is. The agent always works at whatever size the tab has now.
 
 **Measured on 2026-12-14** (Windows 11, Chrome, this computer): a key to the picture that shows it, 16 ms
 at the median and 25 at the 90th centile (1280 wide, quality 60), and one input call from the page, 12 ms

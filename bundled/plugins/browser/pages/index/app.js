@@ -31,7 +31,7 @@ let sending = false;
 let selection = "";                      // what is selected in the tab now, for the person's Ctrl+C
 let editable = false;                    // whether a field in the tab has the focus (a Mac's Cmd+Left is then a key)
 let clicks = { n: 0, at: 0, x: 0, y: 0, button: -1 };
-let pixels = 1;                          // the tab's CSS pixels to one of this page's: the screen's density
+let wanted = [0, 0];                     // the size this page last gave the tab
 
 // --- showing a tab ---------------------------------------------------------------------------------
 
@@ -86,9 +86,11 @@ function picture() {
   return sb.url("picture", { key: tab.key, n: ++pictures });
 }
 
-// The tab takes the size of the window onto it in the screen's own pixels, so its picture is shown one pixel for
-// one and never stretched (a dense screen gets a wider page, at smaller type). A phone's would be too small to
-// read, so there the tab takes the window's CSS size and its picture is stretched.
+// The tab takes the size of the window onto it, so its pages lay out for it. A tab has one size: when two screens
+// watch it (a computer and a phone), the one used last sets it (claim), and the other shows it letterboxed. On a
+// dense screen the tab is made the window's size times the square root of the density: half way between the
+// person's own size (sharp type stretched blurry) and the screen's real pixels (sharp, but small). A phone keeps
+// its own size, since its type would be too small.
 let fitting = 0;
 function fit(now) {
   clearTimeout(fitting);
@@ -96,12 +98,23 @@ function fit(now) {
     const box = screen.getBoundingClientRect();
     if (tab && box.width > 0 && box.height > 0) {
       const width = Math.floor(box.width) - 2, height = Math.floor(box.height) - 2;
-      pixels = fine ? window.devicePixelRatio || 1 : 1;
+      const k = fine ? Math.sqrt(window.devicePixelRatio || 1) : 1;
+      wanted = [width, height].map((n) => Math.max(200, Math.min(4000, Math.round(n * k))));
       img.style.width = width + "px";
-      sb.call("fit", { key: tab.key, width: Math.round(width * pixels), height: Math.round(height * pixels) })
-        .catch(() => {});
+      sb.call("fit", { key: tab.key, width: wanted[0], height: wanted[1] }).catch(() => {});
     }
   }, now ? 0 : 200);
+}
+
+// Whether the picture shown is still of another size than this page gave the tab: another screen's, or one from
+// before the window changed. A click on it would land where the tab no longer is, so it is not sent.
+function stale() {
+  return Math.abs(img.naturalWidth - wanted[0]) > 2 || Math.abs(img.naturalHeight - wanted[1]) > 2;
+}
+
+// The person reaches for the tab here (the pointer comes onto it, a finger touches it): it takes this page's size.
+function claim() {
+  if (tab && stale()) fit(true);
 }
 new ResizeObserver(() => fit(false)).observe(screen);
 
@@ -133,10 +146,20 @@ async function pump() {
   pump();
 }
 
+// The picture as drawn: inside the <img>, letterboxed when another screen sized the tab; k is the tab's CSS pixels
+// to one of this page's.
+function drawn() {
+  const r = img.getBoundingClientRect();
+  const nw = img.naturalWidth || r.width, nh = img.naturalHeight || r.height;
+  const s = Math.min(r.width / nw, r.height / nh);
+  return { left: r.left + (r.width - nw * s) / 2, top: r.top + (r.height - nh * s) / 2, width: nw * s, height: nh * s,
+    k: 1 / s };
+}
+
 // Where the pointer is, as fractions of the picture.
 function point(e) {
-  const r = img.getBoundingClientRect();
-  return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
+  const d = drawn();
+  return { x: (e.clientX - d.left) / d.width, y: (e.clientY - d.top) / d.height };
 }
 
 function mods(e) {
@@ -146,12 +169,18 @@ function mods(e) {
 // --- the mouse ---------------------------------------------------------------------------------------
 
 const BUTTONS = ["left", "middle", "right"];
+let pressed = false;                     // a button's press was sent, so its release is too
+
+img.addEventListener("pointerenter", claim);
 
 img.addEventListener("pointerdown", (e) => {
   e.preventDefault();
   keys.focus({ preventScroll: true });
+  claim();
   if (e.pointerType === "touch") return touchDown(e);
   if (e.button === 3 || e.button === 4) return;            // the tab's back and forward (below)
+  if (stale()) return;
+  pressed = true;
   img.setPointerCapture(e.pointerId);
   const p = point(e);
   const again = e.button === clicks.button && e.timeStamp - clicks.at < 500
@@ -167,7 +196,8 @@ img.addEventListener("pointermove", (e) => {
 
 img.addEventListener("pointerup", (e) => {
   if (e.pointerType === "touch") return touchUp(e);
-  if (e.button === 3 || e.button === 4) return;
+  if (e.button === 3 || e.button === 4 || !pressed) return;
+  pressed = e.buttons !== 0;
   send({ t: "up", ...point(e), button: BUTTONS[e.button] || "left", n: clicks.n, b: e.buttons, m: mods(e) });
 });
 
@@ -176,7 +206,8 @@ img.addEventListener("contextmenu", (e) => e.preventDefault());      // a right 
 img.addEventListener("wheel", (e) => {
   e.preventDefault();
   const step = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? screen.clientHeight : 1;
-  send({ t: "wheel", ...point(e), dx: e.deltaX * step * pixels, dy: e.deltaY * step * pixels, m: mods(e) });
+  const k = drawn().k;
+  send({ t: "wheel", ...point(e), dx: e.deltaX * step * k, dy: e.deltaY * step * k, m: mods(e) });
 }, { passive: false });
 
 // --- a finger: a tap clicks, a drag scrolls ----------------------------------------------------------
@@ -191,15 +222,16 @@ function touchMove(e) {
   if (!touch || e.pointerId !== touch.id) return;
   if (!touch.moved && Math.hypot(e.clientX - touch.x, e.clientY - touch.y) < 8) return;
   touch.moved = true;
+  const k = drawn().k;
   send({ t: "wheel", ...point({ clientX: touch.x, clientY: touch.y }),
-    dx: (touch.lastX - e.clientX) * pixels, dy: (touch.lastY - e.clientY) * pixels });
+    dx: (touch.lastX - e.clientX) * k, dy: (touch.lastY - e.clientY) * k });
   touch.lastX = e.clientX;
   touch.lastY = e.clientY;
 }
 
 function touchUp(e) {
   if (!touch || e.pointerId !== touch.id) return;
-  if (!touch.moved) {
+  if (!touch.moved && !stale()) {
     const p = point(e);
     send({ t: "move", ...p, b: 0 });
     send({ t: "down", ...p, button: "left", n: 1, b: 1 });
@@ -321,6 +353,8 @@ function hide() {
   if (following) following.return();
   following = null;
   img.removeAttribute("src");            // the picture's connection closes, and the tab is filmed no more
+  tab = null;                            // nor sized to this page while it is out of sight
+  queue = [];
 }
 
 sb.on("seen", ({ seen }) => (seen ? show() : hide()));
