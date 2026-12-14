@@ -70,7 +70,8 @@ async function show() {
   none.hidden = true;
   bar.hidden = false;
   showAddress(tab.url);
-  fit(true);
+  await fitNow();                        // first: a new tab's first picture is of the window it opened in, and Safari
+  if (mine !== run) return;              // keeps the shape of a live picture's first frame
   img.src = await picture();
   if (fine && document.activeElement !== at) keys.focus({ preventScroll: true });
   if (following) following.return();
@@ -229,17 +230,23 @@ level.addEventListener("click", () => zoomBy(0));
 let fitting = 0;
 function fit(now) {
   clearTimeout(fitting);
-  fitting = setTimeout(() => {
-    const box = screen.getBoundingClientRect();
-    if (tab && box.width > 0 && box.height > 0) {
-      const width = Math.floor(box.width) - 2, height = Math.floor(box.height) - 2;
-      const k = 100 / zoom;
-      wanted = [width, height].map((n) => Math.max(200, Math.min(4000, Math.round(n * k))));
-      img.style.width = width + "px";
-      sb.call("fit", { key: tab.key, width: wanted[0], height: wanted[1] })
-        .then(() => setTimeout(lookForFields, 300), () => {});           // the tab's page laid out anew
-    }
-  }, now ? 0 : 200);
+  fitting = setTimeout(fitNow, now ? 0 : 200);
+}
+
+async function fitNow() {
+  clearTimeout(fitting);
+  const box = screen.getBoundingClientRect();
+  if (!tab || box.width <= 0 || box.height <= 0) return;
+  const width = Math.floor(box.width) - 2, height = Math.floor(box.height) - 2;
+  const k = 100 / zoom;
+  wanted = [width, height].map((n) => Math.max(200, Math.min(4000, Math.round(n * k))));
+  img.style.width = width + "px";
+  try {
+    await sb.call("fit", { key: tab.key, width: wanted[0], height: wanted[1] });
+    setTimeout(lookForFields, 300);      // the tab's page laid out anew
+  } catch {
+    // the tab closed: show() notices
+  }
 }
 
 // Whether the picture shown is still of another size than this page gave the tab: another screen's, or one from
