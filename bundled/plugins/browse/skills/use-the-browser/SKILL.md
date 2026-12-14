@@ -49,6 +49,23 @@ there.
 that opened it ends, so use a named tab, `page("work")`, to carry on from one run to the next. It stays
 open until `close(tab)`. `pages()` lists the named tabs.
 
+## Showing the person, and handing over
+
+The person sees the same tabs, live, on the browser page, and can use a tab there with their own mouse and keys
+while you work. To show them one in the chat, put this on a line of its own in your answer:
+
+```
+![Filling in the application](/browser?tab=work)
+```
+
+It is drawn as a small live picture of the tab, and a click opens it full size in a popup over the chat. Only a
+named tab can be shown: one from `new_page()` closes when your code ends.
+
+When a step is theirs to take (a sign-in with a passkey or a code, a CAPTCHA, a choice only they can make, a last
+look before something is sent), show the tab, say in one line what to do there, and end your turn. Don't wait in a
+loop. Their next message says they are done. Take a `snapshot` then, and go on from what the page shows. When they
+have used a tab since you last looked, the next snapshot's notes say so: look again before you act.
+
 ## What the person is asked
 
 The first time a tab goes to a site by its address, the person is asked. Following a link to another

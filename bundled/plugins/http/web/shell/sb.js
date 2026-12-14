@@ -30,6 +30,8 @@
 //   await sb.panel("/plugin/page")   that page as a popup over this one (any plugin's: it calls its own plugin);
 //                                resolves when the person closes it, with {ready}: the ms until its page was ready,
 //                                or null when its frame was kept from an earlier opening (then it opens at once)
+//                                A page whose index.html says <meta name="sb-popup" content="large"> fills most
+//                                of the screen as a popup (a browser, a map)
 //   sb.close()                   in a popup: close it
 //   await sb.pick(kind, start)   the person chooses a "file" or "folder" on this computer in the shell's picker;
 //                                its path, or null. /kit/v1/form.js uses it for a path field.
@@ -41,6 +43,8 @@
 //                                "shown": this popup, kept while it was closed, was opened again.
 //                                A page's own calls are not told back, except what they wrote. Returns a function
 //                                that stops it.
+//   sb.on("seen", fn)           fn({seen}) when this page goes out of sight (another page, a closed popup: it stays
+//                                loaded) or comes back. A page that streams or plays pauses while unseen.
 //   sb.on("scheme", fn)          fn({scheme, theme}) when the person picks light, dark or the system's on Home (scheme:
 //                                "system", "light" or "dark"; theme: the one in use, "light" or "dark"). The kit's
 //                                colours follow by themselves; a page that draws its own (a canvas) listens.

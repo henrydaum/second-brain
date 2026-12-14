@@ -38,9 +38,12 @@ Signing in (oauth.py has the steps): an HTTP server that answers 401 needs the p
 offers no tools until they do; the first time, a notice links to the server on the MCP page. Its Sign
 in button finds where (the server's protected-resource document, then its
 authorization server's), takes the uploaded client or registers one on the spot, and opens a link with
-PKCE. The browser comes back to /mcp/signed-in?code=...&state=... (this plugin's page), which finishes
-it; on another device, where localhost is not Second Brain, the person pastes that address on the MCP
-page instead. The tokens are kept as secrets; an access token is renewed a
+PKCE, in a private tab of Second Brain's own browser, which the MCP page shows in a popup (the browser
+page), so the person signs in from whatever device they are on. That browser runs where Second Brain
+does, so the sign-in comes back to /mcp/signed-in?code=...&state=... (this plugin's page), which
+finishes it and closes the tab. The person may open the link in their own browser instead: on the
+computer Second Brain runs on it comes back the same way, and on another device, where localhost is
+not Second Brain, they paste that address on the MCP page. The tokens are kept as secrets; an access token is renewed a
 minute before it runs out, or when the server refuses it.
 
 Tools: the model is offered two, however many servers there are: mcp_search and mcp_call. A server's
@@ -264,10 +267,13 @@ class Mcp(Transport, Plugin):
         held = self._token(sdk, server, begun, {"grant_type": "authorization_code", "code": got["code"],
                                                 "redirect_uri": begun["redirect"], "code_verifier": begun["verifier"]})
         self._keep_signin(sdk, server, held)
+        if begun.get("tab") and sdk.browser.view(begun["tab"]):        # the private tab it was signed in on
+            sdk.browser.close(sdk.browser.page(begun["tab"]))
         return f"Signed in to {server}. Its tools are offered from the agent's next step."
 
-    def _begin(self, sdk, server):
-        """Start signing in to a server: find where, get a client, and give the link to open."""
+    def _begin(self, sdk, server, tab=""):
+        """Start signing in to a server: find where, get a client, and give the link to open (in the browser's
+        tab of that name, closed once signed in)."""
         spec = self._servers().get(server)
         if spec is None or not spec.get("url"):
             raise sdk.Failed(f"no MCP server named {server!r} is reached over HTTP (mcp.servers names them)", "not_found")
@@ -294,7 +300,7 @@ class Mcp(Transport, Plugin):
         redirect = f"http://localhost:{port}/mcp/signed-in"
         with self._lock:
             self._pending[state] = {"server": server, "at": time.time(), "verifier": verifier, "redirect": redirect,
-                                    "token_uri": token, "resource": resource, **client}
+                                    "token_uri": token, "resource": resource, "tab": tab, **client}
         return oauth.sign_in_url(auth, client["client_id"], redirect, state, code_challenge, scopes, resource)
 
     def _discover(self, sdk, server, url):
@@ -458,6 +464,14 @@ class Mcp(Transport, Plugin):
     def sign_in(self, sdk, name: str) -> str:
         """The link to open to sign in to a server; the browser comes back to /mcp/signed-in, which finishes it."""
         return self._begin(sdk, name)
+
+    @capability("mcp", kind="page", label="start signing in to an MCP server")
+    def sign_in_here(self, sdk, name: str) -> str:
+        """Start signing in in a private tab of Second Brain's own browser (browser.sign_in), for the browser page
+        to show: returns the tab's name. Signing in comes back to /mcp/signed-in in that tab, which closes it."""
+        tab = f"sign in to {name}"
+        sdk.browser.sign_in(self._begin(sdk, name, tab), tab)
+        return tab
 
     @capability("mcp", kind="page", label="sign out of an MCP server")
     def sign_out(self, sdk, name: str) -> None:

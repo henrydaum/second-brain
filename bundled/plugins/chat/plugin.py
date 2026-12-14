@@ -3,8 +3,10 @@
 /chat is the main chat and /chat?c=<id> any chat. The page (pages/index) reads and acts through this plugin's
 members of the kind "page", which pass on to the agent (say, stop), the conversations, and, when they run,
 subagents (tasks), file_tracker (the files a chat touched), llm (the model picker), approvals (the mode picker),
-timekeeper (scheduled jobs) and viewer (a file the agent shows in its answer, drawn by the kit's file.js). What a chat shows is worked out from its nodes in view.py. Every member that
-takes a conversation takes "" for the main chat, so the page opens it without first asking which chat that is.
+timekeeper (scheduled jobs), viewer (a file the agent shows in its answer, drawn by the kit's file.js) and browser
+(a tab the agent shows, live and small, which opens the browser page in a popup). What a chat shows is worked out
+from its nodes in view.py. Every member that takes a conversation takes "" for the main chat, so the page opens it
+without first asking which chat that is.
 
 Its settings are the person's taste in small things the page does (prefs): where the chat scrolls when they
 send, which key sends, and whether the agent's tool calls show as lines in its answers (tool_call reads one in
@@ -37,6 +39,7 @@ DRAFTS = ("CREATE TABLE IF NOT EXISTS chat_drafts (conversation TEXT PRIMARY KEY
           "at REAL NOT NULL)")                 # the text left in each chat's box, for every device
 TOOL_SHOWN = 50_000                            # characters of a tool call's arguments, or of its answer, shown
 DRAFT_MOST = 100_000                           # characters of a draft kept
+TAB_FPS = 2                                    # pictures a second of a tab the agent shows in its answer
 LISTED = ("UserSaid", "TurnBegan", "TurnEnded", "SubagentSpawned", "SubagentReturned")   # nodes the lists show
 
 
@@ -469,6 +472,32 @@ class Chat(Plugin):
     def view_chunk(self, sdk, path: str, offset: int = 0, length: int = 4194304) -> dict:
         """A piece of a file's bytes in base64, for a page that draws them itself, a PDF (viewer.chunk)."""
         return sdk.viewer.chunk(path, offset, length)
+
+    # --- a browser tab the agent shows, live and small (the browser plugin) -----------------------------
+
+    @capability("chat", kind="page")
+    def tab_view(self, sdk, tab: str) -> dict | None:
+        """The tab of that name: {key, name, url}, None when it is not open (browser.view). Never opens one."""
+        return sdk.browser.view(tab)
+
+    @capability("chat", kind="page")
+    def tab_follow(self, sdk, key: str):
+        """{url} now and whenever the tab goes elsewhere, ending when it closes (browser.follow)."""
+        stream = sdk.browser.follow(key)
+        try:
+            yield from stream
+        finally:
+            stream.close()
+
+    @capability("chat", kind="page")
+    def tab_picture(self, sdk, key: str, n: int = 0):
+        """The tab as a live picture for sb.url, a few times a second: enough to see what the agent is doing
+        (browser.picture)."""
+        stream = sdk.browser.picture(key, TAB_FPS, n)
+        try:
+            yield from stream
+        finally:
+            stream.close()
 
     # --- tasks and schedules (the subagents and timekeeper plugins) -----------------------------------
 

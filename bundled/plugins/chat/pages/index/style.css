@@ -295,6 +295,12 @@ button.row:hover, button.row:focus-visible, .rows > li.open > .row { background:
 .shown-body.sb-file-text .sb-file-more { padding: 0 0.625rem 0.5rem; }
 .shown-body .sb-picture img { margin: 0 auto; }
 .shown-gone { margin: 0; padding: 0.625rem; font-family: var(--mono); font-size: var(--sb-text-xs); color: var(--sb-muted); }
+/* a browser tab the agent shows: its live picture, the whole of it, in a box of the usual shape */
+.tab-live {
+  display: block; width: 100%; aspect-ratio: 16 / 10; max-height: 24rem; padding: 0; border: 0; border-radius: 0;
+  background: var(--sb-surface); cursor: zoom-in;
+}
+.tab-live img { display: block; width: 100%; height: 100%; object-fit: contain; }
 
 /* the person's pictures, small, in their message */
 .thumb { padding: 0; border: 0; background: none; cursor: zoom-in; border-radius: 0.75rem; overflow: hidden; }

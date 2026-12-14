@@ -398,8 +398,10 @@ class Browse(Plugin):
         """Use the web browser, one action a call. It answers with the page after the action, one element a
         line by its ref. What could send something (a click, Enter, an upload) is judged first and the person
         is asked when it matters, so never ask them yourself: a note after the result says if they allowed
-        it. Never type a password, card number or code: enter_secret has the person type it. For a task of
-        many steps, or one to do again, write a script with sdk.browse (the skill use-the-browser).
+        it. Never type a password, card number or code: enter_secret has the person type it. The person can
+        watch a tab and use it too: ![what you are doing](/browser?tab=NAME) on a line of its own in your answer
+        shows it live. For a task of many steps, or one to do again, write a script with sdk.browse (the skill
+        use-the-browser).
 
         Args:
             action: What to do.

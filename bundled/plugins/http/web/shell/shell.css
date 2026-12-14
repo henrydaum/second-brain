@@ -258,6 +258,7 @@ body.paged #pages::before { content: "Loading..."; position: fixed; top: calc(va
   transition: transform 120ms ease-out;
 }
 .popup-layer.open .popup { transform: none; }
+.popup.large { width: min(96rem, 100%); height: 100%; }      /* <meta name="sb-popup" content="large"> */
 .popup-head { display: flex; align-items: center; gap: 0.5rem; padding: 0 0 0 0.75rem; border-bottom: 1px solid var(--bar-edge); }
 .popup-title { flex: 1; margin: 0; font-size: 0.8125rem; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .popup-x { width: var(--sb-touch); padding: 0; font-size: 1.25rem; color: var(--bar-fg); }

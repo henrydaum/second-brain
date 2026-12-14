@@ -6,7 +6,8 @@ person's words, judged before they happen). The agent has one tool, `browser`, a
 drives longer tasks from code, as the skill use-the-browser says.
 A guard on what pages send, and a page where the person watches and takes over, were built and tested
 on 2026-12-10, then taken out. The guard was dropped on 2026-12-11: browse judges the agent's own
-actions, and what a page sends by itself is the site's doing. What they taught is below.
+actions, and what a page sends by itself is the site's doing. What they taught is below. The browser
+page came back on 2026-12-14, smaller and with no handover (below, "The browser page").
 
 ## What it is
 
@@ -24,7 +25,9 @@ plugin runs inline, and the browser is a program the kernel starts.
 Plugins and scripts get the SDK, named as Playwright's Page so that an agent writing code knows it,
 with the tab first: `new_page`, `goto`, `snapshot`, `click`, `fill`, `press`, `select_option`,
 `mouse_wheel`, `mouse_click`, `set_viewport_size`, `hover`, `set_input_files`, `go_back`, `go_forward`, `reload`,
-`evaluate`, `inner_text`, `title`, `url`, `screenshot` and `close`. Where
+`evaluate`, `inner_text`, `title`, `url`, `screenshot` and `close`, and two of its own: `screencast(tab, fps)`,
+the tab as JPEG pictures while someone watches, and `sign_in(url, name)`, a private tab for the person to sign in
+on (below, "The browser page"). Where
 Playwright takes a selector, these take a ref from `snapshot` (`e12`, or Playwright's own form
 `aria-ref=e12`), and `inner_text` also takes `body`. As in Playwright, `goto` and `go_back` wait for
 the page's load event and an action returns at once, with nothing: waiting for what it leads to is
@@ -150,12 +153,70 @@ controls: answering or closing a question, changing a setting or the approval mo
 or off, running a command, restarting, and taking back an "always". Everything else works, so the agent
 can open its own pages and click through them to check them, and an "always" for the address is safe.
 
+## The browser page
+
+`/browser?tab=NAME` (the browser plugin's page, `pages/index`) is a tab, live, and nothing else: one
+line with its address, and the tab under it, which the person uses as they would any browser, with
+mouse, wheel, keys, paste and a phone's touch. The agent can work in the same tab at the same time.
+Without `tab` it shows the tab last gone to or looked at.
+
+**No handover.** There is one browser, one profile and many tabs, with no lock and no button. Both may act
+at once, and nothing needs to say whose turn it is: a handover is a question, not a mode. In the chat the
+agent shows the tab (`![what it is doing](/browser?tab=work)` on a line of its own draws it live and small,
+and a click opens the page in a large popup), says what to do there, and ends its turn. The person's next
+message hands it back. After the person used a tab, the agent's next snapshot says so in its notes, once,
+so it looks before it acts.
+
+**The person's input is theirs.** The page sends what they do through `browser.input`, which nothing
+judges. Its `@policy` lets only the bundled http plugin call it, and only for a request that is not from
+the agent's own browser: http tags everything that browser calls (the cookie `second_brain_agent`) with
+`agent_browser=True`, and the policy refuses it, so the agent cannot drive the page to act unjudged.
+
+**The picture** is one long reply per watcher (`multipart/x-mixed-replace`, Motion JPEG) in an `<img>`,
+read through `sb.url` from the member `picture`, which yields its bytes as http's streamed replies now
+allow. The screencast runs only while someone watches, at quality 70, with the newest picture only, so a
+slow reader skips pictures rather than falling behind. A page out of sight (`sb.on("seen")`, another page
+or a closed popup) drops its picture. The page fits the tab to its own size and screen density
+(`Emulation.setDeviceMetricsOverride`), so the person sees the page laid out for their window, and a click
+is a fraction of the picture, which is the tab.
+
+**Measured on 2026-12-14** (Windows 11, Chrome, this computer): a key to the picture that shows it, 16 ms
+at the median and 25 at the 90th centile (1280 wide, quality 60), and one input call from the page, 12 ms
+and 15.
+
+**Signing in with no screen.** `browser.sign_in(url, name)` opens an address in a private tab: a browser
+context of its own (`Target.createBrowserContext`), empty, and thrown away when the tab closes, so what the
+person signs in to there does not sign the agent's other tabs in. It is free when the person asked for it on a
+page (the chain is exactly the person, http, then the caller), and asks otherwise. The MCP page's Sign in uses
+it: the provider's page opens in a popup on whatever device the person is on, and since the browser runs where
+Second Brain does, the sign-in comes back to `localhost` there, finishes, and closes the tab and the popup.
+Tested on 2026-12-14 with a made-up provider that registers clients, end to end from the button to the server's
+tools.
+
+**Lessons:**
+
+- **A browser shows a part of Motion JPEG only once the next part's head has come.** With each picture
+  sent as a whole part, Chrome showed the first never and each later one a picture late. Each picture is
+  sent followed at once by the next part's head (`live.part`), and each shows as it lands.
+- **A new tab's first page sends no `Page.frameNavigated`** (nor its load events) in Chrome 158: only
+  `frameStartedNavigating` and the loading ones. Later navigations do. The tab's address is read once its
+  load is done, so the browser page's address line is right from the first page.
+- **Pictures stay off the event connection** (it keeps the last 1,000 items): the picture has a reply
+  of its own.
+- **On Windows two processes can bind one port** (KI-196), so a second scratch instance quietly answers
+  half the requests. Stop one before you start the next.
+- **Google's sign-in let the headless browser through** to the password step with a real address
+  (2026-12-14), though `navigator.userAgentData.brands` is empty there (KI-195). A passkey cannot work
+  headless: "Try another way" or the password can.
+
 ## How it is built
 
 | file | what is in it |
 |---|---|
 | `plugin.py` | starting the browser, the pump, tabs, the actions |
 | `page.py` | the scripts run in the page: the snapshot (elements get a `data-sb-ref` that lasts as long as the element), where to click, focusing a field, choosing an option |
+| `live.py` | the browser page's picture (Motion JPEG parts) and the person's input as DevTools events |
+| `pages/index/` | the browser page |
 
 One thread of the plugin, the pump, reads everything the browser says for as long as it runs. It
 hands replies to whoever waits for them and handles events, and never waits for a reply itself,
@@ -257,10 +318,6 @@ the guard is in `bundled/plugins/browser/guard.py` and `plugin.py`, and the page
   4. **A screenshot in the judging, only when the text leaves it open** (a Noul between about 0.2
      and 0.8): a checkout page shows its price and button better than its markup does, and images
      cost input tokens, so not for every action.
-- **A page to watch and take over.** It also lets the person sign in to a site for the agent.
-- **MCP sign-ins through the browser.** A remote MCP server's sign-in (OAuth) opens a web page on the
-  machine that runs Second Brain. Shown through the browser page instead, the person signs in from
-  whatever device they are on, so Second Brain can run with no screen at all.
 - **A skill for checking pages.** A skill that shows the agent how to open a page it made for the web
   front end (`/<plugin>/<page>`) in the browser, click through it, read it back and take a
   screenshot, so it checks its own pages before it says they work.

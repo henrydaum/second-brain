@@ -2,9 +2,11 @@
 
 Plugin tests (see tests/README.md): the SDK drives a real page (an address asks once per site and tab,
 filling and a click reach it, and an action returns without waiting for what it leads to), a named tab
-is the same tab to every caller, and a file: address is refused.
+is the same tab to every caller, and a file: address is refused. Only the person, on the browser page,
+uses a tab unjudged, and a sign-in tab is private and free only when the person asked on a page.
 """
 import os
+import socket
 import threading
 import time
 import urllib.parse
@@ -104,6 +106,65 @@ def test_the_sdk_drives_a_real_page_and_an_address_asks_once_per_site(tmp_path, 
         assert browser("evaluate", tab, "(n) => n * 2", 21) == 42
         with pytest.raises(Exception, match="http and https"):
             browser("goto", tab, "file:///C:/Windows/win.ini")
+    finally:
+        life.stop()
+        life.dispatcher.close()
+        site.shutdown()
+
+
+@pytest.mark.skipif(BROWSER is None, reason="no Chrome, Edge or Chromium installed")
+def test_only_the_person_uses_a_tab_unjudged_and_a_sign_in_tab_is_private(tmp_path, logfile, monkeypatch):
+    site = ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=site.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{site.server_address[1]}/"
+    asked = []
+
+    def person(dialog):
+        if dialog.kind != "approval":
+            return None
+        asked.append(dialog.title)
+        return "once"
+
+    with socket.socket() as free:                             # http runs, on a port nobody else has
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    paths.relocate(tmp_path / "data")
+    paths.ensure_layout()
+    monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
+    store.write("settings", {"browser.browser_path": BROWSER, "http.port": port, "kernel.approval_mode": "yolo"})
+    life = Lifecycle(Dispatcher(answerer=person))
+    life.start()                                              # http loads (yolo lets it listen), then the person is asked
+    life.dispatcher.dispatch(Chain("user"), "approvals.set_mode", ["ask"], {})
+
+    def call(chain, name, *args):
+        return life.dispatcher.dispatch(chain, f"browser.{name}", list(args), {})
+
+    def from_page(chain, name, **args):                       # as http calls a page member
+        return life.dispatcher.dispatch(chain, "kinds.call", ["page", f"browser.{name}", args], {})
+
+    user = Chain("user")
+    page = Chain("user", links=("http",))                     # the person, on a page of the web front end
+    agents_browser = Chain("user", links=("http",), tags=MappingProxyType({"agent_browser": True}))
+    try:
+        tab = call(user, "page", "work")
+        call(user, "goto", tab, base)
+        call(user, "snapshot", tab)
+        key = from_page(page, "view", tab="work")["key"]
+        assert from_page(page, "input", key=key, events=[{"t": "text", "text": "x"}])["editable"] is False
+        assert any("own hands" in n for n in call(user, "snapshot", tab)["notes"])    # the agent is told, once
+        with pytest.raises(Exception, match="own hands"):     # the agent's browser does not pose as them
+            from_page(agents_browser, "input", key=key, events=[])
+
+        asked.clear()
+        call(Chain("user", links=("http", "mcp")), "sign_in", base + "more", "sign in to notes")   # a Sign in button
+        assert asked == [] and from_page(page, "view", tab="sign in to notes")["url"] == base + "more"
+        private = call(user, "page", "sign in to notes")
+        call(user, "evaluate", private, "() => { document.cookie = 'signed=in'; }")
+        assert "signed=in" not in call(user, "evaluate", tab, "() => document.cookie")    # its own profile
+        call(user, "close", private)
+        assert from_page(page, "view", tab="sign in to notes") is None
+        call(Chain("user", links=("agent", "mcp")), "sign_in", base, "sign in again")   # not from a page: asks
+        assert [t for t in asked if "sign-in page" in t] == [f"Let mcp open a sign-in page on 127.0.0.1:{site.server_address[1]}"]
     finally:
         life.stop()
         life.dispatcher.close()

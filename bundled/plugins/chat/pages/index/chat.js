@@ -5,7 +5,9 @@
 // its answer says what it is doing (Activity): thinking, writing, working (with the tools it runs) or waiting.
 //
 // A file the agent shows, ![what it is](path) on a line of its own, is drawn there as a preview (Shown), by the kit's
-// file.js reading through the viewer plugin. The person's pictures show small in their message.
+// file.js reading through the viewer plugin. The person's pictures show small in their message. A browser tab the
+// agent shows, ![what it is doing](/browser?tab=work), is drawn live and small (TabCard), and opens in a popup, where
+// the person can use it. Any other link to a page of Second Brain opens in a popup too, so the chat stays where it is.
 
 import { html, useState, useEffect, useRef, useLayoutEffect, useCallback, Icon, icons } from "/kit/v1/ui.js";
 import { Markdown } from "/kit/v1/markdown.js";
@@ -86,6 +88,13 @@ function known(files, written) {
     if (p === want || p.endsWith("/" + want)) return f.path;
   }
   return "";
+}
+
+// The tab a shown line names, ![...](/browser?tab=work): its name ("" for the one the agent used last), or null when
+// the line shows something else.
+function tabOf(src) {
+  const m = String(src).match(/^\/browser(?:\/index)?\/?(\?[^#]*)?$/);
+  return m ? new URLSearchParams(m[1] || "").get("tab") || "" : null;
 }
 
 // A link's target as a file's path when it names one (relative, C:\..., file:///...), else null: a web address,
@@ -508,8 +517,12 @@ export function Messages({ conv, tasks = [], onTask, scroller }) {
   const click = (e) => {
     const ref = e.target.closest("code.file-ref");
     if (ref) { e.preventDefault(); viewFile(ref.dataset.path); return; }
-    const a = e.target.closest("a[href]");
-    if (a && a.getAttribute("href").startsWith("/viewer/view?")) { e.preventDefault(); sb.panel(a.getAttribute("href")); }
+    const a = e.target.closest("a[href]");                       // a page of Second Brain: in a popup
+    const href = a ? a.getAttribute("href") : "";
+    if (/^\/(?!\/)/.test(href) && e.button === 0 && !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) {
+      e.preventDefault();
+      sb.panel(href);
+    }
   };
   const resolve = (href) => {                                    // a file's path, or null for an address
     const path = linkedPath(href, files);
@@ -644,6 +657,8 @@ function Turn({ item, last, live: words, conv, link, resolve }) {
   const texts = [...item.parts, ...(live ? [{ id: "live", text: live }] : [])];
   const blocks = texts.flatMap((t) => (t.tool ? [html`<${ToolLine} key=${t.id} call=${t.tool} conv=${conv} />`] : pieces(t.text).map((piece, i) => {
     const key = `${t.id}:${i}`;
+    const tab = piece.shown ? tabOf(piece.shown.src) : null;
+    if (tab !== null) return html`<${TabCard} key=${key} name=${tab} alt=${piece.shown.alt} src=${piece.shown.src} />`;
     const path = piece.shown ? resolve(piece.shown.src) : null;
     if (!piece.shown || path === null) {                         // words, or a picture from the web: Markdown's
       const text = piece.shown ? `![${piece.shown.alt}](${piece.shown.src})` : piece.text;
@@ -720,6 +735,51 @@ function Preview({ path }) {
     return html`<p class="shown-gone">a folder: <button type="button" class="text-btn" onClick=${() => openFolder(file.path)}>[ open in the explorer ]</button></p>`;
   }
   return html`<${FileView} file=${file} source=${VIEWER} short href=${viewerAt} class="shown-body" />`;
+}
+
+// A browser tab the agent showed: live and small while it is in sight, under what it is doing and where. A click
+// opens the browser page in a popup, at full size, where the person can use the tab too. It says so when the tab
+// is closed.
+function TabCard({ name, alt, src }) {
+  const box = useRef(null);
+  const [tab, setTab] = useState(undefined);                      // {key, name, url}; null once it is closed
+  const [at, setAt] = useState("");                               // where it is now
+  const [url, setUrl] = useState("");                             // the live picture's address, while in sight
+  const [inSight, setInSight] = useState(false);
+  const [seen, setSeen] = useState(true);
+  const [looks, setLooks] = useState(0);                          // another look at the tab, after the popup closes
+  useEffect(() => sb.on("seen", (e) => setSeen(Boolean(e.seen))), []);
+  useEffect(() => {
+    const io = new IntersectionObserver(([e]) => setInSight(e.isIntersecting));
+    io.observe(box.current);
+    return () => io.disconnect();
+  }, []);
+  useEffect(() => {
+    let on = true;
+    sb.call("tab_view", { tab: name }).then((t) => on && setTab(t || null), () => on && setTab(null));
+    return () => { on = false; };
+  }, [name, looks]);
+  const key = tab ? tab.key : "";
+  const live = Boolean(key) && inSight && seen;
+  useEffect(() => {                                               // the picture and the address, only while seen
+    if (!live) { setUrl(""); return undefined; }
+    let on = true;
+    sb.url("tab_picture", { key, n: Date.now() }).then((u) => on && setUrl(u), () => on && setTab(null));
+    const stop = listen("tab_follow", { key }, (v) => setAt(v.url), () => on && setTab(null));
+    return () => { on = false; stop(); };
+  }, [key, live]);
+  const open = async () => { await sb.panel(src); setLooks((n) => n + 1); };
+  const where = at || (tab && tab.url) || "";
+  return html`<figure class="shown tab-card" ref=${box}>
+    <figcaption class="shown-head">
+      <span class="shown-name" title=${where}>${alt || "the browser"}${where ? html` <span class="muted">${where}</span>` : null}</span>
+      ${tab ? html`<button type="button" class="text-btn" onClick=${open}>[ open ]</button>` : null}
+    </figcaption>
+    ${tab === null ? html`<p class="shown-gone">-- the tab ${name ? `"${name}" ` : ""}is closed</p>`
+      : html`<button type="button" class="tab-live" onClick=${open} title="Open it, to watch at full size or use it yourself">
+          ${url ? html`<img src=${url} alt=${alt || "the browser tab"} draggable="false" />` : null}
+        </button>`}
+  </figure>`;
 }
 
 // A file the person attached: a picture shows small, anything else by its name.

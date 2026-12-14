@@ -47,6 +47,8 @@ const START_WAIT = 10000;             // ms a page has to start (its sb.js to sa
 const SWAP_WAIT = 1500;               // ms what was on screen stays while the next page loads and draws; after that
                                       // the next is shown as far as it got
 const AHEAD_LIFE = 10000;             // ms a page read ahead (the pointer on its link) is kept for its click
+const LARGE = /<meta\s+name=["']sb-popup["']\s+content=["']large["']/i;   // a page that wants a popup the size of the
+                                      // screen (a browser, a map) says so in its index.html
 export const SHORT = { "/settings": ["http", "settings"] };    // short addresses for the http plugin's own pages
 
 // A box is one live frame: {where: "page" | "panel", key (its place in the pool: "plugin/page" for a page,
@@ -160,6 +162,8 @@ function paint() {
   for (const b of boxes) {
     if (!b.frame) continue;
     const on = seen(b);
+    if (b.started && on !== b.wasSeen) post(b, "sb/event", { type: "seen", seen: on });   // sb.on("seen")
+    b.wasSeen = on;
     b.frame.classList.toggle("shown", on);
     b.frame.classList.toggle("arriving", b === arriving);
     b.frame.inert = !on || (b === onScreen && Boolean(arriving));
@@ -509,6 +513,7 @@ async function openPanel(path, waiters = []) {
   b.waiters = [...(b.waiters || []), ...waiters];
   heading.textContent = b.title;
   sheet.setAttribute("aria-label", b.title);
+  sheet.classList.toggle("large", LARGE.test(b.html));
   layer.inert = false;
   layer.classList.add("open");
   paint();

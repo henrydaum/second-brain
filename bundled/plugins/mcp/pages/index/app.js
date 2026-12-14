@@ -6,8 +6,10 @@
 //                   hand; choosing one fills in the form. Every view but the list has "Go back".
 //   /mcp?add=1, /mcp?edit=<name>   the form
 // Opening the page reaches the servers on the web it has not tried yet; a program is started only when asked (Start),
-// since starting one asks the person. Signing in opens the provider's page in a new tab; it comes back to
-// /mcp/signed-in on the computer Second Brain runs on, which finishes it, or the address it ended on is pasted here.
+// since starting one asks the person. Signing in opens the provider's page in Second Brain's own browser, shown in a
+// popup (the browser page), from any device. It comes back to /mcp/signed-in in that browser, which finishes it and
+// closes the tab. Or the person opens it in a tab of their own: on the computer Second Brain runs on it comes back the
+// same way, and elsewhere the address it ended on is pasted here.
 
 import { html, mount, useState, useEffect, useRef, Page, Section, List, Row, Pill, Callout, Empty, Spinner, Button,
   IconButton, Field, Select, Menu, Cluster, useCall, useAction, useAddress, useCrumbs } from "/kit/v1/ui.js";
@@ -181,20 +183,27 @@ function Secrets({ s }) {
   <//>`;
 }
 
-// Signing in: the link opens in a new tab; on the computer Second Brain runs on, the sign-in comes back to a page
-// that finishes it. Anywhere else that page does not load, and its address is pasted here.
+// Signing in: the provider's page opens in a popup, in Second Brain's own browser, which comes back to a page that
+// finishes it and closes the popup. Or in a tab of the person's own browser: on the computer Second Brain runs on it
+// comes back the same way; anywhere else that page does not load, and its address is pasted here.
 function SignIn({ s, quiet }) {
+  const [here, starting] = useAction("sign_in_here");
   const [begin, beginning] = useAction("sign_in");
   const [finish, finishing] = useAction("signed_in");
   const [opened, setOpened] = useState(false);
   const [address, setAddress] = useState("");
   const [said, setSaid] = useState("");
-  const start = () => begin({ name: s.name }).then((link) => { setOpened(true); sb.open(link); }, () => {});
+  const start = () => here({ name: s.name }).then((tab) => sb.panel("/browser?tab=" + encodeURIComponent(tab)), () => {});
+  const own = () => begin({ name: s.name }).then((link) => { setOpened(true); sb.open(link); }, () => {});
+  const problem = starting.error || beginning.error;
   const body = html`
     <p>${quiet ? "Not signed in. Some servers list their tools to anyone, and ask for a sign-in only when one is used. " : ""}Sign in
-      on the computer Second Brain runs on: the sign-in ends on a page of Second Brain's there, which finishes it.</p>
-    <${Button} size="sm" busy=${beginning.busy} onClick=${start}>${opened ? "Open the sign-in again" : "Sign in"}<//>
-    ${beginning.error ? html`<p class="mcp-problem">${beginning.error.message}</p>` : null}
+      in Second Brain's browser, from this device: what you sign in to there stays out of the agent's other tabs.</p>
+    <${Cluster}>
+      <${Button} size="sm" busy=${starting.busy} onClick=${start}>Sign in<//>
+      <${Button} variant="secondary" size="sm" busy=${beginning.busy} onClick=${own}>${opened ? "Open it again in my browser" : "Use my own browser"}<//>
+    <//>
+    ${problem ? html`<p class="mcp-problem">${problem.message}</p>` : null}
     ${opened ? html`<div class="mcp-paste">
         <${Field} label="Signed in on another device?" hint="Its last page did not load: copy that page's address, and paste it here.">
           <input value=${address} placeholder="http://localhost:8765/mcp/signed-in?code=..." onInput=${(e) => setAddress(e.currentTarget.value)} />

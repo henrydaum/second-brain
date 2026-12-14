@@ -52,8 +52,11 @@ The API, JSON in and JSON out:
     POST /api/urls    {plugin, page, method, args}   an address for the bytes a method of the plugin's marked
                                                 kind="page" returns (sb.url): {url}. The member returns bytes, or
                                                 {data: bytes, type, size}; one that also takes offset and length is
-                                                asked for a window at a time. The same member and arguments get the
-                                                same address, which lasts an hour since it was last read
+                                                asked for a window at a time. One that yields is a reply left open:
+                                                its first item {type} says what it is, and each later one (bytes)
+                                                is written as it comes, until it ends or the reader goes (a live
+                                                picture: multipart/x-mixed-replace). The same member and arguments
+                                                get the same address, which lasts an hour since it was last read
     POST /api/call    {plugin, method, args}    call a plugin's method marked kind="page": {"value": ...}. The shell
                                                 names the plugin of the page that asked, so a page reaches its own only
     POST /api/pages/<plugin>/<page>/error  {message}   an error in the page's script, to the log
@@ -126,7 +129,8 @@ the person typed it. Nobody else may put the shell in a frame (frame-ancestors).
 its Host (127.0.0.1 or localhost). A page's frame has no origin of its own ("null"): it may fetch its own files under
 /pages, and nothing under /api. An agent's browser (the browser plugin marks it with the cookie second_brain_agent) is
 not the person: it may look at every page and use it, but not answer a question nor use the person's controls
-(PERSON_ONLY).
+(PERSON_ONLY). Everything such a request calls carries the tag agent_browser=True, so a plugin's own control of the
+person's (a @policy reading request["context"]) can refuse it too.
 
 Kind defined here (open):
   page      a method a plugin's own pages may call through sb.call(name, args); any parameters, JSON in and out.
@@ -245,7 +249,8 @@ class Http(Plugin):
     def on_load(self, sdk):
         self._lock = Lock()                  # guards _dialogs and _keys
         self._keys = {}                      # frame key -> {"plugin", "page", "folder", "until"}: one page's files
-        self._urls = {}                      # sb.url id -> {"same", "plugin", "page", "name", "args", "windowed", "until"}
+        self._urls = {}                      # sb.url id -> {"same", "plugin", "page", "name", "args", "windowed", "stream", "until"}
+        self._writing = {}                   # request id -> the stream an open sb.url reply is written from (_url_pump)
         self._streams = Lock()               # guards _subs, _seq and _ring, and keeps the events in order on every stream
         self._dialogs = {}                   # dialog id -> {"dialog", "done", "answer"}: asked here, not yet answered
         self._subs = {}                      # the replies left open as event streams: id -> {"q": frames waiting
@@ -313,6 +318,12 @@ class Http(Plugin):
     # --- one request ------------------------------------------------------------------------------
 
     def _request(self, sdk, request):
+        if AGENT.search(request["headers"].get("cookie", "")):     # an agent's browser: what it calls is tagged so
+            with sdk.scope(agent_browser=True):
+                return self._serve(sdk, request)
+        return self._serve(sdk, request)
+
+    def _serve(self, sdk, request):
         origin, public = request["headers"].get("origin", ""), urlsplit(str(self.settings.get("public_url") or "").strip())
         allowed = [o.strip().rstrip("/") for o in str(self.settings.get("allowed_origins") or "").split(",") if o.strip()]
         if public.scheme and public.netloc:
@@ -815,12 +826,11 @@ class Http(Plugin):
         """A page's sb.url: an address, under the page's key, for the bytes a member of its own plugin marked
         kind="page" returns (the shell names the plugin and the page). The member reads them, with its own rights:
         http only passes them on. The same member and arguments keep one address, so a browser's cache serves a
-        repeat."""
+        repeat. A member that yields gives a reply left open (_url_pump)."""
         member, args = self._member(sdk, body)
-        if member.get("stream"):
-            raise Refused(400, f"{member['name']} yields; sb.url takes a member that returns bytes", "invalid_argument")
         base = self._frame_key(sdk, body)["base"]
-        windowed = {"offset", "length"} <= {p.get("name") for p in member.get("params") or []}
+        stream = bool(member.get("stream"))
+        windowed = not stream and {"offset", "length"} <= {p.get("name") for p in member.get("params") or []}
         same = json.dumps([body["plugin"], body["page"], member["name"], args], sort_keys=True, default=str)
         now = time.monotonic()
         with self._lock:
@@ -831,8 +841,52 @@ class Http(Plugin):
                 del self._urls[min(self._urls, key=lambda k: self._urls[k]["until"])]
             uid = uid or secrets.token_urlsafe(12)
             self._urls[uid] = {"same": same, "plugin": body["plugin"], "page": body["page"], "name": member["name"],
-                               "args": args, "windowed": windowed, "until": now + KEY_LIFE}
+                               "args": args, "windowed": windowed, "stream": stream, "until": now + KEY_LIFE}
         return {"url": f"{base}~url/{uid}"}
+
+    def _url_stream(self, sdk, request, entry):
+        """An sb.url reply from a member that yields: its first item {type} gives the head, and _url_pump writes the
+        rest as it comes. Never cached, and no ranges."""
+        stream = sdk.kinds.call("page", entry["name"], entry["args"])
+        items = iter(stream)                     # one reading throughout: a second iter() would start another
+        try:
+            head = next(items, None)
+            kind = str(head.get("type") or "") if isinstance(head, dict) else ""
+            if not kind:
+                raise Refused(400, f"{entry['name']} should yield {{'type': ...}} first, then bytes, for sb.url",
+                              "invalid_argument")
+            with self._lock:
+                self._writing[request["id"]] = (stream, items)
+            sdk.threading.start("_url_pump", {"rid": request["id"]})
+        except BaseException:
+            stream.close()
+            raise
+        # No nosniff here: a page's frame is another origin, and the browser lets a nosniff reply through to an <img>
+        # only with an image's own type, which a live picture (multipart/x-mixed-replace) is not.
+        headers = {"Content-Type": kind, "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*"}
+        if kind.split(";")[0].strip().lower() in SCRIPTED:
+            headers["Content-Security-Policy"] = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
+        return {"status": 200, "headers": headers, "stream": True}
+
+    def _url_pump(self, sdk, rid):
+        """Write an open sb.url reply from its stream, a chunk an item, until the stream ends or the reader goes. A
+        write waits while the reader is slow, so a member that yields its newest picture each time never runs ahead."""
+        with self._lock:
+            stream, items = self._writing.pop(rid, (None, None))
+        if stream is None:
+            return
+        try:
+            for chunk in items:
+                if not isinstance(chunk, (bytes, bytearray)):
+                    sdk.log.warning(f"an sb.url stream yielded {type(chunk).__name__}, not bytes: it was ended")
+                    break
+                if not sdk.net.push(rid, bytes(chunk)):
+                    break
+        except (sdk.Denied, sdk.Failed) as exc:
+            sdk.log.info(f"an sb.url stream ended: {exc}")
+        finally:
+            stream.close()
+            sdk.net.close(rid)
 
     def _url_bytes(self, sdk, request, plugin, page, uid):
         """The bytes at an sb.url address: the member called now (a file read now is the file as it is now), all of
@@ -843,6 +897,8 @@ class Http(Plugin):
             if not entry or entry["until"] < now or (entry["plugin"], entry["page"]) != (plugin, page):
                 raise Refused(404, "this address is not known (any more): ask sb.url again", "not_found")
             entry["until"] = now + KEY_LIFE
+        if entry["stream"]:
+            return self._url_stream(sdk, request, entry)
 
         def take(**window):
             return _bytes_of(entry["name"], sdk.kinds.call("page", entry["name"], {**entry["args"], **window}), entry["args"])

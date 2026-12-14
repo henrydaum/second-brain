@@ -20,6 +20,11 @@ person: anyone else calling them directly is asked by their policies, since noth
 person, once per site and tab, as reaching a site with sdk.net.http does. What a page sends is not
 judged (docs/BROWSER_PLAN.md says what was tried). Its visits to this computer carry a cookie
 (AGENT_COOKIE) by which Second Brain's own front end knows an agent's browser from the person.
+
+The person sees and uses the same tabs on the browser page (pages/index, at /browser?tab=<name>): a live picture
+(screencast, filmed only while someone watches) and their own clicks and keys (input, live.py), never judged, at the
+same time as the agent. There is no taking over and giving back: the agent is told at its next look that the person
+used the tab, and a hand-over is a question in the chat.
 """
 
 import base64
@@ -30,8 +35,9 @@ import time
 import urllib.parse
 from threading import Condition, Event, RLock
 
-from kernel import Plugin, capability, handle, policy
+from kernel import Plugin, capability, handle, policy, when_closed
 
+from . import live
 from .page import FILE_INPUT, FOCUS, FOCUS_ONLY, POINT, SELECT, SET_VALUE, SNAPSHOT, TEXT
 
 BROWSERS = {
@@ -62,6 +68,9 @@ LOW_MEMORY = ["--renderer-process-limit=1", "--disable-site-isolation-trials",
               "--disable-dev-shm-usage", "--js-flags=--max-old-space-size=256"]
 LOAD_TIMEOUT = 30       # seconds goto and go_back wait for the load event (Playwright's default)
 MOST_NOTES = 20         # what happened on a tab, kept until the next snapshot
+QUALITY = 70            # of a tab's pictures as JPEG, for the person (screencast)
+STILL = 10              # seconds with nothing new before a watcher is given the last picture again (it notices a
+                        # reader gone only when it writes)
 MAX_ELEMENTS = 250
 REF = re.compile(r"^(?:aria-ref=)?(e\d+)$")
 AGENT_COOKIE = "second_brain_agent"     # on every visit to this computer: Second Brain's front end (the http plugin)
@@ -97,6 +106,12 @@ class Tab:
         self.middle = MIDDLE           # where the mouse wheel turns: the middle of the view
         self.lock = RLock()            # one action at a time
         self.closed = False
+        self.frame, self.frames = None, 0   # the newest picture (base64 JPEG) while it is filmed, and how many came
+        self.viewers = 0               # who watches it now (screencast): it is filmed while anyone does
+        self.size = None               # the CSS pixels a picture shows (width, height), from the browser
+        self.fitted = None             # (width, height, scale) the browser page last made it
+        self.told = False              # the agent was told the person used it, and has not looked since
+        self.context = ""              # a private tab's own browser context (sign_in), thrown away when it closes
 
     def close(self):
         """The kernel calls this when the last handle to the tab is let go. It has no SDK to close the tab
@@ -136,6 +151,7 @@ class Browser(Plugin):
         self.unclaimed = {}            # target id -> session id, for a page attached before it was claimed
         self.orphans = []              # tabs without a name whose handles were all let go: closed at the next call
         self.count = 0
+        self.latest = None             # the tab last gone to or looked at: what the browser page shows by default
 
     def on_unload(self, sdk):
         if self.ws:
@@ -168,6 +184,28 @@ class Browser(Plugin):
             raise sdk.Failed("give the tab a name, e.g. page(\"shop\")", "invalid_argument")
         return handle(self._tab(sdk, "n:" + name, name))
 
+    @capability("browser", label="open a sign-in page in the browser")
+    def sign_in(self, sdk, url: str, name: str) -> None:
+        """Open an address for the person to sign in on, in the tab of that name, and wait for it to load. The tab
+        is private: a profile of its own, empty and forgotten when the tab closes, so what they sign in to there
+        does not sign the other tabs in. The browser page shows it (/browser?tab=NAME), from any device. Free when
+        the person asked for it on a page (a Sign in button); anyone else asks them. close(page(name)) ends it."""
+        url, name = _address(sdk, url), str(name or "").strip()
+        if not name:
+            raise sdk.Failed("give the sign-in tab a name", "invalid_argument")
+        with self.cond:
+            open_now = self.tabs.get("n:" + name)
+        if open_now is not None and not open_now.closed and not open_now.context:
+            raise sdk.Failed(f"a tab named {name!r} is open, and it is not private", "conflict")
+        tab = self._tab(sdk, "n:" + name, name, private=True)
+        self.latest = tab
+        with tab.lock:
+            tab.visits.add(_site(url))
+            got = self._cmd(sdk, "Page.navigate", tab.session, url=url)
+            if got.get("errorText"):
+                raise sdk.Failed(f"could not open {url}: {got['errorText']}", "unreachable", retryable=True)
+            self._load(sdk, tab)
+
     @capability("browser", label="list the pages in the browser")
     def pages(self, sdk) -> list:
         """The named tabs open now: [{name, url}] (Playwright's context.pages). page(name) reaches one."""
@@ -179,6 +217,7 @@ class Browser(Plugin):
         """Go to an address, and wait for the page's load event."""
         url = _address(sdk, url)
         site = _site(url)
+        self.latest = tab
         with tab.lock:
             if site not in tab.visits:                 # an address typed in can carry data out: a new site asks
                 sdk.browser.visit(site, url)
@@ -195,12 +234,13 @@ class Browser(Plugin):
         sensitive?, disabled?, inView}. A ref ("e12") names the element in click, fill, press and
         select_option. notes are what happened since the last snapshot: a dialog the browser answered, a
         pop-up it opened in this tab instead, a crash. notes=False leaves them for the next one."""
+        self.latest = tab
         with tab.lock:
             snap = self._snapshot(sdk, tab)
         with self.cond:
             snap["notes"] = list(tab.notes)
             if notes:
-                tab.notes = []
+                tab.notes, tab.told = [], False
         return snap
 
     @capability("browser", label="click in the browser")
@@ -317,6 +357,7 @@ class Browser(Plugin):
                 self._cmd(sdk, "Emulation.clearDeviceMetricsOverride", tab.session)
             self._cmd(sdk, "Emulation.setTouchEmulationEnabled", tab.session, enabled=mobile, maxTouchPoints=5)
             tab.middle = (width / 2, height / 2) if width else MIDDLE
+            tab.fitted = None                    # the browser page fits it to the person's window again
 
     @capability("browser", label="go back in the browser")
     def go_back(self, sdk, tab) -> None:
@@ -380,6 +421,49 @@ class Browser(Plugin):
         sdk.fs.write_bytes(path, base64.b64decode(shot))
         return path
 
+    @capability("browser", label="watch a page in the browser")
+    def screencast(self, sdk, tab, fps: float = 0):
+        """The tab as it looks, live: JPEG pictures (bytes). Each read waits for a picture newer than the last and
+        gives the newest, so a slow reader skips pictures rather than falling behind; fps, when given, is the most
+        a second. With nothing new for 10 s it gives the last one again. The browser films a tab only while someone
+        watches it. It ends when the tab closes."""
+        gone = Event()
+
+        def stop():
+            gone.set()
+            with self.cond:
+                self.cond.notify_all()
+
+        when_closed(stop)
+        with self.cond:
+            tab.viewers += 1
+            first = tab.viewers == 1
+            seen = tab.frames if first else -1    # one who joins a filming gets its picture at once
+        try:
+            if first:
+                self._post(sdk, "Page.startScreencast", tab.session, format="jpeg", quality=QUALITY)
+            shown = 0.0
+            while not gone.is_set():
+                with self.cond:
+                    self.cond.wait_for(lambda: tab.frames != seen or tab.closed or gone.is_set(), STILL)
+                    frame, seen, closed = tab.frame, tab.frames, tab.closed
+                if closed or gone.is_set():
+                    return
+                if fps and fps > 0 and gone.wait(max(0.0, shown + 1 / fps - time.monotonic())):
+                    return
+                with self.cond:
+                    frame, seen = tab.frame or frame, tab.frames
+                if frame is None:                  # nothing filmed (a page that never paints): a screenshot instead
+                    frame = self._cmd(sdk, "Page.captureScreenshot", tab.session, format="jpeg", quality=QUALITY)["data"]
+                shown = time.monotonic()
+                yield base64.b64decode(frame)
+        finally:
+            with self.cond:
+                tab.viewers -= 1
+                last = tab.viewers == 0
+            if last and not tab.closed:
+                self._post(sdk, "Page.stopScreencast", tab.session)
+
     @capability("browser", label="close a tab in the browser")
     def close(self, sdk, tab) -> bool:
         """Close a tab, from new_page() or page(name)."""
@@ -388,6 +472,8 @@ class Browser(Plugin):
             tab.closed = True
         if tab.target and self.ws:
             self._post(sdk, "Target.closeTarget", targetId=tab.target)
+            if tab.context:                            # a private tab's profile goes with it
+                self._post(sdk, "Target.disposeBrowserContext", browserContextId=tab.context)
         return True
 
     @capability("browser", label="go to a site in the browser")
@@ -398,8 +484,126 @@ class Browser(Plugin):
         allowed, and raises Denied otherwise."""
         return True
 
+    # --- the browser page (pages/index): the person's own window onto a tab ------------------
+
+    @capability("browser", kind="page")
+    def view(self, sdk, tab: str = "") -> dict | None:
+        """For the browser page: the tab of that name, or with none the one last gone to or looked at (else the
+        newest): {key, name, url}. None when it is not open."""
+        with self.cond:
+            if tab:
+                found = self.tabs.get("n:" + tab)
+            else:
+                found = self.latest if self.latest is not None and not self.latest.closed else None
+                found = found or next((t for t in reversed(list(self.tabs.values())) if not t.closed), None)
+            if found is None or found.closed:
+                return None
+            return {"key": found.key, "name": found.name, "url": found.url}
+
+    @capability("browser", kind="page")
+    def follow(self, sdk, key: str):
+        """For the browser page: {url} now and whenever the tab goes somewhere else. It ends when the tab closes."""
+        tab = self._open_tab(sdk, key)
+        gone = Event()
+
+        def stop():
+            gone.set()
+            with self.cond:
+                self.cond.notify_all()
+
+        when_closed(stop)
+        shown = None
+        while not gone.is_set():
+            with self.cond:
+                self.cond.wait_for(lambda: tab.url != shown or tab.closed or gone.is_set(), 60)
+                url, closed = tab.url, tab.closed
+            if closed:
+                return
+            if url != shown:
+                shown = url
+                yield {"url": url}
+
+    @capability("browser", kind="page")
+    def picture(self, sdk, key: str, fps: float = 0, n: int = 0):
+        """For the browser page and the chat (sb.url): the tab as a live picture for an <img>, its newest picture
+        each time the reader can take one (screencast). n only makes each address new."""
+        tab = self._open_tab(sdk, key)
+        yield {"type": live.LIVE_TYPE}
+        yield live.opening()
+        frames = self.screencast(sdk, tab, fps)
+        try:
+            for jpeg in frames:
+                yield live.part(jpeg)
+        finally:
+            frames.close()
+
+    @capability("browser", kind="page")
+    def fit(self, sdk, key: str, width: int, height: int, scale: float = 1) -> None:
+        """For the browser page: show the tab at the size of the person's window onto it, in CSS pixels, and at their
+        screen's density (1 to 2), so the picture is sharp and the page lays out as it would for them."""
+        tab = self._open_tab(sdk, key)
+        width, height = max(200, min(4000, int(width))), max(200, min(4000, int(height)))
+        scale = max(1.0, min(2.0, float(scale or 1)))
+        if tab.fitted == (width, height, scale):
+            return
+        tab.fitted, tab.size, tab.middle = (width, height, scale), (width, height), (width / 2, height / 2)
+        self._cmd(sdk, "Emulation.setDeviceMetricsOverride", tab.session, width=width, height=height,
+                  deviceScaleFactor=scale, mobile=False)
+
+    @capability("browser", kind="page")
+    def input(self, sdk, key: str, events: list) -> dict:
+        """For the browser page: what the person does in the tab, in order (live.py gives the form). Their own
+        hands, so nothing is judged, and the agent is told at its next look that they used the tab. Returns
+        {cursor, selection, editable}: the cursor for where the pointer is, what is selected now (for the person's
+        own copy), and whether a field has the focus (a phone keeps its keyboard up only then)."""
+        tab = self._open_tab(sdk, key)
+        mac, point, acted = sdk.paths.get("platform") == "darwin", None, False
+        for ev in [e for e in (events or []) if isinstance(e, dict)][:200]:
+            kind = ev.get("t")
+            if kind in ("move", "down", "up", "wheel"):
+                event = live.mouse(ev, tab.size or self._size(sdk, tab))
+                point = [event["x"], event["y"]]
+                self._cmd(sdk, "Input.dispatchMouseEvent", tab.session, **event)
+                acted = acted or kind != "move"
+            elif kind == "key":
+                self._cmd(sdk, "Input.dispatchKeyEvent", tab.session, **live.key(ev, mac))
+                acted = True
+            elif kind == "text" and ev.get("text"):
+                self._cmd(sdk, "Input.insertText", tab.session, text=str(ev["text"])[:100000])
+                acted = True
+            elif kind == "go":
+                self._step(sdk, tab, ev.get("to"))
+                acted = True
+        if acted and not tab.told:
+            tab.told = True
+            self._note(tab, "The person used this tab with their own hands since you last looked: look again "
+                            "before you act.")
+        try:
+            got = self._cmd(sdk, "Runtime.evaluate", tab.session, returnByValue=True,
+                            expression=f"{live.STATE}({json.dumps(point or [None, None])})")
+            return (got.get("result") or {}).get("value") or {}
+        except sdk.Failed:                         # the page is being replaced
+            return {}
+
+    @policy("browser.input")
+    def input_policy(self, sdk, request):
+        caller = request["caller"]
+        if caller["name"] != "http" or caller.get("tree") != "bundled" or (request.get("context") or {}).get("agent_browser"):
+            return sdk.never("only the person, on the browser page, uses a tab with their own hands")
+        return None
+
     # The acting methods are free to browse, which judges an action first, and to the person, whose own
     # calls are never judged. Anyone else is asked, with an "always" per caller (a game script, say).
+
+    @policy("browser.sign_in")
+    def sign_in_policy(self, sdk, request):
+        caller, url = request["caller"], str(request["args"].get("url") or "")
+        if caller.get("chain") == f"user → http → {caller['name']}" and not (request.get("context") or {}).get("agent_browser"):
+            return None                                # the person, on a page: they asked to sign in
+        site = _site(url)
+        who = f"the script {caller['name'][7:]}" if caller["name"].startswith("script:") else caller["name"]
+        return sdk.ask(f"Let {who} open a sign-in page on {site}", f"{url[:300]}, in a private tab of the browser, "
+                       "for you to sign in on", grant=[site] if site else None)
 
     @policy("browser.click")
     def click_policy(self, sdk, request):
@@ -508,8 +712,7 @@ class Browser(Plugin):
                                  "unavailable", retryable=True)
             self.agent = self._cmd(sdk, "Browser.getVersion").get("userAgent", "").replace("HeadlessChrome", "Chrome")
             self._cmd(sdk, "Browser.setDownloadBehavior", behavior="deny")
-            self._cmd(sdk, "Storage.setCookies", cookies=[{"name": AGENT_COOKIE, "value": "1", "url": f"http://{host}/",
-                                                           "httpOnly": True} for host in ("127.0.0.1", "localhost", "[::1]")])
+            self._cmd(sdk, "Storage.setCookies", cookies=_agent_cookies())
             self._cmd(sdk, "Target.setAutoAttach", autoAttach=True, waitForDebuggerOnStart=True, flatten=True)
 
     def _program(self, sdk) -> str:
@@ -541,16 +744,21 @@ class Browser(Plugin):
             time.sleep(0.1)
         raise sdk.Failed("the browser did not start listening within 20 s", "timeout", retryable=True)
 
-    def _tab(self, sdk, key, name="") -> Tab:
-        """The tab of this key, opened if it is not."""
+    def _tab(self, sdk, key, name="", private=False) -> Tab:
+        """The tab of this key, opened if it is not; private, in a browser context of its own."""
         self._ensure(sdk)
         with self.cond:
             tab = self.tabs.get(key)
             if tab is not None and not tab.closed:
                 return tab
-        target = self._cmd(sdk, "Target.createTarget", url="about:blank")["targetId"]
+        context = ""
+        if private:                                    # Second Brain's own pages know it as the agent's, as the rest
+            context = self._cmd(sdk, "Target.createBrowserContext")["browserContextId"]
+            self._cmd(sdk, "Storage.setCookies", browserContextId=context, cookies=_agent_cookies())
+        target = self._cmd(sdk, "Target.createTarget", url="about:blank",
+                           **({"browserContextId": context} if context else {}))["targetId"]
         tab = Tab(key, name, self.orphans)
-        tab.target = target
+        tab.target, tab.context = target, context
         with self.cond:
             self.by_target[target] = tab
             if target in self.unclaimed:
@@ -659,6 +867,16 @@ class Browser(Plugin):
             self._detached(p)
         elif method == "Page.javascriptDialogOpening":
             self._dialog(sdk, session, p)
+        elif method == "Page.screencastFrame":           # taken at once: the browser films on, and the newest is kept
+            self._post(sdk, "Page.screencastFrameAck", session, sessionId=p.get("sessionId"))
+            meta = p.get("metadata") or {}
+            with self.cond:
+                tab = self.by_session.get(session)
+                if tab is not None and session == tab.session:
+                    tab.frame, tab.frames = p.get("data"), tab.frames + 1
+                    if meta.get("deviceWidth") and meta.get("deviceHeight"):
+                        tab.size = (meta["deviceWidth"], meta["deviceHeight"])
+                    self.cond.notify_all()
         else:
             self._watch(session, method, p)
 
@@ -756,9 +974,14 @@ class Browser(Plugin):
                 loading = bool(tab.loading)
             if not loading:
                 try:
-                    state = self._cmd(sdk, "Runtime.evaluate", tab.session, expression="document.readyState",
-                                      returnByValue=True)
-                    if (state.get("result") or {}).get("value") == "complete":
+                    state = self._cmd(sdk, "Runtime.evaluate", tab.session, returnByValue=True,
+                                      expression="[document.readyState, location.href]")
+                    ready, url = (state.get("result") or {}).get("value") or ["", ""]
+                    if ready == "complete":
+                        with self.cond:                  # a new tab's first page sends no frameNavigated
+                            if url and url != tab.url:
+                                tab.url = url
+                                self.cond.notify_all()
                         return
                 except sdk.Failed:
                     pass                                 # the document changed under it
@@ -790,6 +1013,30 @@ class Browser(Plugin):
             if 0 <= at < len(entries):
                 self._moved(sdk, tab, lambda: self._cmd(sdk, "Page.navigateToHistoryEntry", tab.session,
                                                         entryId=entries[at]["id"]))
+
+    def _step(self, sdk, tab, to):
+        """The person's back (-1), forward (1) or reload (0): asked for, not waited for."""
+        if to == 0:
+            self._post(sdk, "Page.reload", tab.session)
+            return
+        history = self._cmd(sdk, "Page.getNavigationHistory", tab.session)
+        at, entries = history.get("currentIndex", 0) + (1 if to == 1 else -1), history.get("entries") or []
+        if 0 <= at < len(entries):
+            self._post(sdk, "Page.navigateToHistoryEntry", tab.session, entryId=entries[at]["id"])
+
+    def _size(self, sdk, tab) -> tuple:
+        """The CSS pixels the tab shows, before its first picture says so."""
+        view = self._cmd(sdk, "Page.getLayoutMetrics", tab.session).get("cssLayoutViewport") or {}
+        tab.size = (view.get("clientWidth") or MIDDLE[0] * 2, view.get("clientHeight") or MIDDLE[1] * 2)
+        return tab.size
+
+    def _open_tab(self, sdk, key) -> Tab:
+        """An open tab by its key, never opened here."""
+        with self.cond:
+            tab = self.tabs.get(str(key))
+        if tab is None or tab.closed:
+            raise sdk.Failed("that tab is closed", "not_found")
+        return tab
 
     def _moved(self, sdk, tab, go):
         """Do what moves the tab to another page, then wait until it has, and for its load event."""
@@ -852,6 +1099,12 @@ class Browser(Plugin):
         if ref not in tab.elements:
             raise sdk.Failed(f"the page has no {ref} now. Look at the page again", "not_found")
         return ref
+
+def _agent_cookies() -> list:
+    """The cookie by which Second Brain's front end knows the agent's browser, on each name of this computer."""
+    return [{"name": AGENT_COOKIE, "value": "1", "url": f"http://{host}/", "httpOnly": True}
+            for host in ("127.0.0.1", "localhost", "[::1]")]
+
 
 def _unjudged(sdk, request, verb: str, detail: str):
     """A raw action's verdict: free to the bundled browse plugin, asked of any other caller."""

@@ -1,0 +1,41 @@
+/* The browser page: nothing but the tab, and one line saying where it is. Blocky: no motion. */
+html, body { height: 100%; margin: 0; overflow: hidden; }
+body { display: flex; flex-direction: column; background: var(--sb-surface); }
+.at {
+  margin: 0;
+  padding: 0.25rem 0.5rem;
+  font: var(--sb-text-xs) / 1.5 var(--sb-font-mono);
+  color: var(--sb-muted);
+  border-bottom: 1px solid var(--sb-divider);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.at:empty { display: none; }
+.screen { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; overflow: hidden; }
+.screen img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  outline: 1px solid var(--sb-divider);
+  touch-action: none;                 /* a finger on the page scrolls the tab, not this frame */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.screen img:not([src]) { visibility: hidden; }
+.none { color: var(--sb-muted); font-size: var(--sb-text-sm); }
+/* Where the keys land: out of sight, but focusable, and 16px so a phone does not zoom to it. */
+.keys {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  resize: none;
+  font-size: 16px;
+  pointer-events: none;
+}

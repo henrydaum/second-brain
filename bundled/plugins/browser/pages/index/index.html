@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Browser</title>
+  <meta name="description" content="The agent's web browser, live: watch what it is doing and use the same tab yourself, to sign in or take a step for it.">
+  <meta name="sb-popup" content="large">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <p id="at" class="at"></p>
+  <div id="screen" class="screen">
+    <img id="live" alt="" draggable="false">
+    <p id="none" class="none" hidden>No tab is open. When the agent opens one, it shows here.</p>
+    <textarea id="keys" class="keys" aria-label="Type into the page" autocomplete="off" autocapitalize="off"
+      autocorrect="off" spellcheck="false"></textarea>
+  </div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
