@@ -36,8 +36,10 @@ MAC_COMMANDS = {
 }
 
 # After a batch: what the pointer is over (for the cursor), whether a field has the focus (a phone keeps its keyboard
-# up only then), and what is selected (for the person's own Ctrl+C). A password field's selection is never read.
-STATE = """(([x, y]) => {
+# up only then), and what is selected (for the person's own Ctrl+C). A password field's selection is never read. With
+# fields, where the text fields in view are, as fractions of the view ([left, top, right, bottom]): a phone raises its
+# keyboard only in the tap itself, before any answer could come, so it looks there.
+STATE = """(([x, y, want]) => {
   let cursor = 'default';
   const at = x == null ? null : document.elementFromPoint(x, y);
   if (at) {
@@ -55,8 +57,20 @@ STATE = """(([x, y]) => {
   if (field && a.type !== 'password') {
     try { selection = a.value.substring(a.selectionStart, a.selectionEnd); } catch (e) {}
   } else if (!field) selection = String(getSelection() || '');
+  const fields = [];
+  if (want) {
+    const w = innerWidth, h = innerHeight;
+    for (const el of document.querySelectorAll('input,textarea,[contenteditable=""],[contenteditable="true"]')) {
+      if (el.disabled || el.readOnly || (el.tagName === 'INPUT'
+          && /^(hidden|button|submit|reset|checkbox|radio|file|image|range|color)$/i.test(el.type))) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1 || r.bottom < 0 || r.right < 0 || r.top > h || r.left > w) continue;
+      fields.push([r.left / w, r.top / h, r.right / w, r.bottom / h]);
+      if (fields.length >= 300) break;
+    }
+  }
   return {cursor: /^[a-z-]+$/.test(cursor) ? cursor : 'default', selection: selection.slice(0, 100000),
-          editable: !!a && (field || a.isContentEditable || a.tagName === 'IFRAME')};
+          editable: !!a && (field || a.isContentEditable || a.tagName === 'IFRAME'), ...(want ? {fields} : {})};
 })"""
 
 

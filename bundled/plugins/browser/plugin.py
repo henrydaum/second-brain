@@ -645,11 +645,12 @@ class Browser(Plugin):
                   deviceScaleFactor=1, mobile=False)
 
     @capability("browser", kind="page")
-    def input(self, sdk, key: str, events: list) -> dict:
+    def input(self, sdk, key: str, events: list, fields: bool = False) -> dict:
         """For the browser page: what the person does in the tab, in order (live.py gives the form). Their own
         hands, so nothing is judged, and the agent is told at its next look that they used the tab. Returns
         {cursor, selection, editable}: the cursor for where the pointer is, what is selected now (for the person's
-        own copy), and whether a field has the focus (a phone keeps its keyboard up only then)."""
+        own copy), and whether a field has the focus (a phone keeps its keyboard up only then); with fields, where
+        the text fields in view are (live.STATE)."""
         tab = self._open_tab(sdk, key)
         mac, point, acted = sdk.paths.get("platform") == "darwin", None, False
         for ev in [e for e in (events or []) if isinstance(e, dict)][:200]:
@@ -677,7 +678,7 @@ class Browser(Plugin):
                             "before you act.")
         try:
             got = self._cmd(sdk, "Runtime.evaluate", tab.session, returnByValue=True,
-                            expression=f"{live.STATE}({json.dumps(point or [None, None])})")
+                            expression=f"{live.STATE}({json.dumps([*(point or [None, None]), bool(fields)])})")
             return (got.get("result") or {}).get("value") or {}
         except sdk.Failed:                         # the page is being replaced
             return {}

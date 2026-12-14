@@ -46,12 +46,14 @@ let selection = "";                      // what is selected in the tab now, for
 let editable = false;                    // whether a field in the tab has the focus (a Mac's Cmd+Left is then a key)
 let clicks = { n: 0, at: 0, x: 0, y: 0, button: -1 };
 let wanted = [0, 0];                     // the size this page last gave the tab
+let fields = [];                         // a phone's: where the tab's text fields are, for its keyboard (touchend)
 let address = "";                        // where the tab is: the address line shows it unless the person is typing
 
 // --- showing a tab ---------------------------------------------------------------------------------
 
 async function show() {
   const mine = ++run;
+  fields = [];
   tab = await sb.call("view", { tab: chosen.name, key: chosen.key }).catch(() => null);
   if (mine !== run) return;
   if (!tab && full && (chosen.key || chosen.name)) return choose(null);   // it closed: the latest instead
@@ -64,6 +66,7 @@ async function show() {
     return;
   }
   chosen = { key: tab.key, name: tab.name };
+  lookForFields();
   none.hidden = true;
   bar.hidden = false;
   showAddress(tab.url);
@@ -233,7 +236,8 @@ function fit(now) {
       const k = 100 / zoom;
       wanted = [width, height].map((n) => Math.max(200, Math.min(4000, Math.round(n * k))));
       img.style.width = width + "px";
-      sb.call("fit", { key: tab.key, width: wanted[0], height: wanted[1] }).catch(() => {});
+      sb.call("fit", { key: tab.key, width: wanted[0], height: wanted[1] })
+        .then(() => setTimeout(lookForFields, 300), () => {});           // the tab's page laid out anew
     }
   }, now ? 0 : 200);
 }
@@ -267,11 +271,15 @@ async function pump() {
   const batch = queue;
   queue = [];
   try {
-    const got = await sb.call("input", { key: tab.key, events: batch });
+    const got = await sb.call("input", { key: tab.key, events: batch, fields: !fine });
+    if (got.fields) fields = got.fields;
     if (got.cursor) img.style.cursor = got.cursor;
     if (typeof got.selection === "string") selection = got.selection;
     if (typeof got.editable === "boolean") editable = got.editable;
-    if (!fine && got.editable === false && document.activeElement === keys) keys.blur();   // a phone's keyboard down
+    // A phone's keyboard goes down when a press or a key left no field with the focus. Not on a reply to a move alone:
+    // a tap's move can go ahead of its press, and the field is not yet focused when it is answered.
+    const acted = batch.some((ev) => ev.t === "down" || ev.t === "key");
+    if (!fine && acted && got.editable === false && document.activeElement === keys) keys.blur();
   } catch {
     // the tab closed under it: show() notices
   }
@@ -308,9 +316,9 @@ img.addEventListener("pointerenter", claim);
 
 img.addEventListener("pointerdown", (e) => {
   e.preventDefault();
-  keys.focus({ preventScroll: true });
   claim();
   if (e.pointerType === "touch") return touchDown(e);
+  keys.focus({ preventScroll: true });
   if (e.button === 3 || e.button === 4) return;            // the tab's back and forward (below)
   if (stale()) return;
   pressed = true;
@@ -346,15 +354,36 @@ img.addEventListener("wheel", (e) => {
 // --- a finger: a tap clicks, a drag scrolls ----------------------------------------------------------
 
 let touch = null;
+let dragged = false;                     // the last touch scrolled rather than tapped
 
-// A finger lifted is the tap's end: left to it, iOS moves the focus to what was tapped, the picture, which takes no
-// keys, and so takes the keys' focus away, and the keyboard that came up for it goes down again. Ours (touchUp).
+// Where the tab's text fields are now: asked as a finger comes down, with whatever it does, and every second
+// besides, as pages load and change on their own, so the answer is there when the finger lifts.
+function lookForFields() {
+  if (fine || !tab || document.hidden) return;
+  sb.call("input", { key: tab.key, events: [], fields: true }).then((got) => {
+    if (got.fields) fields = got.fields;
+  }, () => {});
+}
+if (!fine) setInterval(lookForFields, 1000);
+
+// A finger lifted is the tap's end, and only then may a page raise a phone's keyboard: before the tab could say what
+// was tapped. So the keys take the focus, and the keyboard comes up, when the tap is on a text field the tab last
+// said was there, and go down on a tap anywhere else, as on any page. Left to itself, iOS would move the focus to
+// the picture, which takes no keys. (The tap itself goes to the tab in touchUp.)
 img.addEventListener("touchend", (e) => {
   e.preventDefault();
-  keys.focus({ preventScroll: true });
+  const t = e.changedTouches[0];
+  if (fine) return keys.focus({ preventScroll: true });
+  if (!t || dragged) return;
+  const d = drawn();
+  const x = (t.clientX - d.left) / d.width, y = (t.clientY - d.top) / d.height;
+  if (fields.some(([l, top, r, b]) => x >= l && x <= r && y >= top && y <= b)) keys.focus({ preventScroll: true });
+  else if (document.activeElement === keys) keys.blur();
 }, { passive: false });
 
 function touchDown(e) {
+  dragged = false;
+  lookForFields();
   touch = { x: e.clientX, y: e.clientY, lastX: e.clientX, lastY: e.clientY, moved: false, id: e.pointerId };
 }
 
@@ -362,6 +391,7 @@ function touchMove(e) {
   if (!touch || e.pointerId !== touch.id) return;
   if (!touch.moved && Math.hypot(e.clientX - touch.x, e.clientY - touch.y) < 8) return;
   touch.moved = true;
+  dragged = true;
   const k = drawn().k;
   send({ t: "wheel", ...point({ clientX: touch.x, clientY: touch.y }),
     dx: (touch.lastX - e.clientX) * k, dy: (touch.lastY - e.clientY) * k });
