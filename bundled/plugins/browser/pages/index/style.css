@@ -1,22 +1,41 @@
-/* The browser page: nothing but the tab, and one line saying where it is. Blocky: no motion. */
+/* The browser page: nothing but the tab, and one line with back, forward and where it is. Blocky: no motion. */
 html, body { height: 100%; margin: 0; overflow: hidden; }
 body { display: flex; flex-direction: column; background: var(--sb-surface); }
+.bar { display: flex; align-items: center; border-bottom: 1px solid var(--sb-divider); }
+.bar[hidden] { display: none; }
+.step {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  align-self: stretch;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--sb-fg);
+  cursor: pointer;
+}
+.step:hover:not(:disabled), .step:focus-visible { background: var(--sb-bg); }
+.step:disabled { color: var(--sb-muted); opacity: 0.4; cursor: default; }
 .at {
+  flex: 1;
+  min-width: 0;
   margin: 0;
-  padding: 0.25rem 0.5rem;
+  padding: 0.25rem 0.5rem 0.25rem 0.25rem;
   font: var(--sb-text-xs) / 1.5 var(--sb-font-mono);
   color: var(--sb-muted);
-  border-bottom: 1px solid var(--sb-divider);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.at:empty { display: none; }
 .screen { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; overflow: hidden; }
 .screen img {
   display: block;
   max-width: 100%;
   max-height: 100%;
+  height: auto;
+  object-fit: contain;
   outline: 1px solid var(--sb-divider);
   touch-action: none;                 /* a finger on the page scrolls the tab, not this frame */
   user-select: none;

@@ -58,8 +58,9 @@ while you work. To show them one in the chat, put this on a line of its own in y
 ![Filling in the application](/browser?tab=work)
 ```
 
-It is drawn as a small live picture of the tab, and a click opens it full size in a popup over the chat. Only a
-named tab can be shown: one from `new_page()` closes when your code ends.
+It is drawn as a small live picture of the tab, and a click opens it full size in a popup over the chat. It stays
+live, so show a tab once: after a step, say what changed rather than show it again. Only a named tab can be shown:
+one from `new_page()` closes when your code ends.
 
 When a step is theirs to take (a sign-in with a passkey or a code, a CAPTCHA, a choice only they can make, a last
 look before something is sent), show the tab, say in one line what to do there, and end your turn. Don't wait in a

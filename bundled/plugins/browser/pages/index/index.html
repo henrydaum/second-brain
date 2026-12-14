@@ -8,7 +8,11 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <p id="at" class="at"></p>
+  <div id="bar" class="bar" hidden>
+    <button id="back" class="step" type="button" title="Back" aria-label="Back" disabled><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
+    <button id="forward" class="step" type="button" title="Forward" aria-label="Forward" disabled><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+    <p id="at" class="at"></p>
+  </div>
   <div id="screen" class="screen">
     <img id="live" alt="" draggable="false">
     <p id="none" class="none" hidden>No tab is open. When the agent opens one, it shows here.</p>

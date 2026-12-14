@@ -156,14 +156,17 @@ can open its own pages and click through them to check them, and an "always" for
 ## The browser page
 
 `/browser?tab=NAME` (the browser plugin's page, `pages/index`) is a tab, live, and nothing else: one
-line with its address, and the tab under it, which the person uses as they would any browser, with
-mouse, wheel, keys, paste and a phone's touch. The agent can work in the same tab at the same time.
+line with back, forward and its address, and the tab under it, which the person uses as they would any
+browser, with mouse, wheel, keys, paste and a phone's touch. The browser's own back and forward (the
+mouse's side buttons, Alt with an arrow, Cmd with a bracket on a Mac) step the tab, never the person's page. The agent can work in the same tab at the same time.
 Without `tab` it shows the tab last gone to or looked at.
 
 **No handover.** There is one browser, one profile and many tabs, with no lock and no button. Both may act
 at once, and nothing needs to say whose turn it is: a handover is a question, not a mode. In the chat the
 agent shows the tab (`![what it is doing](/browser?tab=work)` on a line of its own draws it live and small,
-and a click opens the page in a large popup), says what to do there, and ends its turn. The person's next
+and a click opens the page in a large popup), says what to do there, and ends its turn. Only the newest
+showing of a tab in the chat is live: an older one folds to a line, and a closed tab's says Closed at the
+same size, so the chat never jumps. The person's next
 message hands it back. After the person used a tab, the agent's next snapshot says so in its notes, once,
 so it looks before it acts.
 
@@ -176,9 +179,12 @@ the agent's own browser: http tags everything that browser calls (the cookie `se
 read through `sb.url` from the member `picture`, which yields its bytes as http's streamed replies now
 allow. The screencast runs only while someone watches, at quality 70, with the newest picture only, so a
 slow reader skips pictures rather than falling behind. A page out of sight (`sb.on("seen")`, another page
-or a closed popup) drops its picture. The page fits the tab to its own size and screen density
-(`Emulation.setDeviceMetricsOverride`), so the person sees the page laid out for their window, and a click
-is a fraction of the picture, which is the tab.
+or a closed popup) drops its picture. The page fits the tab to its own size in the screen's real
+pixels (`Emulation.setDeviceMetricsOverride`). The browser films at one pixel a CSS pixel whatever the device
+scale, so this is the one way the picture is never stretched: on a denser screen the page lays out wider, at
+smaller type. A phone keeps its CSS size and a stretched picture, since its type would be too small. A sharp
+screenshot after each stop was tried and works, but it was dropped for this simpler fit. A click is a
+fraction of the picture, which is the tab.
 
 **Measured on 2026-12-14** (Windows 11, Chrome, this computer): a key to the picture that shows it, 16 ms
 at the median and 25 at the 90th centile (1280 wide, quality 60), and one input call from the page, 12 ms

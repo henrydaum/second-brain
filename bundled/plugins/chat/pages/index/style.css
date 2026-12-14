@@ -301,6 +301,8 @@ button.row:hover, button.row:focus-visible, .rows > li.open > .row { background:
   background: var(--sb-surface); cursor: zoom-in;
 }
 .tab-live img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.tab-card.folded .shown-head { border-bottom: 0; }
+.tab-live.closed { display: grid; place-items: center; cursor: default; color: var(--sb-muted); font-family: var(--mono); font-size: var(--sb-text-xs); }
 
 /* the person's pictures, small, in their message */
 .thumb { padding: 0; border: 0; background: none; cursor: zoom-in; border-radius: 0.75rem; overflow: hidden; }

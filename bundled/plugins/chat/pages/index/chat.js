@@ -7,9 +7,9 @@
 // A file the agent shows, ![what it is](path) on a line of its own, is drawn there as a preview (Shown), by the kit's
 // file.js reading through the viewer plugin. The person's pictures show small in their message. A browser tab the
 // agent shows, ![what it is doing](/browser?tab=work), is drawn live and small (TabCard), and opens in a popup, where
-// the person can use it. Any other link to a page of Second Brain opens in a popup too, so the chat stays where it is.
+// the person can use it. Shown again further down, the earlier one folds to a line (TabLine): the newest is live. Any other link to a page of Second Brain opens in a popup too, so the chat stays where it is.
 
-import { html, useState, useEffect, useRef, useLayoutEffect, useCallback, Icon, icons } from "/kit/v1/ui.js";
+import { html, useState, useEffect, useRef, useLayoutEffect, useCallback, useMemo, Icon, icons } from "/kit/v1/ui.js";
 import { Markdown } from "/kit/v1/markdown.js";
 import { FileView, useFile, useFileUrl } from "/kit/v1/file.js";
 
@@ -542,13 +542,27 @@ export function Messages({ conv, tasks = [], onTask, scroller }) {
       : busyTasks ? { tasks: busyTasks } : null;                 // over, with tasks to come back
   const taskOf = (id) => tasks.find((t) => t.task === id);
   const brief = items.find((i) => i.type === "user" && i.from !== "person");   // a task's own brief, folded
+  const newestTab = useMemo(() => {                              // each tab's last card: the one drawn live
+    const found = new Map();
+    for (const item of items) {
+      if (item.type !== "turn") continue;
+      for (const t of [...item.parts, ...(item === runningTurn && live ? [{ id: "live", text: live }] : [])]) {
+        if (t.tool || !String(t.text).includes("/browser")) continue;
+        pieces(t.text).forEach((piece, i) => {
+          const tab = piece.shown ? tabOf(piece.shown.src) : null;
+          if (tab !== null) found.set(tab, `${t.id}:${i}`);
+        });
+      }
+    }
+    return found;
+  }, [items, live, runningTurn]);
 
   return html`<div class="messages" ref=${box} onClick=${click}>
     ${items.map((item) => {
       switch (item.type) {
         case "user": return html`<${UserSaid} key=${item.key || item.id} item=${item} folded=${item === brief} />`;
         case "turn": return html`<${Turn} key=${item.id} item=${item} last=${item === lastTurn} conv=${conv}
-          live=${item === runningTurn ? live : ""} link=${link} resolve=${resolve} />`;
+          live=${item === runningTurn ? live : ""} link=${link} resolve=${resolve} newestTab=${newestTab} />`;
         case "task": {
           const t = taskOf(item.task);
           return html`<button type="button" key=${item.id} class="line task-line" onClick=${() => onTask && onTask(item.task)}>
@@ -650,7 +664,7 @@ function useSteady(text) {
   return drawn.current;
 }
 
-function Turn({ item, last, live: words, conv, link, resolve }) {
+function Turn({ item, last, live: words, conv, link, resolve, newestTab }) {
   const n = item.files.length;
   const [listed, setListed] = useState(false);                   // its files, open under it
   const live = useSteady(words);
@@ -658,7 +672,11 @@ function Turn({ item, last, live: words, conv, link, resolve }) {
   const blocks = texts.flatMap((t) => (t.tool ? [html`<${ToolLine} key=${t.id} call=${t.tool} conv=${conv} />`] : pieces(t.text).map((piece, i) => {
     const key = `${t.id}:${i}`;
     const tab = piece.shown ? tabOf(piece.shown.src) : null;
-    if (tab !== null) return html`<${TabCard} key=${key} name=${tab} alt=${piece.shown.alt} src=${piece.shown.src} />`;
+    if (tab !== null) {
+      return newestTab && newestTab.has(tab) && newestTab.get(tab) !== key
+        ? html`<${TabLine} key=${key} alt=${piece.shown.alt} src=${piece.shown.src} />`
+        : html`<${TabCard} key=${key} name=${tab} alt=${piece.shown.alt} src=${piece.shown.src} />`;
+    }
     const path = piece.shown ? resolve(piece.shown.src) : null;
     if (!piece.shown || path === null) {                         // words, or a picture from the web: Markdown's
       const text = piece.shown ? `![${piece.shown.alt}](${piece.shown.src})` : piece.text;
@@ -738,8 +756,8 @@ function Preview({ path }) {
 }
 
 // A browser tab the agent showed: live and small while it is in sight, under what it is doing and where. A click
-// opens the browser page in a popup, at full size, where the person can use the tab too. It says so when the tab
-// is closed.
+// opens the browser page in a popup, at full size, where the person can use the tab too. Once the tab is closed it
+// says so, at the same size, so the chat does not move.
 function TabCard({ name, alt, src }) {
   const box = useRef(null);
   const [tab, setTab] = useState(undefined);                      // {key, name, url}; null once it is closed
@@ -775,10 +793,20 @@ function TabCard({ name, alt, src }) {
       <span class="shown-name" title=${where}>${alt || "the browser"}${where ? html` <span class="muted">${where}</span>` : null}</span>
       ${tab ? html`<button type="button" class="text-btn" onClick=${open}>[ open ]</button>` : null}
     </figcaption>
-    ${tab === null ? html`<p class="shown-gone">-- the tab ${name ? `"${name}" ` : ""}is closed</p>`
+    ${tab === null ? html`<div class="tab-live closed" title=${name ? `The tab "${name}" is closed` : "The tab is closed"}>Closed</div>`
       : html`<button type="button" class="tab-live" onClick=${open} title="Open it, to watch at full size or use it yourself">
           ${url ? html`<img src=${url} alt=${alt || "the browser tab"} draggable="false" />` : null}
         </button>`}
+  </figure>`;
+}
+
+// A tab shown again further down: here only a line, as the one there is live.
+function TabLine({ alt, src }) {
+  return html`<figure class="shown tab-card folded">
+    <figcaption class="shown-head">
+      <span class="shown-name">${alt || "the browser"} <span class="muted">live further down</span></span>
+      <button type="button" class="text-btn" onClick=${() => sb.panel(src)}>[ open ]</button>
+    </figcaption>
   </figure>`;
 }
 

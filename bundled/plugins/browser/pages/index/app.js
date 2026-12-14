@@ -1,6 +1,7 @@
 // The browser page: one tab of Second Brain's browser, live, to use as any browser is used, while the agent may be
 // using it too. ?tab=<name> picks the tab; with none, the one the agent last used. Nothing else is on the page: the
-// picture, and one line saying where the tab is (so a sign-in page shows its real address).
+// picture, and one line with back, forward and where the tab is (so a sign-in page shows its real address). Back and
+// forward by mouse button or key, anywhere on the page, are the tab's too, never the person's own browser's.
 //
 // The picture is the tab filmed (the plugin's picture member, read through sb.url as a live JPEG stream: each frame
 // is the newest the network can carry). What the person does goes to the plugin's input member in batches, in order,
@@ -12,6 +13,9 @@ const screen = document.getElementById("screen");
 const img = document.getElementById("live");
 const keys = document.getElementById("keys");
 const at = document.getElementById("at");
+const bar = document.getElementById("bar");
+const back = document.getElementById("back");
+const forward = document.getElementById("forward");
 const none = document.getElementById("none");
 
 const ctx = await sb.ready();
@@ -25,7 +29,9 @@ let following = null;                    // the tab's address as it changes (the
 let queue = [];                          // what the person did, not yet sent
 let sending = false;
 let selection = "";                      // what is selected in the tab now, for the person's Ctrl+C
+let editable = false;                    // whether a field in the tab has the focus (a Mac's Cmd+Left is then a key)
 let clicks = { n: 0, at: 0, x: 0, y: 0, button: -1 };
+let pixels = 1;                          // the tab's CSS pixels to one of this page's: the screen's density
 
 // --- showing a tab ---------------------------------------------------------------------------------
 
@@ -35,12 +41,13 @@ async function show() {
   if (mine !== run) return;
   if (!tab) {
     img.removeAttribute("src");
-    at.textContent = "";
+    bar.hidden = true;
     none.hidden = false;
     setTimeout(() => { if (mine === run) show(); }, 2000);
     return;
   }
   none.hidden = true;
+  bar.hidden = false;
   at.textContent = tab.url;
   fit(true);
   img.src = await picture();
@@ -51,6 +58,8 @@ async function show() {
     for await (const now of following) {
       if (mine !== run) return;
       at.textContent = now.url;
+      back.disabled = !now.back;
+      forward.disabled = !now.forward;
     }
   } catch {
     // the tab or the connection went: looked at again below
@@ -77,15 +86,20 @@ function picture() {
   return sb.url("picture", { key: tab.key, n: ++pictures });
 }
 
-// The tab takes the size of the window onto it, so its pages lay out as they would for the person.
+// The tab takes the size of the window onto it in the screen's own pixels, so its picture is shown one pixel for
+// one and never stretched (a dense screen gets a wider page, at smaller type). A phone's would be too small to
+// read, so there the tab takes the window's CSS size and its picture is stretched.
 let fitting = 0;
 function fit(now) {
   clearTimeout(fitting);
   fitting = setTimeout(() => {
     const box = screen.getBoundingClientRect();
     if (tab && box.width > 0 && box.height > 0) {
-      sb.call("fit", { key: tab.key, width: Math.floor(box.width) - 2, height: Math.floor(box.height) - 2,
-        scale: Math.min(2, window.devicePixelRatio || 1) }).catch(() => {});
+      const width = Math.floor(box.width) - 2, height = Math.floor(box.height) - 2;
+      pixels = fine ? window.devicePixelRatio || 1 : 1;
+      img.style.width = width + "px";
+      sb.call("fit", { key: tab.key, width: Math.round(width * pixels), height: Math.round(height * pixels) })
+        .catch(() => {});
     }
   }, now ? 0 : 200);
 }
@@ -110,6 +124,7 @@ async function pump() {
     const got = await sb.call("input", { key: tab.key, events: batch });
     if (got.cursor) img.style.cursor = got.cursor;
     if (typeof got.selection === "string") selection = got.selection;
+    if (typeof got.editable === "boolean") editable = got.editable;
     if (!fine && got.editable === false && document.activeElement === keys) keys.blur();   // a phone's keyboard down
   } catch {
     // the tab closed under it: show() notices
@@ -136,7 +151,7 @@ img.addEventListener("pointerdown", (e) => {
   e.preventDefault();
   keys.focus({ preventScroll: true });
   if (e.pointerType === "touch") return touchDown(e);
-  if (e.button === 3 || e.button === 4) return send({ t: "go", to: e.button === 3 ? -1 : 1 });
+  if (e.button === 3 || e.button === 4) return;            // the tab's back and forward (below)
   img.setPointerCapture(e.pointerId);
   const p = point(e);
   const again = e.button === clicks.button && e.timeStamp - clicks.at < 500
@@ -161,7 +176,7 @@ img.addEventListener("contextmenu", (e) => e.preventDefault());      // a right 
 img.addEventListener("wheel", (e) => {
   e.preventDefault();
   const step = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? screen.clientHeight : 1;
-  send({ t: "wheel", ...point(e), dx: e.deltaX * step, dy: e.deltaY * step, m: mods(e) });
+  send({ t: "wheel", ...point(e), dx: e.deltaX * step * pixels, dy: e.deltaY * step * pixels, m: mods(e) });
 }, { passive: false });
 
 // --- a finger: a tap clicks, a drag scrolls ----------------------------------------------------------
@@ -176,10 +191,8 @@ function touchMove(e) {
   if (!touch || e.pointerId !== touch.id) return;
   if (!touch.moved && Math.hypot(e.clientX - touch.x, e.clientY - touch.y) < 8) return;
   touch.moved = true;
-  const r = img.getBoundingClientRect();
-  const k = (img.naturalWidth || r.width) / r.width / Math.min(2, window.devicePixelRatio || 1);
   send({ t: "wheel", ...point({ clientX: touch.x, clientY: touch.y }),
-    dx: (touch.lastX - e.clientX) * k, dy: (touch.lastY - e.clientY) * k });
+    dx: (touch.lastX - e.clientX) * pixels, dy: (touch.lastY - e.clientY) * pixels });
   touch.lastX = e.clientX;
   touch.lastY = e.clientY;
 }
@@ -219,10 +232,6 @@ keys.addEventListener("keydown", (e) => {
   if (e.key === "F5" || (primary && letter === "r")) {
     e.preventDefault();
     return send({ t: "go", to: 0 });
-  }
-  if (e.altKey && !primary && (e.key === "ArrowLeft" || e.key === "ArrowRight") && !mac) {
-    e.preventDefault();
-    return send({ t: "go", to: e.key === "ArrowLeft" ? -1 : 1 });
   }
   if (!(primary && !e.altKey && (letter === "c" || letter === "x"))) e.preventDefault();   // copy and cut fire here
   send(keyOf(e, false, primary));
@@ -264,6 +273,46 @@ for (const kind of ["copy", "cut"]) {
     if (e.clipboardData && selection) e.clipboardData.setData("text/plain", selection);
   });
 }
+
+// --- back and forward ----------------------------------------------------------------------------------
+
+function step(to) {
+  send({ t: "go", to });
+  if (fine) keys.focus({ preventScroll: true });
+}
+back.addEventListener("click", () => step(-1));
+forward.addEventListener("click", () => step(1));
+
+// The mouse's back and forward buttons, anywhere on the page: the tab steps, and the person's own browser, which
+// would step on their release, is stopped.
+for (const kind of ["pointerdown", "mousedown", "pointerup", "mouseup", "auxclick"]) {
+  window.addEventListener(kind, (e) => {
+    if (e.button !== 3 && e.button !== 4) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (kind === "pointerdown") step(e.button === 3 ? -1 : 1);
+  }, true);
+}
+
+// The keys that step a browser: Alt+Left and Alt+Right (Cmd+[ and Cmd+] on a Mac, and Cmd+Left and Cmd+Right there
+// when no field has the focus), and a keyboard's own Back and Forward keys.
+function stepOf(e) {
+  if (e.key === "BrowserBack") return -1;
+  if (e.key === "BrowserForward") return 1;
+  const only = mac ? e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey : e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey;
+  if (!only) return 0;
+  if ((mac && e.key === "[") || (e.key === "ArrowLeft" && !(mac && editable))) return -1;
+  if ((mac && e.key === "]") || (e.key === "ArrowRight" && !(mac && editable))) return 1;
+  return 0;
+}
+
+window.addEventListener("keydown", (e) => {
+  const to = stepOf(e);
+  if (!to) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  if (!e.repeat) step(to);
+}, true);
 
 // --- start; stop while out of sight (another page, or this popup closed: it stays loaded) ----------
 

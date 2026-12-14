@@ -109,7 +109,7 @@ class Tab:
         self.frame, self.frames = None, 0   # the newest picture (base64 JPEG) while it is filmed, and how many came
         self.viewers = 0               # who watches it now (screencast): it is filmed while anyone does
         self.size = None               # the CSS pixels a picture shows (width, height), from the browser
-        self.fitted = None             # (width, height, scale) the browser page last made it
+        self.fitted = None             # (width, height) the browser page last made it
         self.told = False              # the agent was told the person used it, and has not looked since
         self.context = ""              # a private tab's own browser context (sign_in), thrown away when it closes
 
@@ -426,7 +426,8 @@ class Browser(Plugin):
         """The tab as it looks, live: JPEG pictures (bytes). Each read waits for a picture newer than the last and
         gives the newest, so a slow reader skips pictures rather than falling behind; fps, when given, is the most
         a second. With nothing new for 10 s it gives the last one again. The browser films a tab only while someone
-        watches it. It ends when the tab closes."""
+        watches it. It ends when the tab closes. It films at one pixel a CSS pixel of the tab, whatever its
+        device scale, so the browser page fits a tab in the screen's real pixels (fit)."""
         gone = Event()
 
         def stop():
@@ -502,7 +503,8 @@ class Browser(Plugin):
 
     @capability("browser", kind="page")
     def follow(self, sdk, key: str):
-        """For the browser page: {url} now and whenever the tab goes somewhere else. It ends when the tab closes."""
+        """For the browser page: {url, back, forward} now and whenever the tab goes somewhere else (back and forward:
+        whether it has a page to go back or forward to). It ends when the tab closes."""
         tab = self._open_tab(sdk, key)
         gone = Event()
 
@@ -521,7 +523,7 @@ class Browser(Plugin):
                 return
             if url != shown:
                 shown = url
-                yield {"url": url}
+                yield {"url": url, **self._can_step(sdk, tab)}
 
     @capability("browser", kind="page")
     def picture(self, sdk, key: str, fps: float = 0, n: int = 0):
@@ -538,17 +540,16 @@ class Browser(Plugin):
             frames.close()
 
     @capability("browser", kind="page")
-    def fit(self, sdk, key: str, width: int, height: int, scale: float = 1) -> None:
-        """For the browser page: show the tab at the size of the person's window onto it, in CSS pixels, and at their
-        screen's density (1 to 2), so the picture is sharp and the page lays out as it would for them."""
+    def fit(self, sdk, key: str, width: int, height: int) -> None:
+        """For the browser page: make the tab the size of the person's window onto it, in their screen's own pixels,
+        so its picture (filmed at one pixel a CSS pixel) is shown one for one and never stretched."""
         tab = self._open_tab(sdk, key)
         width, height = max(200, min(4000, int(width))), max(200, min(4000, int(height)))
-        scale = max(1.0, min(2.0, float(scale or 1)))
-        if tab.fitted == (width, height, scale):
+        if tab.fitted == (width, height):
             return
-        tab.fitted, tab.size, tab.middle = (width, height, scale), (width, height), (width / 2, height / 2)
+        tab.fitted, tab.size, tab.middle = (width, height), (width, height), (width / 2, height / 2)
         self._cmd(sdk, "Emulation.setDeviceMetricsOverride", tab.session, width=width, height=height,
-                  deviceScaleFactor=scale, mobile=False)
+                  deviceScaleFactor=1, mobile=False)
 
     @capability("browser", kind="page")
     def input(self, sdk, key: str, events: list) -> dict:
@@ -1020,9 +1021,22 @@ class Browser(Plugin):
             self._post(sdk, "Page.reload", tab.session)
             return
         history = self._cmd(sdk, "Page.getNavigationHistory", tab.session)
-        at, entries = history.get("currentIndex", 0) + (1 if to == 1 else -1), history.get("entries") or []
-        if 0 <= at < len(entries):
-            self._post(sdk, "Page.navigateToHistoryEntry", tab.session, entryId=entries[at]["id"])
+        at, entries = history.get("currentIndex", 0), history.get("entries") or []
+        real = [i for i, e in enumerate(entries) if e.get("url") != "about:blank"]     # never back to the blank page
+        step = max((i for i in real if i < at), default=None) if to == -1 else min((i for i in real if i > at), default=None)
+        if step is not None:
+            self._post(sdk, "Page.navigateToHistoryEntry", tab.session, entryId=entries[step]["id"])
+
+    def _can_step(self, sdk, tab) -> dict:
+        """Whether the tab has a page to go back or forward to ({back, forward}): the blank page it opened on is
+        none."""
+        try:
+            history = self._cmd(sdk, "Page.getNavigationHistory", tab.session)
+        except sdk.Failed:                             # closing, or between pages: the next change says
+            return {"back": False, "forward": False}
+        at, entries = history.get("currentIndex", 0), history.get("entries") or []
+        real = [i for i, e in enumerate(entries) if e.get("url") != "about:blank"]
+        return {"back": any(i < at for i in real), "forward": any(i > at for i in real)}
 
     def _size(self, sdk, tab) -> tuple:
         """The CSS pixels the tab shows, before its first picture says so."""
