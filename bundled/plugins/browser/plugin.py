@@ -75,6 +75,10 @@ LOW_MEMORY = ["--renderer-process-limit=1", "--disable-site-isolation-trials",
               "--disable-dev-shm-usage", "--js-flags=--max-old-space-size=256"]
 LOAD_TIMEOUT = 30       # seconds goto and go_back wait for the load event (Playwright's default)
 MOST_NOTES = 20         # what happened on a tab, kept until the next snapshot
+# What a private tab shows when its sign-in comes back (sign_in's back), in place of the page it was sent to.
+BACK_PAGE = ("<!doctype html><title>Signed in</title><body style=\"font:16px system-ui;margin:2rem;color:#555\">"
+             "Back from signing in. Second Brain is finishing it, and this closes by itself.</body>").encode()
+NEW_TAB = "https://www.google.com/"      # where the person's + on the browser page opens a tab
 QUALITY = 70            # of a tab's pictures as JPEG, for the person (screencast)
 STILL = 10              # seconds with nothing new before a watcher is given the last picture again (it notices a
                         # reader gone only when it writes)
@@ -120,6 +124,8 @@ class Tab:
         self.told = False              # the agent was told the person used it, and has not looked since
         self.context = ""              # a private tab's own browser context (sign_in), thrown away when it closes
         self.titled = ""               # the address its title was read at (tabs_open)
+        self.back = ""                 # a sign-in tab's way back (sign_in): an address it is caught going to
+        self.returned = ""             # the address it was caught going to, for came_back
 
     def close(self):
         """The kernel calls this when the last handle to the tab is let go. It has no SDK to close the tab
@@ -193,11 +199,14 @@ class Browser(Plugin):
         return handle(self._tab(sdk, "n:" + name, name))
 
     @capability("browser", label="open a sign-in page in the browser")
-    def sign_in(self, sdk, url: str, name: str) -> None:
+    def sign_in(self, sdk, url: str, name: str, back: str = "") -> None:
         """Open an address for the person to sign in on, in the tab of that name, and wait for it to load. The tab
         is private: a profile of its own, empty and forgotten when the tab closes, so what they sign in to there
         does not sign the other tabs in. The browser page shows it (/browser?tab=NAME), from any device. Free when
-        the person asked for it on a page (a Sign in button); anyone else asks them. close(page(name)) ends it."""
+        the person asked for it on a page (a Sign in button); anyone else asks them. close(page(name)) ends it.
+        back: the address the sign-in comes back to (an OAuth redirect_uri). The tab is caught going there and
+        never loads it (on this computer Second Brain's own page would want the token, where one is set, which
+        the empty profile lacks): came_back(name) gives the address, with its code."""
         url, name = _address(sdk, url), str(name or "").strip()
         if not name:
             raise sdk.Failed("give the sign-in tab a name", "invalid_argument")
@@ -208,11 +217,26 @@ class Browser(Plugin):
         tab = self._tab(sdk, "n:" + name, name, private=True)
         self._went(tab)
         with tab.lock:
+            if back:
+                tab.back, tab.returned = str(back), ""
+                self._cmd(sdk, "Fetch.enable", tab.session,
+                          patterns=[{"urlPattern": re.sub(r"([*?\\])", r"\\\1", tab.back) + "*"}])
             tab.visits.add(_site(url))
             got = self._cmd(sdk, "Page.navigate", tab.session, url=url)
             if got.get("errorText"):
                 raise sdk.Failed(f"could not open {url}: {got['errorText']}", "unreachable", retryable=True)
             self._load(sdk, tab)
+
+    @capability("browser", label="wait for a sign-in in the browser")
+    def came_back(self, sdk, name: str, timeout: float = 60) -> str:
+        """After sign_in(url, name, back): wait until that sign-in comes back, at most timeout seconds (up to 240),
+        and give the address it came back to, with its ?code=... "" when it has not yet, or the tab closed."""
+        with self.cond:
+            tab = self.tabs.get("n:" + str(name or ""))
+            if tab is None:
+                return ""
+            self.cond.wait_for(lambda: tab.returned or tab.closed, max(0.0, min(240.0, float(timeout))))
+            return tab.returned
 
     @capability("browser", label="list the pages in the browser")
     def pages(self, sdk) -> list:
@@ -553,12 +577,13 @@ class Browser(Plugin):
 
     @capability("browser", kind="page")
     def new_tab(self, sdk) -> dict:
-        """For the browser page's +: a new empty tab for the person, named "new tab" (or "new tab 2", and so on),
-        open until it is closed as any named tab is: {key, name, url}."""
+        """For the browser page's +: a new tab for the person, on NEW_TAB, named "new tab" (or "new tab 2", and so
+        on), open until it is closed as any named tab is: {key, name, url}. Their own, so nothing is asked."""
         with self.cond:
             taken = {t.name for t in self.tabs.values() if not t.closed}
         name = next(n for n in ["new tab"] + [f"new tab {i}" for i in range(2, 1000)] if n not in taken)
         tab = self._tab(sdk, "n:" + name, name)
+        self._post(sdk, "Page.navigate", tab.session, url=NEW_TAB)
         return {"key": tab.key, "name": tab.name, "url": tab.url}
 
     @capability("browser", kind="page")
@@ -941,6 +966,20 @@ class Browser(Plugin):
             self._detached(p)
         elif method == "Page.javascriptDialogOpening":
             self._dialog(sdk, session, p)
+        elif method == "Fetch.requestPaused":           # a sign-in tab going back (sign_in's back): caught, unloaded
+            url = (p.get("request") or {}).get("url") or ""
+            with self.cond:
+                tab = self.by_session.get(session)
+                caught = tab is not None and tab.back and url.startswith(tab.back)
+                if caught:
+                    tab.returned = url
+                    self.cond.notify_all()
+            if caught:
+                self._post(sdk, "Fetch.fulfillRequest", session, requestId=p.get("requestId"), responseCode=200,
+                           responseHeaders=[{"name": "Content-Type", "value": "text/html; charset=utf-8"}],
+                           body=base64.b64encode(BACK_PAGE).decode())
+            else:
+                self._post(sdk, "Fetch.continueRequest", session, requestId=p.get("requestId"))
         elif method == "Target.targetInfoChanged":        # a title changed: the browser page lists tabs by it
             info = p.get("targetInfo") or {}
             with self.cond:

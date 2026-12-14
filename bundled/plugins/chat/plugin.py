@@ -480,6 +480,21 @@ class Chat(Plugin):
         """The tab of that name: {key, name, url}, None when it is not open (browser.view). Never opens one."""
         return sdk.browser.view(tab)
 
+    @capability("chat", kind="page", shared=True)
+    def tab_names(self, sdk):
+        """The names of the tabs open now, and again whenever that changes (browser.tabs_open): {names, any}, any
+        whether some tab is open at all. Every card learns from it that its tab closed, in sight or not."""
+        stream = sdk.browser.tabs_open()
+        try:
+            last = None
+            for tabs in stream:
+                now = {"names": sorted({t["name"] for t in tabs if t["name"]}), "any": bool(tabs)}
+                if now != last:
+                    last = now
+                    yield now
+        finally:
+            stream.close()
+
     @capability("chat", kind="page")
     def tab_follow(self, sdk, key: str):
         """{url} now and whenever the tab goes elsewhere, ending when it closes (browser.follow)."""

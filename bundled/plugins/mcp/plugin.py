@@ -40,10 +40,12 @@ in button finds where (the server's protected-resource document, then its
 authorization server's), takes the uploaded client or registers one on the spot, and opens a link with
 PKCE, in a private tab of Second Brain's own browser, which the MCP page shows in a popup (the browser
 page), so the person signs in from whatever device they are on. That browser runs where Second Brain
-does, so the sign-in comes back to /mcp/signed-in?code=...&state=... (this plugin's page), which
-finishes it and closes the tab. The person may open the link in their own browser instead: on the
-computer Second Brain runs on it comes back the same way, and on another device, where localhost is
-not Second Brain, they paste that address on the MCP page. The tokens are kept as secrets; an access token is renewed a
+does, so the sign-in comes back to /mcp/signed-in?code=...&state=..., where the browser catches it
+(browser.sign_in's back: a fresh profile would be asked for the token, where one is set), and a
+thread of ours finishes it and closes the tab. The person may open the link in their own browser
+instead: on the computer Second Brain runs on it comes back to /mcp/signed-in (this plugin's page),
+which finishes it, and on another device, where localhost is not Second Brain, they paste that
+address on the MCP page. The tokens are kept as secrets; an access token is renewed a
 minute before it runs out, or when the server refuses it.
 
 Tools: the model is offered two, however many servers there are: mcp_search and mcp_call. A server's
@@ -296,12 +298,15 @@ class Mcp(Transport, Plugin):
         resource = "" if urllib.parse.urlsplit(auth).hostname == oauth.GOOGLE else found.get("resource") or ""
         verifier, code_challenge = oauth.pkce()
         state = secrets.token_urlsafe(24)
-        port = sdk.config.read("http.port") or 8765
-        redirect = f"http://localhost:{port}/mcp/signed-in"
+        redirect = self._redirect(sdk)
         with self._lock:
             self._pending[state] = {"server": server, "at": time.time(), "verifier": verifier, "redirect": redirect,
                                     "token_uri": token, "resource": resource, "tab": tab, **client}
         return oauth.sign_in_url(auth, client["client_id"], redirect, state, code_challenge, scopes, resource)
+
+    def _redirect(self, sdk) -> str:
+        """Where a sign-in comes back to: this plugin's page, on this computer."""
+        return f"http://localhost:{sdk.config.read('http.port') or 8765}/mcp/signed-in"
 
     def _discover(self, sdk, server, url):
         """Where the server's sign-in is, as it says: {auth, token, register, scopes, resource}; {} when it says
@@ -468,10 +473,31 @@ class Mcp(Transport, Plugin):
     @capability("mcp", kind="page", label="start signing in to an MCP server")
     def sign_in_here(self, sdk, name: str) -> str:
         """Start signing in in a private tab of Second Brain's own browser (browser.sign_in), for the browser page
-        to show: returns the tab's name. Signing in comes back to /mcp/signed-in in that tab, which closes it."""
+        to show: returns the tab's name. The browser catches the tab coming back (it never loads /mcp/signed-in,
+        which would want the token where one is set), and a thread of ours finishes it and closes the tab."""
         tab = f"sign in to {name}"
-        sdk.browser.sign_in(self._begin(sdk, name, tab), tab)
+        sdk.browser.sign_in(self._begin(sdk, name, tab), tab, self._redirect(sdk))
+        sdk.threading.start("_finish_here", {"server": name, "tab": tab})
         return tab
+
+    def _finish_here(self, sdk, server, tab):
+        """sign_in_here's wait, while the sign-in is good for (SIGN_IN_LIFE) and its tab is open. A sign-in that
+        fails is the server's trouble on the page, and its tab closes all the same."""
+        end = time.time() + SIGN_IN_LIFE
+        while time.time() < end:
+            address = sdk.browser.came_back(tab, min(240, end - time.time()))
+            if address:
+                try:
+                    self.signed_in(sdk, address)
+                except sdk.Failed as e:
+                    sdk.log.warning(f"mcp: signing in to {server} did not finish: {e.error}")
+                    with self._lock:
+                        self._down[server] = (time.time(), f"the sign-in did not finish: {e.error}")
+                    if sdk.browser.view(tab):
+                        sdk.browser.close(sdk.browser.page(tab))
+                return
+            if not sdk.browser.view(tab):              # the person closed it: given up
+                return
 
     @capability("mcp", kind="page", label="sign out of an MCP server")
     def sign_out(self, sdk, name: str) -> None:

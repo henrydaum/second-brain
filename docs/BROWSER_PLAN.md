@@ -173,10 +173,10 @@ only the tab it opened on.
 at once, and nothing needs to say whose turn it is: a handover is a question, not a mode. In the chat the
 agent shows the tab (`![what it is doing](/browser?tab=work)` on a line of its own draws it live and small,
 and a click opens the page in a large popup), says what to do there, and ends its turn. Only the newest
-showing of a tab in the chat is live: an older one folds to a line, and a closed tab's says Closed at the
-same size, so the chat never jumps. The person's next
-message hands it back. After the person used a tab, the agent's next snapshot says so in its notes, once,
-so it looks before it acts.
+showing of a tab in the chat is live: an older one folds to a line, and once the tab is closed the card
+shrinks to a line saying so, and the folded lines say closed too. The person's next message hands it back.
+After the person used a tab, the agent's next snapshot says so in its notes, once, so it looks before it
+acts.
 
 **The person's input is theirs.** The page sends what they do through `browser.input`, which nothing
 judges. Its `@policy` lets only the bundled http plugin call it, and only for a request that is not from
@@ -207,12 +207,15 @@ and 15.
 
 **Signing in with no screen.** `browser.sign_in(url, name)` opens an address in a private tab: a browser
 context of its own (`Target.createBrowserContext`), empty, and thrown away when the tab closes, so what the
-person signs in to there does not sign the agent's other tabs in. It is free when the person asked for it on a
-page (the chain is exactly the person, http, then the caller), and asks otherwise. The MCP page's Sign in uses
-it: the provider's page opens in a popup on whatever device the person is on, and since the browser runs where
-Second Brain does, the sign-in comes back to `localhost` there, finishes, and closes the tab and the popup.
-Tested on 2026-12-14 with a made-up provider that registers clients, end to end from the button to the server's
-tools.
+person signs in to there does not sign the agent's other tabs in. It is free when the person asked for it on
+a page (the chain is exactly the person, http, then the caller), and asks otherwise. The MCP page's Sign in
+uses it: the provider's page opens in a popup on whatever device the person is on, and since the browser
+runs where Second Brain does, the sign-in comes back to `localhost` there. The tab is caught going back
+(`sign_in`'s `back`, through DevTools' Fetch domain) and never loads Second Brain's page, which in an empty
+profile would ask for `http.secret_token` where one is set. `came_back(name)` gives the MCP plugin the
+address with its code, and a thread of the plugin's finishes the sign-in and closes the tab and the popup.
+Tested on 2026-12-14 with a made-up provider that registers clients, end to end from the button to the
+server's tools, with a token set.
 
 **Lessons:**
 

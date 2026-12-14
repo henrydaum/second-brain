@@ -60,7 +60,9 @@ BRIEF = ("[You are a task: a helper {who} started to work on the brief below in 
          "and write to you themselves: their words come without a label, and your answers to them stay here, for "
          "them. You cannot start tasks.{away}]")
 UNATTENDED = (" You run unattended: nobody can answer a question of yours or approve a request now; what the "
-              "approval mode does not allow by itself is refused.")
+              "approval mode does not allow by itself is refused. Nobody watches the browser either: never show the "
+              "person a tab or leave a step there for them (a sign-in, a code, a CAPTCHA), and never wait for them. "
+              "When a step needs them, stop and say in your report what it is.")
 PLANNED = ("\n[Your plan is set: {steps}. It is your todo list: keep it with todo as you go (the step you are on "
            "\"doing\", then \"done\"; add steps you find, take out ones no longer needed).]")
 

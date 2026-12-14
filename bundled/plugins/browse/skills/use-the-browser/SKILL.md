@@ -68,6 +68,9 @@ look before something is sent), show the tab, say in one line what to do there, 
 loop. Their next message says they are done. Take a `snapshot` then, and go on from what the page shows. When they
 have used a tab since you last looked, the next snapshot's notes say so: look again before you act.
 
+Running unattended (a scheduled job, or a task told so), nobody is there to hand a step to. Never show a tab or
+wait for the person then. Stop at the step that needs them, and say in your report what it is.
+
 ## What the person is asked
 
 The first time a tab goes to a site by its address, the person is asked. Following a link to another

@@ -674,7 +674,7 @@ function Turn({ item, last, live: words, conv, link, resolve, newestTab }) {
     const tab = piece.shown ? tabOf(piece.shown.src) : null;
     if (tab !== null) {
       return newestTab && newestTab.has(tab) && newestTab.get(tab) !== key
-        ? html`<${TabLine} key=${key} alt=${piece.shown.alt} src=${piece.shown.src} />`
+        ? html`<${TabLine} key=${key} name=${tab} alt=${piece.shown.alt} src=${piece.shown.src} />`
         : html`<${TabCard} key=${key} name=${tab} alt=${piece.shown.alt} src=${piece.shown.src} />`;
     }
     const path = piece.shown ? resolve(piece.shown.src) : null;
@@ -755,9 +755,41 @@ function Preview({ path }) {
   return html`<${FileView} file=${file} source=${VIEWER} short href=${viewerAt} class="shown-body" />`;
 }
 
+// The tabs open now, by name ({names: Set, any}), read once for the whole page while a card or a line is drawn
+// (tab_names), so each learns that its tab closed as it happens, in sight or not. null until known.
+let openTabs = null;
+const openHeard = new Set();
+let openStop = null;
+function watchTabs() {
+  if (openStop) return;
+  openStop = listen("tab_names", {}, (v) => {
+    openTabs = { names: new Set(v.names), any: v.any };
+    for (const fn of openHeard) fn();
+  }, () => {
+    openStop = null;
+    setTimeout(() => { if (openHeard.size) watchTabs(); }, 2000);   // the browser went: asked again
+  });
+}
+// Whether the tab of that name is closed: false while not known. "" is the tab the agent used last: any tab.
+function useClosed(name) {
+  const read = () => openTabs !== null && (name ? !openTabs.names.has(name) : !openTabs.any);
+  const [closed, setClosed] = useState(read);
+  useEffect(() => {
+    const fn = () => setClosed(read());
+    openHeard.add(fn);
+    watchTabs();
+    fn();
+    return () => {
+      openHeard.delete(fn);
+      if (!openHeard.size && openStop) { openStop(); openStop = null; }
+    };
+  }, [name]);
+  return closed;
+}
+
 // A browser tab the agent showed: live and small while it is in sight, under what it is doing and where. A click
 // opens the browser page in a popup, at full size, where the person can use the tab too. Once the tab is closed it
-// says so, at the same size, so the chat does not move.
+// says so in a line.
 function TabCard({ name, alt, src }) {
   const box = useRef(null);
   const [tab, setTab] = useState(undefined);                      // {key, name, url}; null once it is closed
@@ -766,6 +798,7 @@ function TabCard({ name, alt, src }) {
   const [inSight, setInSight] = useState(false);
   const [seen, setSeen] = useState(true);
   const [looks, setLooks] = useState(0);                          // another look at the tab, after the popup closes
+  const closed = useClosed(name);
   useEffect(() => sb.on("seen", (e) => setSeen(Boolean(e.seen))), []);
   useEffect(() => {
     const io = new IntersectionObserver(([e]) => setInSight(e.isIntersecting));
@@ -776,8 +809,8 @@ function TabCard({ name, alt, src }) {
     let on = true;
     sb.call("tab_view", { tab: name }).then((t) => on && setTab(t || null), () => on && setTab(null));
     return () => { on = false; };
-  }, [name, looks]);
-  const key = tab ? tab.key : "";
+  }, [name, looks, closed]);                                       // closed, or open again under that name: look
+  const key = tab && !closed ? tab.key : "";
   const live = Boolean(key) && inSight && seen;
   useEffect(() => {                                               // the picture and the address, only while seen
     if (!live) { setUrl(""); return undefined; }
@@ -791,21 +824,22 @@ function TabCard({ name, alt, src }) {
   return html`<figure class="shown tab-card" ref=${box}>
     <figcaption class="shown-head">
       <span class="shown-name" title=${where}>${alt || "the browser"}${where ? html` <span class="muted">${where}</span>` : null}</span>
-      ${tab ? html`<button type="button" class="text-btn" onClick=${open}>[ open ]</button>` : null}
+      ${tab && !closed ? html`<button type="button" class="text-btn" onClick=${open}>[ open ]</button>` : null}
     </figcaption>
-    ${tab === null ? html`<div class="tab-live closed" title=${name ? `The tab "${name}" is closed` : "The tab is closed"}>Closed</div>`
+    ${tab === null || closed ? html`<p class="shown-gone">-- the tab ${name ? `"${name}" ` : ""}is closed</p>`
       : html`<button type="button" class="tab-live" onClick=${open} title="Open it, to watch at full size or use it yourself">
           ${url ? html`<img src=${url} alt=${alt || "the browser tab"} draggable="false" />` : null}
         </button>`}
   </figure>`;
 }
 
-// A tab shown again further down: here only a line, as the one there is live.
-function TabLine({ alt, src }) {
+// A tab shown again further down: here only a line, as the one there is live, or says the tab is closed.
+function TabLine({ name, alt, src }) {
+  const closed = useClosed(name);
   return html`<figure class="shown tab-card folded">
     <figcaption class="shown-head">
-      <span class="shown-name">${alt || "the browser"} <span class="muted">live further down</span></span>
-      <button type="button" class="text-btn" onClick=${() => sb.panel(src)}>[ open ]</button>
+      <span class="shown-name">${alt || "the browser"} <span class="muted">${closed ? "closed" : "live further down"}</span></span>
+      ${closed ? null : html`<button type="button" class="text-btn" onClick=${() => sb.panel(src)}>[ open ]</button>`}
     </figcaption>
   </figure>`;
 }

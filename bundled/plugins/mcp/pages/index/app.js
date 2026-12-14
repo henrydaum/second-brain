@@ -183,8 +183,8 @@ function Secrets({ s }) {
   <//>`;
 }
 
-// Signing in: the provider's page opens in a popup, in Second Brain's own browser, which comes back to a page that
-// finishes it and closes the popup. Or in a tab of the person's own browser: on the computer Second Brain runs on it
+// Signing in: the provider's page opens in a popup, in Second Brain's own browser; once it comes back, the plugin
+// finishes it and closes the tab, and so the popup. Or in a tab of the person's own browser: on the computer Second Brain runs on it
 // comes back the same way; anywhere else that page does not load, and its address is pasted here.
 function SignIn({ s, quiet }) {
   const [here, starting] = useAction("sign_in_here");
