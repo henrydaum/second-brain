@@ -15,7 +15,8 @@
 // a batch an animation frame (pointer moves and scrolling merged), and the size the tab should take while this page is
 // the one in use. The bar says "Live", or since when it is not: a socket silent for SILENT is made again, waiting a
 // little longer each time. Keys land in a hidden textarea, which also gives a phone its keyboard, input methods their
-// compositions, and the person's clipboard its paste and copy.
+// compositions, and the person's clipboard its paste and copy. A right click (a long press on a phone) on a site that
+// shows no menu of its own shows this page's.
 
 const screen = document.getElementById("screen");
 const live = document.getElementById("live");
@@ -34,6 +35,7 @@ const level = document.getElementById("zoom");
 const strip = document.getElementById("strip");
 const list = document.getElementById("tabs");
 const plus = document.getElementById("plus");
+const menu = document.getElementById("menu");
 
 const ctx = await sb.ready();
 const full = ctx.displayMode !== "popup";  // the page itself, with every tab; a popup has the one it opened on
@@ -169,6 +171,7 @@ function closeView() {
   queue = [];
   drawing = Promise.resolve();           // a drawing stuck in the old view holds up none of the new one's
   pending = 0;
+  closeMenu();
 }
 
 function blank() {
@@ -229,6 +232,7 @@ function took(m) {
   if (m.cursor) live.style.cursor = m.cursor;
   if (typeof m.selection === "string") selection = m.selection;
   if (typeof m.editable === "boolean") editable = m.editable;
+  if (m.menu) openMenu(m.menu);
   // A phone's keyboard goes down when a press or a key left no field with the focus.
   if (!fine && acted && m.editable === false && document.activeElement === keys) keys.blur();
   acted = false;
@@ -461,6 +465,7 @@ live.addEventListener("pointerdown", (e) => {
   if (e.pointerType === "touch") return touchDown(e);
   keys.focus({ preventScroll: true });
   if (e.button === 3 || e.button === 4) return;            // the tab's back and forward (below)
+  if (e.button === 2) asked = { x: e.clientX, y: e.clientY, at: performance.now() };
   pressed = true;
   live.setPointerCapture(e.pointerId);
   const p = point(e);
@@ -521,14 +526,25 @@ live.addEventListener("touchend", (e) => {
   else if (document.activeElement === keys) keys.blur();
 }, { passive: false });
 
+// A finger held still is a right click, as a long press is on a phone: the site's menu, or this page's.
+const LONG_PRESS = 500;
 function touchDown(e) {
   dragged = false;
   lookForFields();
-  touch = { x: e.clientX, y: e.clientY, lastX: e.clientX, lastY: e.clientY, moved: false, id: e.pointerId };
+  const t = touch = { x: e.clientX, y: e.clientY, lastX: e.clientX, lastY: e.clientY, moved: false, id: e.pointerId };
+  setTimeout(() => {
+    if (touch !== t || t.moved) return;
+    t.held = dragged = true;               // no tap when it lifts, and no keyboard
+    asked = { x: t.x, y: t.y, at: performance.now() };
+    const p = point({ clientX: t.x, clientY: t.y });
+    send({ t: "move", ...p, b: 0 });
+    send({ t: "down", ...p, button: "right", n: 1, b: 2 });
+    send({ t: "up", ...p, button: "right", n: 1, b: 0 });
+  }, LONG_PRESS);
 }
 
 function touchMove(e) {
-  if (!touch || e.pointerId !== touch.id) return;
+  if (!touch || e.pointerId !== touch.id || touch.held) return;
   if (!touch.moved && Math.hypot(e.clientX - touch.x, e.clientY - touch.y) < 8) return;
   touch.moved = true;
   dragged = true;
@@ -541,13 +557,69 @@ function touchMove(e) {
 
 function touchUp(e) {
   if (!touch || e.pointerId !== touch.id) return;
-  if (!touch.moved) {
+  if (!touch.moved && !touch.held) {
     const p = point(e);
     send({ t: "move", ...p, b: 0 });
     send({ t: "down", ...p, button: "left", n: 1, b: 1 });
     send({ t: "up", ...p, button: "left", n: 1, b: 0 });
   }
   touch = null;
+}
+
+// --- the menu ----------------------------------------------------------------------------------------
+
+// A right click goes to the site, and the tab says, in its next state, whether the site showed a menu of its own. If it
+// did not, this page shows one where the click was: what can be done with the selection and the link it was on. No
+// Paste: a click brings no clipboard, as Ctrl+V's key does, and a page may not read it.
+let asked = null;                        // the last right click (a long press): where, and when
+function openMenu(said) {
+  const was = asked;
+  asked = null;
+  if (said.prevented || !was || performance.now() - was.at > 3000) return;
+  const items = [];
+  if (selection && editable) items.push(["Cut", () => { copy(selection); press("Delete", "Delete", 46); }]);
+  if (selection) items.push(["Copy", () => copy(selection)]);
+  items.push(["Select all", () => {
+    for (const up of [false, true]) send({ t: "key", up, key: "a", code: "KeyA", kc: 65, text: "", loc: 0, m: 0, p: true });
+  }]);
+  if (said.link && full) items.push(["Open link in new tab", () => sb.call("new_tab", { url: said.link }).catch(() => {})]);
+  if (said.link) items.push(["Copy link address", () => copy(said.link)]);
+  menu.replaceChildren(...items.map(([label, act]) => {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.setAttribute("role", "menuitem");
+    item.textContent = label;
+    item.addEventListener("click", () => {
+      closeMenu();
+      act();
+      if (fine) keys.focus({ preventScroll: true });
+    });
+    return item;
+  }));
+  menu.hidden = false;
+  const r = menu.getBoundingClientRect();
+  menu.style.left = Math.max(0, Math.min(was.x, innerWidth - r.width)) + "px";
+  menu.style.top = Math.max(0, Math.min(was.y, innerHeight - r.height)) + "px";
+}
+
+function closeMenu() {
+  menu.hidden = true;
+}
+for (const kind of ["pointerdown", "keydown", "wheel"]) {
+  window.addEventListener(kind, (e) => { if (!menu.contains(e.target)) closeMenu(); }, true);
+}
+window.addEventListener("blur", closeMenu);
+
+// Text onto the person's clipboard from a click: the copy it raises is given the text, and not the tab's selection
+// (the keys' own copy, below).
+function copy(text) {
+  const put = (e) => {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    e.clipboardData.setData("text/plain", text);
+  };
+  document.addEventListener("copy", put, { capture: true });
+  try { document.execCommand("copy"); } finally { document.removeEventListener("copy", put, { capture: true }); }
 }
 
 // --- the keyboard ------------------------------------------------------------------------------------

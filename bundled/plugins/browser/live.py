@@ -36,8 +36,19 @@ MAC_COMMANDS = {
 # After the person acts, or when the page asks (look): what the pointer is over (for the cursor), whether a field has the focus (a phone keeps its keyboard
 # up only then), and what is selected (for the person's own Ctrl+C). A password field's selection is never read. With
 # fields, where the text fields in view are, as fractions of the view ([left, top, right, bottom]): a phone raises its
-# keyboard only in the tap itself, before any answer could come, so it looks there.
+# keyboard only in the tap itself, before any answer could come, so it looks there. With menu, a right click since the
+# last look: whether the site showed a menu of its own (prevented), and the link it was on (the page's own menu shows
+# when the site's did not). Its listener is set by the first look on a page, so a right click before any is unheard.
 STATE = """(([x, y, want]) => {
+  if (!window.__sbMenu) {
+    Object.defineProperty(window, '__sbMenu', {value: {n: 0}});
+    addEventListener('contextmenu', (e) => {
+      const m = window.__sbMenu, a = e.target.closest && e.target.closest('a[href]');
+      Object.assign(m, {n: m.n + 1, prevented: e.defaultPrevented, link: a ? a.href : ''});
+    });
+  }
+  const m = window.__sbMenu, menu = m.n ? {prevented: m.prevented, link: m.link} : null;
+  m.n = 0;
   let cursor = 'default';
   const at = x == null ? null : document.elementFromPoint(x, y);
   if (at) {
@@ -68,7 +79,8 @@ STATE = """(([x, y, want]) => {
     }
   }
   return {cursor: /^[a-z-]+$/.test(cursor) ? cursor : 'default', selection: selection.slice(0, 100000),
-          editable: !!a && (field || a.isContentEditable || a.tagName === 'IFRAME'), ...(want ? {fields} : {})};
+          editable: !!a && (field || a.isContentEditable || a.tagName === 'IFRAME'), ...(want ? {fields} : {}),
+          ...(menu ? {menu} : {})};
 })"""
 
 
@@ -96,8 +108,9 @@ def mouse(ev: dict, size: tuple) -> dict:
     x, y = _fraction(ev.get("x")) * w, _fraction(ev.get("y")) * h
     kind = ev.get("t")
     out = {"x": x, "y": y, "modifiers": _int(ev.get("m")), "buttons": _int(ev.get("b"))}
-    if kind == "move":
-        out.update(type="mouseMoved", button="none")
+    if kind == "move":                     # the button held goes too, or a drag selects nothing (as Puppeteer sends it)
+        held = out["buttons"]
+        out.update(type="mouseMoved", button="left" if held & 1 else "right" if held & 2 else "middle" if held & 4 else "none")
     elif kind == "wheel":
         out.update(type="mouseWheel", button="none", deltaX=_number(ev.get("dx")), deltaY=_number(ev.get("dy")))
     else:

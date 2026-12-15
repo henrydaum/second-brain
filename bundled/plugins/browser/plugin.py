@@ -596,14 +596,15 @@ class Browser(Plugin):
                  "latest": t is self.latest} for t in self.tabs.values() if not t.closed]
 
     @capability("browser", kind="page")
-    def new_tab(self, sdk) -> dict:
-        """For the browser page's +: a new tab for the person, on NEW_TAB, named "new tab" (or "new tab 2", and so
-        on), open until it is closed as any named tab is: {key, name, url}. Their own, so nothing is asked."""
+    def new_tab(self, sdk, url: str = "") -> dict:
+        """For the browser page's + (and its menu's Open link in new tab, with url): a new tab for the person, on
+        NEW_TAB or url, named "new tab" (or "new tab 2", and so on), open until it is closed as any named tab is:
+        {key, name, url}. Their own, so nothing is asked."""
         with self.cond:
             taken = {t.name for t in self.tabs.values() if not t.closed}
         name = next(n for n in ["new tab"] + [f"new tab {i}" for i in range(2, 1000)] if n not in taken)
         tab = self._tab(sdk, "n:" + name, name)
-        self._post(sdk, "Page.navigate", tab.session, url=NEW_TAB)
+        self._post(sdk, "Page.navigate", tab.session, url=live.address(url) or NEW_TAB)
         return {"key": tab.key, "name": tab.name, "url": tab.url}
 
     @capability("browser", kind="page")
@@ -746,6 +747,15 @@ class Browser(Plugin):
         caller = request["caller"]
         if caller["name"] != "http" or caller.get("tree") != "bundled" or (request.get("context") or {}).get("agent_browser"):
             return sdk.never("only the person, on the browser page, uses a tab with their own hands")
+        return None
+
+    @policy("browser.new_tab")
+    def new_tab_policy(self, sdk, request):
+        if not request["args"].get("url"):
+            return None                                # a blank tab goes nowhere
+        caller = request["caller"]
+        if caller["name"] != "http" or caller.get("tree") != "bundled" or (request.get("context") or {}).get("agent_browser"):
+            return sdk.never("only the person, on the browser page, opens a link in a new tab with new_tab")
         return None
 
     def _due(self, view) -> bool:

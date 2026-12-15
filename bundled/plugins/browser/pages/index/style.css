@@ -141,6 +141,31 @@ body { display: flex; flex-direction: column; background: var(--sb-surface); }
 }
 .screen canvas.blank { visibility: hidden; }
 .none { margin: 0; padding: 0 1.5rem; text-align: center; color: var(--sb-muted); font-size: var(--sb-text-sm); }
+/* The menu a right click (a long press on a phone) opens where the site shows none of its own. */
+.menu {
+  position: fixed;
+  z-index: 1;
+  min-width: 11rem;
+  padding: 0.25rem 0;
+  background: var(--sb-surface);
+  border: 1px solid var(--sb-divider);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.2);
+}
+.menu[hidden] { display: none; }
+.menu button {
+  display: block;
+  width: 100%;
+  padding: 0.3rem 0.75rem;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--sb-fg);
+  font: var(--sb-text-sm) / 1.5 var(--sb-font);
+  text-align: left;
+  cursor: pointer;
+}
+.menu button:hover, .menu button:focus-visible { background: var(--sb-bg); }
+@media (pointer: coarse) { .menu button { padding: 0.6rem 1rem; } }
 /* Where the keys land: out of sight, but focusable, and 16px so a phone does not zoom to it. */
 .keys {
   position: absolute;
