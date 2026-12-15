@@ -215,13 +215,13 @@ main {
 
 /* A plugin's page: its frame fills the window under the bar. Pages stay loaded (frames.js): only the one on screen
    is seen, and Home stays drawn under it, hidden, as it was left. Hidden means visibility (see the popups below).
-   A frame is kept clear of a phone's notch and home bar here: inside it, the safe-area insets are 0. */
+   A frame is kept clear of a phone's notch at the sides here: inside it, the side safe-area insets are 0. */
 .page-frame {
   position: fixed;
   top: var(--bar);
   left: env(safe-area-inset-left);
   width: calc(100% - env(safe-area-inset-left) - env(safe-area-inset-right));
-  height: calc(100dvh - var(--bar) - env(safe-area-inset-bottom));
+  height: calc(100dvh - var(--bar));
   border: 0;
   background: var(--sb-bg);
   visibility: hidden;

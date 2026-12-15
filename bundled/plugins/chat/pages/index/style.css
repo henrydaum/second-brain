@@ -480,7 +480,7 @@ button.line:hover, button.line:focus-visible { color: var(--sb-fg); }
 @media (max-width: 47.99rem) {
   .scroll { padding: 2.75rem 0.75rem 0; }
   /* a band across the top, under the panel buttons, so what scrolls up goes under it, not between them */
-  .centre::before { content: ""; position: absolute; z-index: 3; top: 0; left: 0; right: 0; height: calc(var(--toggle) - 1px); background: var(--sb-bg); pointer-events: none; }
+  .centre::before { content: ""; position: absolute; z-index: 1; top: 0; left: 0; right: 0; height: calc(var(--toggle) - 1px); background: var(--sb-bg); pointer-events: none; }
   .msg.user { padding-left: 8%; }
   .tool.pick > span { max-width: 7rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* the approval mode is its shield alone: the mode's name stays for a screen reader */
