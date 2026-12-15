@@ -609,6 +609,9 @@ for (const kind of ["pointerdown", "keydown", "wheel"]) {
   window.addEventListener(kind, (e) => { if (!menu.contains(e.target)) closeMenu(); }, true);
 }
 window.addEventListener("blur", closeMenu);
+// The person's own browser's menu never opens over this one: the tab's Chrome on a Mac says a right click on its press,
+// so this menu may be under the pointer before the person's button is let go, which is when Windows opens its menu.
+menu.addEventListener("contextmenu", (e) => e.preventDefault());
 
 // Text onto the person's clipboard from a click: the copy it raises is given the text, and not the tab's selection
 // (the keys' own copy, below).
