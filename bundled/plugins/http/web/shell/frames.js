@@ -44,6 +44,8 @@ const MAX_CRUMBS = 8;                 // a page's own breadcrumbs (sb.crumbs), a
 const MAX_ERRORS = 5;                 // a page's errors written to the log; the rest are dropped
 const NAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/;      // a plugin's or a page's name, as the server checks it
 const START_WAIT = 10000;             // ms a page has to start (its sb.js to say hello) before it is covered
+const ALIVE_GAP = 3000;               // ms between asks of a page in sight whether its scripts still run (watch())
+const HANG_WAIT = 10000;              // ms a page in sight may leave that unanswered before it is covered
 const SWAP_WAIT = 1500;               // ms what was on screen stays while the next page loads and draws; after that
                                       // the next is shown as far as it got
 const AHEAD_LIFE = 10000;             // ms a page read ahead (the pointer on its link) is kept for its click
@@ -103,8 +105,13 @@ export function start() {
   body = h("div", { class: "popup-body" });
   sheet = h("div", { class: "popup", role: "dialog", "aria-modal": "true" },
     h("div", { class: "popup-head" }, heading,
+      h("button", { type: "button", class: "sb-ghost popup-again", title: AGAIN, onclick: () => shown && reload(shown) }, "Reload"),
       h("button", { type: "button", class: "sb-ghost popup-x", "aria-label": "Close", title: "Close", onclick: closePanel }, "×")),
     body);
+  const reloader = document.getElementById("again");   // the bar's Reload, for the page on screen
+  reloader.title = AGAIN;
+  reloader.addEventListener("click", () => onScreen && reload(onScreen));
+  setInterval(watch, ALIVE_GAP);
   layer = h("div", { class: "popup-layer", onclick: (event) => { if (event.target === layer) closePanel(); } }, sheet);
   layer.inert = true;                  // shut: nothing in it takes the keyboard (a kept frame stays drawn, unseen)
   document.body.append(layer);
@@ -624,6 +631,34 @@ function uncover(b) {
   b.covered = "";
 }
 
+// --- a page that stops answering ---------------------------------------------------------------------
+
+// The page on screen and the popup open are asked every ALIVE_GAP whether their scripts still run, and sb.js answers
+// ("sb/alive"). One silent for HANG_WAIT (stuck in a loop, out of memory, its frame crashed) is covered with Reload,
+// and uncovered if it answers after all. Chrome runs the pages' frames in a process apart from the shell, so the shell
+// still answers the person when a page does not. But it is one process for every page, reused by a reload, the app
+// reloaded, even a new tab: while it is stuck, only ending it (the browser's Task manager) brings the pages back,
+// which the cover says. Nothing is asked while this tab is out of sight: a browser lets its frames sleep then.
+const AGAIN = "Load this page again. Only the page: what it shows is kept (a browser tab and what is typed into it, a conversation).";
+
+function watch() {
+  const now = performance.now();
+  for (const b of boxes) {
+    if (!b.started || !seen(b) || document.hidden) {
+      b.pinged = 0;
+    } else if (!b.pinged) {
+      b.pinged = now;
+      post(b, "sb/ping", {});
+    } else if (now - b.pinged > HANG_WAIT && !b.covered) {
+      cover(b, "This page stopped responding", "Its scripts are stuck, or it ran out of memory. Reload starts it "
+        + "again. Only the page is reloaded: what it shows is kept, such as a browser tab and what is typed into it. "
+        + "If it does not come back, the process every page here runs in is stuck, and reloading the app will not "
+        + "help either. In Chrome or Edge, open the browser's Task manager (Shift+Esc, or on a Mac the Window menu), "
+        + "end the line that begins with \"Subframe\", then Reload.", "hung");
+    }
+  }
+}
+
 // --- what a frame asks ------------------------------------------------------------------------------
 
 async function heard(event) {
@@ -631,6 +666,11 @@ async function heard(event) {
   for (const o of boxes) if (o.frame && event.source === o.frame.contentWindow) b = o;
   if (!b) return;
   const msg = event.data;
+  if (msg && msg.type === "sb/alive") {                 // it answered watch(): its scripts run
+    b.pinged = 0;
+    if (b.covered === "hung") uncover(b);
+    return;
+  }
   if (msg && msg.type === "sb/frame") {                 // frame.html is ready for its page: once, never again
     if (!b.sent) {
       b.sent = true;

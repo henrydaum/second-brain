@@ -45,8 +45,11 @@ at its address.
 
 - In the page, sb.call("plants") runs plants(), and sb.call("water", {name: "fern"}) runs water().
   Arguments go by name, JSON in and JSON out.
-- A method that only reads must write nothing. Any write tells every open page of the plugin to
-  read again, so a read that writes reads for ever.
+- A method that only reads must write nothing. Writing a file or a setting tells every open page of
+  the plugin to read again, so a read that writes reads for ever.
+- A database write is not heard, and neither is the page's own call. After a page call that changes
+  something, read again yourself: `move(args).then(list.reload)`. Otherwise a control drawn from the
+  old data (a menu's value) snaps back, and the change looks refused. The agent's tool calls are heard.
 - A method that yields is a stream: read it with `for await (const x of sb.stream("name", args))`.
 - Keep secrets out of what a page method returns: the page cannot be trusted with them.
 

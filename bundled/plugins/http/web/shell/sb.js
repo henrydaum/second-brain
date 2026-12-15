@@ -153,6 +153,7 @@
   addEventListener("message", function (event) {
     var msg = event.data;
     if (event.source !== parent || !msg || msg.jsonrpc !== "2.0") return;
+    if (msg.method === "sb/ping") return parent.postMessage({ type: "sb/alive" }, "*");   // the shell asks: still running?
     if ((msg.method === "sb/stream-items" || msg.method === "sb/stream-end") && msg.params && flows[msg.params.stream]) {
       var flow = flows[msg.params.stream];
       if (msg.method === "sb/stream-items") {

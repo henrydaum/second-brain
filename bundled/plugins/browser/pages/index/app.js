@@ -76,6 +76,7 @@ async function show() {
   if (fine && document.activeElement !== at) keys.focus({ preventScroll: true });
   if (following) following.return();
   following = sb.stream("follow", { key: tab.key });
+  let broke = false;
   try {
     for await (const now of following) {
       if (mine !== run) return;
@@ -84,8 +85,9 @@ async function show() {
       forward.disabled = !now.forward;
     }
   } catch {
-    // the tab or the connection went: looked at again below
-  }
+    broke = true;                        // the tab or the connection went, or the stream was refused: looked at again
+  }                                      // below, after a pause, or a refusal would open a new picture without end
+  if (broke) await new Promise((resolve) => setTimeout(resolve, 2000));
   if (mine !== run) return;
   if (!full && await sb.call("view", { key: tab.key }).catch(() => null) === null) {
     sb.close();                          // its tab closed (a sign-in done): the popup has nothing more to show
