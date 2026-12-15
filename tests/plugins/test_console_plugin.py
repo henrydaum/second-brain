@@ -134,16 +134,13 @@ def test_a_command_that_asks_is_answered_here(life):
     person = Person(life)
     person.type("/config http.allowed_origins")
     at = person.sees("http.allowed_origins")
+    at = person.sees("Answering also allows this", after=at)   # another plugin's setting: the answer is the approval
     person.type("https://app.example")
-    at = person.sees("wants to change a setting", after=at)          # another plugin's setting: an approval, typed here too
-    person.type("once")
     at = person.sees("allowed_origins = https://app.example", after=at)
     assert store.read("settings")["http.allowed_origins"] == "https://app.example"
     person.type("/config http.secret_token")                    # a secret is asked for, and never shown
     at = person.sees("never shown again", after=at)
     person.type("s3cret-token-value")
-    at = person.sees("wants to change a setting", after=at)
-    person.type("once")
     person.sees("http.secret_token is stored", after=at)
     assert "s3cret-token-value" not in person.screen
     person.type("/nowhere")

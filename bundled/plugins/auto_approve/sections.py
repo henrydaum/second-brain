@@ -1,6 +1,6 @@
 """Auto's own judges of the kernel's built-ins, and of the two questions that belong to no method (running code the
 kernel cannot see inside, and installing Python packages), and the blanket, for what a plugin with no auto
-policy asks about its own methods. Kept apart from the plugin so that the questions are easy to read and change. docs/AUTO_PLAN.md, "The judges, one by one", says why each is asked.
+policy asks about its own methods. Kept apart from the plugin so that the questions are easy to read and change.
 
 A section is section(sdk, question, situation) and returns either {"answer", "why"}, decided by its rules alone,
 or {"state", "questions"} for the plugin to weigh (AutoApprove.weigh): the state the decision model is shown, and

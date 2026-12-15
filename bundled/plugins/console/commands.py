@@ -93,23 +93,24 @@ def settings(sdk, args):
         raise sdk.Failed(f"{plugin} has no setting '{name}'; it has: {', '.join(sorted(declared)) or 'none'}", "not_found")
     spec = declared[name]
     schema = {k: v for k, v in spec.items() if k != "default"}                       # asked as declared
-    if not value and spec.get("writeOnly"):
-        answer = sdk.dialog.ask(f"{plugin}: {spec.get('description') or name}", SECRET_NOTE, schema=schema)
-        if answer is None or answer == "":
-            return f"{plugin}.{name} is unchanged"
-        sdk.config.write(f"{plugin}.{name}", answer.strip() if isinstance(answer, str) else answer)
-        return f"{plugin}.{name} is stored"
     if not value:                                        # asked the way it is declared: y/n, numbered options, a path
-        current = sdk.config.read(f"{plugin}.{name}")
-        question = (f"{plugin}.{name}", spec.get("description") or "")
+        # The answer goes straight into config.write (dialog.answer), so answering is also the approval that
+        # changing another plugin's setting needs: one question, not two.
+        secret = spec.get("writeOnly")
+        current = "" if secret else sdk.config.read(f"{plugin}.{name}")
+        question = (f"{plugin}: {spec.get('description') or name}", SECRET_NOTE) if secret else \
+            (f"{plugin}.{name}", spec.get("description") or "")
         try:
-            answer = sdk.dialog.ask(*question, schema={**schema, **({"default": current} if current != "" else {})})
-        except sdk.Failed:                               # what is stored no longer fits: ask without it
-            answer = sdk.dialog.ask(*question, schema=schema)
-        if answer is None:
-            return f"{plugin}.{name} is unchanged"
-        sdk.config.write(f"{plugin}.{name}", answer)
-        return _setting_line(sdk, plugin, name, spec).strip()
+            try:
+                answer = sdk.dialog.answer(*question, schema={**schema, **({"default": current} if current != "" else {})})
+            except sdk.Failed:                           # what is stored no longer fits: ask without it
+                answer = sdk.dialog.answer(*question, schema=schema)
+            sdk.config.write(f"{plugin}.{name}", answer)
+        except sdk.Denied as exc:
+            if exc.code == "refused":                    # an empty line, or the question closed
+                return f"{plugin}.{name} is unchanged"
+            raise
+        return f"{plugin}.{name} is stored" if secret else _setting_line(sdk, plugin, name, spec).strip()
     ok, parsed = render.parse_answer({"schema": spec}, value)        # read as the schema says, like a question
     if not ok:
         raise sdk.Failed(f"{plugin}.{name}: {parsed}", "invalid_argument")

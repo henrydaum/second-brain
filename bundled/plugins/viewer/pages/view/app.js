@@ -77,7 +77,7 @@ function Viewer({ file, pick, read, popup }) {
 
 // --- words ---------------------------------------------------------------------------------------------------
 
-// The explorer plugin's page for a folder, by its address (docs/AGENT_GUIDE.md).
+// The explorer plugin's page for a folder, by its address.
 const explorer = (folder) => `/explorer/browse?path=${encodeURIComponent(folder)}`;
 
 const baseName = (p) => p.split(/[\\/]/).filter(Boolean).pop() || p;

@@ -97,8 +97,7 @@ class Prompt(Plugin):
         return "\n".join([
             f"Workspace: {workspace}",
             f"Plugins you write go in {sdk.paths.get('plugins')}; scripts in {sdk.paths.get('scripts')}.",
-            f"Guides: {posixpath.join(docs, 'AGENT_GUIDE.md')} (start here) and {posixpath.join(docs, 'SDK.md')} "
-            "(every sdk call).",
+            f"Guide: {posixpath.join(docs, 'SDK.md')} (every sdk call).",
             f"Platform: {PLATFORMS.get(platform, platform)}; a run_command string runs in "
             f"{SHELLS.get(platform, '/bin/sh')}, so write its commands for that shell.",
         ])

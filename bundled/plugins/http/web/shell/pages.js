@@ -7,7 +7,7 @@
 import { call, pages as fetchPages } from "./api.js";
 import * as events from "./events.js";
 
-export const FAVORITES = 3;           // pages starred: the http plugin keeps no more
+export const FAVORITES = 4;           // pages starred: the http plugin keeps no more
 let list = null;
 let reading = false;
 let wanted = false;

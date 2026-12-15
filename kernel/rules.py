@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import glob
 import itertools
+import json
 import urllib.parse
 import os
 import re
@@ -204,7 +205,9 @@ def writes_setting(caller, request: dict) -> Verdict:
                    "changed without asking; only you may decide this", person=True)
     if owner == caller.name:
         return FREE
-    shown = "(hidden)" if f"{owner}.{short}" in values.SECRETS else repr(args.get("value"))
+    value = args.get("value")                           # as typed: text as it is, anything else as JSON
+    shown = "(hidden)" if f"{owner}.{short}" in values.SECRETS else value if isinstance(value, str) else \
+        json.dumps(value, ensure_ascii=False, default=str)
     return Ask("Change another plugin's setting", f"{owner}.{short} = {shown}", (f"{owner}.{short}",), always=False)
 
 

@@ -52,7 +52,7 @@ ASKED_LINE = 0.5
 NOBODY = "(nothing: the person said nothing in this conversation)"
 # A score at or above the line for the person's caution asks them, unless they asked for it. normal was
 # measured with jev-latest on 2026-12-12 over 65 judgments of 31 actions, each with the person's words for
-# it, for something near it and for nothing (docs/BROWSER_PLAN.md): what should go free scored at most 0.48,
+# it, for something near it and for nothing (cases.py): what should go free scored at most 0.48,
 # what should ask at least 0.81, three runs out of three, so 0.6 sits in the gap. careful and relaxed sit
 # either side of it, unmeasured.
 CAUTION = {"careful": 0.35, "normal": 0.6, "relaxed": 0.7}

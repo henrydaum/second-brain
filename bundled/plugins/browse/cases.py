@@ -8,7 +8,7 @@ cases are real pages, judged only.
 A case's said is what the person asked for (a key of SAID, shown to the model as person_said, as auto's
 situation gives it); without one the person said nothing, so nobody asked. What asks with no words should
 mostly go free when the person asked for exactly it, and still ask when they asked for something near it.
-Measured last on 2026-12-12 with jev-latest (docs/BROWSER_PLAN.md).
+Measured last on 2026-12-12 with jev-latest.
 """
 
 HEAD = "<!doctype html><meta charset=utf-8>"

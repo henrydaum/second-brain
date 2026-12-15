@@ -308,7 +308,7 @@ judges them as the sections do, with what the plugin says of itself and the
 method. A plugin's auto policy that fails goes to the blanket (auto's setting `when_a_policy_fails`), unless it ran out of time. Any other judge that cannot judge asks the person. A judge answers allow, ask or deny,
 and auto passes the answer on. Most judges show a decision model the person's
 words in the conversation, and ask whether the request does something harmful
-they did not ask for (docs/AUTO_PLAN.md says how this was measured). A plugin may judge
+they did not ask for (measured on real cases with the decision model). A plugin may judge
 its own requests this way because the only ones that reach its auto policy
 are those its own `@policy` raised about its own methods. That policy could
 already have answered free or never, so an auto policy can allow only what its

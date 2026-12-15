@@ -60,7 +60,7 @@ def dialog_prompt(dialog):
     if default is not None:
         shown = "(hidden)" if schema.get("writeOnly") else json.dumps(default) if isinstance(default, (list, dict)) \
             else ("y" if default else "n") if isinstance(default, bool) else default
-        hint = (hint + ", " if hint else "") + f"default {shown}"
+        hint = (hint + ", " if hint else "") + f"now {shown}"
     empty = "empty line: deny" if dialog.get("kind") == "approval" else "empty line: no answer"
     return f"({hint}; {empty}) > " if hint else f"({empty}) > "
 

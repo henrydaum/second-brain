@@ -24,7 +24,6 @@ answer and the why on to the kernel, which shows the why in the person's questio
 refusal's error, which the agent reads, on a deny. The scores go to the log alone, with the why. An auto
 policy that fails, takes longer than POLICY_TIME or answers something else is left to the when_a_policy_fails
 setting, and so is a section that fails. Why a plugin may judge its own requests: docs/POLICY.md section 6.
-The plan this follows: docs/AUTO_PLAN.md.
 
 The judges' decision model is reached as the kernel's own work, where nothing can ask the person, so its site
 must be always allowed. When the mode is auto at load, when the person chooses auto, and when a judge is refused

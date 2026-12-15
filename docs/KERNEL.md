@@ -734,7 +734,7 @@ second-brain/        the checkout — code only, never written at run time
   main.py            start the kernel and run until stopped
   kernel/            the kernel: one level of files, plus syscalls/
   bundled/           plugins and scripts that ship with the app
-  docs/              this map, SDK.md, POLICY.md, AGENT_GUIDE.md; templates/ holds a worked example plugin and script
+  docs/              this map, SDK.md, POLICY.md, HTTP.md, KNOWN_ISSUES.md; templates/ holds a worked example plugin and script
   tests/
 
 data folder (~/.local/share/second-brain, or $SECOND_BRAIN_DATA) — everything mutable

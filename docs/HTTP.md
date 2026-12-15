@@ -7,7 +7,6 @@ It requires nothing and knows no other plugin by name, but for `/chat`, the favo
 This is the map of the plugin as built. The other documents:
 
 - The module docstring of `bundled/plugins/http/plugin.py`: every route, in full.
-- `docs/AGENT_GUIDE.md`: the short version the running agent reads.
 - `tests/plugins/test_http_plugin.py`: the promises, pinned (§12).
 
 Contents:
@@ -221,7 +220,7 @@ The shell trusts no page. A page may be written by the agent or come from an ins
 
 **Kept pages.** Every frame, a page's or a popup's, is a box in one pool (`pool` in `frames.js`), and stays loaded when the person leaves it: hidden (`visibility`, not only opacity: Safari on a phone gave an unseen frame the page's scrolling), taking no keys, its streams still open. Going back to one shows it at once, as it was left, with no request. Kept are the person's **favorites** and the last 3 others left (`KEEP`), pages and popups together; the least recently used goes first. Home stays drawn under the pages too, so back on it is instant and scrolled where it was. A hidden page is told nothing; when it is seen again it is told `"changed"` once (`"shown"`) if something changed meanwhile. One whose files change is let go, and made afresh when next opened. A page whose plugin stops is covered if it is on screen and let go if hidden.
 
-**Favorites.** Up to 3 pages, starred on Home with Edit, by the "Favorites" heading (the stars show only while editing; the setting `http.favorites`, their addresses, `["/chat"]` at first; the same on every device). Home shows them first, under "Favorites", and every device loads them at start, hidden, one at a time once what is on screen has drawn, and keeps them. `GET /api/pages` says each page's place (`favorite`: 1 to 3, or 0); writing the setting, here or at the terminal, sends `pages`.
+**Favorites.** Up to 4 pages (a row of them on a computer, two rows of two on a phone), starred on Home with Edit, by the "Favorites" heading (the stars show only while editing; the setting `http.favorites`, their addresses, `["/chat"]` at first; the same on every device). Home shows them first, under "Favorites", and every device loads them at start, hidden, one at a time once what is on screen has drawn, and keeps them. `GET /api/pages` says each page's place (`favorite`: 1 to 4, or 0); writing the setting, here or at the terminal, sends `pages`.
 
 **Opening early.** A mouse follows a link in the shell when it is pressed, not when it is let go (`router.js`); its click is then not followed again. A finger's press only reads ahead, since it may be the start of a scroll. When the pointer rests on a link for 65 ms, the shell reads that page's key and `index.html` ahead (`readAhead` in `frames.js`) and keeps them for 10 s, or until a page or plugin changes, for the click to take once.
 
@@ -420,7 +419,7 @@ A page member that yields becomes a kernel `Stream`. The http plugin reads it an
 | a plugin's threads | 32 | the kernel (pages' streams use 16 of http's) |
 | calls one frame may have waiting | 64 | `MAX_PENDING`, frames.js |
 | streams one frame may read | 8 | `MAX_STREAMS`, frames.js |
-| pages and popups kept loaded besides the favorites; favorites | 3; 3 | `KEEP`, frames.js; `FAVORITES`, plugin.py |
+| pages and popups kept loaded besides the favorites; favorites | 3; 4 | `KEEP`, frames.js; `FAVORITES`, plugin.py |
 | "changed" told to one page | once a second | `CHANGE_GAP`, frames.js |
 | time for a page to start | 10 s | `START_WAIT`, frames.js |
 | a page's address (`sb.go`) | 2,000 characters | `MAX_ADDRESS`, frames.js |

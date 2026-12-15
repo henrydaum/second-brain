@@ -7,7 +7,7 @@
 // A page may open another page as a popup (sb.panel("/plugin/page")). The shell draws it, in a frame of its own
 // beside the page's, never inside it: every frame talks to the shell alone, and is its own plugin.
 //
-// Pages stay loaded. Every frame, a page's or a popup's, is a box in one pool: the person's favorites (up to 3,
+// Pages stay loaded. Every frame, a page's or a popup's, is a box in one pool: the person's favorites (up to 4,
 // starred on Home) are loaded at start and kept, and so are the last KEEP others they left, hidden, so going back
 // to one is instant and finds it as it was left, its streams still open. A frame is never moved once placed (one
 // taken out of the document and put back reloads): pages' frames live in #pages, popups' in the popup, and only

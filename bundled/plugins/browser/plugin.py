@@ -18,7 +18,7 @@ action before it happens and asks the person when it matters. The acting methods
 press Enter or Space, evaluate, mouse_click, set_input_files) are free only to browse and to the
 person: anyone else calling them directly is asked by their policies, since nothing judges them. Going to a new site by an address (goto) asks the
 person, once per site and tab, as reaching a site with sdk.net.http does. What a page sends is not
-judged (docs/BROWSER_PLAN.md says what was tried). Its visits to this computer carry a cookie
+judged (KI-177). Its visits to this computer carry a cookie
 (AGENT_COOKIE) by which Second Brain's own front end knows an agent's browser from the person.
 
 The person sees and uses the same tabs on the browser page (pages/index, at /browser?tab=<name>): a live picture

@@ -13,8 +13,6 @@ Read these four files, in this order:
 3. `docs/POLICY.md`: the security policy. It is the part most often got wrong.
 4. `tests/README.md`: the twelve tenets the kernel promises, which the tests pin.
 
-`docs/AGENT_GUIDE.md` is what the running agent reads about itself. Keep it true whenever you change a tool or a plugin.
-
 ## The rules
 
 - **Keep the kernel as small as practically possible.** There is no fixed cap: the old one (10,000 lines) kept moving, so it was dropped on 2026-12-10. Count with `wc -l main.py kernel/*.py kernel/syscalls/*.py` and report the count, and what the change adds, with every kernel change. A change must be worth its lines. Don't make room by squeezing code or cutting the prose that explains it.

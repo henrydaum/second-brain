@@ -310,7 +310,7 @@ def test_info_menu_and_the_sdk_guide_by_section(life):
     assert "page /llm/models (Models): " in call(life, "tools.info", "plugins", "llm")
     found = call(life, "tools.info", "search", "API keys")             # one search reaches every topic
     assert "[page] /llm/models Models" in found and "[setting] openai_compat.secret_openai_key" in found
-    assert "[doc] AGENT_GUIDE.md section" in call(life, "tools.info", "search", "writeOnly credential")
+    assert "[doc] SDK.md section" in call(life, "tools.info", "search", "writeOnly credential")
 
 
 def test_validate_fails_a_broken_plugin_and_reports_a_good_ones_state(life):

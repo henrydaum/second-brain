@@ -111,7 +111,7 @@ def test_build_gives_a_stable_system_and_the_facts_as_context(life):
     system = first["system"]
     assert system.startswith("You are Second Brain")                            # system.md
     assert "Workspace: " + str(paths.WORKSPACE.path) in system and "Platform: " in system
-    assert "AGENT_GUIDE.md" in system and "SDK.md" in system
+    assert "SDK.md" in system
     assert system.index("SYSTEM-A") < system.index("SYSTEM-B")                  # by order
     assert "MISPLACED" not in system and "Mood:" not in system
     today = datetime.date.today()

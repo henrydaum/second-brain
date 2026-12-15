@@ -41,7 +41,7 @@ The API, JSON in and JSON out:
                                                 dialog.approve), to try the dialogs; the answer goes to the log
     GET  /api/pages                             every page of every plugin on disk, running or not:
                                                 [{plugin, page, path, title, hidden, favorite, running, state, error}];
-                                                favorite: its place among the person's favorites (1 to 3), else 0
+                                                favorite: its place among the person's favorites (1 to 4), else 0
                                                 hidden: its index.html says <meta name="robots" content="noindex">,
                                                 so Home and the palette leave it out (it still opens at its address)
     GET  /api/pages/<plugin>/<page>             {stamp}: changes whenever one of the page's files does, however it
@@ -215,7 +215,7 @@ DESCRIPTION = re.compile(r"<meta(?=[^>]*\bname\s*=\s*[\"']?description\b)[^>]*\b
 MODULE_TAG = re.compile(r"<script\b(?=[^>]*\btype\s*=\s*[\"']?module\b)[^>]*\bsrc\s*=\s*[\"']?([^\"'\s>]+)", re.IGNORECASE)
 IMPORT = re.compile(r"""\b(?:import|export)\s*(?:[\w*{}\s,$]*?\bfrom\s*)?["'](\.{1,2}/[^"']+)["']""")
 MAX_MODULES = 32                 # a page's own modules found and named for the shell to fetch at once (POST /api/frames)
-FAVORITES = 3                    # pages the person may star on Home: kept loaded on every device
+FAVORITES = 4                    # pages the person may star on Home: kept loaded on every device
 NOINDEX = re.compile(r"<meta(?=[^>]*\bname\s*=\s*[\"']?robots\b)(?=[^>]*\bnoindex\b)[^>]*>", re.IGNORECASE)   # a page kept off Home
 
 
@@ -242,7 +242,7 @@ class Http(Plugin):
         "port": {"type": "integer", "minimum": 0, "maximum": 65535, "default": 8765, "description": "The port on 127.0.0.1 to listen on; 0 is off. A new port is listened on at once (asking you first); the old one answers until then, and is freed at the next reload or restart."},
         "allowed_origins": {"type": "string", "default": "", "description": "Web origins besides localhost whose pages may call it, comma-separated (https://app.example.com)."},
         "public_url": {"type": "string", "default": "", "description": "The address a proxy in front answers at (https://mini.tailnet.ts.net): its host and origin are let in, with the token."},
-        "favorites": {"type": "array", "items": {"type": "string"}, "default": ["/chat"], "description": "The pages starred on Home (their addresses, such as /chat), first on Home and kept loaded on every device; the first 3 count."},
+        "favorites": {"type": "array", "items": {"type": "string"}, "default": ["/chat"], "description": "The pages starred on Home (their addresses, such as /chat), first on Home and kept loaded on every device; the first 4 count."},
         "secret_token": {"type": "string", "writeOnly": True, "default": "", "description": "Required on every /api request that came through a proxy; if set, on local ones too: 'Authorization: Bearer <token>' or ?token=<token>."},
     }
 
@@ -581,7 +581,7 @@ class Http(Plugin):
         """Every plugin's pages, running or not, and where they open: [{plugin, page, path (the address in the web
         app, "/llm/models": a link to it in the chat opens it), title, description (what it is for, from its
         <meta name="description">), hidden (kept off Home: for developers), favorite (its place among the person's
-        favorites, 1 to 3, or 0), running, state, error}]."""
+        favorites, 1 to 4, or 0), running, state, error}]."""
         return self._pages(sdk)
 
     def _know_plugins(self, sdk):
