@@ -49,6 +49,7 @@ class Browse(Plugin):
         self.passed = set()     # (tool call, site, action) the auto policy let through, which nobody was asked about
         self.secrets = []       # what the person typed into the browser, hidden in everything returned
         self.told = {}          # a tool call (its ToolCalled node) -> what told() says to the agent after it
+        self.shown = set()      # (conversation, tab) whose chat was shown the tab live by the agent's tool
 
     # --- tabs ------------------------------------------------------------------------------
 
@@ -412,14 +413,13 @@ class Browse(Plugin):
                 submit: bool = False, key: str = "", value: str = "", path: str = "", expression: str = "",
                 x: float | None = None, y: float | None = None, to: str = "", to_x: float | None = None,
                 to_y: float | None = None, down: float = 700, what: str = "password", gone: str = "",
-                seconds: float = 10.0):
+                seconds: float = 10.0, show: bool = True):
         """Use the web browser, one action a call. It answers with the page after the action, one element a
         line by its ref. What could send something (a click, Enter, an upload) is judged first and the person
         is asked when it matters, so never ask them yourself: a note after the result says if they allowed
-        it. Never type a password, card number or code: enter_secret has the person type it. The person can
-        watch a tab and use it too: ![what you are doing](/browser?tab=NAME) on a line of its own in your answer
-        shows it live. For a task of many steps, or one to do again, write a script with sdk.browse (the skill
-        use-the-browser).
+        it. Never type a password, card number or code: enter_secret has the person type it. The chat shows the
+        person a tab live the first time you use it there, and they can use it too. For a task of many steps, or
+        one to do again, write a script with sdk.browse (the skill use-the-browser).
 
         Args:
             action: What to do.
@@ -443,6 +443,8 @@ class Browse(Plugin):
             what: For enter_secret: password, card number, one-time code.
             gone: For wait_for, text to wait to disappear.
             seconds: For wait_for, the most to wait.
+            show: Show the person the tab live in the chat, the first time you use it there. false for work they
+                need not watch.
         """
         act = str(action or "").strip().lower().removeprefix("browser_")
         if act not in view.ACTIONS:
@@ -450,17 +452,18 @@ class Browse(Plugin):
         if act == "tabs":
             return [f"{t['name']}: {t['url']}" for t in self.pages(sdk)] or "No tabs are open."
         name = str(tab or "main").strip() or "main"
+        out = self._show_once(sdk, name, show and act != "close")
         page = self.page(sdk, name)
         if act == "click" and not str(target or "").strip():
             if x is None or y is None:
                 raise sdk.Failed("click needs a target, or x and y", "invalid_argument")
             self.click_at(sdk, page, x, y)
         elif act == "read":
-            return self.read(sdk, page, target or "body")
+            return out(self.read(sdk, page, target or "body"))
         elif act == "evaluate":
-            return self.evaluate(sdk, page, expression)
+            return out(self.evaluate(sdk, page, expression))
         elif act == "take_screenshot":
-            return {"text": f"What is in view on {self.url(sdk, page)}.", "attachments": [self.screenshot(sdk, page)]}
+            return out({"text": f"What is in view on {self.url(sdk, page)}.", "attachments": [self.screenshot(sdk, page)]})
         elif act == "close":
             self.close(sdk, page)
             return f"Closed the tab {name}."
@@ -482,7 +485,27 @@ class Browse(Plugin):
                                                timeout=seconds)}[act]()
         if act in view.ACTING:
             self._settle(sdk, page)
-        return view.page_text(self.snapshot(sdk, page))
+        return out(view.page_text(self.snapshot(sdk, page)))
+
+    def _show_once(self, sdk, name, show):
+        """What the tool's answer becomes: with the tab shown to the person, live, where the call is in their chat
+        ({text, shown}), the first time the agent uses it in that conversation, and again when it was opened anew (a
+        tab of the person's included). Otherwise the answer as it is. Called before the tab is opened."""
+        conversation = str(sdk.context.get("conversation") or "")
+        fresh = name not in {t["name"] for t in self.pages(sdk)}
+        with self.lock:
+            if not show or not conversation or ((conversation, name) in self.shown and not fresh):
+                return lambda answer: answer
+
+        def out(answer):
+            with self.lock:
+                self.shown.add((conversation, name))
+            text = answer if isinstance(answer, str) else answer["text"] if isinstance(answer, dict) and "text" in answer \
+                else json.dumps(answer, indent=2, ensure_ascii=False, default=str)
+            return {**(answer if isinstance(answer, dict) and "text" in answer else {}),
+                    "text": text + "\n\n(The person sees this tab live in the chat.)",
+                    "shown": ["/browser?tab=" + urllib.parse.quote(name)]}
+        return out
 
     def _settle(self, sdk, tab):
         """Wait, at most SETTLE seconds, until what an action led to has loaded: the page is complete and its

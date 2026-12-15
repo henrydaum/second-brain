@@ -55,7 +55,9 @@ open until `close(tab)`. `pages()` lists the named tabs.
 
 The person sees the same tabs, live, on the browser page, and can use a tab there with their own mouse and keys
 while you work. They can also open tabs of their own there (named "new tab", "new tab 2" and so on: `pages()` lists
-them) and close yours. A tab of yours they closed opens again, empty, the next time you reach it by name. To show them one in the chat, put this on a line of its own in your answer:
+them) and close yours. A tab of yours they closed opens again, empty, the next time you reach it by name. The browse
+tool shows them a tab in the chat by itself, but a script does not: to show them the tab a script works in, put
+this on a line of its own in your answer, before you run it:
 
 ```
 ![Filling in the application](/browser?tab=work)

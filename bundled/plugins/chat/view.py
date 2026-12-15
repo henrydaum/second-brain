@@ -16,7 +16,9 @@ def items(nodes, tools=False, live=True):
         agent's or a schedule's to a task (a hook's send-backs are left out).
     {type: "turn", id, turn, parts: [{id, text}], end, running, calling, at}: the agent's answers in one turn,
         and with tools its tool calls in their places, {id, tool: {name, hint, called, answered, error}} (hint: what
-        it was given, in a few words; called and answered: its nodes' ids, answered "" while it runs); end is None or {reason, label, detail} for a turn that did not complete;
+        it was given, in a few words; called and answered: its nodes' ids, answered "" while it runs), and what a
+        tool's answer showed the person ({text, shown}) as a part {id, text: "![](src)"} where it came, with tools or
+        not; end is None or {reason, label, detail} for a turn that did not complete;
         calling names the tools a running turn has started and not heard back from (the tool as the model called
         it), [] for the rest. A turn something else broke into (the person's words, a task) goes on in a new item.
     {type: "task", id, task, title, number, at}: the agent started a task (a schedule's runs are not shown here).
@@ -52,6 +54,9 @@ def items(nodes, tools=False, live=True):
                 waiting.pop(body.get("call_id"), None)
             if body.get("call_id") in shown:
                 shown[body["call_id"]].update(answered=node["id"], error=body.get("error") is not None)
+            if current is not None and current["type"] == "turn" and current["turn"] == turn:
+                for i, src in enumerate(s for s in body.get("shown") or [] if isinstance(s, str)):
+                    current["parts"].append({"id": f"{node['id']}:{i}", "text": f"![]({src})"})
             if body.get("call_id") not in stopping or body.get("error"):
                 continue
             args = stopping.pop(body["call_id"])

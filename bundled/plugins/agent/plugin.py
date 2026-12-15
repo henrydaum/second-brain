@@ -95,8 +95,9 @@ class Agent(Plugin):
     kinds = {
         "tool": {
             "description": "A function the model may call. Any parameters; describe each under Args:. "
-                           "Return a JSON value, or {text, attachments}: attachments are paths, and the "
-                           "images, PDFs and audio among them are shown to the model. Raise Failed to fail.",
+                           "Return a JSON value, or {text, attachments, shown}: attachments are paths, and the "
+                           "images, PDFs and audio among them are shown to the model; shown are files or pages "
+                           "(\"/browser?tab=main\") the chat shows the person where the call is. Raise Failed to fail.",
             "meta": {"exclusive": False, "schema": None},
         },
     }
@@ -662,6 +663,8 @@ class Agent(Plugin):
             result = answer.get("result")
             text = compose.render(result)
             body["attachments"] = compose.attachments_of(result)
+            if compose.shown_of(result):
+                body["shown"] = compose.shown_of(result)
             if compose.too_large(text):
                 path = sdk.fs.temp(suffix=".txt")
                 sdk.fs.write(path, text)
