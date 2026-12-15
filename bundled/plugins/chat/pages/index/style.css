@@ -47,6 +47,7 @@ button { font: inherit; color: inherit; }
   display: grid; place-items: center; place-content: center; width: var(--toggle); height: calc(var(--toggle) - 1px); padding: 0;
   border: 0; background: var(--sb-bg); color: var(--sb-muted); cursor: pointer;
 }
+.toggle:not(.on) { z-index: 1; }   /* a shut panel's button stays under the other panel's sheet and the scrim */
 .toggle.left { left: 0; }
 .toggle.right { right: 0; }
 .toggle.on.left { border-right: 1px solid var(--sb-line); }
