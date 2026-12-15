@@ -1,9 +1,9 @@
 """The page as the agent's browser tool shows it to the model: plain text, one element a line by its ref."""
 
-ACTIONS = ("navigate", "navigate_back", "navigate_forward", "reload", "snapshot", "click", "type", "press_key",
+ACTIONS = ("navigate", "navigate_back", "navigate_forward", "reload", "snapshot", "click", "drag", "type", "press_key",
            "hover", "select_option", "scroll", "file_upload", "enter_secret", "wait_for", "read", "evaluate",
            "take_screenshot", "tabs", "close")
-ACTING = {"click", "type", "press_key", "select_option", "file_upload", "enter_secret"}   # wait for what they lead to
+ACTING = {"click", "drag", "type", "press_key", "select_option", "file_upload", "enter_secret"}   # wait for what they lead to
 
 
 def page_text(snap: dict) -> str:

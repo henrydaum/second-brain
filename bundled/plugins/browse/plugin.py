@@ -28,7 +28,7 @@ from typing import Literal
 from kernel import Plugin, capability, policy
 
 from . import risk, view
-from .page import BLOCK_TEXT, BLOCKS, CONTEXT, CSS_REF, CSS_TEXT
+from .page import BLOCK_TEXT, BLOCKS, CENTER, CONTEXT, CSS_REF, CSS_TEXT
 
 REF = re.compile(r"^(?:aria-ref=)?(e\d+)$")
 MOST_JUDGED = 500       # judgments kept, so the same action on the same page is scored once
@@ -250,6 +250,23 @@ class Browse(Plugin):
         self._judge(sdk, tab, risk.click(el, sdk.browser.url(tab)), el)
         sdk.browser.mouse_click(tab, x, y)
 
+    @capability("browse", label="drag in the browser")
+    def drag(self, sdk, tab, target: str = "", to: str = "", x: float | None = None, y: float | None = None,
+             to_x: float | None = None, to_y: float | None = None) -> None:
+        """Press the mouse on something, move it and let go: a slider, a list to reorder, a map, a puzzle
+        piece. It starts on target (a ref, words or a CSS selector) or at the point x, y, and ends on to or at
+        the point to_x, to_y (CSS pixels from the view's top left, as a screenshot shows them). Judged as a
+        click on what it picks up, with where it lets go."""
+        start = self._spot(sdk, tab, target, x, y, "start")
+        end = self._spot(sdk, tab, to, to_x, to_y, "end")
+        el = self._element(sdk, tab, start)
+        try:
+            dropped = self._element(sdk, tab, end)
+        except sdk.Failed:                             # let go outside the page in view
+            dropped = {}
+        self._judge(sdk, tab, risk.drag(el, dropped), el)
+        sdk.browser.mouse_drag(tab, start[0], start[1], end[0], end[1])
+
     @capability("browse", label="type in the browser")
     def type(self, sdk, tab, target: str, text: str, submit: bool = False) -> None:
         """Type text into a field (a ref, or what it is in words), replacing what is in it, and press Enter
@@ -389,12 +406,13 @@ class Browse(Plugin):
 
     @capability("browse", kind="tool", label="use the web browser")
     def browser(self, sdk, action: Literal["navigate", "navigate_back", "navigate_forward", "reload", "snapshot",
-                                           "click", "type", "press_key", "hover", "select_option", "scroll",
+                                           "click", "drag", "type", "press_key", "hover", "select_option", "scroll",
                                            "file_upload", "enter_secret", "wait_for", "read", "evaluate",
                                            "take_screenshot", "tabs", "close"], tab: str = "main", url: str = "", target: str = "", text: str = "",
                 submit: bool = False, key: str = "", value: str = "", path: str = "", expression: str = "",
-                x: float | None = None, y: float | None = None, down: float = 700, what: str = "password",
-                gone: str = "", seconds: float = 10.0):
+                x: float | None = None, y: float | None = None, to: str = "", to_x: float | None = None,
+                to_y: float | None = None, down: float = 700, what: str = "password", gone: str = "",
+                seconds: float = 10.0):
         """Use the web browser, one action a call. It answers with the page after the action, one element a
         line by its ref. What could send something (a click, Enter, an upload) is judged first and the person
         is asked when it matters, so never ask them yourself: a note after the result says if they allowed
@@ -408,15 +426,19 @@ class Browse(Plugin):
             tab: The tab's name. It stays open across calls and turns until close, and scripts reach it by name.
             url: For navigate, the address. For wait_for, part of the address to wait for.
             target: The element, a ref ("e12"), what it is in words ("the Sign in button") or a CSS selector
-                ("css:#login"). For read, words also find a heading's section, a list or a table.
+                ("css:#login"). For read, words also find a heading's section, a list or a table. For drag,
+                what to pick up.
             text: For type, the text. For wait_for, text to wait for.
             submit: For type, press Enter after it, which sends it.
             key: For press_key: Enter, Tab, Escape, Space, an arrow, PageDown and so on, or one character.
             value: For select_option, the option's value or text.
             path: For file_upload, the file's full path.
             expression: For evaluate, JavaScript. For wait_for, a function to wait to return something true.
-            x: For click with no target, pixels from the left of the view.
-            y: For click with no target, pixels from the top of the view.
+            x: For click or drag with no target, pixels from the left of the view.
+            y: For click or drag with no target, pixels from the top of the view.
+            to: For drag, the element to let go on, as target is given.
+            to_x: For drag with no to, where to let go: pixels from the left of the view.
+            to_y: For drag with no to, pixels from the top of the view.
             down: For scroll, pixels down. Negative goes up.
             what: For enter_secret: password, card number, one-time code.
             gone: For wait_for, text to wait to disappear.
@@ -448,6 +470,7 @@ class Browse(Plugin):
              "navigate_forward": lambda: self.forward(sdk, page),
              "reload": lambda: self.reload(sdk, page),
              "click": lambda: self.click(sdk, page, target),
+             "drag": lambda: self.drag(sdk, page, target, to, x, y, to_x, to_y),
              "type": lambda: self.type(sdk, page, target, text, submit),
              "press_key": lambda: self.press(sdk, page, key, target),
              "hover": lambda: self.hover(sdk, page, target),
@@ -516,6 +539,18 @@ class Browse(Plugin):
             raise sdk.Failed(f"{given!r} is not something to click or type into. read() takes any element; "
                              "for a canvas or a game, click_at", "invalid_argument")
         return got["ref"]
+
+    def _spot(self, sdk, tab, target, x, y, which) -> list:
+        """A point of the view, [x, y]: an element's centre, scrolled into view, or the point given."""
+        if str(target or "").strip():
+            ref = self._ref(sdk, tab, target)
+            got = sdk.browser.evaluate(tab, CENTER, ref)
+            if got.get("error"):
+                raise sdk.Failed(f"{target!r} is {got['error']} now. Look at the page again", "not_found")
+            return [got["x"], got["y"]]
+        if x is None or y is None:
+            raise sdk.Failed(f"a drag needs where to {which}: an element, or a point (x and y)", "invalid_argument")
+        return [float(x), float(y)]
 
     def _element(self, sdk, tab, ref) -> dict:
         """What the element is (page.py's CONTEXT): the one at a point for [x, y], the focused one for ""."""

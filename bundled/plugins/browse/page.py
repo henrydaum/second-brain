@@ -48,6 +48,17 @@ CONTEXT = r"""
 }
 """
 
+# Where an element is, scrolled into view: the centre of it, {x, y}, for a drag to start or end on.
+CENTER = r"""
+(ref) => {
+  const el = document.querySelector(`[data-sb-ref="${ref}"]`);
+  if (!el) return {error: 'gone'};
+  el.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
+  const r = el.getBoundingClientRect();
+  return r.width < 1 || r.height < 1 ? {error: 'hidden'} : {x: r.left + r.width / 2, y: r.top + r.height / 2};
+}
+"""
+
 # The ref (the browser's data-sb-ref) of the element a CSS selector names: {ref}, {ref: ""} when it is not
 # one the snapshot lists (not something to click or type into), {error} when nothing matches or the selector
 # is not one.

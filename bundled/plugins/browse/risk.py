@@ -90,6 +90,14 @@ def click(el, address):
     return {"action": f"click {named(el)}", "questions": sending(el)}
 
 
+def drag(el, to):
+    """A drag is judged as a click on what it picks up, with where it lets go in the words: a slider moved
+    changes nothing by itself, but a card dropped on "Delete" may."""
+    if el.get("role") in QUIET_ROLES:
+        return None
+    return {"action": f"drag {named(el)} onto {named(to)}" if to else f"drag {named(el)}", "questions": sending(el)}
+
+
 def press(el, key):
     """Enter in a field or on a button sends what it belongs to, and Space presses a button; either, in a frame
     the focus is inside, may do either. Any other key (an arrow, Tab, Escape) changes nothing by itself."""

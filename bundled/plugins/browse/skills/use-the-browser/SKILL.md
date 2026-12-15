@@ -21,7 +21,9 @@ sdk.browse.read(tab)                          # the page's text, or a part: read
 ```
 
 Also: `find(tab, description)` returns the ref of what a description names, `click_at(tab, x, y)`
-clicks a point (a canvas, a game), `select(tab, target, value)` picks from a drop-down,
+clicks a point (a canvas, a game), `drag(tab, "the slider handle", to="the right end")` or
+`drag(tab, x=120, y=300, to_x=420, to_y=300)` presses, moves and lets go (a slider, a list to reorder, a
+puzzle piece; points as a screenshot shows them), `select(tab, target, value)` picks from a drop-down,
 `press(tab, "Enter", target="")` presses a key (where the focus is when no target; one character, "r",
 for a page's shortcut or a game), `hover`, `scroll(tab, down=700)`, `resize(tab, 390, 844, mobile=True)` to see pages as a phone does
 (`resize(tab, 0, 0)` for the usual size), `back`, `forward`, `reload`, `url`, `title`,

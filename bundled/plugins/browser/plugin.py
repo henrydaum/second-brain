@@ -5,7 +5,7 @@ with its own profile in the plugin's storage, and drives it over the DevTools pr
 sdk.net.websocket. The low_memory setting starts it in about half the memory, for a capped container. One thread of the plugin (the pump) reads everything the browser says.
 
 The SDK follows Playwright's Page: new_page, goto, go_back, go_forward, reload, click, hover, fill,
-press, select_option, set_input_files, mouse_wheel, mouse_click, set_viewport_size, evaluate, inner_text, title, url,
+press, select_option, set_input_files, mouse_wheel, mouse_click, mouse_drag, set_viewport_size, evaluate, inner_text, title, url,
 screenshot, close, each with the tab first. A tab
 from new_page closes when the last handle to it is let go; page(name) opens a named one instead,
 which any script reaches by its name and which stays open until close(), and pages() lists them. A selector
@@ -15,7 +15,7 @@ event, and an action returns at once: waiting for what it leads to is the caller
 
 This is the bottom layer. Scripts and the agent use sdk.browse (the browse plugin), which judges an
 action before it happens and asks the person when it matters. The acting methods here (click, fill,
-press Enter or Space, evaluate, mouse_click, set_input_files) are free only to browse and to the
+press Enter or Space, evaluate, mouse_click, mouse_drag, set_input_files) are free only to browse and to the
 person: anyone else calling them directly is asked by their policies, since nothing judges them. Going to a new site by an address (goto) asks the
 person, once per site and tab, as reaching a site with sdk.net.http does. What a page sends is not
 judged (KI-177). Its visits to this computer carry a cookie
@@ -30,6 +30,7 @@ used the tab, and a hand-over is a question in the chat.
 import base64
 import hashlib
 import json
+import math
 import re
 import time
 import urllib.parse
@@ -298,6 +299,24 @@ class Browser(Plugin):
         page.mouse.click), for what has no ref: a canvas, a map, a game."""
         with tab.lock:
             self._mouse(sdk, tab, float(x), float(y))
+
+    @capability("browser", label="drag in the browser")
+    def mouse_drag(self, sdk, tab, x: float, y: float, to_x: float, to_y: float) -> None:
+        """Press the mouse at one point of the page in view, move it to another in small steps, and let go
+        there (Playwright's mouse.down, move and up), for a slider, a list to reorder, a map or a puzzle.
+        Points are CSS pixels from the view's top left."""
+        x, y, to_x, to_y = float(x), float(y), float(to_x), float(to_y)
+        steps = max(5, min(25, int(math.hypot(to_x - x, to_y - y) / 15)))
+        held = {"button": "left", "buttons": 1}
+        with tab.lock:
+            self._cmd(sdk, "Input.dispatchMouseEvent", tab.session, type="mouseMoved", x=x, y=y)
+            self._cmd(sdk, "Input.dispatchMouseEvent", tab.session, type="mousePressed", x=x, y=y, clickCount=1, **held)
+            for i in range(1, steps + 1):                # a page follows a drag only as the mouse moves
+                time.sleep(0.015)
+                self._cmd(sdk, "Input.dispatchMouseEvent", tab.session, type="mouseMoved",
+                          x=x + (to_x - x) * i / steps, y=y + (to_y - y) * i / steps, **held)
+            self._cmd(sdk, "Input.dispatchMouseEvent", tab.session, type="mouseReleased", x=to_x, y=to_y,
+                      clickCount=1, button="left", buttons=0)
 
     @capability("browser", label="type in the browser")
     def fill(self, sdk, tab, selector: str, value: str) -> None:
@@ -715,6 +734,12 @@ class Browser(Plugin):
         args = request["args"]
         return _unjudged(sdk, request, "click", f"click at {args.get('x')}, {args.get('y')}")
 
+    @policy("browser.mouse_drag")
+    def mouse_drag_policy(self, sdk, request):
+        args = request["args"]
+        return _unjudged(sdk, request, "drag", f"drag from {args.get('x')}, {args.get('y')} to "
+                         f"{args.get('to_x')}, {args.get('to_y')}")
+
     @policy("browser.fill")
     def fill_policy(self, sdk, request):
         args = request["args"]
@@ -749,7 +774,7 @@ class Browser(Plugin):
         return sdk.ask(f"Let the browser go to {site}", f"{str(args.get('url') or site)[:300]} (a site covers its "
                        "subdomains, and the page's own links are always followed)", grant=[site] if site else None)
 
-    @capability("browser", kind="auto_policy", covers=["browser.visit", "browser.click", "browser.mouse_click",
+    @capability("browser", kind="auto_policy", covers=["browser.visit", "browser.click", "browser.mouse_click", "browser.mouse_drag",
                                                         "browser.fill", "browser.press", "browser.set_input_files",
                                                         "browser.evaluate"])
     def judge(self, sdk, question: dict, caution: str, situation: dict) -> dict:
