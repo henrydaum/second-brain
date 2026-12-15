@@ -10,6 +10,15 @@
 //                                item by item as it makes them. Leaving the loop early (break, return) stops it. It
 //                                ends with an Error as a call fails; code "interrupted" if this device lost touch
 //                                and items were lost: open it again (and read again what the page shows)
+//   const s = sb.socket(name, args, receiver)   a live connection both ways with this page's plugin: what the method
+//                                name (kind="page", one that yields; it is also given socket=, an id of this
+//                                connection) yields comes to s.on("message", fn) as it is made, bytes as an ArrayBuffer
+//                                and anything else as JSON. s.send(value) sends JSON (or an ArrayBuffer, as bytes) to
+//                                the method receiver (kind="page", one that does not yield), called with args,
+//                                socket= and message=, one message at a time and in order. What is sent before
+//                                s.on("open") waits for it. s.on("close", fn) once it ends, fn({error, code}) if it
+//                                failed; s.close() ends it (not told back). Each message is sent at once: for
+//                                pictures, have the page say what it has drawn, and send no more ahead of it
 //   sb.go(search, {replace})     this page's own address: the query string after its path ("?c=5"; "" for none), so a
 //                                reload, back and forward, and a copied link come back to what it shows. A new entry
 //                                in the history, or replace: true for none. The page is not reloaded; sb.ready().url
@@ -71,6 +80,8 @@
   var reported = 0;
   var flows = {};                     // a stream's name -> {items, waiter, done, error}
   var streamed = 0;
+  var sockets = {};                   // a socket's name -> {s, fire, end}
+  var socketed = 0;
 
   // Light or dark, as the person chose on Home: <html data-scheme>, which the kit's tokens follow ("system" sets
   // none). Given with this script, then told whenever it changes (below).
@@ -138,6 +149,79 @@
     return iterator;
   }
 
+  function socket(name, args, receiver) {
+    var id = "w" + (++socketed);
+    var fns = { open: [], message: [], close: [] };
+    var s = {
+      open: false,
+      closed: false,
+      on: function (kind, fn) {
+        if (fns[kind]) fns[kind].push(fn);
+        return s;
+      },
+      send: function (value) {
+        if (s.closed) return false;
+        tell("sb/socket-send", { socket: id, data: value instanceof ArrayBuffer ? value : JSON.stringify(value === undefined ? null : value) });
+        return true;
+      },
+      close: function () {
+        if (s.closed) return;
+        s.closed = true;
+        s.open = false;
+        delete sockets[id];
+        tell("sb/socket-close", { socket: id });
+      },
+    };
+    function fire(kind, value) {
+      fns[kind].slice().forEach(function (fn) {
+        try {
+          fn(value);
+        } catch (error) {
+          setTimeout(function () { throw error; });     // the page's own error: reported as one
+        }
+      });
+    }
+    sockets[id] = { s: s, fire: fire, end: null };
+    request("sb/socket", { name: String(name), arguments: args || {}, receiver: String(receiver || ""), socket: id })
+      .catch(function (error) { finish(id, { error: error.message, code: error.code }); });
+    return s;
+  }
+
+  function finish(id, why) {
+    var w = sockets[id];
+    if (!w) return;
+    delete sockets[id];
+    w.s.closed = true;
+    w.s.open = false;
+    w.fire("close", why);
+  }
+
+  function heardSocket(method, params) {
+    var w = sockets[params.socket];
+    if (!w) return;
+    if (method === "sb/socket-open") {
+      w.s.open = true;
+      return w.fire("open", {});
+    }
+    if (method === "sb/socket-closed") {
+      var end = w.end || {};
+      return finish(params.socket, end.error ? { error: end.error, code: end.code || "error" } : {});
+    }
+    var data = params.data;
+    if (typeof data === "string") {
+      try {
+        data = JSON.parse(data);
+      } catch (e) {
+        return;
+      }
+      if (data && typeof data === "object" && !Array.isArray(data) && Object.prototype.hasOwnProperty.call(data, "sb/end")) {
+        w.end = data["sb/end"] || {};               // why it ended, before it closes
+        return;
+      }
+    }
+    w.fire("message", data);
+  }
+
   function tell(method, params) {
     parent.postMessage({ jsonrpc: "2.0", method: method, params: params }, "*");
   }
@@ -166,6 +250,7 @@
       wake(flow);
       return;
     }
+    if (typeof msg.method === "string" && msg.method.indexOf("sb/socket-") === 0 && msg.params) return heardSocket(msg.method, msg.params);
     if (msg.method === "sb/event" && msg.params && msg.params.type === "scheme") setScheme(msg.params.scheme);
     if (msg.method === "sb/event" && msg.params && listeners[msg.params.type]) {
       listeners[msg.params.type].slice().forEach(function (fn) {
@@ -272,6 +357,7 @@
     ready: function () { return ready; },
     call: function (name, args) { return request("tools/call", { name: String(name), arguments: args || {} }); },
     stream: stream,
+    socket: socket,
     go: function (search, options) {
       return request("sb/go", { search: search == null ? "" : String(search), replace: Boolean(options && options.replace) });
     },

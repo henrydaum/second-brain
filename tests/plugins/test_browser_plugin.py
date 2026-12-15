@@ -150,10 +150,11 @@ def test_only_the_person_uses_a_tab_unjudged_and_a_sign_in_tab_is_private(tmp_pa
         call(user, "goto", tab, base)
         call(user, "snapshot", tab)
         key = from_page(page, "view", tab="work")["key"]
-        assert from_page(page, "input", key=key, events=[{"t": "text", "text": "x"}])["editable"] is False
+        typed = {"t": "input", "events": [{"t": "text", "text": "x"}]}
+        from_page(page, "watch_said", key=key, socket="a view", message=typed)
         assert any("own hands" in n for n in call(user, "snapshot", tab)["notes"])    # the agent is told, once
         with pytest.raises(Exception, match="own hands"):     # the agent's browser does not pose as them
-            from_page(agents_browser, "input", key=key, events=[])
+            from_page(agents_browser, "watch_said", key=key, socket="a view", message=typed)
 
         asked.clear()
         call(Chain("user", links=("http", "mcp")), "sign_in", base + "more", "sign in to notes")   # a Sign in button

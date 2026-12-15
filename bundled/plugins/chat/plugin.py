@@ -496,23 +496,20 @@ class Chat(Plugin):
             stream.close()
 
     @capability("chat", kind="page")
-    def tab_follow(self, sdk, key: str):
-        """{url} now and whenever the tab goes elsewhere, ending when it closes (browser.follow)."""
-        stream = sdk.browser.follow(key)
+    def tab_watch(self, sdk, key: str, socket: str):
+        """The tab, live and small, through sb.socket: a view of its own, a few pictures a second, enough to see what
+        the agent is doing, and where it is (browser.watch)."""
+        stream = sdk.browser.watch(key, socket, TAB_FPS)
         try:
             yield from stream
         finally:
             stream.close()
 
     @capability("chat", kind="page")
-    def tab_picture(self, sdk, key: str, n: int = 0):
-        """The tab as a live picture for sb.url, a few times a second: enough to see what the agent is doing
-        (browser.picture)."""
-        stream = sdk.browser.picture(key, TAB_FPS, n)
-        try:
-            yield from stream
-        finally:
-            stream.close()
+    def tab_watch_said(self, sdk, key: str, socket: str, message) -> None:
+        """What the card says of its view: its size, and what it drew (browser.watch_said). Never the person's hands:
+        the card only shows the tab."""
+        sdk.browser.watch_said(key, socket, message, TAB_FPS)
 
     # --- tasks and schedules (the subagents and timekeeper plugins) -----------------------------------
 

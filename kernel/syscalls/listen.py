@@ -4,12 +4,17 @@ sdk.net.listen(port, "handle") binds 127.0.0.1:port in the kernel; a plugin
 never holds a socket. Each request is one more call into the plugin's box,
 self.handle(sdk, request) -> {"status", "headers", "body"} or {"stream": True}
 (left open: push(id, chunk)..., close(id), how server-sent events are served).
+A WebSocket asked for (request["websocket"]) and answered {"status": 101} stays
+open: each message comes to the same method as {id, message}, in order, and
+{id, closed: True} last; send(id, message) writes to it (websocket.py).
 A bundled or installed plugin's request is the person's own work, "user → name";
 a workspace plugin's is "plugin → name". The threads are the kernel's; a
 listener ends with its plugin (Net._drop). docs/SDK.md, "Listening".
 """
 from __future__ import annotations
 
+import base64
+import hashlib
 import logging
 import secrets
 import socket
@@ -20,6 +25,7 @@ from kernel.handles import call_limit
 from kernel.sandbox import OWN
 from kernel.sdk import Failed
 from kernel.security import Chain
+from kernel.syscalls.websocket import ACCEPT, _messages
 
 logger = logging.getLogger("kernel.listen")
 
@@ -72,7 +78,7 @@ class _Reply:
                         h.send_header(key, text)
                 if not stream:                            # (an open reply ends when its connection does)
                     h.send_header("Content-Length", str(len(data)))
-                h.send_header("Connection", "close")          # one request per connection: none sits idle, to be cut at a stop
+                h.send_header("Connection", "Upgrade" if status == 101 else "close")   # one request per connection: none sits idle
                 h.end_headers()
                 if h.command != "HEAD":
                     h.wfile.write(data + b"".join(self.held) if stream else data)
@@ -112,21 +118,61 @@ class _Handler(BaseHTTPRequestHandler):
             return self._refuse(503, "too many requests at once, or no longer listening; try again")
         request = {"id": id, "method": self.command, "path": path, "query": query,
                    "headers": {k.lower(): v for k, v in self.headers.items()}, "body": body}
+        key = self.headers.get("Sec-WebSocket-Key") or ""
+        if self.command == "GET" and (self.headers.get("Upgrade") or "").lower() == "websocket" and key:
+            request["websocket"] = True
         try:
-            try:        # the box adds its own name; a workspace plugin's listener is its own work, as a timer's tick
-                root = "user" if server.box.tree in ("bundled", "installed") else "plugin"
-                value = server.box.call(OWN + server.method, [], {"request": request}, Chain(root),
-                                        timeout=call_limit(server.box))
-            except Exception as e:  # noqa: BLE001 — a handler that fails is an answer to the client, and a line in the log
-                logger.warning("%s: %s %s failed: %s", server.box.name, self.command, path, e)
-                code = getattr(e, "code", "")
-                value = {"status": 504 if code == "timeout" else 503 if code in ("busy", "box_exited") else 500,
-                         "headers": {"Content-Type": "text/plain; charset=utf-8"}, "body": f"the plugin did not answer: {e}"}
+            value = self._call(request)
+            if isinstance(value, dict) and value.get("status") == 101:
+                if request.get("websocket"):
+                    return self._socket(id, reply, key, value)
+                value = {"status": 500, "body": "the plugin answered 101 to a request that is not a WebSocket's"}
             if reply.answer(value):
                 reply.done.wait()                 # until close(id), the client leaving, or the plugin going
         finally:
             with server.lock:
                 server.replies.pop(id, None)
+
+    def _call(self, request: dict):
+        """The plugin's handler, called with a request (or a WebSocket's message); its answer."""
+        server = self.server
+        try:        # the box adds its own name; a workspace plugin's listener is its own work, as a timer's tick
+            root = "user" if server.box.tree in ("bundled", "installed") else "plugin"
+            return server.box.call(OWN + server.method, [], {"request": request}, Chain(root), timeout=call_limit(server.box))
+        except Exception as e:  # noqa: BLE001 — a handler that fails is an answer to the client, and a line in the log
+            logger.warning("%s: %s %s failed: %s", server.box.name, self.command,
+                           self.path.partition("?")[0] + ("" if "path" in request else " (a WebSocket's message)"), e)
+            code = getattr(e, "code", "")
+            return {"status": 504 if code == "timeout" else 503 if code in ("busy", "box_exited") else 500,
+                    "headers": {"Content-Type": "text/plain; charset=utf-8"}, "body": f"the plugin did not answer: {e}"}
+
+    def _socket(self, id: str, reply: _Reply, key: str, value: dict) -> None:
+        """A WebSocket the handler took: the handshake, then each message to the handler on this thread, in order,
+        and {id, closed} last, unless the plugin is stopping. Once open, a read waits as long as it takes: whether the
+        client is still there is the plugin's to ask, by its own messages, and net.close(id) ends it. push(id) does not
+        reach it: unframed bytes would break it."""
+        accept = base64.b64encode(hashlib.sha1((key + ACCEPT).encode()).digest()).decode()
+        headers = {k: v for k, v in (value.get("headers") or {}).items() if k.lower() not in ("upgrade", "sec-websocket-accept")}
+        reply.held = []
+        if not reply.answer({"status": 101, "headers": {**headers, "Upgrade": "websocket", "Sec-WebSocket-Accept": accept},
+                             "stream": True}):
+            return                                # the head was refused: answered 500 instead
+        reply.done.set()                          # (still counted in MAX_OPEN, and cut by a stop, until it ends)
+        entry = self.server.sockets.serve(self.server.box, id, self.connection)
+        try:
+            if self.server.closed:                # the plugin stopped while it answered: nothing else would end this
+                return
+            self.connection.settimeout(None)
+            for message in _messages(self.rfile, entry):
+                if isinstance(message, dict):     # the client's close
+                    break
+                self._call({"id": id, "message": message})
+        except Failed:
+            pass                                  # it dropped, or broke the protocol: either way it is over
+        finally:
+            self.server.sockets.end(entry)
+            if not self.server.closed:            # a plugin that is stopping is not called into
+                self._call({"id": id, "closed": True})
 
     do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = do_HEAD = _serve
 
@@ -135,9 +181,9 @@ class Listener(ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 128                      # a browser opens several connections at once; the default of 5 resets them
 
-    def __init__(self, port: int, box, method: str) -> None:
+    def __init__(self, port: int, box, method: str, sockets) -> None:
         super().__init__(("127.0.0.1", port), _Handler)     # this computer only, and not for a plugin to choose
-        self.box, self.method, self.lock, self.closed = box, method, threading.Lock(), False
+        self.box, self.method, self.lock, self.closed, self.sockets = box, method, threading.Lock(), False, sockets
         self.replies: dict[str, _Reply] = {}
         threading.Thread(target=self.serve_forever, args=(0.1,), name=f"listen-{box.name}", daemon=True).start()
 
@@ -162,8 +208,9 @@ class Listener(ThreadingHTTPServer):
 class Listeners:
     """Every listener, by port; each belongs to the plugin that asked for it."""
 
-    def __init__(self) -> None:
+    def __init__(self, sockets) -> None:
         self._by_port: dict[int, Listener] = {}
+        self._sockets = sockets
         self._lock = threading.Lock()
 
     def listen(self, caller, port: int, method: str) -> int:
@@ -176,7 +223,7 @@ class Listeners:
             if sum(1 for s in self._by_port.values() if s.box is box) >= MAX_LISTENERS:
                 raise Failed(f"'{caller.name}' already listens on {MAX_LISTENERS} ports", "too_many")
             try:
-                server = Listener(port, box, method)
+                server = Listener(port, box, method, self._sockets)
             except OSError as e:
                 raise Failed(f"cannot listen on port {port}: {e.strerror or e}", "unavailable", True) from None
             self._by_port[server.server_address[1]] = server

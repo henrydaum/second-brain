@@ -195,6 +195,7 @@ The shell puts `sb.js` first in every page, so `window.sb` exists before the pag
 | `await sb.url(name, args)` | an address for the bytes a page member of this page's own plugin returns, for `<img>`, `<video>`, `<audio>`, an `<iframe>` or a download link. The member is called when the browser reads the address, so it reads with its plugin's own rights; http only passes the bytes on. It returns bytes, text, or `{data: bytes, type: "image/png", size}` (with no `type`, one is guessed from an argument `name` or `path`). One that also takes `offset` and `length` is asked for a window at a time (4 MiB at most), as a player seeks or a big file arrives; one that doesn't is read whole and the range cut from it. One that yields is a reply left open: its first item is `{type}` (`"multipart/x-mixed-replace; boundary=frame"` for a live picture in an `<img>`), and each later item, bytes, is written as it comes. A write waits while the reader is slow, so a member that yields its newest picture each time never runs ahead of the network. It is never cached and takes no range. The same name and args give the same address, which lasts an hour since it was last read (256 kept). An HTML or SVG answer is served sandboxed. |
 | `sb.on("seen", fn)` | `fn({seen})` when the page goes out of sight (the person went to another page, or closed its popup: it stays loaded) and when it comes back. A page that streams or plays something pauses while unseen. |
 | `for await (const item of sb.stream(name, args))` | a member that yields, item by item. Leaving the loop (`break`, `return`, a throw) stops it, and the generator's `finally` runs. It ends with an `Error` as a call fails. Code `"interrupted"` means the device was away while the stream went on past what the server keeps (its last 1,000 items), or ended without it: open it again. |
+| `const s = sb.socket(name, args, receiver)` | a live connection both ways with this page's plugin (§9a), for what goes fast and both ways at once (a live picture and the clicks on it). What the member `name` yields (it is also given `socket=`, an id of this connection) comes to `s.on("message", fn)` as it is made: bytes as an `ArrayBuffer`, anything else as JSON. `s.send(value)` sends JSON, or an `ArrayBuffer` as bytes, to the member `receiver` (one that does not yield), called with the args, `socket=` and `message=`, one message at a time and in order. What is sent before `s.on("open")` waits for it. `s.on("close", fn)` once it ends, with `{error, code}` if it failed. `s.close()` ends it, and is not told back. Nothing paces it: a page that shows pictures says which it has drawn, and the member sends no more ahead of that. |
 | `sb.on(type, fn)` | `"changed"`: `fn({reason})` when what the page shows may have changed. The reason is `"used"`, `"resync"` after the shell lost touch, or `"shown"` when a page or popup kept loaded while hidden is seen again and something changed meanwhile. `"address"`: `fn({search})` when back, forward or a link changes this page's address. `"scheme"`: `fn({scheme, theme})` when the person picks light, dark or the system's on Home (the kit's colours follow by themselves). It returns a function that stops listening. |
 | `sb.go(search, {replace})` | this page's own address: the query string after its path (`"?c=5"`; `""` for none). It adds a history entry, or replaces the current one, without reloading. A page that listens for `"address"` is told about back and forward. A page that doesn't is reloaded at the new address. In a popup it is only remembered. An address cannot carry a token. |
 | `sb.crumbs([label \| {label, search}])` | this page's own levels in the bar, after its title: Home > page > these. The last is where the person is. One with a `search` (`"?c=5"`) is a link to this page at that address, as `sb.go` would go. `sb.crumbs([])` for none; at most 8. They are forgotten when the page is loaded again. |
@@ -343,6 +344,23 @@ A page member that yields becomes a kernel `Stream`. The http plugin reads it an
 
 **In the shell,** a frame may read 8 streams at once. Closing or replacing the frame closes its streams.
 
+## 9a. Pages' sockets
+
+A stream goes one way, over the one event connection every page shares, and keeps its items to send again after a reconnect. That is wrong for a live picture: frames must not queue behind each other or behind other pages' events, an old one is worth nothing, and the clicks on it should go back at once and in order. A socket is a WebSocket of its own for each page that opens one (`sb.socket`), passed through the shell, since a frame has no network.
+
+**Opening.**
+- `POST /api/sockets {plugin, method, args, receiver}` checks that `method` yields and `receiver` (if given) does not, both kind="page" members of the page's own plugin, and answers `{ticket}`, good for 30 s.
+- The shell opens a WebSocket to `/api/sockets/<ticket>` on its own origin, with the token as `?token=`: the same Origin, Host and token checks as every `/api` request. A ticket opens one socket. At most 10 are open at once (503 `busy`).
+- The shell's first message is `"open"`. It starts the member, read on one of http's own threads (`_socket_pump`): the kernel can send on the socket only once the handshake is written, which the first message proves.
+
+**Messages.** Each item the member yields is one message: bytes as binary, anything else as JSON text. A write waits while the device is slow to take it. Each message from the page is one call of the receiver, on the kernel's thread for that connection, so they come one at a time and in order: JSON text is parsed, binary comes as bytes. A message from the agent's browser carries its mark (`agent_browser`), as its requests do.
+
+**The end.** When the member ends or fails, `{"sb/end": {}}` or `{"sb/end": {error, code}}` goes last, then the socket closes. When the page closes it, or the device drops, the member is closed (its `finally` runs). Nothing is sent again after a reconnect: the page opens a new socket, and the member starts afresh.
+
+**In the shell** (`sockets.js`), a frame may have 4 sockets open. Closing or replacing the frame closes them. Binary is handed to the frame as a transferred `ArrayBuffer`, not copied.
+
+**The browser page, as an example.** Each view of a tab (the browser page, a popup, a chat card) is one socket to `browser.watch`, and the browser films the tab for that view alone, on a DevTools session of its own, at the view's own screen pixels. The view says `hello` with its size and density, and `drawn` after each picture it draws: a picture goes only once the one before is drawn, so a slow phone gets fewer and a fast computer all of them, and neither slows the other (measured 2026-12-15: a view with its processor slowed 30 times got 11 pictures a second while another beside it got 25). Each picture comes after its head, the tab's CSS size it shows, so a click is read against the picture it was made on. A press on a picture of a size the tab no longer has is dropped, and the view says "The page changed size. Try again". The tab has one layout: the view in use (pointed at, touched) sets it (`fit`). A view whose socket drops or goes silent for 6 s says "Reconnecting since" the time, and opens a new one, waiting 1, 2, 4, 8, then 10 s. Only the person, on a page of http's, uses the tab (`input` and `fit`, a `@policy`): a chat card only watches.
+
 ## 10. Dialogs, notices and the bridge
 
 **Dialogs.**
@@ -414,13 +432,15 @@ A page member that yields becomes a kernel `Stream`. The http plugin reads it an
 | "used" collected for | 0.2 s | `USED_GAP`, plugin.py |
 | call ids kept; for; a repeat waits | 1,000; 10 min; 330 s | `ONCE`, `ONCE_LIFE`, `ONCE_WAIT`, plugin.py |
 | pages' streams open at once | 16 | `MAX_FLOWS`, plugin.py |
+| pages' sockets open at once; a ticket's life | 10; 30 s | `MAX_SOCKETS`, `TICKET_LIFE`, plugin.py |
 | a lost device's grace before its streams close | 30 s | `LOST_GRACE`, plugin.py |
 | a stream's items kept, to send again after a connection changes | 1,000 | `FLOW_RING`, plugin.py |
 | a request body | 4 MiB (413 above) | `MAX_BODY`, kernel/syscalls/listen.py |
 | open requests and streams per listener | 64 (503 above) | `MAX_OPEN`, kernel/syscalls/listen.py |
-| a plugin's threads | 32 | the kernel (pages' streams use 16 of http's) |
+| a plugin's threads | 32 | the kernel (pages' streams use 16 of http's, and sockets 10) |
 | calls one frame may have waiting | 64 | `MAX_PENDING`, frames.js |
 | streams one frame may read | 8 | `MAX_STREAMS`, frames.js |
+| sockets one frame may have open | 4 | `MAX_SOCKETS`, frames.js |
 | pages and popups kept loaded besides the favorites; favorites | 3; 4 | `KEEP`, frames.js; `FAVORITES`, plugin.py |
 | "changed" told to one page | once a second | `CHANGE_GAP`, frames.js |
 | time for a page to start | 10 s | `START_WAIT`, frames.js |

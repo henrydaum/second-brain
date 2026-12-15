@@ -1,7 +1,7 @@
-"""The person's side of a tab: its pictures as a live picture for an <img>, and what they do on the browser page
-turned into the DevTools input events the browser takes. Pure: plugin.py sends what these build.
+"""The person's side of a tab: what they do on the browser page turned into the DevTools input events the browser
+takes, and what the page is told back about the tab (STATE). Pure: plugin.py sends what these build.
 
-What the page sends (pages/index/app.js), a batch at a time, in order:
+What the page sends (pages/index/app.js), in batches (watch_said's {t: "input", events}), in order:
     {t: "move", x, y, b}                 the pointer moved; x and y are fractions of the picture, b the buttons held
     {t: "down" | "up", x, y, button, n, b, m}   a button pressed or let go; n counts the clicks (2 for a double)
     {t: "wheel", x, y, dx, dy}           scrolled, in CSS pixels
@@ -15,8 +15,6 @@ What the page sends (pages/index/app.js), a batch at a time, in order:
 import re
 import urllib.parse
 
-BOUNDARY = b"frame"
-LIVE_TYPE = "multipart/x-mixed-replace; boundary=frame"
 BUTTONS = ("left", "middle", "right")
 
 # The browser on a Mac does a key's editing (delete a character, select all) through the system, which DevTools'
@@ -35,7 +33,7 @@ MAC_COMMANDS = {
     "Meta+KeyZ": "undo", "Shift+Meta+KeyZ": "redo",
 }
 
-# After a batch: what the pointer is over (for the cursor), whether a field has the focus (a phone keeps its keyboard
+# After the person acts, or when the page asks (look): what the pointer is over (for the cursor), whether a field has the focus (a phone keeps its keyboard
 # up only then), and what is selected (for the person's own Ctrl+C). A password field's selection is never read. With
 # fields, where the text fields in view are, as fractions of the view ([left, top, right, bottom]): a phone raises its
 # keyboard only in the tap itself, before any answer could come, so it looks there.
@@ -72,16 +70,6 @@ STATE = """(([x, y, want]) => {
   return {cursor: /^[a-z-]+$/.test(cursor) ? cursor : 'default', selection: selection.slice(0, 100000),
           editable: !!a && (field || a.isContentEditable || a.tagName === 'IFRAME'), ...(want ? {fields} : {})};
 })"""
-
-
-def part(jpeg: bytes) -> bytes:
-    """One picture of a live picture, then the next part's head. A browser shows a part only once the next part's head
-    has come, so sending it at once shows this picture now rather than when the next one comes."""
-    return jpeg + b"\r\n" + opening()
-
-
-def opening() -> bytes:
-    return b"--%s\r\nContent-Type: image/jpeg\r\n\r\n" % BOUNDARY
 
 
 def address(text) -> str | None:

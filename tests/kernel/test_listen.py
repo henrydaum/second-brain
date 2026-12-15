@@ -28,11 +28,27 @@ class Srv(Plugin):
 
     @capability("srv")
     def start(self, sdk, port: int = 0) -> int:
-        self.streams = []
+        self.streams, self.sockets, self.heard = [], [], []
         return sdk.net.listen(port, "_handle")
 
     def _handle(self, sdk, request):
+        if "message" in request:                      # a WebSocket's: echoed, or it is closed from here
+            message = request["message"]
+            self.heard.append(message if isinstance(message, str) else "bytes " + message.hex())
+            if message == "close it":
+                sdk.net.close(request["id"])
+            else:
+                sdk.net.send(request["id"], message)
+            return None
+        if request.get("closed"):
+            self.heard.append("closed")
+            return None
         path = request["path"]
+        if path == "/socket":
+            self.sockets.append(request["id"])
+            return {"status": 101} if request.get("websocket") else {"status": 400, "body": "WebSockets only"}
+        if path == "/not-a-socket":
+            return {"status": 101}
         if path == "/echo":
             seen = {k: request[k] for k in ("method", "path", "query")} | {"body": request["body"].decode(), "type": request["headers"].get("content-type")}
             return {"status": 201, "headers": {"Content-Type": "application/json", "X-From": "srv"}, "body": json.dumps(seen)}
@@ -56,6 +72,14 @@ class Srv(Plugin):
     @capability("srv")
     def say(self, sdk, text: str) -> list:
         return [sdk.net.push(id, f"data: {text}\\n\\n") for id in self.streams]
+
+    @capability("srv")
+    def heard_so_far(self, sdk) -> list:
+        return self.heard
+
+    @capability("srv")
+    def tell_sockets(self, sdk, text: str) -> list:
+        return [sdk.net.send(id, text) for id in self.sockets]
 
     @capability("srv")
     def hang_up(self, sdk) -> list:
@@ -169,3 +193,80 @@ def test_a_listener_ends_with_its_plugin(d):
     while listening(port) and time.monotonic() < end:
         time.sleep(0.05)
     assert not listening(port)
+
+
+def open_socket(port, path="/socket"):
+    s = socket.create_connection(("127.0.0.1", port), timeout=10)
+    s.sendall(f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+              "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n".encode())
+    head = b""
+    while not head.endswith(b"\r\n\r\n"):
+        head += s.recv(1)
+    return s, head.decode()
+
+
+def send_frame(s, op, data):
+    n, mask = len(data), b"\x01\x02\x03\x04"
+    size = bytes([0x80 | n]) if n < 126 else bytes([0xFE]) + n.to_bytes(2, "big") if n < 65536 else bytes([0xFF]) + n.to_bytes(8, "big")
+    s.sendall(bytes([0x80 | op]) + size + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+
+
+def read_frame(s):
+    def exactly(n):
+        data = b""
+        while len(data) < n:
+            got = s.recv(n - len(data))
+            if not got:
+                raise EOFError
+            data += got
+        return data
+    first, second = exactly(2)
+    assert not second & 0x80                                               # a server's frames are never masked
+    n = second & 0x7F
+    if n >= 126:
+        n = int.from_bytes(exactly(2 if n == 126 else 8), "big")
+    return first & 0x0F, exactly(n)
+
+
+def heard(d, *want):
+    end = time.monotonic() + 5
+    while time.monotonic() < end:
+        got = d.dispatch(Chain("user"), "srv.heard_so_far", [], {})
+        if got[-len(want):] == list(want):
+            return got
+        time.sleep(0.02)
+    return got
+
+
+@pytest.mark.parametrize("where", WHERE)
+def test_a_websocket_the_plugin_takes_brings_each_message_to_it_in_order(d, where):
+    _, port = serve(d, where)
+    s, head = open_socket(port)
+    assert head.startswith("HTTP/1.1 101") and "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=" in head
+    for text in ("one", "two", "three"):
+        send_frame(s, 1, text.encode())
+    send_frame(s, 2, bytes(range(200)))
+    send_frame(s, 9, b"ping?")
+    assert [read_frame(s) for _ in range(5)] == [(1, b"one"), (1, b"two"), (1, b"three"), (2, bytes(range(200))),
+                                                 (10, b"ping?")]
+    assert d.dispatch(Chain("user"), "srv.tell_sockets", ["from the plugin"], {}) == [True]
+    assert read_frame(s) == (1, b"from the plugin")
+    assert ask(port, "GET", "/echo")[0] == 201                             # other requests are answered meanwhile
+    send_frame(s, 8, b"\x03\xe8")                                         # the client closes: the plugin hears it last
+    assert read_frame(s)[0] == 8
+    assert heard(d, "closed")[-5:] == ["one", "two", "three", "bytes " + bytes(range(200)).hex(), "closed"]
+    assert d.dispatch(Chain("user"), "srv.tell_sockets", ["anyone?"], {}) == [False]
+
+
+def test_a_websocket_ends_from_the_plugin_and_with_it_and_only_one_asked_for_opens(d):
+    box, port = serve(d)
+    s, head = open_socket(port)
+    send_frame(s, 1, b"close it")
+    assert read_frame(s)[0] == 8 and s.recv(10) == b""                     # closed from the plugin's side
+    assert heard(d, "closed")[-2:] == ["close it", "closed"]
+    assert ask(port, "GET", "/not-a-socket")[0] == 500                     # a 101 to a plain request is not sent
+    assert ask(port, "GET", "/socket")[0] == 400                           # the handler tells a WebSocket's request
+    s, head = open_socket(port)
+    box.stop()
+    with pytest.raises((EOFError, OSError)):                               # a socket ends with its plugin
+        read_frame(s)

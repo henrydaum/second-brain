@@ -21,10 +21,13 @@ person, once per site and tab, as reaching a site with sdk.net.http does. What a
 judged (KI-177). Its visits to this computer carry a cookie
 (AGENT_COOKIE) by which Second Brain's own front end knows an agent's browser from the person.
 
-The person sees and uses the same tabs on the browser page (pages/index, at /browser?tab=<name>): a live picture
-(screencast, filmed only while someone watches) and their own clicks and keys (input, live.py), never judged, at the
-same time as the agent. There is no taking over and giving back: the agent is told at its next look that the person
-used the tab, and a hand-over is a question in the chat.
+The person sees and uses the same tabs on the browser page (pages/index, at /browser?tab=<name>), at the same time
+as the agent, and the chat shows one in a small card. Each of those is a view (watch, through http's sb.socket): a
+DevTools session of its own on the tab, filming it for that view alone, at that screen's own pixels and as fast as
+that view draws what it is sent, so a slow phone never slows a computer and a closed view takes its filming with it.
+The view in use sets the tab's size; the others show it scaled. Their clicks and keys (watch_said, live.py) are the
+person's own hands, never judged. There is no taking over and giving back: the agent is told at its next look that
+the person used the tab, and a hand-over is a question in the chat.
 """
 
 import base64
@@ -66,6 +69,10 @@ FLAGS = ["--headless=new", "--no-first-run", "--no-default-browser-check",
          "--disable-background-timer-throttling",
          "--disable-features=WebUIOmniboxPopup"]  # each tab's window would hold an address bar's popup: 20 MB each
 MIDDLE = (640, 450)                       # of the window above
+# Every tab is drawn at 2 device pixels a CSS pixel, so a view's pictures are sharp on a dense screen (Retina, a phone)
+# and a plain one gets them made smaller. The tab's own devicePixelRatio is set apart, from the view in use (_fit): only
+# this flag makes the pictures themselves sharper (measured 2026-12-15, Chrome on Windows: 75 MB more for a busy page).
+SHARP = ["--force-device-scale-factor=2"]
 # The low_memory setting's flags. Measured on Windows 11 with Chrome, 2026-12-11 (private memory, 10 s after the
 # load): a blank page 350 MB to 195, a Wikipedia article 490 to 325, BBC News 1,270 MB in 39 processes to 475 in 10.
 # Most comes from one renderer for every site (no site isolation) and no GPU process.
@@ -80,9 +87,11 @@ MOST_NOTES = 20         # what happened on a tab, kept until the next snapshot
 BACK_PAGE = ("<!doctype html><title>Signed in</title><body style=\"font:16px system-ui;margin:2rem;color:#555\">"
              "Back from signing in. Second Brain is finishing it, and this closes by itself.</body>").encode()
 NEW_TAB = "https://www.google.com/"      # where the person's + on the browser page opens a tab
-QUALITY = 70            # of a tab's pictures as JPEG, for the person (screencast)
-STILL = 10              # seconds with nothing new before a watcher is given the last picture again (it notices a
-                        # reader gone only when it writes)
+QUALITY = 70            # of a view's pictures, as JPEG (watch)
+MOST_FPS = 30           # pictures a second a view is sent at most
+AHEAD = 2               # pictures sent to a view and not yet drawn there: no more go until it draws one
+STILL = 3               # seconds with nothing to send before a view is told {"t": "still"}, so it knows it is live
+FIRST = 1.0             # seconds a view waits for its first picture before a screenshot stands in (a page that never paints)
 MAX_ELEMENTS = 250
 HINTS = ("navigator.userAgentData ? navigator.userAgentData.getHighEntropyValues(['architecture', 'bitness', 'model', "
          "'platformVersion', 'fullVersionList', 'wow64', 'formFactors']) : null")   # see _hints
@@ -120,10 +129,8 @@ class Tab:
         self.middle = MIDDLE           # where the mouse wheel turns: the middle of the view
         self.lock = RLock()            # one action at a time
         self.closed = False
-        self.frame, self.frames = None, 0   # the newest picture (base64 JPEG) while it is filmed, and how many came
-        self.viewers = 0               # who watches it now (screencast): it is filmed while anyone does
-        self.size = None               # the CSS pixels a picture shows (width, height), from the browser
-        self.fitted = None             # (width, height) the browser page last made it
+        self.size = None               # the CSS pixels it shows (width, height), from a view's pictures or _fit
+        self.fitted = None             # (width, height, density) the view in use last made it (_fit)
         self.told = False              # the agent was told the person used it, and has not looked since
         self.context = ""              # a private tab's own browser context (sign_in), thrown away when it closes
         self.titled = ""               # the address its title was read at (tabs_open)
@@ -135,6 +142,26 @@ class Tab:
         with here, so the plugin closes it at its next call."""
         if not self.name and self.orphans is not None:
             self.orphans.append(self)
+
+
+class View:
+    """One window onto a tab (the browser page, the chat's card) on one device, for as long as its socket is open
+    (watch): a DevTools session of its own on the tab, filming it for this view alone."""
+
+    def __init__(self, socket, tab, fps):
+        self.socket, self.tab = socket, tab
+        self.fps = max(1.0, min(float(MOST_FPS), float(fps or MOST_FPS)))
+        self.session = ""              # its own session on the tab's page
+        self.want = None               # (maxWidth, maxHeight) in device pixels its pictures should fit: from its hello
+        self.filming = None            # what the browser films for it now: only watch's thread starts and stops it
+        self.started = 0.0             # when that filming started
+        self.frame = None              # the newest picture not yet sent: (base64 JPEG, metadata, the browser's frame id)
+        self.n = 0                     # pictures sent
+        self.drawn = 0                 # the last one it said it drew
+        self.next_at = 0.0             # when the next picture may go (fps)
+        self.out = []                  # what it is told besides pictures ("stale")
+        self.look = None               # [x, y, fields]: the state to read for it at watch's next turn (live.STATE)
+        self.gone = False              # its socket closed
 
 
 class Browser(Plugin):
@@ -170,6 +197,8 @@ class Browser(Plugin):
         self.orphans = []              # tabs without a name whose handles were all let go: closed at the next call
         self.count = 0
         self.latest = None             # the tab last gone to or looked at: what the browser page shows by default
+        self.views = {}                # a view's socket -> View (watch)
+        self.viewing = {}              # a view's own DevTools session -> View
 
     def on_unload(self, sdk):
         if self.ws:
@@ -470,54 +499,17 @@ class Browser(Plugin):
         """A PNG of what is in view, saved to path (a temporary file when none is given). Returns the path;
         Playwright returns the bytes, which cannot cross to a plugin in its own process."""
         with tab.lock:
-            shot = self._cmd(sdk, "Page.captureScreenshot", tab.session, format="png")["data"]
+            seen = self._cmd(sdk, "Page.getLayoutMetrics", tab.session).get("cssVisualViewport") or {}
+            # A CSS pixel is drawn with as many of the browser's as the view in use gave it (or SHARP's 2): the shot
+            # is scaled back to one, so its pixels are the ones mouse_click takes.
+            got = self._cmd(sdk, "Runtime.evaluate", tab.session, expression="devicePixelRatio", returnByValue=True)
+            sharp = _number((got.get("result") or {}).get("value"), 1) or 1
+            clip = {"x": seen.get("pageX", 0), "y": seen.get("pageY", 0), "width": seen.get("clientWidth") or MIDDLE[0] * 2,
+                    "height": seen.get("clientHeight") or MIDDLE[1] * 2, "scale": 1 / sharp}
+            shot = self._cmd(sdk, "Page.captureScreenshot", tab.session, format="png", clip=clip)["data"]
         path = str(path or "") or sdk.fs.temp(suffix=".png")
         sdk.fs.write_bytes(path, base64.b64decode(shot))
         return path
-
-    @capability("browser", label="watch a page in the browser")
-    def screencast(self, sdk, tab, fps: float = 0):
-        """The tab as it looks, live: JPEG pictures (bytes). Each read waits for a picture newer than the last and
-        gives the newest, so a slow reader skips pictures rather than falling behind; fps, when given, is the most
-        a second. With nothing new for 10 s it gives the last one again. The browser films a tab only while someone
-        watches it. It ends when the tab closes. It films at one pixel a CSS pixel of the tab, whatever its
-        device scale, so the browser page fits a tab in the screen's real pixels (fit)."""
-        gone = Event()
-
-        def stop():
-            gone.set()
-            with self.cond:
-                self.cond.notify_all()
-
-        when_closed(stop)
-        with self.cond:
-            tab.viewers += 1
-            first = tab.viewers == 1
-            seen = tab.frames if first else -1    # one who joins a filming gets its picture at once
-        try:
-            if first:
-                self._post(sdk, "Page.startScreencast", tab.session, format="jpeg", quality=QUALITY)
-            shown = 0.0
-            while not gone.is_set():
-                with self.cond:
-                    self.cond.wait_for(lambda: tab.frames != seen or tab.closed or gone.is_set(), STILL)
-                    frame, seen, closed = tab.frame, tab.frames, tab.closed
-                if closed or gone.is_set():
-                    return
-                if fps and fps > 0 and gone.wait(max(0.0, shown + 1 / fps - time.monotonic())):
-                    return
-                with self.cond:
-                    frame, seen = tab.frame or frame, tab.frames
-                if frame is None:                  # nothing filmed (a page that never paints): a screenshot instead
-                    frame = self._cmd(sdk, "Page.captureScreenshot", tab.session, format="jpeg", quality=QUALITY)["data"]
-                shown = time.monotonic()
-                yield base64.b64decode(frame)
-        finally:
-            with self.cond:
-                tab.viewers -= 1
-                last = tab.viewers == 0
-            if last and not tab.closed:
-                self._post(sdk, "Page.stopScreencast", tab.session)
 
     @capability("browser", label="close a tab in the browser")
     def close(self, sdk, tab) -> bool:
@@ -617,76 +609,202 @@ class Browser(Plugin):
             self.close(sdk, tab)
 
     @capability("browser", kind="page")
-    def follow(self, sdk, key: str):
-        """For the browser page: {url, back, forward} now and whenever the tab goes somewhere else (back and forward:
-        whether it has a page to go back or forward to). It ends when the tab closes."""
+    def watch(self, sdk, key: str, socket: str, fps: float = 30):
+        """For the browser page and the chat (through sb.socket): one view of a tab, live, while its socket is open.
+        It films the tab for this view alone, on a DevTools session of its own, at the size its hello gave (in the
+        screen's own pixels), and yields:
+            {t: "tab", url, back, forward}  now, and whenever the tab goes elsewhere
+            {t: "frame", n, w, h}, then the JPEG (bytes)   a picture of the tab, w by h of its CSS pixels; at most fps
+                                            a second, and never more than AHEAD sent ahead of the last the view drew
+            {t: "state", ...}               what live.STATE read, when the view asked (look) or after it acted
+            {t: "stale"}                    a press it sent was on a picture of another size than the tab's now
+            {t: "still"}                    nothing else for STILL seconds: the view knows it is live
+            {t: "closed"}                   the tab closed (then it ends)
+        watch_said takes what the view says."""
         tab = self._open_tab(sdk, key)
-        gone = Event()
+        view = View(str(socket), tab, fps)
 
         def stop():
-            gone.set()
+            view.gone = True
             with self.cond:
                 self.cond.notify_all()
 
         when_closed(stop)
-        shown = None
-        while not gone.is_set():
-            with self.cond:
-                self.cond.wait_for(lambda: tab.url != shown or tab.closed or gone.is_set(), 60)
-                url, closed = tab.url, tab.closed
-            if closed:
-                return
-            if url != shown:
-                shown = url
-                yield {"url": url, **self._can_step(sdk, tab)}
-
-    @capability("browser", kind="page")
-    def picture(self, sdk, key: str, fps: float = 0, n: int = 0):
-        """For the browser page and the chat (sb.url): the tab as a live picture for an <img>, its newest picture
-        each time the reader can take one (screencast). n only makes each address new."""
-        tab = self._open_tab(sdk, key)
-        yield {"type": live.LIVE_TYPE}
-        yield live.opening()
-        frames = self.screencast(sdk, tab, fps)
+        with self.cond:
+            self.views[view.socket] = view
         try:
-            for jpeg in frames:
-                yield live.part(jpeg)
+            view.session = self._cmd(sdk, "Target.attachToTarget", targetId=tab.target, flatten=True)["sessionId"]
+            with self.cond:
+                self.viewing[view.session] = view
+            shown, said = None, time.monotonic()
+            while True:
+                now = time.monotonic()
+                with self.cond:
+                    pause = STILL
+                    if view.frame is not None and view.n - view.drawn < AHEAD:
+                        pause = max(0.0, view.next_at - now)
+                    elif view.n == 0 and view.filming:          # (its first picture's stand-in, if none comes)
+                        pause = FIRST
+                    self.cond.wait_for(lambda: view.gone or tab.closed or view.out or view.look is not None
+                                       or tab.url != shown or view.want != view.filming or self._due(view), pause)
+                    if view.gone:
+                        return
+                    out, view.out, look, view.look = view.out, [], view.look, None
+                    frame = view.frame if self._due(view) else None
+                    if frame is not None:
+                        view.frame = None
+                    url, want = tab.url, view.want
+                if tab.closed:
+                    yield {"t": "closed"}
+                    return
+                before = said
+                if want != view.filming and want is not None:
+                    self._film(sdk, view, want)
+                if url != shown:
+                    shown = url
+                    yield {"t": "tab", "url": url, **self._can_step(sdk, tab)}
+                    said = time.monotonic()
+                for message in out:
+                    yield message
+                    said = time.monotonic()
+                if look is not None:
+                    yield {"t": "state", **self._state(sdk, tab, *look)}
+                    said = time.monotonic()
+                if frame is None and view.n == 0 and view.filming and time.monotonic() - view.started > FIRST:
+                    frame = self._still(sdk, tab, view)       # a page that never paints: a screenshot stands in
+                if frame is not None:
+                    data, meta, fid = frame
+                    view.n += 1
+                    view.next_at = time.monotonic() + 1 / view.fps
+                    size = tab.size or self._size(sdk, tab)
+                    yield {"t": "frame", "n": view.n, "w": meta.get("deviceWidth") or size[0],
+                           "h": meta.get("deviceHeight") or size[1]}
+                    yield base64.b64decode(data)
+                    if fid is not None:                       # the browser films the next once this one is taken
+                        self._post(sdk, "Page.screencastFrameAck", view.session, sessionId=fid)
+                    said = time.monotonic()
+                if said == before and time.monotonic() - said >= STILL:
+                    yield {"t": "still"}
+                    said = time.monotonic()
         finally:
-            frames.close()
+            with self.cond:
+                self.views.pop(view.socket, None)
+                self.viewing.pop(view.session, None)
+            if view.session and not tab.closed:               # its filming goes with its session
+                self._post(sdk, "Page.stopScreencast", view.session)
+                self._post(sdk, "Target.detachFromTarget", sessionId=view.session)
 
     @capability("browser", kind="page")
-    def fit(self, sdk, key: str, width: int, height: int) -> None:
-        """For the browser page: make the tab the size of the person's window onto it, in their screen's own pixels,
-        so its picture (filmed at one pixel a CSS pixel) is shown one for one and never stretched."""
+    def watch_said(self, sdk, key: str, socket: str, message, fps: float = 30) -> None:
+        """For the browser page and the chat (through sb.socket): what a view of a tab says (watch), one message at a time.
+            {t: "hello", w, h, dpr}         its size, in CSS pixels, and its screen's density: its pictures are made to
+                                            fit that many of the screen's own pixels (sent again when either changes)
+            {t: "drawn", n}                 it drew picture n: the next may go
+            {t: "fit", w, h, dpr}           it is the view in use: the tab takes that size (CSS pixels) and density
+            {t: "look", x, y, fields}       read live.STATE at that point of the tab (fractions of it)
+            {t: "input", events, fw, fh, fields}   what the person did (live.py), on a picture of fw by fh CSS pixels.
+                                            Their own hands, so nothing is judged, and the agent is told at its next look
+                                            that they used the tab. A press on a picture of another size is not sent."""
         tab = self._open_tab(sdk, key)
-        width, height = max(200, min(4000, int(width))), max(200, min(4000, int(height)))
-        if tab.fitted == (width, height):
+        with self.cond:
+            view = self.views.get(str(socket))
+        said = message if isinstance(message, dict) else {}
+        kind = said.get("t")
+        if kind == "hello" and view is not None:
+            dpr = max(1.0, min(4.0, _number(said.get("dpr"), 1)))
+            want = tuple(max(100, min(4000, round(_number(said.get(n), 800) * dpr))) for n in ("w", "h"))
+            with self.cond:
+                view.want = want
+                self.cond.notify_all()
+        elif kind == "drawn" and view is not None:
+            with self.cond:
+                view.drawn = max(view.drawn, int(_number(said.get("n"), 0)))
+                self.cond.notify_all()
+        elif kind == "fit":
+            self._fit(sdk, tab, said.get("w"), said.get("h"), said.get("dpr"))
+        elif kind == "look" and view is not None:
+            with self.cond:
+                view.look = [said.get("x"), said.get("y"), bool(said.get("fields"))]
+                self.cond.notify_all()
+        elif kind == "input":
+            self._input(sdk, tab, view, said)
+
+    @policy("browser.watch_said")
+    def watch_said_policy(self, sdk, request):
+        message = request["args"].get("message")
+        if not (isinstance(message, dict) and message.get("t") in ("input", "fit")):
+            return None                                # a view's size and pace are not anyone's hands on the tab
+        caller = request["caller"]
+        if caller["name"] != "http" or caller.get("tree") != "bundled" or (request.get("context") or {}).get("agent_browser"):
+            return sdk.never("only the person, on the browser page, uses a tab with their own hands")
+        return None
+
+    def _due(self, view) -> bool:
+        """Whether a view's picture may go now (called holding self.cond)."""
+        return view.frame is not None and view.n - view.drawn < AHEAD and time.monotonic() >= view.next_at
+
+    def _film(self, sdk, view, want):
+        """Film the tab for one view at its size (watch's thread alone does, so a start and a stop never cross)."""
+        if view.filming:
+            self._post(sdk, "Page.stopScreencast", view.session)
+        self._post(sdk, "Page.startScreencast", view.session, format="jpeg", quality=QUALITY, maxWidth=want[0],
+                   maxHeight=want[1])
+        view.filming, view.started = want, time.monotonic()
+
+    def _still(self, sdk, tab, view):
+        """A screenshot in place of a first picture that does not come: (base64 JPEG, metadata, None)."""
+        try:
+            data = self._cmd(sdk, "Page.captureScreenshot", tab.session, format="jpeg", quality=QUALITY, timeout=5)["data"]
+        except sdk.Failed:
+            view.started = time.monotonic()            # tried again a moment later
+            return None
+        size = tab.size or self._size(sdk, tab)
+        return data, {"deviceWidth": size[0], "deviceHeight": size[1]}, None
+
+    def _state(self, sdk, tab, x, y, fields) -> dict:
+        """What live.STATE reads at a point of the tab (fractions of it; None for none)."""
+        size = tab.size or self._size(sdk, tab)
+        point = [None, None] if x is None or y is None else [_number(x, 0) * size[0], _number(y, 0) * size[1]]
+        try:
+            got = self._cmd(sdk, "Runtime.evaluate", tab.session, returnByValue=True, timeout=5,
+                            expression=f"{live.STATE}({json.dumps([*point, bool(fields)])})")
+            return (got.get("result") or {}).get("value") or {}
+        except sdk.Failed:                             # the page is being replaced, or busy
+            return {}
+
+    def _fit(self, sdk, tab, width, height, dpr):
+        """The view in use makes the tab its size (CSS pixels) and density: its pages lay out for that screen."""
+        width, height = (max(200, min(4000, int(_number(n, 800)))) for n in (width, height))
+        dpr = max(1.0, min(2.0, round(_number(dpr, 1) * 4) / 4))
+        if tab.fitted == (width, height, dpr):
             return
-        tab.fitted, tab.size, tab.middle = (width, height), (width, height), (width / 2, height / 2)
+        tab.fitted, tab.size, tab.middle = (width, height, dpr), (width, height), (width / 2, height / 2)
         self._cmd(sdk, "Emulation.setDeviceMetricsOverride", tab.session, width=width, height=height,
-                  deviceScaleFactor=1, mobile=False)
+                  deviceScaleFactor=dpr, mobile=False)
 
-    @capability("browser", kind="page")
-    def input(self, sdk, key: str, events: list, fields: bool = False) -> dict:
-        """For the browser page: what the person does in the tab, in order (live.py gives the form). Their own
-        hands, so nothing is judged, and the agent is told at its next look that they used the tab. Returns
-        {cursor, selection, editable}: the cursor for where the pointer is, what is selected now (for the person's
-        own copy), and whether a field has the focus (a phone keeps its keyboard up only then); with fields, where
-        the text fields in view are (live.STATE)."""
-        tab = self._open_tab(sdk, key)
-        mac, point, acted = sdk.paths.get("platform") == "darwin", None, False
-        for ev in [e for e in (events or []) if isinstance(e, dict)][:200]:
+    def _input(self, sdk, tab, view, said):
+        """What the person did, sent on as the browser takes it, in order and without waiting for the page (a busy page
+        must not hold back the view's other messages). A press on a picture of another size than the tab's now would
+        land where the tab no longer is: it is dropped, and the view told."""
+        size = tab.size or self._size(sdk, tab)
+        fw, fh = _number(said.get("fw"), 0), _number(said.get("fh"), 0)
+        stale = bool(fw and fh) and (abs(fw - size[0]) > 2 or abs(fh - size[1]) > 2)
+        mac, point, acted, dropped = sdk.paths.get("platform") == "darwin", None, False, False
+        for ev in [e for e in (said.get("events") or []) if isinstance(e, dict)][:200]:
             kind = ev.get("t")
             if kind in ("move", "down", "up", "wheel"):
-                event = live.mouse(ev, tab.size or self._size(sdk, tab))
-                point = [event["x"], event["y"]]
-                self._cmd(sdk, "Input.dispatchMouseEvent", tab.session, **event)
+                if stale and kind in ("down", "up"):
+                    dropped = True
+                    continue
+                event = live.mouse(ev, size)
+                point = [ev.get("x"), ev.get("y")]
+                self._post(sdk, "Input.dispatchMouseEvent", tab.session, **event)
                 acted = acted or kind != "move"
             elif kind == "key":
-                self._cmd(sdk, "Input.dispatchKeyEvent", tab.session, **live.key(ev, mac))
+                self._post(sdk, "Input.dispatchKeyEvent", tab.session, **live.key(ev, mac))
                 acted = True
             elif kind == "text" and ev.get("text"):
-                self._cmd(sdk, "Input.insertText", tab.session, text=str(ev["text"])[:100000])
+                self._post(sdk, "Input.insertText", tab.session, text=str(ev["text"])[:100000])
                 acted = True
             elif kind == "go":
                 self._step(sdk, tab, ev.get("to"))
@@ -698,19 +816,13 @@ class Browser(Plugin):
             tab.told = True
             self._note(tab, "The person used this tab with their own hands since you last looked: look again "
                             "before you act.")
-        try:
-            got = self._cmd(sdk, "Runtime.evaluate", tab.session, returnByValue=True,
-                            expression=f"{live.STATE}({json.dumps([*(point or [None, None]), bool(fields)])})")
-            return (got.get("result") or {}).get("value") or {}
-        except sdk.Failed:                         # the page is being replaced
-            return {}
-
-    @policy("browser.input")
-    def input_policy(self, sdk, request):
-        caller = request["caller"]
-        if caller["name"] != "http" or caller.get("tree") != "bundled" or (request.get("context") or {}).get("agent_browser"):
-            return sdk.never("only the person, on the browser page, uses a tab with their own hands")
-        return None
+        if view is not None and (acted or dropped):
+            with self.cond:
+                if dropped:
+                    view.out.append({"t": "stale"})
+                if acted:                              # the cursor, the selection and the focus may have changed
+                    view.look = [*(point or [None, None]), bool(said.get("fields"))]
+                self.cond.notify_all()
 
     # The acting methods are free to browse, which judges an action first, and to the person, whose own
     # calls are never judged. Anyone else is asked, with an "always" per caller (a game script, say).
@@ -824,7 +936,7 @@ class Browser(Plugin):
             # The same port every time, so the person's "always" for 127.0.0.1:<port> lasts. If something
             # else has it, the browser listens on [::1] instead, and says so: its own word is what is used.
             port = 40000 + int(hashlib.sha256(profile.encode()).hexdigest()[:8], 16) % 9000
-            flags = FLAGS + (LOW_MEMORY if self.settings.get("low_memory") else [])
+            flags = FLAGS + (LOW_MEMORY if self.settings.get("low_memory") else SHARP)
             started = sdk.proc.start([program, *flags, f"--remote-debugging-port={port}", f"--user-data-dir={profile}",
                                       "about:blank"], label="the headless browser")
             self.proc = started["id"]
@@ -970,6 +1082,9 @@ class Browser(Plugin):
             self.by_session.clear()
             self.by_target.clear()
             self.unclaimed.clear()
+            for view in self.views.values():
+                view.gone = True
+            self.viewing.clear()
             self.cond.notify_all()
         self.ready.set()
 
@@ -1050,16 +1165,18 @@ class Browser(Plugin):
                 if tab is not None and (info.get("title") or "") != tab.title:
                     tab.title = info.get("title") or ""
                     self.cond.notify_all()
-        elif method == "Page.screencastFrame":           # taken at once: the browser films on, and the newest is kept
-            self._post(sdk, "Page.screencastFrameAck", session, sessionId=p.get("sessionId"))
-            meta = p.get("metadata") or {}
+        elif method == "Page.screencastFrame":           # a view's picture: kept until watch sends it, acked then
+            meta, old = p.get("metadata") or {}, None
             with self.cond:
-                tab = self.by_session.get(session)
-                if tab is not None and session == tab.session:
-                    tab.frame, tab.frames = p.get("data"), tab.frames + 1
+                view = self.viewing.get(session)
+                if view is not None:
+                    old, view.frame = view.frame, (p.get("data"), meta, p.get("sessionId"))
                     if meta.get("deviceWidth") and meta.get("deviceHeight"):
-                        tab.size = (meta["deviceWidth"], meta["deviceHeight"])
+                        view.tab.size = (meta["deviceWidth"], meta["deviceHeight"])
                     self.cond.notify_all()
+            if view is None or old is not None:          # nobody's, or one never sent: let go, so the browser films on
+                self._post(sdk, "Page.screencastFrameAck", session,
+                           sessionId=p.get("sessionId") if view is None else old[2])
         else:
             self._watch(session, method, p)
 
@@ -1071,6 +1188,8 @@ class Browser(Plugin):
         popup = None
         with self.cond:
             tab = self.by_session.get(parent) if parent else self.by_target.get(target)
+            if tab is not None and not parent and target == tab.target and tab.session and tab.session != child:
+                return                                   # a view's own session on the tab (watch): it is the view's
             if tab is None and not parent and kind == "page":
                 opener = self.by_target.get(info.get("openerId") or "")
                 if opener is not None:
@@ -1099,6 +1218,9 @@ class Browser(Plugin):
     def _detached(self, p):
         session = p.get("sessionId")
         with self.cond:
+            view = self.viewing.pop(session, None)
+            if view is not None:                        # its tab crashed or closed: watch ends
+                view.gone = True
             tab = self.by_session.pop(session, None)
             if tab is not None and tab.session == session:
                 tab.closed = True
@@ -1303,6 +1425,14 @@ class Browser(Plugin):
         if ref not in tab.elements:
             raise sdk.Failed(f"the page has no {ref} now. Look at the page again", "not_found")
         return ref
+
+def _number(v, default: float) -> float:
+    try:
+        n = float(v)
+    except (TypeError, ValueError):
+        return default
+    return n if math.isfinite(n) else default
+
 
 def _agent_cookies() -> list:
     """The cookie by which Second Brain's front end knows the agent's browser, on each name of this computer."""

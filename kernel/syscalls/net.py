@@ -74,8 +74,8 @@ class Net:
     name = "net"
 
     def __init__(self) -> None:
-        self._listeners = Listeners()
         self._sockets = Sockets()
+        self._listeners = Listeners(self._sockets)
 
     @capability("net", label="reach a website")
     def http(self, caller: Caller, url: str, method: str = "GET", headers: dict | None = None,
@@ -199,8 +199,8 @@ class Net:
 
     @capability("net", label="send on a live connection")
     def send(self, caller: Caller, id: str, message: str | bytes) -> bool:
-        """Send one message on a WebSocket you opened: text as a text message, bytes as binary.
-        False once the connection is over (or if it is not yours)."""
+        """Send one message on a WebSocket you opened, or one opened to you (listen): text as a
+        text message, bytes as binary. False once the connection is over (or if it is not yours)."""
         return self._sockets.send(caller, id, message)
 
     # --- inbound: kernel/syscalls/listen.py ---------------------------------------------
@@ -210,7 +210,10 @@ class Net:
         answer the port. Each request runs one of your own methods ('handle':
         self.handle(sdk, request)) with {id, method, path, query, headers, body (bytes)};
         it returns {status, headers, body}, or {..., "stream": True} to leave the reply
-        open for push(id, chunk) and close(id). Listening ends with the plugin."""
+        open for push(id, chunk) and close(id). A WebSocket's request has websocket: True;
+        answering {"status": 101} opens it: each message then comes to the same method as
+        {id, message} (text as str, binary as bytes), in order, and {id, closed: True} last,
+        and send(id, message) writes to it. Listening ends with the plugin."""
         return self._listeners.listen(caller, port, method)
 
     @policy("net.listen")
@@ -231,7 +234,9 @@ class Net:
 
     @capability("net", label="end a reply left open")
     def close(self, caller: Caller, id: str) -> bool:
-        """End one of your replies left open; False if it was over already."""
+        """End one of your replies left open, or a WebSocket opened to you; False if it was over already."""
+        if self._sockets.close(caller, id):
+            return True
         reply = self._listeners.reply(caller, id)
         if reply is None or reply.done.is_set():
             return False

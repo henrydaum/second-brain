@@ -474,7 +474,8 @@ class Feed(Plugin):
 ```python
 sdk.net.listen(port, method) -> int          # listen on 127.0.0.1:port; requests go to one of your own methods
 sdk.net.push(id, chunk) -> bool              # write to a reply you left open; False once it is over
-sdk.net.close(id) -> bool                    # end a reply you left open
+sdk.net.close(id) -> bool                    # end a reply you left open, or a WebSocket opened to you
+sdk.net.send(id, message) -> bool            # a message on a WebSocket opened to you
 ```
 
 A plugin that serves HTTP (a web front end, a webhook on this computer, an
@@ -527,6 +528,19 @@ class Status(Plugin):
   once the reply is over: closed, the client gone, or not taking what is
   written within 30 seconds. A client that leaves is only noticed at a push,
   so push a comment line (`": still here\n\n"`) now and then from a timer.
+- A WebSocket a client opens comes as a request with `"websocket": True`.
+  Answer `{"status": 101}` (headers of your own may go with it) to take it;
+  any other answer is an ordinary reply, and a 101 to a request that is not a
+  WebSocket's is a 500. Once it is open, each message comes to the same
+  method as `{"id", "message"}` (text as str, binary as bytes), one at a
+  time and in the order sent, and `{"id", "closed": True}` comes last, however
+  it ended (unless your plugin is stopping). A message your method fails on
+  is lost, with a line in the log. `send(id, message)` writes to it from any
+  thread or call (text as a text message, bytes as binary; False once it is
+  over, and a client that takes nothing written for 30 s is let go), and
+  `close(id)` ends it. `push` does not reach it. Pings are answered for you. A
+  read waits as long as it takes, so whether the client is still there is
+  yours to ask, by your own messages: close a client that stops answering.
 - Whose work a request is depends on where the plugin lives. A plugin in
   the bundled or installed tree is a front end: its requests run as the
   person's own work, on the chain "user → name" (approvals read "started by

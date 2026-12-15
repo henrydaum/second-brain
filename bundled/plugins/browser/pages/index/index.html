@@ -21,9 +21,10 @@
     <button id="smaller" class="step" type="button" title="Zoom out" aria-label="Zoom out"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
     <button id="zoom" class="level" type="button" title="Reset the zoom"></button>
     <button id="larger" class="step" type="button" title="Zoom in" aria-label="Zoom in"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg></button>
+    <span id="status" class="status" role="status"></span>
   </div>
   <div id="screen" class="screen">
-    <img id="live" alt="" draggable="false">
+    <canvas id="live" class="blank" aria-label="The tab"></canvas>
     <p id="none" class="none" hidden>No tab is open. When the agent opens one, it shows here.</p>
     <textarea id="keys" class="keys" aria-label="Type into the page" autocomplete="off" autocapitalize="off"
       autocorrect="off" spellcheck="false"></textarea>

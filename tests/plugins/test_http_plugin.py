@@ -12,7 +12,9 @@ Keeping devices in step (docs/HTTP.md, §8): a plugin's write tells every device
 pages should read again ("used"), and a page's reads never do (they would echo for ever); a call sent again with the
 same id is done once; and devices that drop and reconnect at random all end with the server's open questions.
 A page's stream reaches only the connection reading it, item by item, a reader whose connection changed is sent
-what it missed, and a shared one is read once for all its readers and closed when the last leaves.
+what it missed, and a shared one is read once for all its readers and closed when the last leaves. A page's socket
+(sb.socket) is opened only with a ticket for its own plugin's methods, carries messages both ways in order, and closes
+its method when it ends.
 Waits poll (20 s), never fixed sleeps.
 """
 import json
@@ -73,6 +75,33 @@ class Pagey(Plugin):
                 i += 1
         finally:
             self.closed = getattr(self, "closed", 0) + 1
+
+    @capability("pagey", kind="page")
+    def chatter(self, sdk, socket: str, start: int = 0):
+        \"\"\"A socket's method: hello, two bytes, then each message its receiver heard, until "stop" or the end.\"\"\"
+        gone, self.said = Event(), {**getattr(self, "said", {}), socket: []}
+        when_closed(gone.set)
+        try:
+            yield {"hello": start, "socket": bool(socket)}
+            yield b"\\x00\\x01"
+            while not gone.wait(0.02):
+                while self.said[socket]:
+                    message = self.said[socket].pop(0)
+                    if message == "stop":
+                        return
+                    yield {"echo": message}
+        finally:
+            self.ended = getattr(self, "ended", 0) + 1
+
+    @capability("pagey", kind="page")
+    def chatter_heard(self, sdk, socket: str, message, start: int = 0) -> None:
+        \"\"\"A socket's receiver.\"\"\"
+        self.said[socket].append(message if not isinstance(message, bytes) else message.hex())
+
+    @capability("pagey", kind="page")
+    def chatters_ended(self, sdk) -> int:
+        \"\"\"How many times chatter ended.\"\"\"
+        return getattr(self, "ended", 0)
 
     @capability("pagey", kind="page")
     def closes(self, sdk) -> int:
@@ -457,3 +486,76 @@ def test_a_stream_comes_item_by_item_and_a_shared_one_is_read_once_until_its_las
     while closes() != 1 and time.monotonic() < end:
         time.sleep(0.02)
     assert closes() == 1
+
+
+class Socket:
+    """A WebSocket from a device, read as frames: (opcode, data)."""
+
+    def __init__(self, base, ticket, origin=""):
+        host, port = base[len("http://"):].split(":")
+        self.s = socket.create_connection((host, int(port)), timeout=20)
+        extra = f"Origin: {origin}\r\n" if origin else ""
+        self.s.sendall(f"GET /api/sockets/{ticket} HTTP/1.1\r\nHost: {host}:{port}\r\nUpgrade: websocket\r\n"
+                       f"Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+                       f"Sec-WebSocket-Version: 13\r\n{extra}\r\n".encode())
+        head = b""
+        while not head.endswith(b"\r\n\r\n"):
+            head += self.s.recv(1)
+        self.status = int(head.split()[1])
+
+    def send(self, op, data):
+        n, mask = len(data), b"\x09\x08\x07\x06"
+        size = bytes([0x80 | n]) if n < 126 else bytes([0xFE]) + n.to_bytes(2, "big")
+        self.s.sendall(bytes([0x80 | op]) + size + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+
+    def read(self):
+        def exactly(n):
+            data = b""
+            while len(data) < n:
+                got = self.s.recv(n - len(data))
+                if not got:
+                    raise EOFError
+                data += got
+            return data
+        first, second = exactly(2)
+        n = second & 0x7F
+        if n >= 126:
+            n = int.from_bytes(exactly(2 if n == 126 else 8), "big")
+        op, data = first & 0x0F, exactly(n)
+        return (op, json.loads(data)) if op == 1 else (op, data)
+
+
+def test_a_pages_socket_needs_a_ticket_for_its_own_plugins_methods_and_carries_messages_both_ways_in_order(base):
+    def ticket(method="chatter", receiver="chatter_heard", **more):
+        return ask(f"{base}/api/sockets", {"plugin": "pagey", "method": method, "args": {"start": 3}, "receiver": receiver, **more})
+
+    for method, receiver in (("hello", "chatter_heard"), ("chatter", "ticks"), ("hidden", ""), ("chatter", "hidden")):
+        assert ticket(method, receiver)[0] in (400, 404), (method, receiver)   # a yielding method, a plain receiver, both pages'
+    status, given, _ = ticket()
+    assert status == 200
+    assert Socket(base, given["ticket"], origin="https://elsewhere.example").status == 403   # another site's page
+    status, given, _ = ticket()
+    device = Socket(base, given["ticket"])
+    assert device.status == 101
+    assert Socket(base, given["ticket"]).status == 404                                       # a ticket opens one socket
+    device.send(1, b"open")                                                                  # the shell's first word
+    assert device.read() == (1, {"hello": 3, "socket": True})
+    assert device.read() == (2, b"\x00\x01")                                              # bytes go as binary
+    for word in ("one", "two", "three"):
+        device.send(1, json.dumps(word).encode())
+    device.send(2, b"\xff")
+    assert [device.read() for _ in range(4)] == [(1, {"echo": "one"}), (1, {"echo": "two"}), (1, {"echo": "three"}),
+                                                 (1, {"echo": "ff"})]
+    device.send(1, b'"stop"')                                                                # the method ends: its end, then a close
+    assert device.read() == (1, {"sb/end": {}})
+    assert device.read()[0] == 8
+    ended = lambda: ask(f"{base}/api/call", {"plugin": "pagey", "method": "chatters_ended", "args": {}})[1]["value"]
+    assert ended() == 1
+    other = Socket(base, ticket()[1]["ticket"])
+    other.send(1, b"open")
+    assert other.read()[0] == 1
+    other.send(8, b"\x03\xe8")                                                              # the page closes it: the method ends
+    end = time.monotonic() + 20
+    while ended() != 2 and time.monotonic() < end:
+        time.sleep(0.02)
+    assert ended() == 2

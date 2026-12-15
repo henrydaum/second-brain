@@ -793,7 +793,8 @@ function TabCard({ name, alt, src }) {
   const box = useRef(null);
   const [tab, setTab] = useState(undefined);                      // {key, name, url}; null once it is closed
   const [at, setAt] = useState("");                               // where it is now
-  const [url, setUrl] = useState("");                             // the live picture's address, while in sight
+  const [url, setUrl] = useState("");                             // the newest picture, while in sight
+  const [again, setAgain] = useState(0);                          // its connection is made again after a drop
   const [inSight, setInSight] = useState(false);
   const [seen, setSeen] = useState(true);
   const [looks, setLooks] = useState(0);                          // another look at the tab, after the popup closes
@@ -814,10 +815,28 @@ function TabCard({ name, alt, src }) {
   useEffect(() => {                                               // the picture and the address, only while seen
     if (!live) { setUrl(""); return undefined; }
     let on = true;
-    sb.url("tab_picture", { key, n: Date.now() }).then((u) => on && setUrl(u), () => on && setTab(null));
-    const stop = listen("tab_follow", { key }, (v) => setAt(v.url), () => on && setTab(null));
-    return () => { on = false; stop(); };
-  }, [key, live]);
+    let head = null;
+    let shown = "";
+    const s = sb.socket("tab_watch", { key }, "tab_watch_said");   // a view of its own, at the card's size
+    s.on("open", () => {
+      const r = box.current.getBoundingClientRect();
+      s.send({ t: "hello", w: Math.round(r.width), h: Math.round(r.width * 10 / 16), dpr: window.devicePixelRatio || 1 });
+    });
+    s.on("message", (m) => {
+      if (!on) return;
+      if (m instanceof ArrayBuffer) {
+        const next = URL.createObjectURL(new Blob([m], { type: "image/jpeg" }));
+        if (shown) URL.revokeObjectURL(shown);
+        shown = next;
+        setUrl(next);
+        if (head) s.send({ t: "drawn", n: head.n });
+      } else if (m.t === "frame") head = m;
+      else if (m.t === "tab") setAt(m.url);
+      else if (m.t === "closed") setTab(null);
+    });
+    s.on("close", () => { if (on) setTimeout(() => on && setAgain((n) => n + 1), 2000); });   // dropped: once more
+    return () => { on = false; s.close(); if (shown) URL.revokeObjectURL(shown); };
+  }, [key, live, again]);
   const open = async () => { await sb.panel(src); setLooks((n) => n + 1); };
   const where = at || (tab && tab.url) || "";
   return html`<figure class="shown tab-card" ref=${box}>

@@ -31,10 +31,12 @@ import { pick } from "./picker.js";
 import { go, mark } from "./router.js";
 import { toggle } from "./commands.js";
 import * as scheme from "./scheme.js";
+import * as sockets from "./sockets.js";
 import * as streams from "./streams.js";
 
 const MAX_PENDING = 64;               // calls one frame may have waiting at once
 const MAX_STREAMS = 8;                // streams one frame may read at once
+const MAX_SOCKETS = 4;                // sockets one frame may have open at once
 const KEEP = 3;                       // frames kept loaded besides the favorites and what is on screen
 const CHANGE_GAP = 1000;              // ms between two "changed" told to one page: a page whose reads write (a loop)
                                       // reads once a second, not without end
@@ -127,7 +129,8 @@ function box(where, plugin, page, search) {
   const b = { where, key: where === "page" ? `${plugin}/${page}` : `/${plugin}/${page}${search}`, plugin, page, search,
     frame: null, html: "", title: page, sent: false, pending: 0, stamp: "", started: false, crumbs: [], cover: null,
     covered: "", reason: "", timer: 0, toldAt: 0, stale: false, errors: 0, filling: null, old: null,
-    streams: new Map() };              // the page's name for a stream it reads -> its member here ("" while opening)
+    streams: new Map(),                // the page's name for a stream it reads -> its member here ("" while opening)
+    sockets: new Map() };              // the page's name for a socket -> {send, close} here (null while opening)
   boxes.add(b);
   pool.set(b.key, b);
   return b;
@@ -156,6 +159,8 @@ function drop(b) {
   clearTimeout(b.timer);
   for (const member of b.streams.values()) if (member) streams.close(member);
   b.streams.clear();
+  for (const s of b.sockets.values()) if (s) s.close();
+  b.sockets.clear();
   if (b.cover) b.cover.remove();
   if (b.frame) b.frame.remove();
   if (b === onScreen) onScreen = null;
@@ -795,6 +800,47 @@ async function handle(b, method, params) {
       } else {
         b.streams.set(name, member);
       }
+      return {};
+    }
+    case "sb/socket": {
+      const name = String(params.socket || "");
+      if (!name || b.sockets.has(name)) throw new CallError("give each socket a name of its own", "invalid_argument", 0);
+      if (b.sockets.size >= MAX_SOCKETS) throw new CallError(`more than ${MAX_SOCKETS} sockets are open`, "too_many", 0);
+      b.sockets.set(name, null);
+      const post = (method, more, moved) => {
+        if (boxes.has(b) && b.frame.contentWindow) {
+          b.frame.contentWindow.postMessage({ jsonrpc: "2.0", method, params: { socket: name, ...more } }, "*", moved || []);
+        }
+      };
+      let s;
+      try {
+        s = await sockets.open(b.plugin, String(params.name), params.arguments || {}, String(params.receiver || ""), {
+          open: () => post("sb/socket-open", {}),
+          message: (data) => post("sb/socket-message", { data }, data instanceof ArrayBuffer ? [data] : []),
+          closed: (why) => {
+            b.sockets.delete(name);
+            post("sb/socket-closed", why);
+          },
+        });
+      } catch (error) {
+        b.sockets.delete(name);
+        throw error;
+      }
+      if (!boxes.has(b) || b.sockets.get(name) !== null) s.close();   // the page went, or closed it while it opened
+      else b.sockets.set(name, s);
+      return {};
+    }
+    case "sb/socket-send": {
+      const s = b.sockets.get(String(params.socket || ""));
+      if (s && (typeof params.data === "string" || params.data instanceof ArrayBuffer)) s.send(params.data);
+      return {};
+    }
+    case "sb/socket-close": {
+      const name = String(params.socket || "");
+      const s = b.sockets.get(name);
+      if (s) s.close();
+      if (b.sockets.has(name)) b.sockets.set(name, "closed");
+      if (s) b.sockets.delete(name);
       return {};
     }
     case "sb/stream-close": {

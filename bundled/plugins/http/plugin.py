@@ -73,6 +73,16 @@ The API, JSON in and JSON out:
                                                 on while the device was away (the last 1,000 of each stream are kept),
                                                 and its end if it ended meanwhile. {streams: {member: true, or false if
                                                 it is gone or went past what is kept}}
+    POST /api/sockets {plugin, method, args, receiver}    a page's socket (sb.socket), first step: the members are
+                                                checked, and a ticket comes back, {ticket}, good for 30 s
+    GET  /api/sockets/<ticket>   (a WebSocket)  the socket itself, which the shell opens on its own origin (a frame has
+                                                no network) and passes on both ways. Its first message, the shell's
+                                                "open", starts the method, which yields what goes to the page (bytes
+                                                as binary, anything else as JSON) and is given socket=<its id>; each
+                                                message from the page (JSON, or binary as bytes) is one call of the
+                                                receiver, a method of the same plugin marked kind="page" that does not
+                                                yield, with the args, socket and message. Its end goes last, as the
+                                                text {"sb/end": {error, code}} ({} when it just ended)
 
 The bridge is one SDK call per request, for the kernel's own calls a client needs. Always a POST, even for a call
 that takes nothing: a GET never acts (an <img> or a link could send one):
@@ -166,6 +176,7 @@ import re
 import secrets
 import time
 from collections import deque
+from contextlib import nullcontext
 from threading import Event, Lock
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -201,6 +212,8 @@ ONCE_LIFE = 600                  # seconds one is remembered
 ONCE_WAIT = 330                  # seconds a repeat waits for the first, still running (a call may run 300), before
                                  # it answers "busy"
 MAX_FLOWS = 16                   # pages' streams open at once: each is read on a thread of this plugin's (32 at most)
+MAX_SOCKETS = 10                 # pages' sockets open at once: each is written from a thread of this plugin's too
+TICKET_LIFE = 30                 # seconds a socket's ticket waits for its WebSocket (sb.socket)
 LOST_GRACE = 30                  # seconds a stream waits for a device that lost its connection to claim it again
 FLOW_RING = 1000                 # a stream's last items kept, for a device whose connection changed to be sent again
 MAX_KEYS = 64                    # frame keys kept at once; the oldest goes first
@@ -270,6 +283,9 @@ class Http(Plugin):
                                              # "state", "end"}: pages' streams being read; members: {member: {"conn",
                                              # "lost"}}; state: starting, open, closing (nobody reads it), ended (kept
                                              # LOST_GRACE, with its "end", for a reader whose connection died)
+        self._tickets = {}                   # sb.socket ticket -> {"plugin", "name", "receiver", "args", "until"}
+        self._live = {}                      # a page's socket open now, by its id -> its ticket's entry, with "agent",
+                                             # "stream" (its member, once the shell's "open" started it) and "started"
         self._web = self._web_stamp(sdk)     # what the shell's files are now: devices are told when they change
         self._know_plugins(sdk)
         self._files = {p["name"]: self._plugin_stamp(sdk, p.get("path")) for p in sdk.plugins.list()}   # see _plugin_news
@@ -315,10 +331,17 @@ class Http(Plugin):
         for entry in waiting:
             entry["gone"] = True             # not answered here, and nobody can now: the kernel passes us over
             entry["done"].set()
+        with self._lock:
+            live, self._live = list(self._live.values()), {}
+        for entry in live:                   # the kernel ends the sockets themselves
+            if entry["stream"] is not None:
+                entry["stream"].close()
 
     # --- one request ------------------------------------------------------------------------------
 
     def _request(self, sdk, request):
+        if "message" in request or request.get("closed"):         # a page's socket: what it sent, or its end
+            return self._socket_heard(sdk, request)
         if AGENT.search(request["headers"].get("cookie", "")):     # an agent's browser: what it calls is tagged so
             with sdk.scope(agent_browser=True):
                 return self._serve(sdk, request)
@@ -340,11 +363,14 @@ class Http(Plugin):
             if origin and not welcome and not framed:
                 raise Refused(403, f"pages from {origin} may not call Second Brain; the setting http.allowed_origins names who may")
             dest = request["headers"].get("sec-fetch-dest", "")
-            if api and dest not in ("", "empty") and request["headers"].get("sec-fetch-site") != "none":
-                raise Refused(403, f"the API answers scripts (fetch, EventSource), not a {dest} that names it")
+            socket = api and bool(request.get("websocket"))
+            if api and dest not in ("", "empty", "websocket" if socket else "") and request["headers"].get("sec-fetch-site") != "none":
+                raise Refused(403, f"the API answers scripts (fetch, EventSource, WebSocket), not a {dest} that names it")
             self._check(request, public.hostname or "", api)
             if request["method"] == "OPTIONS":
                 return {"status": 204, "headers": cors}
+            if socket:
+                return self._socket_open(request)
             if not api:
                 return self._file(sdk, request)
         except (Refused, sdk.Denied, sdk.Failed) as exc:
@@ -478,6 +504,8 @@ class Http(Plugin):
             return 200, self._flow_claim(sdk, self._body(request))
         if len(parts) == 3 and parts[0] == "streams" and parts[2] == "leave" and not get:
             return 200, self._flow_leave(parts[1], self._body(request).get("member"))
+        if parts == ["sockets"] and not get:
+            return 200, self._socket_ticket(sdk, self._body(request))
         if len(parts) == 2 and f"{parts[0]}.{parts[1]}" in self._offered(sdk):
             if get:
                 raise Refused(405, f"{parts[0]}.{parts[1]} is a POST, with its arguments as JSON ({{}} for none): a GET "
@@ -1041,6 +1069,109 @@ class Http(Plugin):
             with self._lock:                            # kept LOST_GRACE for a reader whose connection died unnoticed,
                 flow["state"], flow["end"], flow["ended"] = "ended", end, time.monotonic()    # to claim it (_sweep)
             self._tell(sdk, flow, end)
+
+    # --- pages' sockets (sb.socket) ------------------------------------------------------------------------
+
+    def _socket_ticket(self, sdk, body):
+        """A page's sb.socket, first step: its method (one that yields) and receiver (one that does not), both its own
+        plugin's and marked kind="page", are checked here, where a refusal can say why; the WebSocket opened with the
+        ticket (_socket_open) carries no body."""
+        member, args = self._member(sdk, body)
+        if not member.get("stream"):
+            raise Refused(400, f"{member['name']} does not yield: a socket's method yields what goes to the page",
+                          "invalid_argument")
+        receiver = body.get("receiver") or ""
+        if receiver:
+            found = self._member(sdk, {**body, "method": receiver})[0]
+            if found.get("stream"):
+                raise Refused(400, f"{found['name']} yields: a socket's receiver takes one message and returns",
+                              "invalid_argument")
+            receiver = found["name"]
+        now = time.monotonic()
+        with self._lock:
+            for old in [k for k, t in self._tickets.items() if t["until"] < now]:
+                del self._tickets[old]
+            if len(self._tickets) >= MAX_KEYS:
+                raise Refused(503, "too many sockets are being opened at once; try again", "busy")
+            ticket = secrets.token_urlsafe(12)
+            self._tickets[ticket] = {"plugin": body["plugin"], "name": member["name"], "receiver": receiver,
+                                     "args": args, "until": now + TICKET_LIFE}
+        return {"ticket": ticket}
+
+    def _socket_open(self, request):
+        """The WebSocket of a ticket: taken (101) while fewer than MAX_SOCKETS are open. Its method starts at the shell's
+        first message (_socket_heard): only then can the kernel send on it."""
+        parts = request["path"].strip("/").split("/")
+        with self._lock:
+            entry = self._tickets.pop(parts[2], None) if len(parts) == 3 and parts[1] == "sockets" else None
+            if entry is None or entry["until"] < time.monotonic():
+                raise Refused(404, "this socket's ticket is not known (any more): open the socket again", "not_found")
+            if len(self._live) >= MAX_SOCKETS:
+                raise Refused(503, f"pages have {MAX_SOCKETS} sockets open already; close one first", "busy")
+            self._live[request["id"]] = {**entry, "agent": bool(AGENT.search(request["headers"].get("cookie", ""))),
+                                         "stream": None, "started": False}
+        return {"status": 101}
+
+    def _socket_heard(self, sdk, request):
+        """A message on a page's socket, or its end. The kernel brings them one at a time, in order. The first is the
+        shell's "open", which starts the method; each after it is a call of the receiver."""
+        sid = request["id"]
+        with self._lock:
+            entry = self._live.pop(sid, None) if request.get("closed") else self._live.get(sid)
+        if entry is None:
+            return None
+        if request.get("closed"):
+            if entry["stream"] is not None:
+                entry["stream"].close()             # the method's finally runs, and the pump ends
+            return None
+        with sdk.scope(agent_browser=True) if entry["agent"] else nullcontext():   # the agent's browser stays its own
+            if not entry["started"]:
+                entry["started"] = True
+                try:
+                    entry["stream"] = sdk.kinds.call("page", entry["name"], {**entry["args"], "socket": sid})
+                    sdk.threading.start("_socket_pump", {"sid": sid})
+                except (sdk.Denied, sdk.Failed) as exc:
+                    if entry["stream"] is not None:
+                        entry["stream"].close()
+                    sdk.net.send(sid, json.dumps({"sb/end": self._failed(sdk, exc)[1]}))
+                    sdk.net.close(sid)
+                return None
+            message = request["message"]
+            if isinstance(message, str):
+                try:
+                    message = json.loads(message)
+                except ValueError:
+                    sdk.log.warning(f"a page's socket to {entry['name']} sent a message that is not JSON")
+                    return None
+            if entry["receiver"]:
+                try:
+                    sdk.kinds.call("page", entry["receiver"], {**entry["args"], "socket": sid, "message": message})
+                except (sdk.Denied, sdk.Failed) as exc:
+                    sdk.log.info(f"a page's message to {entry['receiver']} failed: {exc}")
+        return None
+
+    def _socket_pump(self, sdk, sid):
+        """Write a page's socket from its method, a message an item (bytes as binary, anything else as JSON), until the
+        method ends or the socket does. A write waits while the page is slow to take it. The end goes last, with why
+        when it failed."""
+        with self._lock:
+            entry = self._live.get(sid)
+        if entry is None or entry["stream"] is None:
+            return
+        end = {}
+        try:
+            for item in entry["stream"]:
+                data = bytes(item) if isinstance(item, (bytes, bytearray)) else json.dumps(item)
+                if not sdk.net.send(sid, data):
+                    return
+        except (Refused, sdk.Denied, sdk.Failed) as exc:
+            end = self._failed(sdk, exc)[1]
+        except (TypeError, ValueError):
+            end = {"error": f"{entry['name']} yielded something that is neither bytes nor JSON", "code": "invalid_argument"}
+        finally:
+            entry["stream"].close()
+        sdk.net.send(sid, json.dumps({"sb/end": end}))
+        sdk.net.close(sid)
 
     def _tell(self, sdk, flow, item):
         """A live event (no id, not kept) to the connections reading this stream now."""

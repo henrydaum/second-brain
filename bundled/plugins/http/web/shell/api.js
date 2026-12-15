@@ -106,6 +106,9 @@ export const leaveStream = (id, member, closing = false) =>                  // 
   request(`/api/streams/${encodeURIComponent(id)}/leave`, { member }, closing);
 export const claimStreams = (connection, members) => request("/api/streams/claim", { connection, members });
 
+// A page's socket (sb.socket), first step: its methods checked, and a ticket to open the WebSocket with. {ticket}
+export const openSocket = (plugin, method, args, receiver) => request("/api/sockets", { plugin, method, args, receiver });
+
 // An error in a page's script, for the log (where the agent that wrote the page can read it).
 export const pageError = (plugin, page, message) =>
   request(`/api/pages/${encodeURIComponent(plugin)}/${encodeURIComponent(page)}/error`, { message });

@@ -96,6 +96,16 @@ body { display: flex; flex-direction: column; background: var(--sb-surface); }
   text-overflow: ellipsis;
 }
 .at:hover { color: var(--sb-fg); }
+/* How the picture is: "Live", or why it is not. A problem in the foreground colour, so it is seen. */
+.status {
+  flex: none;
+  padding: 0 0.5rem;
+  font: var(--sb-text-xs) / 1.5 var(--sb-font-mono);
+  color: var(--sb-muted);
+  white-space: nowrap;
+}
+.status.problem { color: var(--sb-fg); }
+@media (max-width: 30rem) { .status:not(.problem) { display: none; } }
 .at:focus { background: var(--sb-bg); color: var(--sb-fg); }
 .at::placeholder { color: var(--sb-muted); }
 /* A phone zooms the page in on a field with type under 16px, as it takes the focus. */
@@ -114,7 +124,7 @@ body { display: flex; flex-direction: column; background: var(--sb-surface); }
   overflow: hidden;
 }
 .screen > * { grid-area: 1 / 1; }        /* the picture and the empty words share the one cell, centred */
-.screen img {
+.screen canvas {
   display: block;
   max-width: 100%;
   max-height: 100%;
@@ -126,7 +136,7 @@ body { display: flex; flex-direction: column; background: var(--sb-surface); }
   -webkit-user-select: none;
   -webkit-touch-callout: none;
 }
-.screen img:not([src]) { visibility: hidden; }
+.screen canvas.blank { visibility: hidden; }
 .none { margin: 0; padding: 0 1.5rem; text-align: center; color: var(--sb-muted); font-size: var(--sb-text-sm); }
 /* Where the keys land: out of sight, but focusable, and 16px so a phone does not zoom to it. */
 .keys {

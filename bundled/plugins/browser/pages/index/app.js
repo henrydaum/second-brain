@@ -6,14 +6,20 @@
 // the person's to pick: it stays when the agent moves to another. Back and forward by mouse button or key, anywhere
 // on the page, are the tab's too, never the person's own browser's.
 //
-// The picture is the tab filmed (the plugin's picture member, read through sb.url as a live JPEG stream: each frame
-// is the newest the network can carry). What the person does goes to the plugin's input member in batches, in order,
-// one batch at a time: pointer moves and scrolling that pile up while one is on its way are merged into one. Keys
-// land in a hidden textarea, which also gives a phone its keyboard, input methods their compositions, and the
-// person's clipboard its paste and copy (the tab's selection comes back with each batch).
+// This page is one view of the tab (the plugin's watch, through sb.socket): the plugin films the tab for this view
+// alone, at this screen's own pixels, and sends a picture only once this page has drawn the one before (it says
+// "drawn"), so a slow device gets fewer pictures and never a backlog. Each picture comes with its head: the tab's CSS
+// pixels it shows, against which a click on it is read. On the same socket come where the tab is (address, back,
+// forward), and the cursor, the selection and the focus after the person acts; and go what the person does, in order,
+// a batch an animation frame (pointer moves and scrolling merged), and the size the tab should take while this page is
+// the one in use. The bar says "Live", or since when it is not: a socket silent for SILENT is made again, waiting a
+// little longer each time. Keys land in a hidden textarea, which also gives a phone its keyboard, input methods their
+// compositions, and the person's clipboard its paste and copy.
 
 const screen = document.getElementById("screen");
-const img = document.getElementById("live");
+const live = document.getElementById("live");
+const pen = live.getContext("2d");
+const status = document.getElementById("status");
 const keys = document.getElementById("keys");
 const at = document.getElementById("at");
 const bar = document.getElementById("bar");
@@ -39,9 +45,16 @@ let chosen = { key: "", name: new URLSearchParams(ctx.url.search).get("tab") || 
 let listing = null;                      // the tabs open as they change (the tabs_open stream), on the page itself
 let listed = [];
 let run = 0;                             // which showing this is: one that was replaced stops
-let following = null;                    // the tab's address as it changes (the follow stream)
+let sock = null;                         // this view's socket (watch): its pictures and news come on it
+let head = null;                         // the head of the picture coming next
+let onScreen = null;                     // the head of the picture drawn: {n, w, h}, the tab's CSS pixels it shows
+let heard = 0;                           // when the socket last said anything
+let tries = 0;                           // connections made again in a row: the pause before the next grows
+let down = 0;                            // since when the picture is not live (a time), 0 while it is
+let shownKey = "";                       // the tab whose picture is on the canvas
 let queue = [];                          // what the person did, not yet sent
-let sending = false;
+let flushing = 0;
+let acted = false;                       // a press or a key went since the tab last said where the focus is
 let selection = "";                      // what is selected in the tab now, for the person's Ctrl+C
 let editable = false;                    // whether a field in the tab has the focus (a Mac's Cmd+Left is then a key)
 let clicks = { n: 0, at: 0, x: 0, y: 0, button: -1 };
@@ -51,49 +64,138 @@ let address = "";                        // where the tab is: the address line s
 
 // --- showing a tab ---------------------------------------------------------------------------------
 
+const SILENT = 6000;                     // ms a socket may say nothing (the plugin says "still" every 3 s) before it is
+const PAUSES = [1000, 2000, 4000, 8000, 10000];   // made again, after these pauses in turn
+
 async function show() {
   const mine = ++run;
   fields = [];
+  closeView();
   tab = await sb.call("view", { tab: chosen.name, key: chosen.key }).catch(() => null);
   if (mine !== run) return;
   if (!tab && full && (chosen.key || chosen.name)) return choose(null);   // it closed: the latest instead
+  if (!tab && !full && chosen.key) return sb.close();   // a popup's tab closed (a sign-in done): nothing more to show
   drawTabs();
   if (!tab) {
-    img.removeAttribute("src");
+    blank();
+    down = tries = 0;                    // nothing to reconnect to
+    say("");
     bar.hidden = true;
     none.hidden = false;
     setTimeout(() => { if (mine === run) show(); }, 2000);
     return;
   }
+  if (tab.key !== shownKey) blank();
   chosen = { key: tab.key, name: tab.name };
-  lookForFields();
   none.hidden = true;
   bar.hidden = false;
   showAddress(tab.url);
-  await fitNow();                        // first: a new tab's first picture is of the window it opened in, and Safari
-  if (mine !== run) return;              // keeps the shape of a live picture's first frame
-  img.src = await picture();
   if (fine && document.activeElement !== at) keys.focus({ preventScroll: true });
-  if (following) following.return();
-  following = sb.stream("follow", { key: tab.key });
-  let broke = false;
-  try {
-    for await (const now of following) {
-      if (mine !== run) return;
-      showAddress(now.url);
-      back.disabled = !now.back;
-      forward.disabled = !now.forward;
-    }
-  } catch {
-    broke = true;                        // the tab or the connection went, or the stream was refused: looked at again
-  }                                      // below, after a pause, or a refusal would open a new picture without end
-  if (broke) await new Promise((resolve) => setTimeout(resolve, 2000));
+  connect(mine);
+}
+
+function connect(mine) {
+  const s = sock = sb.socket("watch", { key: tab.key }, "watch_said");
+  heard = performance.now();
+  s.on("open", () => {
+    if (s !== sock) return;
+    fitNow();                            // this view's size, and the tab's while it is the one in use
+    lookForFields();
+  });
+  s.on("message", (m) => {
+    if (s !== sock) return;
+    heard = performance.now();
+    if (m instanceof ArrayBuffer) return draw(m, head, s);
+    if (m.t === "frame") head = m;
+    else if (m.t === "tab") {
+      showAddress(m.url);
+      back.disabled = !m.back;
+      forward.disabled = !m.forward;
+    } else if (m.t === "state") took(m);
+    else if (m.t === "stale") say("The page changed size. Try again", true, 3000);
+    else if (m.t === "closed") show();
+  });
+  s.on("close", () => { if (s === sock) retry(mine); });
+}
+
+// The socket went (the connection dropped, Second Brain restarted, the plugin reloaded) or fell silent: the last
+// picture stays, the bar says since when it is not live, and the view is made again after a pause.
+function retry(mine) {
+  closeView();
   if (mine !== run) return;
-  if (!full && await sb.call("view", { key: tab.key }).catch(() => null) === null) {
-    sb.close();                          // its tab closed (a sign-in done): the popup has nothing more to show
-    return;
+  if (!down) down = Date.now();
+  sayNow();
+  setTimeout(() => { if (mine === run) show(); }, PAUSES[Math.min(tries++, PAUSES.length - 1)]);
+}
+
+setInterval(() => {
+  if (sock && sock.open && performance.now() - heard > SILENT) retry(run);
+}, 1000);
+
+function closeView() {
+  if (sock) {
+    const s = sock;
+    sock = null;
+    s.close();
   }
-  show();
+  head = null;
+  queue = [];
+}
+
+function blank() {
+  live.classList.add("blank");
+  onScreen = null;
+  shownKey = "";
+}
+
+// A picture, drawn in order, and then the plugin told, so the next may come.
+let drawing = Promise.resolve();
+function draw(buf, h, s) {
+  const key = tab && tab.key;
+  drawing = drawing.then(async () => {
+    const picture = await createImageBitmap(new Blob([buf], { type: "image/jpeg" }));
+    if (s !== sock) return picture.close();
+    if (live.width !== picture.width || live.height !== picture.height) {
+      live.width = picture.width;
+      live.height = picture.height;
+    }
+    pen.drawImage(picture, 0, 0);
+    picture.close();
+    live.classList.remove("blank");
+    onScreen = h;
+    shownKey = key;
+    if (down || tries) {
+      down = 0;
+      tries = 0;
+    }
+    if (!saying) sayNow();
+    if (h) s.send({ t: "drawn", n: h.n });
+  }).catch(() => {});
+}
+
+// How the picture is, in the bar: a passing word (ms), or how it is now.
+let saying = 0;
+function say(text, problem = false, ms = 0) {
+  clearTimeout(saying);
+  saying = 0;
+  status.textContent = text;
+  status.classList.toggle("problem", problem);
+  if (ms) saying = setTimeout(() => { saying = 0; sayNow(); }, ms);
+}
+function sayNow() {
+  if (down) say("Reconnecting since " + new Date(down).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), true);
+  else say(onScreen ? "Live" : "");
+}
+
+// What the tab said after the person acted, or when asked (look): the cursor, the selection, the focus.
+function took(m) {
+  if (m.fields) fields = m.fields;
+  if (m.cursor) live.style.cursor = m.cursor;
+  if (typeof m.selection === "string") selection = m.selection;
+  if (typeof m.editable === "boolean") editable = m.editable;
+  // A phone's keyboard goes down when a press or a key left no field with the focus.
+  if (!fine && acted && m.editable === false && document.activeElement === keys) keys.blur();
+  acted = false;
 }
 
 // The person picks a tab (t), or none (the latest). Its name goes in the page's address, so a reload keeps it.
@@ -186,20 +288,6 @@ plus.addEventListener("click", async () => {
   choose(t);
 });
 
-// A picture that broke (the connection dropped): asked for again, if this is still the tab shown.
-img.addEventListener("error", () => {
-  const mine = run;
-  setTimeout(async () => {
-    if (mine === run && tab) img.src = await picture();
-  }, 1000);
-});
-
-// An address of its own each time (n): the same one again would hand the <img> the reading it let go of.
-let pictures = 0;
-function picture() {
-  return sb.url("picture", { key: tab.key, n: ++pictures });
-}
-
 // The zoom: how large the tab's pages look here, as a browser's zoom does. It never changes the window onto the tab,
 // only how many of the tab's pixels it holds: at 100% the tab is the window's own size, and on a dense screen the
 // picture is stretched (sharp type made blurry); lower, the tab is larger and its picture sharper, but its type
@@ -236,7 +324,7 @@ function fit(now) {
   fitting = setTimeout(fitNow, now ? 0 : 200);
 }
 
-async function fitNow() {
+function fitNow() {
   clearTimeout(fitting);
   const box = screen.getBoundingClientRect();
   if (!tab || box.width <= 0 || box.height <= 0) return;
@@ -250,19 +338,18 @@ async function fitNow() {
   else height = tall;
   const k = 100 / zoom;
   wanted = [width, height].map((n) => Math.max(200, Math.min(4000, Math.round(n * k))));
-  img.style.width = width + "px";
-  try {
-    await sb.call("fit", { key: tab.key, width: wanted[0], height: wanted[1] });
-    setTimeout(lookForFields, 300);      // the tab's page laid out anew
-  } catch {
-    // the tab closed: show() notices
-  }
+  live.style.width = width + "px";
+  if (!sock || !sock.open) return;       // said once it is open
+  const dpr = window.devicePixelRatio || 1;
+  sock.send({ t: "hello", w: width, h: height, dpr });            // this view's pictures: this many of its pixels
+  sock.send({ t: "fit", w: wanted[0], h: wanted[1], dpr: dpr / k });   // the tab, laid out for this screen
+  setTimeout(lookForFields, 300);        // the tab's page laid out anew
 }
 
-// Whether the picture shown is still of another size than this page gave the tab: another screen's, or one from
-// before the window changed. A click on it would land where the tab no longer is, so it is not sent.
+// Whether the picture shown is of another size than this page gives the tab: another screen's, or one from before
+// the window changed. (A press on it is not sent on by the plugin, which says so.)
 function stale() {
-  return Math.abs(img.naturalWidth - wanted[0]) > 2 || Math.abs(img.naturalHeight - wanted[1]) > 2;
+  return !onScreen || Math.abs(onScreen.w - wanted[0]) > 2 || Math.abs(onScreen.h - wanted[1]) > 2;
 }
 
 // The person reaches for the tab here (the pointer comes onto it, a finger touches it): it takes this page's size.
@@ -283,36 +370,32 @@ function send(ev) {
   if (ev.t === "move" && last && last.t === "move") queue[queue.length - 1] = ev;
   else if (ev.t === "wheel" && last && last.t === "wheel") { last.dx += ev.dx; last.dy += ev.dy; }
   else queue.push(ev);
-  pump();
+  if (!flushing) flushing = requestAnimationFrame(flush);
 }
 
-async function pump() {
-  if (sending || !queue.length || !tab) return;
-  sending = true;
+// What the person did since the last animation frame, as one batch, against the picture on screen. While the picture
+// is not live, nothing is sent: the bar says so.
+function flush() {
+  flushing = 0;
   const batch = queue;
   queue = [];
-  try {
-    const got = await sb.call("input", { key: tab.key, events: batch, fields: !fine });
-    if (got.fields) fields = got.fields;
-    if (got.cursor) img.style.cursor = got.cursor;
-    if (typeof got.selection === "string") selection = got.selection;
-    if (typeof got.editable === "boolean") editable = got.editable;
-    // A phone's keyboard goes down when a press or a key left no field with the focus. Not on a reply to a move alone:
-    // a tap's move can go ahead of its press, and the field is not yet focused when it is answered.
-    const acted = batch.some((ev) => ev.t === "down" || ev.t === "key");
-    if (!fine && acted && got.editable === false && document.activeElement === keys) keys.blur();
-  } catch {
-    // the tab closed under it: show() notices
-  }
-  sending = false;
-  pump();
+  if (!batch.length || !sock || !sock.open || !onScreen) return;
+  if (batch.some((ev) => ev.t === "down" || ev.t === "key")) acted = true;
+  sock.send({ t: "input", events: batch, fw: onScreen.w, fh: onScreen.h, fields: !fine });
 }
 
-// The picture as drawn: inside the <img>, letterboxed when another screen sized the tab; k is the tab's CSS pixels
-// to one of this page's.
+// Where the pointer rests: the tab says what is under it (the cursor). Not after every move.
+let resting = 0;
+function rest(p) {
+  clearTimeout(resting);
+  resting = setTimeout(() => { if (sock && sock.open) sock.send({ t: "look", x: p.x, y: p.y, fields: false }); }, 150);
+}
+
+// The picture as drawn: inside the canvas, letterboxed when another screen sized the tab; k is the tab's CSS pixels
+// to one of this page's (the picture's own pixels may be twice as many).
 function drawn() {
-  const r = img.getBoundingClientRect();
-  const nw = img.naturalWidth || r.width, nh = img.naturalHeight || r.height;
+  const r = live.getBoundingClientRect();
+  const nw = onScreen ? onScreen.w : live.width || r.width, nh = onScreen ? onScreen.h : live.height || r.height;
   const s = Math.min(r.width / nw, r.height / nh);
   return { left: r.left + (r.width - nw * s) / 2, top: r.top + (r.height - nh * s) / 2, width: nw * s, height: nh * s,
     k: 1 / s };
@@ -333,17 +416,16 @@ function mods(e) {
 const BUTTONS = ["left", "middle", "right"];
 let pressed = false;                     // a button's press was sent, so its release is too
 
-img.addEventListener("pointerenter", claim);
+live.addEventListener("pointerenter", claim);
 
-img.addEventListener("pointerdown", (e) => {
+live.addEventListener("pointerdown", (e) => {
   e.preventDefault();
   claim();
   if (e.pointerType === "touch") return touchDown(e);
   keys.focus({ preventScroll: true });
   if (e.button === 3 || e.button === 4) return;            // the tab's back and forward (below)
-  if (stale()) return;
   pressed = true;
-  img.setPointerCapture(e.pointerId);
+  live.setPointerCapture(e.pointerId);
   const p = point(e);
   const again = e.button === clicks.button && e.timeStamp - clicks.at < 500
     && Math.abs(e.clientX - clicks.x) < 5 && Math.abs(e.clientY - clicks.y) < 5;
@@ -351,21 +433,23 @@ img.addEventListener("pointerdown", (e) => {
   send({ t: "down", ...p, button: BUTTONS[e.button] || "left", n: clicks.n, b: e.buttons, m: mods(e) });
 });
 
-img.addEventListener("pointermove", (e) => {
+live.addEventListener("pointermove", (e) => {
   if (e.pointerType === "touch") return touchMove(e);
-  send({ t: "move", ...point(e), b: e.buttons, m: mods(e) });
+  const p = point(e);
+  send({ t: "move", ...p, b: e.buttons, m: mods(e) });
+  rest(p);
 });
 
-img.addEventListener("pointerup", (e) => {
+live.addEventListener("pointerup", (e) => {
   if (e.pointerType === "touch") return touchUp(e);
   if (e.button === 3 || e.button === 4 || !pressed) return;
   pressed = e.buttons !== 0;
   send({ t: "up", ...point(e), button: BUTTONS[e.button] || "left", n: clicks.n, b: e.buttons, m: mods(e) });
 });
 
-img.addEventListener("contextmenu", (e) => e.preventDefault());      // a right click is the tab's
+live.addEventListener("contextmenu", (e) => e.preventDefault());      // a right click is the tab's
 
-img.addEventListener("wheel", (e) => {
+live.addEventListener("wheel", (e) => {
   e.preventDefault();
   const step = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? screen.clientHeight : 1;
   const k = drawn().k;
@@ -380,10 +464,8 @@ let dragged = false;                     // the last touch scrolled rather than 
 // Where the tab's text fields are now: asked as a finger comes down, with whatever it does, and every second
 // besides, as pages load and change on their own, so the answer is there when the finger lifts.
 function lookForFields() {
-  if (fine || !tab || document.hidden) return;
-  sb.call("input", { key: tab.key, events: [], fields: true }).then((got) => {
-    if (got.fields) fields = got.fields;
-  }, () => {});
+  if (fine || !sock || !sock.open || document.hidden) return;
+  sock.send({ t: "look", x: null, y: null, fields: true });
 }
 if (!fine) setInterval(lookForFields, 1000);
 
@@ -391,7 +473,7 @@ if (!fine) setInterval(lookForFields, 1000);
 // was tapped. So the keys take the focus, and the keyboard comes up, when the tap is on a text field the tab last
 // said was there, and go down on a tap anywhere else, as on any page. Left to itself, iOS would move the focus to
 // the picture, which takes no keys. (The tap itself goes to the tab in touchUp.)
-img.addEventListener("touchend", (e) => {
+live.addEventListener("touchend", (e) => {
   e.preventDefault();
   const t = e.changedTouches[0];
   if (fine) return keys.focus({ preventScroll: true });
@@ -422,7 +504,7 @@ function touchMove(e) {
 
 function touchUp(e) {
   if (!touch || e.pointerId !== touch.id) return;
-  if (!touch.moved && !stale()) {
+  if (!touch.moved) {
     const p = point(e);
     send({ t: "move", ...p, b: 0 });
     send({ t: "down", ...p, button: "left", n: 1, b: 1 });
@@ -567,11 +649,8 @@ window.addEventListener("keydown", (e) => {
 
 function hide() {
   run++;
-  if (following) following.return();
-  following = null;
-  img.removeAttribute("src");            // the picture's connection closes, and the tab is filmed no more
+  closeView();                           // the socket closes, and the tab is filmed for this view no more
   tab = null;                            // nor sized to this page while it is out of sight
-  queue = [];
   if (listing) listing.return();
   listing = null;
 }
