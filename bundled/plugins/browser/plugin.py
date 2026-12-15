@@ -87,8 +87,6 @@ MOST_NOTES = 20         # what happened on a tab, kept until the next snapshot
 BACK_PAGE = ("<!doctype html><title>Signed in</title><body style=\"font:16px system-ui;margin:2rem;color:#555\">"
              "Back from signing in. Second Brain is finishing it, and this closes by itself.</body>").encode()
 NEW_TAB = "https://www.google.com/"      # where the person's + on the browser page opens a tab
-QUALITY = 70            # of a view's pictures, as JPEG (watch)
-MOST_FPS = 30           # pictures a second a view is sent at most
 AHEAD = 2               # pictures sent to a view and not yet drawn there: no more go until it draws one
 STILL = 3               # seconds with nothing to send before a view is told {"t": "still"}, so it knows it is live
 FIRST = 1.0             # seconds a view waits for its first picture before a screenshot stands in (a page that never paints)
@@ -148,9 +146,9 @@ class View:
     """One window onto a tab (the browser page, the chat's card) on one device, for as long as its socket is open
     (watch): a DevTools session of its own on the tab, filming it for this view alone."""
 
-    def __init__(self, socket, tab, fps):
+    def __init__(self, socket, tab, fps, most):
         self.socket, self.tab = socket, tab
-        self.fps = max(1.0, min(float(MOST_FPS), float(fps or MOST_FPS)))
+        self.fps = max(1.0, min(float(most), float(fps or most)))
         self.session = ""              # its own session on the tab's page
         self.want = None               # (maxWidth, maxHeight) in device pixels its pictures should fit: from its hello
         self.filming = None            # what the browser films for it now: only watch's thread starts and stops it
@@ -177,6 +175,14 @@ class Browser(Plugin):
                                       "little to spare. Sites then share one process, which weakens the wall "
                                       "between them, and pages that need a graphics card (3D games, some maps) may "
                                       "not work. Takes effect the next time the browser starts."},
+        "picture_rate": {"type": "integer", "minimum": 1, "maximum": 60, "default": 30,
+                         "description": "The most pictures a second the browser page shows of a tab while it "
+                                        "changes. Fewer use less of the network and of this computer: lower it for "
+                                        "a phone on a slow connection. Takes effect in views opened after."},
+        "picture_quality": {"type": "integer", "minimum": 10, "maximum": 100, "default": 70,
+                            "description": "How faithful each picture of a tab is, as JPEG quality. Lower sends less "
+                                           "over the network and blurs fine text; higher is crisper and larger. "
+                                           "Takes effect in views opened after."},
     }
 
     def on_load(self, sdk):
@@ -622,7 +628,7 @@ class Browser(Plugin):
             {t: "closed"}                   the tab closed (then it ends)
         watch_said takes what the view says."""
         tab = self._open_tab(sdk, key)
-        view = View(str(socket), tab, fps)
+        view = View(str(socket), tab, fps, self.settings["picture_rate"])
 
         def stop():
             view.gone = True
@@ -747,14 +753,18 @@ class Browser(Plugin):
         """Film the tab for one view at its size (watch's thread alone does, so a start and a stop never cross)."""
         if view.filming:
             self._post(sdk, "Page.stopScreencast", view.session)
-        self._post(sdk, "Page.startScreencast", view.session, format="jpeg", quality=QUALITY, maxWidth=want[0],
+        self._post(sdk, "Page.startScreencast", view.session, format="jpeg", quality=self._quality(), maxWidth=want[0],
                    maxHeight=want[1])
         view.filming, view.started = want, time.monotonic()
+
+    def _quality(self) -> int:
+        return int(self.settings["picture_quality"])
 
     def _still(self, sdk, tab, view):
         """A screenshot in place of a first picture that does not come: (base64 JPEG, metadata, None)."""
         try:
-            data = self._cmd(sdk, "Page.captureScreenshot", tab.session, format="jpeg", quality=QUALITY, timeout=5)["data"]
+            data = self._cmd(sdk, "Page.captureScreenshot", tab.session, format="jpeg", quality=self._quality(),
+                             timeout=5)["data"]
         except sdk.Failed:
             view.started = time.monotonic()            # tried again a moment later
             return None
@@ -948,12 +958,23 @@ class Browser(Plugin):
             if not self.ws:
                 raise sdk.Failed(f"could not connect to the browser: {self.problem or 'it did not answer'}",
                                  "unavailable", retryable=True)
+            self._close_left(sdk)
             self.hints = self._hints(sdk, url)           # before the agent is replaced: read with it, they would be gone
             self.agent = self._cmd(sdk, "Browser.getVersion").get("userAgent", "").replace("HeadlessChrome", "Chrome")
             self._cmd(sdk, "Browser.setDownloadBehavior", behavior="deny")
             self._cmd(sdk, "Storage.setCookies", cookies=_agent_cookies())
             self._cmd(sdk, "Target.setAutoAttach", autoAttach=True, waitForDebuggerOnStart=True, flatten=True)
             self._cmd(sdk, "Target.setDiscoverTargets", discover=True)     # targetInfoChanged: each tab's title
+
+    def _close_left(self, sdk):
+        """Close what a browser left running on the profile still has open (Second Brain was killed, so it never
+        closed its own): tabs and private profiles nobody knows of any more, unseen on the browser page and
+        unreachable, taking memory until the browser stops. A browser just started has only its blank page."""
+        for info in self._cmd(sdk, "Target.getTargets").get("targetInfos") or []:
+            if info.get("type") == "page" and info.get("url") != "about:blank":
+                self._post(sdk, "Target.closeTarget", targetId=info["targetId"])
+        for context in self._cmd(sdk, "Target.getBrowserContexts").get("browserContextIds") or []:
+            self._post(sdk, "Target.disposeBrowserContext", browserContextId=context)
 
     def _program(self, sdk) -> str:
         own = str(self.settings.get("browser_path") or "").strip()
