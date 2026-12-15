@@ -7,10 +7,11 @@
   box-shadow: var(--sb-shadow-subtle);
   overflow: hidden;
 }
-.setting { padding: 0.875rem 1rem; border-top: var(--sb-hairline) solid var(--sb-divider); transition: background var(--sb-motion-control) var(--sb-ease); }
+.setting { padding: 0.875rem 1rem; border-top: var(--sb-hairline) solid var(--sb-divider); }
 .setting:first-child { border-top: 0; }
 .setting-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0.375rem; margin: 0.5rem 0 0; }
-.setting-actions button:disabled { opacity: 0.35; }
+/* Save is an outline until the setting is changed: a solid button on every row would shout. */
+.setting-actions button:disabled { opacity: 1; background: transparent; color: var(--sb-muted); border-color: var(--sb-line); }
 .saved { color: var(--sb-muted); font-family: var(--sb-font-mono); font-size: var(--sb-text-xs); }
 .setting .sb-problem { margin: 0.4rem 0 0; font-size: var(--sb-text-sm); }
 .setting.aimed { background: var(--sb-surface); box-shadow: inset 2px 0 0 var(--sb-accent); }

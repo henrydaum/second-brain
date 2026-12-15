@@ -168,7 +168,7 @@ function ProfileForm({ profile, providers: offered, first, done }) {
         <${Select} value=${effort} onChange=${(e) => setEffort(e.currentTarget.value)} options=${EFFORTS} />
       <//>
     </div>
-    <${Field} label="Maximum context size" hint="In tokens; empty for the model's own. Chats are summarized as they near it, so less costs less.">
+    <${Field} label="Maximum context size" hint="In tokens. Empty: the model's own, up to 200,000. Chats are summarized as they near it, so less costs less.">
       <input type="number" min="1000" step="1000" value=${context} onInput=${(e) => setContext(e.currentTarget.value)} />
     <//>
     ${profile.default ? null : html`<${Switch} checked=${makeDefault} onChange=${setMakeDefault} label="Make it the default" />`}

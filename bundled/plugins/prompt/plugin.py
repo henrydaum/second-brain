@@ -49,6 +49,9 @@ class Prompt(Plugin):
         },
     }
 
+    def on_load(self, sdk):
+        self._system = (None, "")        # ((path, mtime, size), system.md's text): read again when it changes
+
     @capability("prompt", label="build the prompt for a conversation")
     def build(self, sdk, conversation: str) -> dict:
         """The system text and the context note for a conversation's next model call.
@@ -75,8 +78,13 @@ class Prompt(Plugin):
         text = str(self.settings.get("system_text") or "").strip()
         if text:
             return text
+        path = posixpath.join(sdk.paths.get("self"), "system.md")     # this plugin's own: a copy that shadows it reads its own
         try:
-            return sdk.fs.read(posixpath.join(sdk.paths.get("bundled"), "plugins", "prompt", "system.md")).strip()
+            st = sdk.fs.stat(path)
+            key = (path, st["mtime"], st["size"])
+            if self._system[0] != key:                                   # read again only when it changed
+                self._system = (key, sdk.fs.read(path).strip())
+            return self._system[1]
         except sdk.Failed as exc:
             sdk.log.warning(f"prompt: could not read system.md: {exc}")
             return FALLBACK

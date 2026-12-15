@@ -32,6 +32,7 @@ from .actions import KINDS, derive, make
 AGENT_POINTS = ("turn_starting", "before_tool", "after_tool", "turn_ending")
 POINTS = KINDS + AGENT_POINTS
 KEEP = 1000                      # ephemeral items kept per conversation for slow followers
+PATHS_KEPT = 16                  # conversations whose path is kept in memory, the most recently used
 NOTICE_TEXT = 500                # characters of a turn's final text a notice carries
 UNTITLED = "New conversation"    # the title of a conversation nobody has named and nobody has spoken in yet
 TITLE_WORDS = 40                 # at most this many characters of the first words make an automatic title
@@ -77,6 +78,8 @@ class Conversations(Plugin):
         self._lock = Lock()                          # one appender at a time: legality and head move as one step
         self._channels = {}                          # conversation -> {cond, seq, items, followers}
         self._warned = set()                         # hook members with an unknown point, logged once
+        self._paths = {}                             # conversation -> the path to its head as last seen (nodes never
+        self._paths_lock = Lock()                    # change once written): each step no longer reads the whole log
 
     # --- the log ---------------------------------------------------------------------------
 
@@ -244,7 +247,7 @@ class Conversations(Plugin):
         """
         with self._lock:
             row = self._head_row(sdk, conversation)
-            path = dag.path(sdk, row["head"])
+            path = self._path_to(sdk, conversation, row["head"])
             phase = derive(path)
             if phase["turn_open"]:
                 raise sdk.Failed("undo is not legal while a turn is open", "illegal")
@@ -275,14 +278,14 @@ class Conversations(Plugin):
         """
         with self._lock:
             row = self._head_row(sdk, conversation)
-            phase = derive(dag.path(sdk, row["head"]))
+            phase = derive(self._path_to(sdk, conversation, row["head"]))
             if phase["turn_open"]:
                 raise sdk.Failed("redo is not legal while a turn is open", "illegal")
             entry = dag.pop_redo(sdk, conversation)
             if entry is None or entry["undone_to"] not in phase["path"]:
                 dag.clear_redo(sdk, conversation)        # gone stale: the conversation moved on another way
                 raise sdk.Failed("nothing to redo here", "illegal")
-            path = dag.path(sdk, entry["head"])
+            path = self._path_to(sdk, conversation, entry["head"])
             dag.set_head(sdk, conversation, entry["head"])
             phase = derive(path)
         self._deliver(conversation, {"type": "redo", "conversation": conversation, "head": entry["head"]})
@@ -320,7 +323,13 @@ class Conversations(Plugin):
         with self._lock:
             self._head_row(sdk, conversation)
             dag.delete(sdk, conversation)
+        with self._paths_lock:
+            self._paths.pop(conversation, None)
         self._deliver(conversation, {"type": "deleted", "conversation": conversation})
+        with self._lock:
+            chan = self._channels.get(conversation)
+            if chan is not None and not chan["followers"]:
+                del self._channels[conversation]
 
     @capability("conversations", label="read the end of a conversation")
     def tail(self, sdk, conversation: str, count: int = 100, before: str = "") -> dict:
@@ -527,7 +536,29 @@ class Conversations(Plugin):
         return row
 
     def _path(self, sdk, conversation):
-        return dag.path(sdk, self._head_row(sdk, conversation)["head"])
+        return self._path_to(sdk, conversation, self._head_row(sdk, conversation)["head"])
+
+    def _path_to(self, sdk, conversation, head):
+        """The nodes from the root to head: from the path kept for the conversation when head is on it (an append, an
+        undo), else read from the database and kept."""
+        if head is None:
+            return []
+        with self._paths_lock:
+            kept = self._paths.get(conversation)
+        if kept:
+            for i in range(len(kept) - 1, -1, -1):
+                if kept[i]["id"] == head:
+                    return kept[:i + 1]
+        path = dag.path(sdk, head)
+        self._keep_path(conversation, path)
+        return list(path)
+
+    def _keep_path(self, conversation, path):
+        with self._paths_lock:
+            self._paths.pop(conversation, None)
+            self._paths[conversation] = path
+            while len(self._paths) > PATHS_KEPT:     # the least recently used goes
+                self._paths.pop(next(iter(self._paths)))
 
     def _enact(self, sdk, conversation, kind, body, before=None):
         """Check, append, move the head, deliver, fire the hooks. 'before(row, phase)' runs under
@@ -540,7 +571,7 @@ class Conversations(Plugin):
             raise sdk.Failed(str(exc), "invalid_argument") from None
         with self._lock:
             row = self._head_row(sdk, conversation)
-            path = dag.path(sdk, row["head"])
+            path = self._path_to(sdk, conversation, row["head"])
             phase = derive(path)
             ok, why = action.is_legal(phase)
             if not ok:
@@ -559,6 +590,7 @@ class Conversations(Plugin):
                     dag.set_title(sdk, conversation, named)
                     row = {**row, "title": named}
             after = derive(path + [node])
+            self._keep_path(conversation, path + [node])
         shown = self._showing(conversation)          # asked before the node goes out: a follower may stop at it
         self._deliver(conversation, node)
         self.fire(sdk, kind, {"point": kind, "conversation": conversation, "node": node, "phase": after})
@@ -619,7 +651,8 @@ class Conversations(Plugin):
         chan = self._channel(conversation)
         with chan["cond"]:
             chan["seq"] += 1
-            chan["items"].append((chan["seq"], item))
+            if chan["followers"]:                    # a follower starts at the seq it found: nobody reads what came
+                chan["items"].append((chan["seq"], item))     # before, so with none, nothing is kept
             chan["cond"].notify_all()
             return chan["followers"]
 

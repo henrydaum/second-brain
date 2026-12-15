@@ -216,9 +216,16 @@ function mark(type, m, ctx, inLink) {
   }
 }
 
+// A link goes only to a web address, an email, or a place in Second Brain: a javascript: (or data:, vbscript:) link in
+// a model's answer or a cloned README would run in the page when clicked, so it is shown as plain text.
+const SCHEME = /^([a-z][a-z\d+.-]+):/i;
+const SAFE_SCHEMES = ["http", "https", "mailto"];
+
 function anchor(href, title, children, ctx) {
   const to = ctx.link(href);
-  return to ? html`<a href=${to} title=${title || undefined}>${children}</a>` : html`<span>${children}</span>`;
+  const scheme = typeof to === "string" && SCHEME.exec(to.trim());
+  if (!to || (scheme && !SAFE_SCHEMES.includes(scheme[1].toLowerCase()))) return html`<span>${children}</span>`;
+  return html`<a href=${to} title=${title || undefined}>${children}</a>`;
 }
 
 // An image the page resolves (maybe later): an address, a promise of one, or null for a link to it instead.

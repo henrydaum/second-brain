@@ -69,7 +69,7 @@ class Console(Plugin):
         self._holding, self._quit = True, False
         self._look.set()                                  # a plugin may be waiting for the person already
         sdk.threading.start("_load_waiting", {})          # on the person's chain, so a load can ask them
-        self.write(sdk, "Second Brain. /help lists the commands.")
+        self.write(sdk, "Second Brain. Chat in your browser: /web says where. /help lists the commands here.")
         try:
             while not self._quit:
                 while not self._free.wait(0.5):           # a command is running and asks nothing
@@ -134,11 +134,11 @@ class Console(Plugin):
         found = sorted((m for m in sdk.kinds.list("command") if m["method"] == name),
                        key=lambda m: (m["plugin"] != "console", m.get("tree") != "bundled", m["name"]))
         if not found:
-            return f"no command /{name}; /help lists them"
+            return f"/{name} is not a command: the terminal runs commands only. To chat, open the web page (/web says where)"
         try:
             output = sdk.kinds.call("command", found[0]["name"], {"args": args})
-        except sdk.Failed as exc:
-            return f"/{name}: {exc}"
+        except sdk.Failed as exc:                         # its own words may name it already ("/plugins lists them")
+            return str(exc) if str(exc).startswith(f"/{name}") else f"/{name}: {exc}"
         return "" if output is None else str(output)
 
     def _settle(self):

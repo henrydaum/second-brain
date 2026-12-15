@@ -1,7 +1,7 @@
 """Memory: notes the agent keeps from one conversation to the next.
 
 Each note is a plain Markdown file in <workspace>/memory/, named after its topic
-(memory/henrys-editor.md), so the person can read, edit or delete them as they like. Its first
+(memory/the-persons-editor.md), so the person can read, edit or delete them as they like. Its first
 line says what the note is for; the rest is whatever the agent wrote down.
 
 The model sees an index of the notes in its context note (file name and first line, at most
@@ -60,13 +60,13 @@ class Memory(Plugin):
         they like to work, a decision and why it was made, where things are, what is in
         flight. One note per topic; add to it rather than starting a new one when the topic
         exists (your notes are listed in the <context> note). Write plain lines a person can
-        read, e.g. "- Henry reviews diffs himself before anything is committed."
+        read, e.g. "- Reviews diffs themselves before anything is committed."
         A new note starts with the line "# <topic>", which is how it is listed; start text
         with your own "# ..." line to say better what the note is for.
 
         Args:
-            topic: What the note is about, in a few words ("Henry's preferences",
-                "project sinnoh"); it names the file, memory/henrys-preferences.md.
+            topic: What the note is about, in a few words ("The person's preferences",
+                "project atlas"); it names the file, memory/the-persons-preferences.md.
             text: What to write down, one or more lines.
             replace: False (the default) adds text to the end of the note; True replaces the
                 whole note with text - read it with recall first, so nothing is lost by accident.
@@ -100,8 +100,8 @@ class Memory(Plugin):
 
         Args:
             query: Words to look for, e.g. "editor" or "deploy staging".
-            topic: A note's topic or file name, as listed ("henrys-preferences" or
-                "henrys-preferences.md").
+            topic: A note's topic or file name, as listed ("the-persons-preferences" or
+                "the-persons-preferences.md").
         """
         query, topic = (query or "").strip(), (topic or "").strip()
         if not query and not topic:
@@ -133,7 +133,7 @@ class Memory(Plugin):
         instead, recall the note and remember it again with replace=True.
 
         Args:
-            topic: The note's topic or file name, as listed ("henrys-preferences").
+            topic: The note's topic or file name, as listed ("the-persons-preferences").
         """
         name = note_name(sdk, topic)
         path = f"{FOLDER}/{name}"
@@ -193,7 +193,7 @@ class Memory(Plugin):
 
 
 def note_name(sdk, topic) -> str:
-    """The file name for a topic: lowercase words joined by '-', plus .md ("Henry's editor" -> henrys-editor.md).
+    """The file name for a topic: lowercase words joined by '-', plus .md ("The person's editor" becomes the-persons-editor.md).
 
     Args:
         sdk: The sdk of the call, for its Failed.
@@ -209,7 +209,7 @@ def note_name(sdk, topic) -> str:
     if re.fullmatch(r"con|prn|aux|nul|com[1-9]|lpt[1-9]", slug):    # a device name on Windows: not a file name
         slug += "-"
     if not slug:
-        raise sdk.Failed("topic must name the note in a few words, e.g. \"Henry's preferences\"", "invalid_argument")
+        raise sdk.Failed("topic must name the note in a few words, e.g. \"The person's preferences\"", "invalid_argument")
     return slug + ".md"
 
 

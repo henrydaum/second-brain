@@ -12,10 +12,6 @@ last TurnBegan / TurnEnded, and from there what the turn is waiting for.
 
 import json
 
-# Who may not be forged: the node's `by` is sdk.caller, the kernel's word.
-USER = "user"
-
-
 class Action:
     """One typed change to a conversation.
 
@@ -79,11 +75,6 @@ class Action:
             return ok, why
         if self.by != phase["turn_by"]:
             return False, f"{self.kind} must come from '{phase['turn_by']}', which opened the turn, not '{self.by}'"
-        return True, ""
-
-    def _between_turns(self, phase):
-        if phase["turn_open"]:
-            return False, f"{self.kind} is only legal between turns, and a turn is open"
         return True, ""
 
 

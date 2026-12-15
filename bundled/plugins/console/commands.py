@@ -21,8 +21,11 @@ def mode(sdk, args):
     if args:
         sdk.approvals.set_mode(args)
         return f"approval mode: {sdk.approvals.mode()}"
-    names = [m.get("name") if isinstance(m, dict) else str(m) for m in sdk.approvals.modes()]
-    return f"approval mode: {sdk.approvals.mode()}  (modes: {', '.join(str(n) for n in names)})"
+    now, lines = sdk.approvals.mode(), []
+    for m in sdk.approvals.modes():
+        name, said = (m.get("name"), m.get("description") or "") if isinstance(m, dict) else (str(m), "")
+        lines.append(f"{'*' if name == now else ' '} {name}" + (f": {_sentence(said)}" if said else ""))
+    return "\n".join([f"approval mode: {now}"] + lines + ["/mode <name> chooses one"])
 
 
 def plugins(sdk, args):
@@ -52,19 +55,24 @@ def help_(sdk, args):
     lines = []
     for m in sorted(sdk.kinds.list("command"), key=lambda m: m["method"]):
         usage = (m.get("meta") or {}).get("usage") or ""
-        doc = (m.get("doc") or m.get("label") or "").strip().splitlines()
-        lines.append(f"/{m['method']}{' ' + usage if usage else ''}" + (f"  - {doc[0]}" if doc else ""))
+        doc = _sentence(m.get("doc") or m.get("label") or "")
+        lines.append(f"/{m['method']}{' ' + usage if usage else ''}" + (f"  - {doc}" if doc else ""))
     lines.append("(the / may be left out: 'config http' is '/config http')")
     return "\n".join(lines)
+
+
+def _sentence(text):
+    """A docstring's first sentence, its lines joined."""
+    words = " ".join(str(text).split())
+    end = words.find(". ")
+    return words[:end + 1] if end >= 0 else words
 
 
 # --- settings and standing permissions -------------------------------------------------------------
 
 SECRET_NOTE = "It is stored in Second Brain's settings and is never shown again."
-STANDING_WORDS = {"proc.run": "run the command", "fs.write": "write files in", "fs.write_bytes": "write files in",
-                  "fs.delete": "delete in", "fs.move": "move files in", "fs.mkdir": "make folders in",
-                  "net.http": "reach the site", "net.listen": "listen as", "code": "run code that uses",
-                  "pip": "install Python packages", "config.write": "change the setting"}
+# Keys that are not methods; a method's standing answer is put in its own label, as its question was.
+STANDING_WORDS = {"code": "run code that uses", "pip": "install Python packages"}
 
 
 def settings(sdk, args):
@@ -136,13 +144,15 @@ def permissions(sdk, args):
     table = sdk.config.read("kernel.standing") or {}
     held = []                                            # (key, entry, line shown), in a stable order
     for key in sorted(table):
-        words = STANDING_WORDS.get(key, f"use {key}:")
+        words = STANDING_WORDS.get(key) or _label(sdk, key)
         for kind, verb in (("allow", "always allow"), ("deny", "always deny")):
             for entry in table[key].get(kind) or []:
                 what = "anything" if entry == "*" else entry
                 held.append((key, entry, f"{verb}: {words} {what}"))
     what, _, number = args.partition(" ")
     if what == "remove":
+        if not held:
+            raise sdk.Failed("there are no standing answers to take back", "not_found")
         if not number.strip().isdigit() or not 1 <= int(number) <= len(held):
             raise sdk.Failed(f"/permissions remove takes a number from the list (1 to {len(held)})", "invalid_argument")
         key, entry, shown = held[int(number) - 1]
@@ -155,6 +165,15 @@ def permissions(sdk, args):
     lines = [f"  {i}. {shown}" for i, (_, _, shown) in enumerate(held, 1)]
     return "\n".join(["your standing answers (given by answering 'Always' to a question):"] + lines
                      + ["/permissions remove <number> takes one back"])
+
+
+def _label(sdk, key):
+    """A plugin's method, for the person: its label ("reach a website"), else its name."""
+    try:
+        found = sdk.info.describe(key)
+    except sdk.Failed:                                    # a plugin that is not running now
+        return f"use {key}:"
+    return next((f"{m['label']}:" for m in found if m["name"] == key and m.get("label")), f"use {key}:")
 
 
 def update(sdk, args):

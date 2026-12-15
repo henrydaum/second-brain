@@ -57,6 +57,7 @@ CALL = 8000                 # characters of the tool call's arguments
 CHECK_EVERY = 5.0           # seconds between tries to reach the decision model while nobody answers
 SEEN = 1.0                  # seconds after which an unanswered question was seen and closed, not missed
 PAGES = 5                   # pages of READ nodes read back to find the person's last words
+REMEMBERED = 256            # decision model answers kept: the same questions about the same state are not asked again
 
 
 class AutoApprove(Plugin):
@@ -99,6 +100,8 @@ class AutoApprove(Plugin):
         self.lock = Lock()
         self.checking = None            # the timer making sure the decision model can be reached, while it runs
         self.declined = False           # the person said no to the model's site: judges no longer ask about it
+        self.answered = {}              # (state, questions) as JSON -> the decision model's answers: it is
+                                        # deterministic, so the same request in a turn costs one call, not one each
         self._check_soon(sdk)           # the mode counts as ask until this plugin has loaded: the tick looks
 
     @observe("approvals.set_mode")
@@ -242,12 +245,20 @@ class AutoApprove(Plugin):
             caution: The person's setting, relaxed, normal or careful.
         """
         asked = {k: {"type": "noul", "instructions": str(q["text"])} for k, q in questions.items()}
-        try:
-            got = sdk.decision.answer(state, asked)["answers"]
-        except sdk.Denied as exc:
-            if exc.code == "unattended":            # the model's site is not always allowed: ask the person to
-                self._check_soon(sdk)               # allow it, from work that may ask (not again after a no)
-            raise
+        key = json.dumps([state, asked], sort_keys=True, default=str)
+        with self.lock:
+            got = self.answered.get(key)
+        if got is None:
+            try:
+                got = sdk.decision.answer(state, asked)["answers"]
+            except sdk.Denied as exc:
+                if exc.code == "unattended":            # the model's site is not always allowed: ask the person to
+                    self._check_soon(sdk)               # allow it, from work that may ask (not again after a no)
+                raise
+            with self.lock:
+                self.answered[key] = got
+                while len(self.answered) > REMEMBERED:
+                    self.answered.pop(next(iter(self.answered)))
         scores = {k: float(got[k]["noul"]) for k in questions}
         line = LINES.get(caution, LINES["normal"])
         shown = ", ".join(f"{k} {s:.2f}" for k, s in scores.items()) + f"; caution {caution}"
@@ -317,6 +328,8 @@ class AutoApprove(Plugin):
 
 
 def _said(node) -> bool:
-    """Whether a node is words of the person's (or a task's instruction): not a hook's, not empty."""
+    """Whether a node is words of the person's (or a task's instruction): not a hook's, not a script's (model code
+    appending a UserSaid with conversations.act), not empty."""
     body = node.get("body") or {}
-    return node.get("kind") == "UserSaid" and not body.get("hook") and bool(str(body.get("text") or "").strip())
+    return node.get("kind") == "UserSaid" and not body.get("hook") and not str(node.get("by") or "").startswith("script:") \
+        and bool(str(body.get("text") or "").strip())

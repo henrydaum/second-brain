@@ -15,7 +15,7 @@ from .wire import Reader, StreamError, build_body, classify, error_text
 
 VERSION = "2023-06-01"
 CACHE_SECONDS = 3600                           # how long a models() listing is kept
-CONTEXT = 200000                               # every current Claude model's context window
+CONTEXT = 200000                               # a model the listing gives no window for (current ones say 1M)
 
 
 class Anthropic(Plugin):
@@ -24,7 +24,7 @@ class Anthropic(Plugin):
     settings = {
         "secret_api_key": {"type": "string", "writeOnly": True, "default": "", "description": "Your Anthropic API key."},
         "base_url": {"type": "string", "default": "https://api.anthropic.com", "description": "Where the Anthropic API lives."},
-        "max_output_tokens": {"type": "integer", "default": 32000, "description": "max_tokens for a reply when the profile sets none (thinking counts in it)."},
+        "max_output_tokens": {"type": "integer", "default": 64000, "description": "max_tokens for a reply when the profile sets none (thinking counts in it)."},
         "timeout": {"type": "integer", "default": 120, "description": "Seconds to wait for a reply to start, and between streamed lines."},
     }
 
@@ -60,7 +60,7 @@ class Anthropic(Plugin):
         if not isinstance(request, dict) or not isinstance(request.get("messages"), list):
             raise sdk.Failed("request must be {model, messages, tools, params}", "bad_request")
         url = self._base(sdk, request.get("base_url") or "") + "/v1/messages"
-        body = build_body(request, int(self._number(sdk, "max_output_tokens", 32000)))
+        body = build_body(request, int(self._number(sdk, "max_output_tokens", 64000)))
         reader = Reader(str(request.get("model") or ""))
         status, rest, retry_after = 0, [], ""
         try:
@@ -86,11 +86,16 @@ class Anthropic(Plugin):
             if code == "rate_limited" and retry_after:
                 msg += f" (try again in {retry_after} s)"
             raise sdk.Failed(f"Anthropic answered {status}: {msg}", code, retryable=retry)
-        yield from reader.finish()
+        try:
+            yield from reader.finish()
+        except StreamError as exc:
+            code, retry, msg = exc.args
+            raise sdk.Failed(f"Anthropic: {msg}", code, retryable=retry) from None
 
     @capability("anthropic", kind="llm_backend", label="list Claude models")
-    def models(self, sdk) -> list:
-        """The Claude models the key can use, from GET /v1/models (every page), kept for an hour.
+    def models(self, sdk, servers) -> list:
+        """The Claude models the key can use, from GET /v1/models (every page), kept for an hour. servers (the
+        profiles' [{provider, base_url}]) is not needed: there is one server.
 
         Returns:
             [{"id", "context", "provider": "anthropic", "label": display name}]; [] when no key is set.
@@ -137,15 +142,6 @@ class Anthropic(Plugin):
         return [{"provider": "anthropic", "label": "Anthropic", "base_url": self._base(sdk), "needs_key": True,
                  "key": bool(sdk.config.read("secret_api_key"))}]
 
-    @capability("anthropic", label="say whether the Anthropic key is set")
-    def keys(self, sdk) -> dict:
-        """Whether the Anthropic API key is stored.
-
-        Returns:
-            {"anthropic": True or False}; never the key itself.
-        """
-        return {"anthropic": bool(sdk.config.read("secret_api_key"))}
-
     @capability("anthropic", kind="llm_backend", label="change the Anthropic API key")
     def set_key(self, sdk, provider: str, key: str) -> bool:
         """Store the Anthropic API key (the secret_api_key setting).
@@ -169,10 +165,11 @@ class Anthropic(Plugin):
 
     @policy("anthropic.set_key")
     def set_key_policy(self, sdk, request):
-        """Free when the person sets it at their own front end; anything else asks, so nothing swaps keys unseen."""
-        context = request.get("context") or {}
-        if context.get("by") == "user" and context.get("frontend") \
-                and (request.get("caller") or {}).get("name") == context.get("frontend"):
+        """Free when the person types it on the Models page (llm.key, from a page of http's); anything else asks,
+        so nothing swaps keys unseen. Judged by the chain, which no caller can set, not by tags, which any can."""
+        caller = request.get("caller") or {}
+        if caller.get("tree") == "bundled" and caller.get("chain") == "user → http → llm" \
+                and not (request.get("context") or {}).get("agent_browser"):
             return None
         return sdk.ask("Change the API key for Anthropic", "a new key replaces the one stored", always=False)
 

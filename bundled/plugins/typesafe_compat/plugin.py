@@ -24,7 +24,6 @@ PRESETS = {
             "needs_key": False},
     "custom": {"label": "Custom server", "base_url": "", "key_setting": "secret_custom_key", "needs_key": False},
 }
-LOCAL = ("kev", "custom")                      # asked for models only when a profile uses them
 
 
 class TypesafeCompat(Plugin):
@@ -64,17 +63,13 @@ class TypesafeCompat(Plugin):
             headers["Authorization"] = f"Bearer {sdk.config.read(preset['key_setting'])}"
         return headers
 
-    def _to_list(self, sdk):
-        """(name, preset, base_url) for each server models() asks: each server a profile of the decision plugin
-        uses (at its address), and TypeSafe's own when its key is set and no profile names it; a local server
+    def _to_list(self, sdk, servers):
+        """(name, preset, base_url) for each server models() asks: each of the servers the router names (its
+        profiles', at their addresses), and TypeSafe's own when its key is set and none is it; a local server
         no profile uses is never probed."""
-        try:
-            profiles = sdk.config.read("decision.profiles") or {}
-        except sdk.Failed:
-            profiles = {}
         out, seen = [], set()
-        for p in profiles.values() if isinstance(profiles, dict) else []:
-            if not isinstance(p, dict) or p.get("backend") != "typesafe_compat" or p.get("provider", "typesafe") not in PRESETS:
+        for p in servers if isinstance(servers, list) else []:
+            if not isinstance(p, dict) or (p.get("provider") or "typesafe") not in PRESETS:
                 continue
             key = (p.get("provider") or "typesafe", str(p.get("base_url") or ""))
             if key not in seen and (key[1] or PRESETS[key[0]]["base_url"]):
@@ -128,18 +123,22 @@ class TypesafeCompat(Plugin):
         raise sdk.Failed(f"{preset['label']} answered {status}: {said}", code, retryable=code in ("rate_limited", "unavailable"))
 
     @capability("typesafe_compat", kind="decision_backend", label="list decision models")
-    def models(self, sdk) -> list:
+    def models(self, sdk, servers) -> list:
         """The models of TypeSafe (when its key is set) and of the local servers a profile uses, from each one's
         GET /v1/models, asked when called and kept for an hour; a server that fails is skipped with a note.
+
+        Args:
+            servers: [{"provider", "base_url"}] the decision plugin's profiles of this backend use.
 
         Returns:
             [{"id", "provider", "label"}].
         """
         with self.lock:
-            if self.cache["rows"] and time.time() - self.cache["at"] < CACHE_SECONDS:
+            asked = self._to_list(sdk, servers)
+            if self.cache["rows"] and self.cache.get("asked") == asked and time.time() - self.cache["at"] < CACHE_SECONDS:
                 return [dict(r) for r in self.cache["rows"]]
         rows = []
-        for name, preset, base in self._to_list(sdk):
+        for name, preset, base in asked:
             try:
                 answer = sdk.net.http(self._base_url(sdk, preset, base) + "/v1/models", headers=self._headers(sdk, preset),
                                       parse="json", timeout=WAIT)
@@ -155,7 +154,7 @@ class TypesafeCompat(Plugin):
                 if isinstance(rid, str) and rid:
                     rows.append({"id": rid, "provider": name, "label": preset["label"]})
         with self.lock:
-            self.cache = {"at": time.time(), "rows": rows}
+            self.cache = {"at": time.time(), "rows": rows, "asked": asked}
         return [dict(r) for r in rows]
 
     # --- the keys (this plugin's own secret settings) ----------------------------------------------
@@ -196,10 +195,11 @@ class TypesafeCompat(Plugin):
 
     @policy("typesafe_compat.set_key")
     def set_key_policy(self, sdk, request):
-        """Free when the person sets it at their own front end; anything else asks, so nothing swaps keys unseen."""
-        context = request.get("context") or {}
-        if context.get("by") == "user" and context.get("frontend") \
-                and (request.get("caller") or {}).get("name") == context.get("frontend"):
+        """Free when the person types it on the Models page (decision.key, from a page of http's); anything else asks,
+        so nothing swaps keys unseen. Judged by the chain, which no caller can set, not by tags, which any can."""
+        caller = request.get("caller") or {}
+        if caller.get("tree") == "bundled" and caller.get("chain") == "user → http → decision" \
+                and not (request.get("context") or {}).get("agent_browser"):
             return None
         provider = str((request.get("args") or {}).get("provider") or "")
         label = PRESETS.get(provider, {}).get("label") or provider

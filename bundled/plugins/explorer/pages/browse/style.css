@@ -26,6 +26,7 @@
 
 /* Choosing: a box at the start of each row; the row is ticked as the kit's selected row. */
 .entries .pick { flex: none; width: 1rem; margin: 0 0 0 0.625rem; }
+@media (pointer: coarse) { .entries .pick, .count .all input { width: 1.375rem; height: 1.375rem; } }   /* a finger's size, near enough */
 .entry.naming { padding: 0.25rem 0.5rem 0.25rem 0; }
 .entry .name-field { flex: 1; min-width: 0; margin: 0.25rem 0.5rem 0.25rem 0; }
 .entry > .kind { flex: none; }

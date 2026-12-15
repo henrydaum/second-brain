@@ -29,6 +29,7 @@ export async function mount(App, into = document.body) {
 
 // "a b" from "a", a page's class and a condition: the class names that are set.
 const cls = (...names) => names.filter(Boolean).join(" ");
+const PART = 2 * 1024 * 1024;            // bytes of a file sendFile sends in one call (the plugins' own PART)
 
 // --- layout --------------------------------------------------------------------------------------------
 
@@ -254,6 +255,49 @@ export function useCall(name, args = {}) {
     return () => { stop(); off(); };
   }, [run]);
   return { ...state, reload: run };
+}
+
+// Call changed() for each item a stream of the page's plugin yields (a "follow" member that yields when what the
+// page shows changes, say), and when the tab comes back into view. Read again when the arguments change.
+export function useFollow(name, args, changed) {
+  const key = JSON.stringify(args);
+  const latest = useRef(changed);
+  latest.current = changed;
+  useEffect(() => {
+    if (!args) return undefined;
+    const items = sb.stream(name, JSON.parse(key));
+    (async () => {
+      try { for await (const _ of items) latest.current(); } catch { /* the page reads again on its own */ }
+    })();
+    const seen = () => { if (document.visibilityState === "visible") latest.current(); };
+    document.addEventListener("visibilitychange", seen);
+    return () => { items.return(); document.removeEventListener("visibilitychange", seen); };
+  }, [name, key]);
+}
+
+// Send a file to the page's plugin a part at a time. send({data, token, last}) makes one call (data: the part in
+// base64; token: what the call before answered, "" at first) and returns its answer; onPart(share, answer) after
+// each, share from 0 to 1. The last answer.
+export async function sendFile(file, send, onPart = () => {}) {
+  let token = "", at = 0, answer = null;
+  do {
+    const part = file.slice(at, at + PART);
+    const data = await base64(part);
+    at += part.size;
+    answer = await send({ data, token, last: at >= file.size });
+    token = (answer && answer.token) || token;
+    onPart(file.size ? at / file.size : 1, answer);
+  } while (at < file.size);
+  return answer;
+}
+
+function base64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).slice(String(reader.result).indexOf(",") + 1));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
 }
 
 // A call that changes something: [run, {busy, error}]. run(args) returns what the method returned, or throws.

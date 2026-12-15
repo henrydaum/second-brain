@@ -59,7 +59,11 @@ SEND_BACKS = 3                                 # how often turn_ending may send 
 CUT_OFFS = 3                                   # how often a reply cut off at its length may be carried on in one turn
 COMPACT_AT = 0.8                               # compact when the transcript fills this share of what the model reads
 COMPACT_TO = 0.4                               # ...folding the oldest part, until about this share is left
+ROOM = 200_000                                 # tokens a conversation may grow to before it is compacted, unless
+                                               # the profile's own "context" says otherwise (agent._limit)
 TOO_LONG_TRIES = 2                             # model calls made again after "out of context", each after compacting
+PUBLISH_EVERY = 0.04                           # seconds a reply's text is gathered before it is published: one
+                                               # event per token would cost every device a push and a draw per token
 CUT_OFF = ("[Your reply was cut off: it reached the most it may write at once. Its tool calls were not run. "
            "Carry on from where it stopped, in shorter pieces.]")
 # The summary request: the last message of a request whose messages are the chat's own (all of them, so the
@@ -84,8 +88,9 @@ class Agent(Plugin):
     description = "Runs a conversation's turns: model call, tool calls, hooks, until the model answers in text."
     requires = ["conversations", "llm", "prompt"]
     settings = {
-        "max_steps": {"type": "integer", "minimum": 0, "default": 0,
-                      "description": "Model calls a turn may make before it ends as 'blocked'; 0 for no limit."},
+        "max_steps": {"type": "integer", "minimum": 0, "default": 150,
+                      "description": "Model calls a turn may make before it ends as 'blocked', so a loop that keeps "
+                                     "failing does not run up a bill; 0 for no limit."},
     }
     kinds = {
         "tool": {
@@ -113,7 +118,8 @@ class Agent(Plugin):
 
     @capability("agent", label="say something in a conversation and have it answered")
     def say(self, sdk, conversation: str, text: str, attachments: list | None = None) -> dict:
-        """Append the person's words to a conversation and have the agent answer them.
+        """Append the person's words to a conversation and have the agent answer them. Words said from inside a tool
+        call, or by the agent's browser, are marked as the agent's (from "agent"), never taken for the person's.
 
         The answer is worked out on a thread of the agent's (see wake), so this returns at once; follow
         the conversation (conversations.follow) to see it come. Said while a turn runs, the words are
@@ -130,7 +136,10 @@ class Agent(Plugin):
         attachments = [str(a) for a in attachments or [] if isinstance(a, str) and a]
         if not isinstance(text, str) or not (text.strip() or attachments):
             raise sdk.Failed("say something: the text is empty", "invalid_argument")
-        node = sdk.conversations.act(conversation, "UserSaid", {"text": text, "attachments": attachments})
+        body = {"text": text, "attachments": attachments}
+        if sdk.context.get("call") or sdk.context.get("agent_browser"):   # said from inside a tool call (the model's own
+            body["from"] = "agent"          # code) or by the agent's browser on the chat page: the agent's, not the person's
+        node = sdk.conversations.act(conversation, "UserSaid", body)
         self.wake(sdk, conversation)
         return node
 
@@ -436,10 +445,13 @@ class Agent(Plugin):
         """Did something that wants an answer (compose.wants_answer), or a command shown to the model,
         land after the node the model's messages were read up to? Checked before a text-only reply ends
         the turn, so words typed while the last answer streamed are not left unanswered."""
-        nodes = sdk.conversations.read(conversation)
+        nodes = sdk.conversations.tail(conversation, 200)["nodes"]       # seen is near the end: no whole read
         ids = [n["id"] for n in nodes]
         if seen not in ids:
-            return False
+            nodes = sdk.conversations.read(conversation)
+            ids = [n["id"] for n in nodes]
+            if seen not in ids:
+                return False
         for n in nodes[ids.index(seen) + 1:]:
             if compose.wants_answer(n):
                 return True
@@ -457,20 +469,43 @@ class Agent(Plugin):
         text but not its tool calls, which may be half written."""
         text, thought, calls, usage, done, interrupted = [], [], [], {}, None, False
         stream = run["model"] = sdk.llm.chat(messages, tools, run["profile"])   # stop() closes it: a quiet model too
-        for event in stream:
-            if run["stop"]:
-                interrupted = True
-                break
-            kind = event.get("type")
-            if kind in ("text", "reasoning"):
-                delta = str(event.get("delta") or "")
-                (text if kind == "text" else thought).append(delta)
-                self._publish(sdk, conversation, {"type": kind, "delta": delta})
-            elif kind == "tool_call":
-                calls.append({"id": str(event["id"]), "name": str(event["name"]), "args": event.get("args") or {}})
-            elif kind == "done":
-                done = event
-        run["model"] = None
+        held, sent = {"type": None, "delta": ""}, [0.0]       # deltas not yet published, gathered for PUBLISH_EVERY
+
+        def publish():
+            if held["delta"]:
+                self._publish(sdk, conversation, dict(held))
+            held["delta"], sent[0] = "", time.monotonic()
+
+        try:
+            for event in stream:
+                if run["stop"]:
+                    interrupted = True
+                    break
+                kind = event.get("type")
+                if kind in ("text", "reasoning"):
+                    delta = str(event.get("delta") or "")
+                    (text if kind == "text" else thought).append(delta)
+                    if held["type"] != kind:
+                        publish()
+                        held["type"] = kind
+                    held["delta"] += delta
+                    if time.monotonic() - sent[0] >= PUBLISH_EVERY:
+                        publish()
+                    continue
+                publish()
+                if kind == "tool_call":
+                    calls.append({"id": str(event["id"]), "name": str(event["name"]), "args": event.get("args") or {}})
+                elif kind == "done":
+                    done = event
+            publish()
+        except sdk.Failed:
+            publish()
+            if text:                                     # failed mid-reply: keep what the person watched arrive
+                sdk.conversations.act(conversation, "ModelSaid", {"text": "".join(text), "tool_calls": [], "usage": {},
+                                      "interrupted": True, "reasoning": "".join(thought), "model": "", "stop": ""})
+            raise
+        finally:
+            run["model"] = None
         if interrupted:
             stream.close()
         interrupted = interrupted or done is None      # no last word: the stream was closed under us, with the turn
@@ -729,10 +764,15 @@ class Agent(Plugin):
     @staticmethod
     def _limit(sdk, run, again=False):
         """How many tokens the turn's model reads (llm.context, which learns from "out of context" errors); 0
-        when not known. Asked once a turn (a backend may go to its provider for it), and again after such an error."""
+        when not known. Asked once a turn (a backend may go to its provider for it), and again after such an error.
+        A model's own window counts up to ROOM at most: past it every step costs more than it helps. A profile's own
+        "context" parameter is taken as it is, so a person who wants the whole window sets it there."""
         if run["limit"] is None or again:
             try:
-                run["limit"] = int(sdk.llm.context(run["profile"])["context"] or 0)
+                found = sdk.llm.context(run["profile"])
+                run["limit"] = int(found["context"] or 0)
+                if found.get("source") != "profile":
+                    run["limit"] = min(run["limit"], ROOM)
             except (sdk.Failed, KeyError, TypeError, ValueError):
                 run["limit"] = 0
         return run["limit"]

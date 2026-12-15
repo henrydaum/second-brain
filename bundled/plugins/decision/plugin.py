@@ -8,7 +8,8 @@ judgments, not conversation.
 As the llm plugin does for language models, this one owns the *profiles* (a name -> which backend, which
 server preset, which model) and the kind `decision_backend`; a backend plugin (the bundled
 typesafe_compat) is a member of it and talks to one kind of server. Callers write
-`sdk.decision.answer(state, questions)`; which model answers is the person's settings.
+`sdk.decision.answer(state, questions)`; which model answers is the person's settings. Its profile code and its
+page are a twin of llm's (overview, catalog, save, drop, choose, key): a change to one belongs in the other.
 
 The page (pages/models, at /decision/models) sets up profiles and keys. Its "Try it" sends a sample
 question through a profile as the person's own request, so the "Reach a site" question for the model's
@@ -42,11 +43,11 @@ class Decision(Plugin):
                 "instructions, criteria?}}); it returns {answers, usage, model}, answers keyed by question id as "
                 "TypeSafe gives them (noul: {type, noul}; choice: {type, choice, confidence, probabilities}; score: "
                 "{type, score, confidence, probabilities, legend}). Errors are sdk.Failed with code auth, "
-                "rate_limited, bad_request, unreachable, timeout or unavailable. models() lists [{id, provider?, "
-                "label?}]. providers() lists the servers it reaches [{provider, label, base_url, needs_key, key}] "
+                "rate_limited, bad_request, unreachable, timeout or unavailable. models(servers) lists [{id, provider?, "
+                "label?}]; servers is [{provider, base_url}], the profiles' of this backend. providers() lists the servers it reaches [{provider, label, base_url, needs_key, key}] "
                 "(key: whether one is stored, never the key); set_key(provider, key) stores one."
             ),
-            "methods": {"answer": ["request"], "models": [], "providers": [], "set_key": ["provider", "key"]},
+            "methods": {"answer": ["request"], "models": ["servers"], "providers": [], "set_key": ["provider", "key"]},
             "required": ["answer"],
             "meta": {"display_name": ""},
         },
@@ -170,12 +171,15 @@ class Decision(Plugin):
     def models(self, sdk) -> list:
         """Every model every running backend can reach: [{"backend", "provider", "id", "label"}]; a backend whose
         listing fails is logged and skipped."""
-        out = []
+        out, profiles = [], sdk.config.read("profiles")
+        profiles = profiles if isinstance(profiles, dict) else {}
         for member in sdk.kinds.list("decision_backend"):
             if member["method"] != "models":
                 continue
+            servers = [{"provider": str(p.get("provider") or ""), "base_url": str(p.get("base_url") or "")}
+                       for p in profiles.values() if isinstance(p, dict) and p.get("backend") == member["capability"]]
             try:
-                rows = sdk.kinds.call("decision_backend", member["name"])
+                rows = sdk.kinds.call("decision_backend", member["name"], {"servers": servers})
             except sdk.Failed as exc:
                 sdk.log.warning(f"decision: {member['name']} failed: {exc}")
                 continue
@@ -271,7 +275,7 @@ class Decision(Plugin):
         profiles = dict(sdk.config.read("profiles") or {})
         if name not in profiles:
             raise sdk.Failed(f"no profile {name!r}", "not_found")
-        if name == self._default(sdk) and len(profiles) > 1:
+        if name == self._default(sdk):
             raise sdk.Failed(f"{name!r} is the default profile; make another one the default first", "illegal")
         del profiles[name]
         sdk.config.write("profiles", profiles)
@@ -287,13 +291,12 @@ class Decision(Plugin):
 
     @capability("decision", kind="page")
     def key(self, sdk, backend: str, provider: str, key: str) -> dict:
-        """Store a server's key through its backend. The person typed it on this page, so the call goes as their
-        own front end's (the backends' set_key policy lets that through unasked). The overview after."""
+        """Store a server's key through its backend. The person typed it on this page, so the backends'
+        set_key policy, seeing the chain person, http, decision, lets it through unasked. The overview after."""
         member = f"{backend}.set_key"
         if member not in {m["name"] for m in sdk.kinds.list("decision_backend")}:
             raise sdk.Failed(f"the backend {backend!r} takes no keys", "not_found")
-        with sdk.scope(by="user", frontend="decision"):
-            sdk.kinds.call("decision_backend", member, {"provider": provider, "key": key})
+        sdk.kinds.call("decision_backend", member, {"provider": provider, "key": key})
         return self.overview(sdk)
 
     @capability("decision", kind="page")

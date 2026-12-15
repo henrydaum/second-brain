@@ -11,14 +11,14 @@
   ol { list-style: none; margin: 0; padding: 0; border: 1px solid var(--sb-line); border-radius: var(--sb-radius); }
   li { display: grid; grid-template-columns: 5.5rem 1fr; gap: 0.25rem 0.75rem; padding: 0.7rem 0.9rem; border-top: 1px solid var(--sb-line); }
   li:first-child { border-top: 0; }
-  .state { font-weight: 600; font-size: 0.85rem; color: var(--sb-muted); }
+  .state { font-weight: 600; font-size: var(--sb-text-xs); color: var(--sb-muted); }
   .state.passed { color: #2e7d32; }
   .state.failed { color: var(--sb-bad); }
   .what { font-weight: 600; }
-  .detail { grid-column: 2; color: var(--sb-muted); font-size: 0.9rem; overflow-wrap: anywhere; }
+  .detail { grid-column: 2; color: var(--sb-muted); font-size: var(--sb-text-sm); overflow-wrap: anywhere; }
   .detail button { margin-top: 0.4rem; min-height: 40px; }
   h2 { margin-top: 2rem; }
-  dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.3rem 1rem; font-size: 0.9rem; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.3rem 1rem; font-size: var(--sb-text-sm); }
   dt { color: var(--sb-muted); }
   dd { margin: 0; overflow-wrap: anywhere; }
   .tries { display: flex; flex-wrap: wrap; gap: 0.5rem; }

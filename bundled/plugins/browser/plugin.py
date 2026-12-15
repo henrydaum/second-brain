@@ -800,7 +800,7 @@ class Browser(Plugin):
             started = sdk.proc.start([program, *flags, f"--remote-debugging-port={port}", f"--user-data-dir={profile}",
                                       "about:blank"], label="the headless browser")
             self.proc = started["id"]
-            url = self._address_of(sdk)
+            url = self._address_of(sdk, port)
             self.ready.clear()
             self.problem = ""
             sdk.threading.start("_pump", {"url": url})
@@ -828,9 +828,11 @@ class Browser(Plugin):
         raise sdk.Failed("no Chrome, Edge, Chromium or Brave was found. Install one, or set the browser plugin's "
                          "browser_path setting to the program", "not_found")
 
-    def _address_of(self, sdk) -> str:
+    def _address_of(self, sdk, port) -> str:
         """The browser's DevTools address, as it prints it once it listens ("DevTools listening on ws://...").
-        With a port given, it writes no DevToolsActivePort file."""
+        With a port given, it writes no DevToolsActivePort file. One that stops at once, because a browser left
+        running on the same profile took its place (Second Brain was killed, so it never stopped its own), hands
+        over to that one: it listens on the same port, and is used as it is."""
         end = time.monotonic() + 20
         while time.monotonic() < end:
             status = sdk.proc.status(self.proc, tail=4000)
@@ -838,6 +840,13 @@ class Browser(Plugin):
             if said:
                 return said.group(1)
             if not status.get("running"):
+                try:
+                    left = sdk.net.http(f"http://127.0.0.1:{port}/json/version", parse="json", timeout=3)
+                    if left["status"] == 200 and isinstance(left["body"], dict) and left["body"].get("webSocketDebuggerUrl"):
+                        sdk.log.info("browser: a browser left running on its profile is used")
+                        return left["body"]["webSocketDebuggerUrl"]
+                except (sdk.Failed, sdk.Denied):
+                    pass
                 raise sdk.Failed(f"the browser stopped as it started: {str(status.get('output') or '').strip()[-500:]}",
                                  "unavailable")
             time.sleep(0.1)

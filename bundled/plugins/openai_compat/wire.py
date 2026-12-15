@@ -11,9 +11,13 @@ line to a Reader, which turns the provider's chunks into the shared events:
 import json
 
 STOPS = {"stop": "end", "tool_calls": "tool_calls", "function_call": "tool_calls", "length": "max_tokens"}
+FILTERED = "[The provider's content filter stopped this reply.]"   # added to a filtered reply, so it never ends in silence
 
 
-def wire_messages(messages):
+REPLAYS_REASONING = ("deepseek",)     # presets that want an assistant's reasoning back within a run of tool calls
+
+
+def wire_messages(messages, preset=""):
     """Turn the router's messages into chat-completions messages.
 
     Args:
@@ -41,6 +45,9 @@ def wire_messages(messages):
         calls = m.get("tool_calls") or []
         if m["role"] == "assistant" and calls:
             w["tool_calls"] = [wire_call(c) for c in calls]
+            replay = m.get("replay") if isinstance(m.get("replay"), dict) else {}
+            if preset in REPLAYS_REASONING and isinstance(replay.get("reasoning_content"), str):
+                w["reasoning_content"] = replay["reasoning_content"]     # thinking mode with tools needs it back
             if not w["content"]:
                 w["content"] = None
         out.append(w)
@@ -81,7 +88,7 @@ def build_body(request, preset):
         The body dict.
     """
     params = request.get("params") or {}
-    body = {"model": request.get("model", ""), "messages": wire_messages(request.get("messages") or []),
+    body = {"model": request.get("model", ""), "messages": wire_messages(request.get("messages") or [], preset),
             "stream": True, "stream_options": {"include_usage": True}}
     tools = request.get("tools") or []
     if tools:
@@ -115,7 +122,7 @@ class Reader:
         self.calls = {}                           # index -> {"id", "name", "args": str}
         self.usage = {"input_tokens": 0, "output_tokens": 0, "cached_tokens": 0}
         self.stop = "end"
-        self.ended = False
+        self.ended = self.filtered = False      # [DONE] or a finish_reason came: the reply is whole
 
     def line(self, line):
         """Take one line of the stream; returns the events it makes."""
@@ -151,10 +158,12 @@ class Reader:
                 slot = self.calls.setdefault(tc.get("index", len(self.calls)), {"id": "", "name": "", "args": ""})
                 fn = tc.get("function") or {}
                 slot["id"] = tc.get("id") or slot["id"]
-                slot["name"] += fn.get("name") or ""
+                if fn.get("name") and fn["name"] != slot["name"]:   # some providers repeat the whole name in each chunk
+                    slot["name"] += fn["name"]
                 slot["args"] += fn.get("arguments") or ""
             if choice.get("finish_reason"):
-                self.stop = STOPS.get(choice["finish_reason"], "end")
+                self.stop, self.ended = STOPS.get(choice["finish_reason"], "end"), True
+                self.filtered = choice["finish_reason"] == "content_filter"
         return out
 
     def _usage(self, u):
@@ -165,7 +174,14 @@ class Reader:
                       "cached_tokens": int(cached)}
 
     def finish(self):
-        """The assembled tool calls, then the closing "done" event."""
+        """The assembled tool calls, then the closing "done" event. A stream with neither [DONE] nor a finish_reason
+        was cut (a connection closed early): StreamError, never a whole reply."""
+        if not self.ended:
+            raise StreamError({"message": "the reply ended before its end: the connection was cut", "code": 503})
+        out = []
+        if self.filtered:
+            out.append({"type": "text", "delta": ("\n\n" if self.text else "") + FILTERED})
+            self.text.append(out[0]["delta"])
         calls = []
         for i, slot in enumerate(self.calls[k] for k in sorted(self.calls)):
             try:
@@ -175,10 +191,12 @@ class Reader:
             if not isinstance(args, dict):
                 args = {"value": args}
             calls.append({"id": slot["id"] or f"call_{i + 1}", "name": slot["name"], "args": args})
-        out = [dict(c, type="tool_call") for c in calls]
+        out += [dict(c, type="tool_call") for c in calls]
         stop = "tool_calls" if calls and self.stop == "end" else self.stop
         out.append({"type": "done", "text": "".join(self.text), "reasoning": "".join(self.reasoning),
                     "tool_calls": calls, "usage": dict(self.usage), "model": self.model, "stop": stop})
+        if calls and self.reasoning:              # kept for the step after the calls (wire_messages sends it back)
+            out[-1]["replay"] = {"reasoning_content": "".join(self.reasoning)}
         return out
 
 

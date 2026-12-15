@@ -36,6 +36,9 @@ class Tools(Plugin):
 
     def on_load(self, sdk):
         self.lock = Lock()
+        self.writing = Lock()                  # one write_file or edit_file at a time: the agent runs a step's
+                                               # calls together, and two edits of one file would each write
+                                               # over the other's (each read the text before the other wrote)
         self.seen = {}                         # (conversation, real path) -> (mtime_ns, size) at the last read
 
     # --- the read-before-write gate -------------------------------------------------------
@@ -135,9 +138,10 @@ class Tools(Plugin):
         """
         if not isinstance(text, str):
             raise sdk.Failed("text must be a string", "invalid_argument")
-        self._gate(sdk, path, "write it")
-        written = sdk.fs.write(path, text)
-        self._wrote(sdk, path)
+        with self.writing:
+            self._gate(sdk, path, "write it")
+            written = sdk.fs.write(path, text)
+            self._wrote(sdk, path)
         return f"wrote {len(text.encode('utf-8'))} bytes to {written.get('path', path)}"
 
     @capability("tools", kind="tool", label="edit a file")
@@ -160,25 +164,26 @@ class Tools(Plugin):
             raise sdk.Failed("old and new must be strings", "invalid_argument")
         if not old:
             raise sdk.Failed("old must not be empty", "invalid_argument")
-        self._gate(sdk, path, "edit it")
-        text = sdk.fs.read(path)
-        hits = text.count(old)
-        if hits == 0 and "\r\n" in text and "\r" not in old:    # a CRLF file: read_file showed it without the \r
-            old, new = old.replace("\n", "\r\n"), new.replace("\n", "\r\n")
+        with self.writing:
+            self._gate(sdk, path, "edit it")
+            text = sdk.fs.read(path)
             hits = text.count(old)
-        if hits == 0:
-            if pasted_prefixes(old):
-                raise sdk.Failed(f"{path}: the text to replace was not found. Its lines begin with line "
-                                 "numbers like '12| ' - those come from read_file and are not in the file; "
-                                 "copy the text without them (or read with line_numbers=False)", "not_found")
-            raise sdk.Failed(f"{path}: the text to replace was not found; read the file and copy it exactly",
-                             "not_found")
-        if hits > 1 and not replace_all:
-            raise sdk.Failed(f"{path}: the text to replace occurs {hits} times; include more of its "
-                             "surroundings so it matches once, or pass replace_all=true", "invalid_argument")
-        edited = text.replace(old, new) if replace_all else text.replace(old, new, 1)
-        sdk.fs.write(path, edited)
-        self._wrote(sdk, path)
+            if hits == 0 and "\r\n" in text and "\r" not in old:    # a CRLF file: read_file showed it without the \r
+                old, new = old.replace("\n", "\r\n"), new.replace("\n", "\r\n")
+                hits = text.count(old)
+            if hits == 0:
+                if pasted_prefixes(old):
+                    raise sdk.Failed(f"{path}: the text to replace was not found. Its lines begin with line "
+                                     "numbers like '12| ' - those come from read_file and are not in the file; "
+                                     "copy the text without them (or read with line_numbers=False)", "not_found")
+                raise sdk.Failed(f"{path}: the text to replace was not found; read the file and copy it exactly",
+                                 "not_found")
+            if hits > 1 and not replace_all:
+                raise sdk.Failed(f"{path}: the text to replace occurs {hits} times; include more of its "
+                                 "surroundings so it matches once, or pass replace_all=true", "invalid_argument")
+            edited = text.replace(old, new) if replace_all else text.replace(old, new, 1)
+            sdk.fs.write(path, edited)
+            self._wrote(sdk, path)
         what = f"{hits} occurrence(s)" if replace_all else f"{len(old.splitlines())} line(s) with {len(new.splitlines())}"
         return f"edited {path}: replaced {what}; the file has {len(edited.splitlines())} line(s) now"
 

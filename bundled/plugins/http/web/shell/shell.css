@@ -214,13 +214,14 @@ main {
 }
 
 /* A plugin's page: its frame fills the window under the bar. Pages stay loaded (frames.js): only the one on screen
-   is seen, and Home stays drawn under it, hidden, as it was left. Hidden means visibility (see the popups below). */
+   is seen, and Home stays drawn under it, hidden, as it was left. Hidden means visibility (see the popups below).
+   A frame is kept clear of a phone's notch and home bar here: inside it, the safe-area insets are 0. */
 .page-frame {
   position: fixed;
   top: var(--bar);
-  left: 0;
-  width: 100%;
-  height: calc(100dvh - var(--bar));
+  left: env(safe-area-inset-left);
+  width: calc(100% - env(safe-area-inset-left) - env(safe-area-inset-right));
+  height: calc(100dvh - var(--bar) - env(safe-area-inset-bottom));
   border: 0;
   background: var(--sb-bg);
   visibility: hidden;
@@ -245,19 +246,15 @@ body.paged #pages::before { content: "Loading..."; position: fixed; top: calc(va
   opacity: 0;
   pointer-events: none;
   visibility: hidden;
-  transition: opacity 120ms ease-out, visibility 0s linear 120ms;
 }
-.popup-layer.open { opacity: 1; pointer-events: auto; visibility: visible; transition: opacity 120ms ease-out; }
+.popup-layer.open { opacity: 1; pointer-events: auto; visibility: visible; }   /* at once: the shell is Blocky */
 .popup {
   display: flex;
   flex-direction: column;
   width: min(40rem, 100%);
   height: min(44rem, 100%);
   overflow: hidden;
-  transform: translateY(8px);
-  transition: transform 120ms ease-out;
 }
-.popup-layer.open .popup { transform: none; }
 .popup.large { width: min(96rem, 100%); height: 100%; }      /* <meta name="sb-popup" content="large"> */
 .popup-head { display: flex; align-items: center; gap: 0.5rem; padding: 0 0 0 0.75rem; border-bottom: 1px solid var(--bar-edge); }
 .popup-title { flex: 1; margin: 0; font-size: 0.8125rem; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

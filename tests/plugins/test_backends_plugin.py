@@ -356,7 +356,7 @@ def test_anthropic_thinking_and_its_replay(life):
     assert [e["delta"] for e in events if e["type"] == "reasoning"] == ["Hmm, ", "yes."]
     assert events[-1]["reasoning"] == "Hmm, yes." and events[-1]["text"] == "hello from claude"
     body = SEEN[-1][2]
-    assert body["thinking"] == {"type": "adaptive"} and body["output_config"] == {"effort": "low"}
+    assert body["thinking"] == {"type": "adaptive", "display": "summarized"} and body["output_config"] == {"effort": "low"}
     # every assistant message's signed thinking goes back as it came, so the prefix stays the same
     first = call(life, "client.chat", user("think, then use a tool"), TOOLS, profile="claude_thinks")[-1]
     assert first["replay"] == {"anthropic_thinking": [{"type": "thinking", "thinking": "Hmm, yes.", "signature": "sig"}]}

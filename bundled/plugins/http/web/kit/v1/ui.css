@@ -93,6 +93,11 @@ button.sb-row-main:active:not(:disabled) { scale: none; }
 }
 .sb-secondary { background: var(--sb-surface); color: var(--sb-fg); border-color: var(--sb-line); }
 .sb-secondary:hover:not(:disabled) { background: var(--sb-selection); }
+/* The chosen one of a form's Yes and No: marked as chosen, as base.css marks a pressed button, which .sb-secondary
+   would otherwise cover. */
+.sb-toggle[aria-pressed="true"], .sb-toggle[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--sb-accent); color: var(--sb-accent-fg); border-color: var(--sb-accent);
+}
 .sb-ghost { background: transparent; color: var(--sb-muted); border-color: transparent; }
 .sb-ghost:hover:not(:disabled) { background: var(--sb-surface); color: var(--sb-fg); }
 .sb-danger { background: var(--sb-bad); color: oklch(0.985 0 0); }
@@ -223,6 +228,7 @@ button.sb-row-main:active:not(:disabled) { scale: none; }
 .sb-empty { padding: 2.5rem 1rem; text-align: center; color: var(--sb-muted); }
 .sb-empty-title { margin: 0 0 0.25rem; color: var(--sb-fg); font-weight: 500; }
 .sb-empty > div { margin-top: 1rem; }
+.sb-empty > div > .sb-cluster { justify-content: center; }
 
 /* A spinner is unseen for its first 300 ms: what is quick never flickers one, and what is slow shows it with no
    minimum time. */
@@ -339,7 +345,8 @@ button.sb-row-main:active:not(:disabled) { scale: none; }
 /* A press answers at once. Blocky (the default) eases nothing: a hover or a press is there the moment it happens, and
    a held button is drawn inverted. A row's own button keeps its row's quiet fill. Round keeps its small press, and its
    hovers come on at once and fade only as they go: the transition is the leaving state's. */
-:root:not([data-look="round"]) :is(button, .sb-btn, .sb-row):not([data-look="round"] *) { transition: none; }
+:root:not([data-look="round"]) :is(button, .sb-btn, .sb-row, .sb-switch-track, .sb-chevron, input, textarea, select):not([data-look="round"] *) { transition: none; }
+:root:not([data-look="round"]) .sb-switch-track:not([data-look="round"] *)::after { transition: none; }
 :root:not([data-look="round"]) :is(button, .sb-btn):not(.sb-row-main):active:not(:disabled):not([data-look="round"] *) {
   scale: none; border-color: var(--sb-fg); background: var(--sb-bg); color: var(--sb-fg);
 }

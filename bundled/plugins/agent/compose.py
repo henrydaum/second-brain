@@ -6,9 +6,12 @@ and turns a tool's answer into text the model can read.
 """
 
 import json
+import re
 
-RESULT_CAP = 8 * 1024                          # characters a tool result may carry inline
-PREVIEW = 1024                                 # characters of a spilled result shown to the model
+RESULT_CAP = 32 * 1024                         # characters a tool result may carry inline: above every bundled
+                                               # tool's own limit, so a tool's own "read on with start=" note shows
+PREVIEW = 2048                                 # characters of a spilled result's start shown to the model
+PREVIEW_END = 1024                             # and of its end (where an error or a tool's own note usually is)
 CHARS_PER_TOKEN = 4                            # the rough token estimate compaction uses where no count is known
 SUMMARY_ROOM = 2000                            # tokens a summary is allowed for, when deciding how much to fold
 MESSAGE_CAP = 16000                            # characters of one message a cut summary request carries (cut)
@@ -77,9 +80,21 @@ def tool_list(members):
         plain = methods.count(method) == 1 or (m.get("tree") == "bundled" and shipped.count(method) == 1)
         name = method if plain else model_name(m["name"])
         names[name] = m["name"]
-        tools.append({"name": name, "description": (m.get("doc") or m.get("label") or "").strip(),
+        tools.append({"name": name, "description": described(m.get("doc") or m.get("label") or "", schema),
                       "parameters": schema})
     return tools, names
+
+
+ARGS = re.compile(r"\n[ \t]*Args:[ \t]*\n.*?(?=\n[ \t]*(?:Returns|Raises|Yields):|\Z)", re.S)
+
+
+def described(doc, schema):
+    """A tool's description: its docstring without the Args section when every parameter carries its own
+    description in the schema (the kernel takes them from there), so the model is not sent each one twice."""
+    props = (schema or {}).get("properties") or {}
+    if props and all(isinstance(p, dict) and p.get("description") for p in props.values()):
+        doc = ARGS.sub("", doc)
+    return doc.strip()
 
 
 # --- the transcript as messages ----------------------------------------------------------
@@ -142,6 +157,8 @@ def messages(nodes):
             while at < len(out) and out[at]["role"] == "tool":              # made the call (and its other answers), even
                 at += 1                                                     # if the person typed while the tool ran
             m = {"role": "tool", "tool_call_id": body["call_id"], "content": content}
+            if body.get("error"):
+                m["is_error"] = True                                        # Anthropic's tool_result says so
             if body.get("attachments") and not body.get("error"):
                 m["attachments"] = [str(a) for a in body["attachments"]]
             out.insert(at, m)
@@ -309,5 +326,5 @@ def too_large(text):
 
 def preview(text, path):
     """What the model sees in place of a spilled result."""
-    return (f"{text[:PREVIEW]}\n... [{len(text)} characters in all; the whole result is in {path} - "
-            f"read it with read_file]")
+    return (f"{text[:PREVIEW]}\n... [{len(text)} characters in all; the rest is in {path}. Read it in parts with "
+            f"read_file(path, start=..., end=...). It ends:]\n{text[-PREVIEW_END:]}")

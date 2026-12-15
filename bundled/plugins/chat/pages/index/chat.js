@@ -9,7 +9,7 @@
 // agent shows, ![what it is doing](/browser?tab=work), is drawn live and small (TabCard), and opens in a popup, where
 // the person can use it. Shown again further down, the earlier one folds to a line (TabLine): the newest is live. Any other link to a page of Second Brain opens in a popup too, so the chat stays where it is.
 
-import { html, useState, useEffect, useRef, useLayoutEffect, useCallback, useMemo, Icon, icons } from "/kit/v1/ui.js";
+import { html, useState, useEffect, useRef, useLayoutEffect, useCallback, useMemo, Icon, icons, sendFile } from "/kit/v1/ui.js";
 import { Markdown } from "/kit/v1/markdown.js";
 import { FileView, useFile, useFileUrl } from "/kit/v1/file.js";
 
@@ -22,7 +22,6 @@ const PAGE = 30;                         // items read from a chat's end at firs
 const MOST = 90;                         // items the read of a chat's end grows to; older ones come a page at a time
 const AHEAD = 3;                         // screens above the reader at which older items are read
 const SETTLED = 150;                     // ms without scrolling before older items are put in above the reader
-const PART = 2 * 1024 * 1024;            // bytes of an attachment sent in one call
 const LINGER = 1200;                     // ms a tool stays named after it starts, so a quick one is seen too
 const ELAPSED = 3;                       // seconds before the activity line says how long it has been
 const KEEP_AFTER = 700;                  // ms after the last key a draft is kept on the server
@@ -512,7 +511,7 @@ export function Messages({ conv, tasks = [], onTask, scroller }) {
       code.classList.toggle("file-ref", Boolean(path));
       if (path) code.dataset.path = path;
     }
-  });
+  }, [data, items.length]);                                      // not per streamed word: the live reply gets its marks once kept
 
   const click = (e) => {
     const ref = e.target.closest("code.file-ref");
@@ -989,14 +988,7 @@ export function Composer({ conversation, running, waiting, compacting, small, on
       setFiles((f) => [...f, entry]);
       const done = (patch) => setFiles((f) => f.map((x) => (x.id === entry.id ? { ...x, ...patch } : x)));
       try {
-        let token = "", at = 0, got = null;
-        do {
-          const part = file.slice(at, at + PART);
-          const data = await base64(part);
-          at += PART;
-          got = await sb.call("attach", { name: file.name, data, token, last: at >= file.size });
-          token = got.token || "";
-        } while (at < file.size);
+        const got = await sendFile(file, (part) => sb.call("attach", { name: file.name, ...part }));
         done({ path: got.path, busy: false });
       } catch (e) {
         done({ busy: false, error: e.message });
@@ -1037,15 +1029,6 @@ export function Composer({ conversation, running, waiting, compacting, small, on
       ${action}
     </div>
   </div>`;
-}
-
-function base64(blob) {
-  return new Promise((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(String(r.result).replace(/^data:[^,]*,/, ""));
-    r.onerror = () => reject(r.error);
-    r.readAsDataURL(blob);
-  });
 }
 
 // A button that opens a menu (square, mono; above it, or with class "below" under it), closed by a choice, Escape or

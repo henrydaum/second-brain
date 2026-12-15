@@ -86,7 +86,9 @@ class Timekeeper(Plugin):
 
         Use it when the person asks for something at a later time or on a schedule: "every morning,
         summarize my inbox", "remind me at 17:00 to call Ann", "check the build every 2 hours". Turn
-        their words into one of the forms below ("tomorrow at noon" is "at <tomorrow's date> 12:00").
+        their words into one of the forms below ("tomorrow at noon" is "at <tomorrow's date> 12:00"). For a
+        time counted from now ("in 2 hours"), read the clock first: you know the date, not the time
+        (run_python: datetime.datetime.now()).
         At each run a task starts fresh, under the main chat: it knows only the prompt, nothing of this
         conversation. Its report is shown to the person in the main chat, with a notification on their
         devices; it does not come to you. Nobody
@@ -431,6 +433,10 @@ class Timekeeper(Plugin):
         of this run, after which job it is. Nobody watches it: the run is unattended."""
         if job["script"]:
             return self._start_script(sdk, job)
+        for run in sdk.conversations.list(kind="task", meta={"job": job["id"]})[:5]:     # the newest runs first
+            state = sdk.agent.status(run["conversation"])
+            if state["running"] or state["queued"]:          # one run of a job at a time, as for a script: a run
+                raise sdk.Failed("its last run is still going", "busy")   # longer than its interval waits
         with sdk.scope(unattended=True):
             return sdk.subagents.start(job["title"], job["prompt"], job=job["id"], notify=bool(job["notify"]),
                                        note=f"This is a run of the scheduled job {job['title']!r} ({job['schedule']}). {how}")

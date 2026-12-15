@@ -27,11 +27,11 @@ search.addEventListener("keydown", (event) => {
 });
 
 // The index marks the plugin whose settings are at the top of the page now.
+// Several come in at once at the first drawing: the highest of them is the one at the top.
 const seen = new IntersectionObserver((entries) => {
-  for (const entry of entries) {
-    if (!entry.isIntersecting) continue;
-    for (const b of index.children) b.toggleAttribute("aria-current", b.dataset.plugin === entry.target.dataset.plugin);
-  }
+  const top = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
+  if (!top) return;
+  for (const b of index.children) b.toggleAttribute("aria-current", b.dataset.plugin === top.target.dataset.plugin);
 }, { rootMargin: "0px 0px -70% 0px" });
 
 const rows = new Map();               // "plugin.setting" -> {row, s}: each drawn setting, as last drawn

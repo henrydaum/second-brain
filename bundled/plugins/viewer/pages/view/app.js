@@ -5,7 +5,7 @@
 
 import {
   html, mount, useState, useEffect, Page, Cluster, Button, IconButton, Tabs, Callout, Empty, Spinner, Icon,
-  useAddress, useKept, useCrumbs,
+  useAddress, useKept, useCrumbs, useFollow,
 } from "/kit/v1/ui.js";
 import { FileView, useFile, useFileUrl, ownSource, drawable, fileSize, fileWhen } from "/kit/v1/file.js";
 
@@ -18,7 +18,7 @@ function App() {
   const read = () => setAgain((n) => n + 1);
 
   const { file, error } = useFile(path, ownSource, again);
-  useFollow(file && file.kind !== "folder" ? file.path : "", read);
+  useFollow("follow", file && file.kind !== "folder" ? { path: file.path } : null, read);   // Second Brain changed it
   useCrumbs(file ? [file.name] : []);
 
   const pick = async () => {
@@ -30,7 +30,7 @@ function App() {
     return html`<${Page} title="File viewer">
       <${Empty} title="No file chosen" action=${html`<${Cluster}><${Button} icon="file" onClick=${pick}>Choose a file<//>
           <a class="sb-btn sb-secondary" href="/explorer/browse"><${Icon} name="folder" />Browse the workspace</a><//>`}>
-        A page opens a file here at /viewer/view?path=...
+        Files open here from a chat or the explorer.
       <//>
     <//>`;
   }
@@ -74,20 +74,6 @@ function Viewer({ file, pick, read, popup }) {
 }
 
 // --- reading -----------------------------------------------------------------------------------------------
-
-// Call changed() when Second Brain changes the file, and when this tab comes back into view.
-function useFollow(path, changed) {
-  useEffect(() => {
-    if (!path) return undefined;
-    const items = sb.stream("follow", { path });
-    (async () => {
-      try { for await (const _ of items) changed(); } catch { /* the page reads again on its own */ }
-    })();
-    const seen = () => { if (document.visibilityState === "visible") changed(); };
-    document.addEventListener("visibilitychange", seen);
-    return () => { items.return(); document.removeEventListener("visibilitychange", seen); };
-  }, [path]);
-}
 
 // --- words ---------------------------------------------------------------------------------------------------
 

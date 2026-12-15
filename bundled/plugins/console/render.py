@@ -96,6 +96,10 @@ def _one(schema, line):
         for value, label in choices:
             if text.lower() in (str(value).lower(), label.lower()):
                 return True, value
+        named = [label for _, label in choices]
+        if len(named) <= 6:                            # a few: their words too, since a typed one may not be listed
+            return False, f"type {', '.join(named[:-1])} or {named[-1]}, or a number from 1 to {len(choices)}" \
+                if len(named) > 1 else f"type {named[0]} or 1"
         return False, f"type a number from 1 to {len(choices)}"
     if kind in ("object", "array"):
         try:

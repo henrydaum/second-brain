@@ -8,7 +8,7 @@ missed. The bridge offers only the kernel calls the plugin's code shows. A page 
 plugin's page is read only with the key the shell was given for it, and reaches only its own plugin's kind="page"
 methods, for calls and for the bytes sb.url serves (whole, or a range); a change to its files is heard, and
 every device told, and one made outside Second Brain changes its stamp. The settings page never receives a secret.
-Keeping devices in step (docs/WEB_PLAN.md, "Speed, sync and reliability"): a plugin's write tells every device its
+Keeping devices in step (docs/HTTP.md, §8): a plugin's write tells every device its
 pages should read again ("used"), and a page's reads never do (they would echo for ever); a call sent again with the
 same id is done once; and devices that drop and reconnect at random all end with the server's open questions.
 A page's stream reaches only the connection reading it, item by item, a reader whose connection changed is sent
@@ -174,8 +174,10 @@ class Stream:
 def test_a_page_from_another_site_is_refused_and_a_proxied_api_call_needs_the_token(base):
     status, answer, _ = ask(f"{base}/api/health", headers={"Origin": "https://elsewhere.example"})
     assert status == 403 and "elsewhere.example" in answer["error"]
-    status, _, headers = ask(f"{base}/api/health", headers={"Origin": "http://localhost:5173"})
-    assert status == 200 and headers["Access-Control-Allow-Origin"] == "http://localhost:5173"
+    ours = "http://localhost:" + base.rsplit(":", 1)[1]
+    status, _, headers = ask(f"{base}/api/health", headers={"Origin": ours})
+    assert status == 200 and headers["Access-Control-Allow-Origin"] == ours
+    assert ask(f"{base}/api/health", headers={"Origin": "http://localhost:5173"})[0] == 403   # another program's page
     image = {"Sec-Fetch-Dest": "image", "Sec-Fetch-Site": "cross-site"}                 # <img src=".../api/...">: no Origin
     assert ask(f"{base}/api/health", headers=image)[0] == 403
     assert "frame-ancestors 'self'" in fetch(f"{base}/")[2]["Content-Security-Policy"]    # nobody else frames the shell
@@ -187,6 +189,7 @@ def test_a_page_from_another_site_is_refused_and_a_proxied_api_call_needs_the_to
     assert status == 401 and "secret_token" in answer["error"]
     assert fetch(f"{base}/", headers=proxied)[0] == 200                                   # the shell is public
     assert ask(f"{base}/api/health")[0] == 200                                            # local: free while no token is set
+    assert ask(f"{base}/api/health", headers={"X-Forwarded-For": "100.64.0.2"})[0] == 401     # a proxy that rewrote Host
     base.d.dispatch(Chain("user"), "config.write", ["http.secret_token", "s3cret"], {})
     assert ask(f"{base}/api/plugins/list", {}, proxied)[0] == 401
     assert ask(f"{base}/api/plugins/list", {})[0] == 401                                  # set: needed locally too

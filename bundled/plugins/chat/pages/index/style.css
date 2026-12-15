@@ -112,7 +112,10 @@ button.chat-row { width: 100%; }
 .row-acts { display: none; }
 .chat-row:hover .row-acts, .chat-row:focus-within .row-acts { display: flex; }
 .chat-row:hover .chat-open .meta, .chat-row:focus-within .chat-open .meta { display: none; }
-@media (pointer: coarse) { .row-acts { display: flex; } .chat-open .meta { display: none; } }
+@media (pointer: coarse) {
+  .row-acts { display: flex; } .chat-open .meta { display: none; }
+  .row-acts .text-btn, .files-btn, .turn-files .file-name { min-height: 2.75rem; padding-inline: 0.625rem; }   /* finger-sized */
+}
 .chat-row.editing input { flex: 1; min-width: 0; font: inherit; }
 .chat-row.asking { background: var(--sb-surface); }
 
@@ -446,6 +449,7 @@ button.line:hover, button.line:focus-visible { color: var(--sb-fg); }
 .composer.small textarea { min-height: 1.5rem; font-size: var(--sb-text); }
 .composer.small .tools { margin-top: 0.25rem; }
 .composer.small .send { width: 2rem; height: 2rem; }
+@media (pointer: coarse) { .composer.small textarea, .chat-row.editing input { font-size: 16px; } }   /* under 16px, iOS zooms in */
 
 /* the pickers' menus: Blocky, above their button */
 .pop { position: relative; min-width: 0; }
@@ -475,6 +479,8 @@ button.line:hover, button.line:focus-visible { color: var(--sb-fg); }
 
 @media (max-width: 47.99rem) {
   .scroll { padding: 2.75rem 0.75rem 0; }
+  /* a band across the top, under the panel buttons, so what scrolls up goes under it, not between them */
+  .centre::before { content: ""; position: absolute; z-index: 3; top: 0; left: 0; right: 0; height: calc(var(--toggle) - 1px); background: var(--sb-bg); pointer-events: none; }
   .msg.user { padding-left: 8%; }
   .tool.pick > span { max-width: 7rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* the approval mode is its shield alone: the mode's name stays for a screen reader */

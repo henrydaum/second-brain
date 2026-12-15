@@ -147,7 +147,7 @@ def test_a_command_that_asks_is_answered_here(life):
     person.sees("http.secret_token is stored", after=at)
     assert "s3cret-token-value" not in person.screen
     person.type("/nowhere")
-    person.sees("no command /nowhere; /help lists them")
+    person.sees("/nowhere is not a command")
     person.type("/quit")
     assert person.done.wait(20)
 

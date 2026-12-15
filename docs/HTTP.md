@@ -2,11 +2,10 @@
 
 The `http` plugin (`bundled/plugins/http/`) is Second Brain's web front end. It serves a **shell** to every browser and phone that connects. The shell shows the kernel's dialogs on every device at once and draws plugins' **pages**: plain HTML folders that any plugin, or the agent, can write. Each page runs in a sandbox and talks only to its own plugin.
 
-It requires nothing and knows no other plugin by name. Everything a page does reaches the kernel through ordinary SDK calls, so the kernel's policy applies to the web exactly as it does to the terminal. No kernel code is specific to it.
+It requires nothing and knows no other plugin by name, but for `/chat`, the favorite a new setup starts with. Everything a page does reaches the kernel through ordinary SDK calls, so the kernel's policy applies to the web exactly as it does to the terminal. No kernel code is specific to it.
 
 This is the map of the plugin as built. The other documents:
 
-- `docs/WEB_PLAN.md`: the plan, the decisions taken, and what each step built and left out. Read it for *why*.
 - The module docstring of `bundled/plugins/http/plugin.py`: every route, in full.
 - `docs/AGENT_GUIDE.md`: the short version the running agent reads.
 - `tests/plugins/test_http_plugin.py`: the promises, pinned (§12).
@@ -169,7 +168,7 @@ mount(App);                                              // waits for sb.ready()
 - **Layout:** `Page` (title, subtitle, actions; `wide`), `Header`, `Section` (its title is a small mono label), `Stack`, `Cluster`, `Card`, `List`, `Row` (title, detail, meta, actions; `href` or `onClick` makes it a link or a button).
 - **Controls:** `Button` (`variant` primary, secondary, ghost or danger; `size="sm"`; `icon`; `busy`), `IconButton`, `Field` (label, hint, error around an input), `Select`, `Switch`, `Tabs`, `Menu`, `Collapsible`.
 - **Status:** `Pill` and `Callout` (tone bad, caution or notice), `Empty`, `Spinner` (`<span class="sb-spinner">` by hand), `Icon` (`icons.js`: a few of Lucide's; a page may add its own).
-- **Hooks:** `useCall(name, args)` gives `{data, error, loading, reload}` and reads again on `sb.on("changed")`; `useAction(name)` gives `[run, {busy, error}]`; `useKept(key, initial)` is `useState` kept on the device; `useAddress()` gives the page's query as `URLSearchParams` and `go()`; `useCrumbs(list)` sets the bar's crumbs.
+- **Hooks:** `useCall(name, args)` gives `{data, error, loading, reload}` and reads again on `sb.on("changed")`; `useAction(name)` gives `[run, {busy, error}]`; `useKept(key, initial)` is `useState` kept on the device; `useAddress()` gives the page's query as `URLSearchParams` and `go()`; `useCrumbs(list)` sets the bar's crumbs. `useFollow(name, args, changed)` calls `changed()` for each item a stream member yields and when the tab comes back into view (args `null`: not now). `sendFile(file, send, onPart)` sends a file a part at a time: `send({data, token, last})` makes one call, data in base64, token from the answer before.
 - Every component takes `class` and `style` and passes other attributes to its element. `html`, `render` and Preact's hooks are exported from `ui.js` too, so a page imports from one place.
 
 **Code and Markdown** are modules of their own, loaded only by the pages that import them (a file viewer, a chat):
@@ -247,11 +246,11 @@ The shell trusts no page. A page may be written by the agent or come from an ins
 All of this is in `_request` and `_check`.
 
 - **Host.** It must be this computer (`127.0.0.1`, `localhost`, `[::1]`), or the host of `http.public_url`. That stops a site that points its own name at this machine.
-- **Origin.** A browser request from another origin is refused, unless the origin is local or listed in `http.allowed_origins` (the public URL's origin is added). So a site you visit can't drive Second Brain.
+- **Origin.** A browser request from another origin is refused, unless the origin is this computer on a port http listens on, or is listed in `http.allowed_origins` (the public URL's origin is added). So a site you visit can't drive Second Brain, and neither can another program's page on this computer: a dev server the agent runs on `localhost:5173` is another site, and its cross-port `fetch` carries no cookie, so the agent's-browser mark below would miss it.
 - **Token.** Every `/api` request through the proxy (any Host that is not this computer's) must carry `http.secret_token`, as `Authorization: Bearer <token>` or, for EventSource, `?token=`, compared in constant time. With no token set, proxied `/api` requests are refused. A local request needs it only if one is set. The shell's files, the kit and `/pages` need no token: they hold no secrets, and a home-screen app must load before it can ask for one. Page files need their key instead.
 - **On a phone:** run `tailscale serve` in front, and set `http.public_url` and `http.secret_token`. Never publish the port to the open internet. Service workers and installing to the home screen need HTTPS, which `tailscale serve` gives.
-- **An agent's browser is not the person.** The browser plugin puts a cookie, `second_brain_agent`, on `127.0.0.1`, `localhost` and `[::1]` when it starts (HttpOnly, so no page script reads or removes it). A POST that carries it is refused the person's controls (`_persons`): answering or closing a question, `config.write`, `approvals.set_mode`, `plugins.enable` and `disable`, `commands.run`, `app.restart` and `shutdown`, and the settings and permissions pages' `change_setting` and `take_back`. Everything else works, so the agent can open its pages and click through them to check them.
-- **A proxy must pass the browser's Host on.** `tailscale serve` does. One that rewrites it to `127.0.0.1` (nginx's default `proxy_set_header Host $proxy_host`) makes every request look local, and with no token set the whole tailnet gets everything. With nginx, set `proxy_set_header Host $host`.
+- **An agent's browser is not the person.** The browser plugin puts a cookie, `second_brain_agent`, on `127.0.0.1`, `localhost` and `[::1]` when it starts (HttpOnly, so no page script reads or removes it). A POST that carries it is refused the person's controls (`_persons`): answering or closing a question, `config.write`, `approvals.set_mode`, `plugins.enable` and `disable`, `commands.run`, `app.restart` and `shutdown`, and the settings and permissions pages' `change_setting` and `take_back`. Those two also refuse any caller but http itself (a `@policy` each), so model code can't call them as http to widen http's own settings or remove a standing "always deny". Everything else works, so the agent can open its pages and click through them to check them.
+- **A proxy should pass the browser's Host on.** `tailscale serve` does. A request that carries `Forwarded`, `X-Forwarded-For` or `X-Forwarded-Host` counts as proxied even when its Host says `127.0.0.1` (nginx's default `proxy_set_header Host $proxy_host`), so it needs the token. A proxy that rewrites Host and adds none of those headers still looks local: with nginx, set `proxy_set_header Host $host`.
 - **The token on the device** lives in the shell's `localStorage`. A link may carry `?token=`; the shell keeps it and removes it from the address. Addresses the shell goes to itself never carry one, so a page cannot replace it. An iOS home-screen app has storage of its own, apart from Safari's, so it asks once.
 
 ## 7. The event stream
@@ -467,7 +466,7 @@ Run them with:
 
 ## 13. Not done yet
 
-See `docs/WEB_PLAN.md`, "Steps" and "Plugin gaps found in review", for the full list. The main ones:
+The main ones:
 - **The command bar** offers no conversations yet (they come with chat), and completes only a command's name, not its arguments (`/plugins enable <name>` could list the plugins).
 - **The look:** choosing Second Brain's own look (the kit has two: Blocky, the default, and Round, V3's), and the larger components (`Markdown`, `Code`, a chat transcript).
 - **Page calls that wait** should answer 202 at once, with the result on the stream. A call held open by an approval keeps one of the browser's six connections on `localhost`.

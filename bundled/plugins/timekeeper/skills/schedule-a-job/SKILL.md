@@ -1,4 +1,4 @@
-description: Set up work that runs by itself later or on a schedule - turn the person's words into a schedule, write a brief a fresh task can follow alone, try it once while they are here, then schedule it.
+description: Set up work that runs later or on a schedule: turn the person's words into a schedule and a brief a fresh task can follow, try it once, then schedule it.
 
 # Schedule a job
 

@@ -1,4 +1,4 @@
-// Pages: a plugin's page runs in a frame of its own, at /<plugin>/<page> (docs/WEB_PLAN.md, "How a page is boxed").
+// Pages: a plugin's page runs in a frame of its own, at /<plugin>/<page> (docs/HTTP.md, §5 "How a page is boxed").
 // The shell asks for the page in one request (its key, its index.html and its own modules), puts sb.js and a <base>
 // at the page's folder in front, and hands it to /shell/frame.html, a sandbox with no origin and no network.
 // Everything the page does outside itself comes here as a message, and the shell does it: sb.call reaches only the

@@ -99,7 +99,11 @@ body { display: flex; flex-direction: column; background: var(--sb-surface); }
 .at:focus { background: var(--sb-bg); color: var(--sb-fg); }
 .at::placeholder { color: var(--sb-muted); }
 /* A phone zooms the page in on a field with type under 16px, as it takes the focus. */
-@media (pointer: coarse) { .at { font-size: 16px; } }
+@media (pointer: coarse) {
+  .at { font-size: 16px; }
+  .bar, .tab-pick { min-height: 2.75rem; }         /* a finger needs about 44px */
+  .step, .tab-close { width: 2.75rem; }
+}
 .screen {
   position: relative;
   flex: 1;
@@ -109,6 +113,7 @@ body { display: flex; flex-direction: column; background: var(--sb-surface); }
   place-items: center;
   overflow: hidden;
 }
+.screen > * { grid-area: 1 / 1; }        /* the picture and the empty words share the one cell, centred */
 .screen img {
   display: block;
   max-width: 100%;
@@ -122,7 +127,7 @@ body { display: flex; flex-direction: column; background: var(--sb-surface); }
   -webkit-touch-callout: none;
 }
 .screen img:not([src]) { visibility: hidden; }
-.none { color: var(--sb-muted); font-size: var(--sb-text-sm); }
+.none { margin: 0; padding: 0 1.5rem; text-align: center; color: var(--sb-muted); font-size: var(--sb-text-sm); }
 /* Where the keys land: out of sight, but focusable, and 16px so a phone does not zoom to it. */
 .keys {
   position: absolute;

@@ -1,5 +1,5 @@
 // The shell: it loads once per tab, owns the event stream, the dialogs and the notices, and draws the page an
-// address names. docs/WEB_PLAN.md, "The shell".
+// address names. docs/HTTP.md, §2 "The files".
 
 import * as api from "./api.js";
 import * as commands from "./commands.js";

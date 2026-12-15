@@ -91,9 +91,13 @@ def click(el, address):
 
 
 def press(el, key):
-    """Enter in a field or on a button sends what it belongs to, and Space presses a button. Any other key
-    (an arrow, Tab, Escape) changes nothing by itself."""
+    """Enter in a field or on a button sends what it belongs to, and Space presses a button; either, in a frame
+    the focus is inside, may do either. Any other key (an arrow, Tab, Escape) changes nothing by itself."""
     key = str(key) if str(key) == " " else str(key).strip().lower()
+    framed = str(el.get("tag") or "").lower() in ("iframe", "frame")   # the focus is inside a frame (a payment form,
+    if framed and key in ("enter", "return", "space", " "):           # another page): what it presses is not seen
+        return {"action": f"press {'Enter' if key in ('enter', 'return') else 'Space'} inside the frame {named(el)}",
+                "questions": sending(el)}
     if key in ("enter", "return") and (el.get("editable") or el.get("role") in ("button", "link")):
         return {"action": f"press Enter in {named(el)}", "questions": sending(el)}
     if key in ("space", " ") and el.get("role") in ("button", "link"):

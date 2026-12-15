@@ -229,7 +229,7 @@ class Mcp(Transport, Plugin):
             self.refresh(sdk)
         servers = self._servers()
         if not servers:
-            return "No MCP servers. Add one on the MCP page (/mcp), or with /config mcp.servers, e.g. " \
+            return "No MCP servers. Add one on the MCP page of the web front end (/web says where), or with /config mcp.servers, e.g. " \
                    '{"docs": {"url": "http://127.0.0.1:8931/mcp"}} or ' \
                    '{"files": {"command": ["npx", "-y", "@modelcontextprotocol/server-filesystem", "C:/notes"]}}; ' \
                    "a token goes in /config mcp.secret_tokens, an API key a started server reads in /config mcp.secret_env."
@@ -238,7 +238,7 @@ class Mcp(Transport, Plugin):
             try:
                 state = self._connect(sdk, server, retry=True)
             except sdk.Failed as exc:
-                lines.append(f"{server}: needs you to sign in, on the MCP page (/mcp)" if exc.code == "sign_in"
+                lines.append(f"{server}: needs you to sign in, on the MCP page of the web front end" if exc.code == "sign_in"
                              else f"{server}: down ({exc})")
                 continue
             signed = ", signed in" if server in self._signins() else ""

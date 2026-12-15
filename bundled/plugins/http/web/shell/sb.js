@@ -1,4 +1,4 @@
-// sb: a page's one way out of its frame (docs/WEB_PLAN.md, "The bridge"). The shell puts this script first in every
+// sb: a page's one way out of its frame (docs/HTTP.md, §4). The shell puts this script first in every
 // page, so window.sb is there before the page's own scripts run. Messages to the shell are JSON-RPC 2.0, with
 // MCP Apps' method names where they mean the same thing.
 //

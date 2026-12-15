@@ -69,21 +69,17 @@ class OpenaiCompat(Plugin):
         t = sdk.config.read("timeout")
         return t if isinstance(t, (int, float)) and not isinstance(t, bool) and t > 0 else 120
 
-    def _to_list(self, sdk):
+    def _to_list(self, sdk, servers):
         """(name, preset, base_url override) for each provider models() asks: every keyed
-        preset with its key set, and the local ones (ollama, lmstudio, custom) only where a
-        profile of the llm plugin uses them (at that profile's base_url, if it gives one)."""
+        preset with its key set, and the local ones (ollama, lmstudio, custom) only where one
+        of the servers the router names (its profiles') is one (at its base_url, if it gives one)."""
         out = []
         for name, preset in PRESETS.items():
             if name not in LOCAL and self._has_key(sdk, preset):
                 out.append((name, preset, ""))
-        try:
-            profiles = sdk.config.read("llm.profiles") or {}
-        except sdk.Failed:
-            profiles = {}
         seen = set()
-        for p in profiles.values() if isinstance(profiles, dict) else []:
-            if not isinstance(p, dict) or p.get("backend") != "openai_compat" or p.get("provider") not in LOCAL:
+        for p in servers if isinstance(servers, list) else []:
+            if not isinstance(p, dict) or p.get("provider") not in LOCAL:
                 continue
             key = (p["provider"], str(p.get("base_url") or ""))
             if key in seen or (key == ("custom", "") and not sdk.config.read("custom_base_url")):
@@ -143,26 +139,33 @@ class OpenaiCompat(Plugin):
             if code == "rate_limited" and retry_after:
                 msg += f" (try again in {retry_after} s)"
             raise sdk.Failed(f"{preset['label']} answered {status}: {msg}", code, retryable=retry)
-        yield from reader.finish()
+        try:
+            yield from reader.finish()
+        except StreamError as exc:
+            raise sdk.Failed(f"{preset['label']}: {exc.args[0]['message']}", "unavailable", retryable=True) from None
 
     @capability("openai_compat", kind="llm_backend", label="list OpenAI-compatible models")
-    def models(self, sdk) -> list:
+    def models(self, sdk, servers) -> list:
         """The models of every provider that has a key set, and of the local ones a profile uses.
 
         Each provider's GET {base_url}/models is asked live when models() is called (never
         on a timer) and the answer kept for an hour; a provider that fails is skipped with
-        a note in the log. ollama, lmstudio and custom are asked only when a profile of the
-        llm plugin names them, so no local server is probed unasked.
+        a note in the log. ollama, lmstudio and custom are asked only when servers names
+        them, so no local server is probed unasked.
+
+        Args:
+            servers: [{"provider", "base_url"}] the llm plugin's profiles of this backend use.
 
         Returns:
             [{"id", "context", "provider", "label"}]; context is 0 when neither the listing
             nor the hand-kept table knows it.
         """
         with self.lock:
-            if self.cache["rows"] and time.time() - self.cache["at"] < CACHE_SECONDS:
+            asked = self._to_list(sdk, servers)
+            if self.cache["rows"] and self.cache.get("asked") == asked and time.time() - self.cache["at"] < CACHE_SECONDS:
                 return [dict(r) for r in self.cache["rows"]]
         rows = []
-        for name, preset, base in self._to_list(sdk):
+        for name, preset, base in asked:
             try:
                 url = self._base_url(sdk, name, preset, base) + preset["models_path"]
                 headers = self._headers(sdk, preset)
@@ -181,7 +184,7 @@ class OpenaiCompat(Plugin):
                     rows.append({"id": rid, "context": context_of(row) or CONTEXT.get(rid, 0),
                                  "provider": name, "label": preset["label"]})
         with self.lock:
-            self.cache = {"at": time.time(), "rows": rows}
+            self.cache = {"at": time.time(), "rows": rows, "asked": asked}
         return [dict(r) for r in rows]
 
 
@@ -200,15 +203,6 @@ class OpenaiCompat(Plugin):
                  "needs_key": bool(p["key_setting"]) and name != "custom", "takes_key": bool(p["key_setting"]),
                  "key": self._has_key(sdk, p)}
                 for name, p in PRESETS.items()]
-
-    @capability("openai_compat", label="say which API keys are set")
-    def keys(self, sdk) -> dict:
-        """Which providers have an API key stored.
-
-        Returns:
-            {provider: True or False} for every preset that takes a key; never the key itself.
-        """
-        return {name: self._has_key(sdk, p) for name, p in PRESETS.items() if p["key_setting"]}
 
     @capability("openai_compat", kind="llm_backend", label="change an API key")
     def set_key(self, sdk, provider: str, key: str) -> bool:
@@ -236,10 +230,11 @@ class OpenaiCompat(Plugin):
 
     @policy("openai_compat.set_key")
     def set_key_policy(self, sdk, request):
-        """Free when the person sets it at their own front end; anything else asks, so nothing swaps keys unseen."""
-        context = request.get("context") or {}
-        if context.get("by") == "user" and context.get("frontend") \
-                and (request.get("caller") or {}).get("name") == context.get("frontend"):
+        """Free when the person types it on the Models page (llm.key, from a page of http's); anything else asks,
+        so nothing swaps keys unseen. Judged by the chain, which no caller can set, not by tags, which any can."""
+        caller = request.get("caller") or {}
+        if caller.get("tree") == "bundled" and caller.get("chain") == "user → http → llm" \
+                and not (request.get("context") or {}).get("agent_browser"):
             return None
         provider = str((request.get("args") or {}).get("provider") or "")
         label = PRESETS.get(provider, {}).get("label") or provider

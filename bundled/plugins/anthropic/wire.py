@@ -8,7 +8,7 @@ and marks two cache breakpoints: the system prompt (with the tools before it; ke
 last message's last block (five minutes), so the whole prefix is reused on the next step. The longer
 one comes first, as the API requires. Every assistant message's signed thinking (its "replay") goes back
 as it came, so what was sent before is sent again byte for byte. A profile's reasoning_effort asks for
-adaptive thinking at that effort (output_config); without one the model thinks as it does by default. A Reader turns the SSE
+adaptive thinking at that effort (output_config), with its summary shown; without one the model thinks as it does by default. A Reader turns the SSE
 stream into the shared events:
 
     {"type": "text", "delta"}, {"type": "reasoning", "delta"},
@@ -21,7 +21,9 @@ import json
 EPHEMERAL = {"type": "ephemeral"}                    # the conversation's tail: 5 minutes, refreshed by every step
 LASTING = {"type": "ephemeral", "ttl": "1h"}         # tools + system, shared by every conversation: an hour, so a
                                                      # chat woken after a long task still finds them (2x to write, rarely)
-STOPS = {"end_turn": "end", "stop_sequence": "end", "tool_use": "tool_calls", "max_tokens": "max_tokens"}
+STOPS = {"end_turn": "end", "stop_sequence": "end", "tool_use": "tool_calls", "max_tokens": "max_tokens",
+         "model_context_window_exceeded": "max_tokens", "pause_turn": "end", "refusal": "end"}   # cut, like max_tokens
+REFUSED = "[The model declined to answer this.]"   # added to a refused reply, so it never ends in silence
 ERRORS = {"authentication_error": ("auth", False), "permission_error": ("auth", False),
           "rate_limit_error": ("rate_limited", True), "overloaded_error": ("unavailable", True),
           "api_error": ("unavailable", True), "invalid_request_error": ("bad_request", False),
@@ -60,6 +62,8 @@ def to_anthropic(messages):
             role = "user"
             blocks.append({"type": "tool_result", "tool_use_id": str(m.get("tool_call_id", "")),
                            "content": [{"type": "text", "text": text or "(no output)"}] + shown if shown else text})
+            if m.get("is_error"):
+                blocks[-1]["is_error"] = True
             blocks.extend(after)
         else:
             blocks.extend(shown)
@@ -89,7 +93,7 @@ def to_anthropic(messages):
     return "\n\n".join(system), out
 
 
-def build_body(request, default_max_tokens=32000):
+def build_body(request, default_max_tokens=64000):
     """The JSON body of one streamed Messages request, with two cache breakpoints.
 
     Args:
@@ -113,7 +117,8 @@ def build_body(request, default_max_tokens=32000):
         body["tools"] = [{"name": t["name"], "description": t.get("description", ""),
                           "input_schema": t.get("parameters") or {"type": "object", "properties": {}}} for t in tools]
     if params.get("reasoning_effort"):
-        body["thinking"] = {"type": "adaptive"}
+        body["thinking"] = {"type": "adaptive", "display": "summarized"}   # current models omit it unless asked:
+                                                                          # the person's reasoning view would be empty
         body["output_config"] = {"effort": params["reasoning_effort"]}
     for key in ("temperature", "top_p"):        # current models refuse both: sent only when the profile sets them
         if params.get(key) is not None:
@@ -148,6 +153,7 @@ class Reader:
         self.thinking = []                        # the signed thinking blocks, as the API wants them back
         self.usage = {"input_tokens": 0, "output_tokens": 0, "cached_tokens": 0, "cache_write_tokens": 0}
         self.stop = "end"
+        self.ended = self.refused = False         # message_stop (or a stop reason) came: the reply is whole
 
     def line(self, line):
         """Take one line of the stream; returns the events it makes."""
@@ -207,8 +213,10 @@ class Reader:
         elif kind == "message_delta":
             reason = (data.get("delta") or {}).get("stop_reason")
             if reason:
-                self.stop = STOPS.get(reason, "end")
+                self.stop, self.ended, self.refused = STOPS.get(reason, "end"), True, reason == "refusal"
             self._usage(data.get("usage") or {})
+        elif kind == "message_stop":
+            self.ended = True
         elif kind == "error":
             err = data.get("error") or {}
             code, retry = ERRORS.get(err.get("type"), ("unavailable", True))
@@ -228,13 +236,20 @@ class Reader:
             self.usage["output_tokens"] = int(u.get("output_tokens") or 0)
 
     def finish(self):
-        """The closing "done" event; "replay" holds the signed thinking blocks, when there are any."""
+        """The closing "done" event; "replay" holds the signed thinking blocks, when there are any. A stream that ended
+        without message_stop or a stop reason was cut (a connection closed early): StreamError, never a whole reply."""
+        if not self.ended:
+            raise StreamError("unavailable", True, "the reply ended before its end: the connection was cut")
+        out = []
+        if self.refused:
+            out.append({"type": "text", "delta": ("\n\n" if self.text else "") + REFUSED})
+            self.text.append(out[0]["delta"])
         done = {"type": "done", "text": "".join(self.text), "reasoning": "".join(self.reasoning),
                 "tool_calls": list(self.calls), "usage": dict(self.usage), "model": self.model,
                 "stop": self.stop}
         if self.thinking:
             done["replay"] = {"anthropic_thinking": list(self.thinking)}
-        return [done]
+        return out + [done]
 
 
 def classify(status, message):

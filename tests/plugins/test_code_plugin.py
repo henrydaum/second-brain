@@ -33,9 +33,9 @@ def run(life, code):
 
 def test_run_python_returns_print_and_value_keeps_state_and_names_the_models_line(life):
     out = run(life, "print('hi', sdk.fs.exists('nothing.md'))\nstate['n'] = state.get('n', 0) + 1\nstate['n'] * 10")
-    assert out == {"printed": "hi False\n", "result": 10, "state_keys": ["n"]}
-    assert run(life, "state['n'] + 1")["result"] == 2                    # the state of the run before
-    assert run(life, "return 5")["result"] == 5                          # a 'return' of the model's own is the result
+    assert out == "hi False\n[result: 10]\n[state keys: n]"
+    assert "[result: 2]" in run(life, "state['n'] + 1")                  # the state of the run before
+    assert "[result: 5]" in run(life, "return 5")                        # a 'return' of the model's own is the result
     with pytest.raises(Failed) as err:
         run(life, "x = 1\nimport os\nos.getcwd()")
     assert "refused: line 2: imports 'os'" in str(err.value)             # the model's line 2, not the script's

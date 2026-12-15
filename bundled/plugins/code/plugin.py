@@ -34,13 +34,13 @@ class Code(Plugin):
         self.states = {}                 # conversation -> the state dict, as the last run left it
 
     @capability("code", kind="tool", label="run Python code")
-    def run_python(self, sdk, code: str, timeout: int = 0) -> dict:
+    def run_python(self, sdk, code: str, timeout: int = 0) -> str:
         """Run Python code with the Second Brain SDK and return what it printed and its last value.
 
         The code runs as a script in its own process. `sdk` is in scope (for example
         sdk.fs.read("notes.md"), sdk.kinds.call("tool", "tools.search_files", {"pattern": "TODO"})).
-        `print` output comes back. The value of the last line, if it is an expression, comes back
-        as "result". A dict called `state` holds JSON values from one run to the next in this
+        `print` output comes back as it is. The value of the last line, if it is an expression, comes
+        back after it as "[result: ...]". A dict called `state` holds JSON values from one run to the next in this
         conversation. Imports outside the standard library ask the person first. A saved script
         in the workspace's scripts folder runs with sdk.scripts.run("count.py", path="notes.md").
 
@@ -67,7 +67,12 @@ class Code(Plugin):
         if len(printed) > MAX_PRINTED:
             printed = printed[:MAX_PRINTED // 2] + "\n... (cut) ...\n" + printed[-MAX_PRINTED // 2:]
         self._keep(sdk, conversation, out.get("state") or {})
-        return {"printed": printed, "result": out.get("result"), "state_keys": sorted(out.get("state") or {})}
+        lines = [printed.rstrip("\n")] if printed.strip() else []        # plain text: a model reads JSON's escaped
+        if out.get("result") is not None:                                # newlines and quotes badly
+            lines.append(f"[result: {out['result']!r}]")
+        if out.get("state"):
+            lines.append(f"[state keys: {', '.join(sorted(out['state']))}]")
+        return "\n".join(lines) or "[no output]"
 
     def _state(self, sdk, conversation):
         with self.lock:

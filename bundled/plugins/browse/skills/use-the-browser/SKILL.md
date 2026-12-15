@@ -1,4 +1,4 @@
-description: Use the web browser from code (sdk.browse): open pages, find and click things by what they are, fill forms, sign in, and build reusable browser scripts that import each other.
+description: Use the web browser from code (sdk.browse): open pages, find and click things, fill forms, sign in, and build reusable browser scripts.
 
 # Use the browser
 

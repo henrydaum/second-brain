@@ -1,7 +1,7 @@
 """The HTTP front end: Second Brain's web shell, its event stream and the kernel's own calls, over a port on this computer.
 
-It requires nothing and knows no other plugin by name: it is the root of the web front end. docs/HTTP.md is the map of
-it as built, with the page author's reference; docs/WEB_PLAN.md is the plan and why.
+It requires nothing and knows no other plugin by name (only /chat, as the favorite a new setup starts with): it is
+the root of the web front end. docs/HTTP.md is the map of it as built, with the page author's reference.
 The kernel listens on 127.0.0.1 (sdk.net.listen) and calls _request for each request; everything here is routing.
 
 The shell, which holds no secrets and needs no token:
@@ -122,8 +122,8 @@ A line starting with ":" is a keep-alive. Ids are "<series>.<n>": a client that 
 (the Last-Event-ID header, or ?after=) is sent what it missed, if the last 2,000 events still hold it, and a snapshot
 otherwise. The series changes when the plugin loads, so a device always takes a snapshot then.
 
-Who may call: any program on this computer, and pages served from localhost or 127.0.0.1 (or an origin in the setting
-allowed_origins); a page from anywhere else is refused, so a site you visit cannot drive Second Brain. /api answers
+Who may call: any program on this computer, and pages served from localhost or 127.0.0.1 on a port http listens on (or an
+origin in the setting allowed_origins); a page from anywhere else is refused, so a site you visit cannot drive Second Brain. /api answers
 scripts only: a request a browser says an image, a script, a style or a frame made (Sec-Fetch-Dest) is refused, unless
 the person typed it. Nobody else may put the shell in a frame (frame-ancestors). A request must name this computer as
 its Host (127.0.0.1 or localhost). A page's frame has no origin of its own ("null"): it may fetch its own files under
@@ -169,7 +169,7 @@ from collections import deque
 from threading import Event, Lock
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from kernel import Plugin, capability, observe
+from kernel import Plugin, capability, observe, policy
 
 LOCAL = re.compile(r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$")
 STATUS = {"not_found": 404, "invalid_argument": 400, "illegal": 409, "busy": 409, "unavailable": 503, "too_many": 503}
@@ -263,6 +263,7 @@ class Http(Plugin):
         self._folders = {}                   # plugin name -> its folder, lower case with "/": whose pages a path is in
         self._owners = {}                    # capability -> the plugin that provides it
         self._paged = set()                  # the plugins with a pages/ folder: the only ones whose use is told
+        self._found = None                   # the pages on disk as last read (_pages), None: read them again
         self._due, self._flushing = set(), False     # plugins used and not yet told; whether _flush is on its way
         self._done = {}                      # "path key" -> {"at", "done", "reply"}: POSTs with an Idempotency-Key
         self._flows = {}                     # stream id -> {"key", "name", "shared", "stream", "n", "members", "ring",
@@ -328,7 +329,7 @@ class Http(Plugin):
         allowed = [o.strip().rstrip("/") for o in str(self.settings.get("allowed_origins") or "").split(",") if o.strip()]
         if public.scheme and public.netloc:
             allowed.append(f"{public.scheme}://{public.netloc}")
-        welcome = bool(LOCAL.match(origin)) or origin.lower() in [a.lower() for a in allowed]
+        welcome = self._ours(origin) or origin.lower() in [a.lower() for a in allowed]
         cors = {"Access-Control-Allow-Origin": origin, "Vary": "Origin",
                 "Access-Control-Allow-Headers": "Content-Type, Authorization, Last-Event-ID, Idempotency-Key",
                 "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Access-Control-Max-Age": "600"} if welcome else {}
@@ -354,6 +355,16 @@ class Http(Plugin):
             return {"status": 200, "stream": True, "body": answer,
                     "headers": {**cors, "Content-Type": "text/event-stream", "Cache-Control": "no-cache"}}
         return {"status": status, "headers": {**cors, "Content-Type": "application/json"}, "body": json.dumps(answer)}
+
+    def _ours(self, origin):
+        """Whether a page's origin is this computer on a port http listens on. Another local port is another program
+        (a dev server the agent runs, say), and its fetch carries no cookie, so the agent's-browser mark would miss it:
+        it needs allowed_origins like any other site."""
+        local = LOCAL.match(origin)
+        if not local:
+            return False
+        port = int(local.group(2)[1:]) if local.group(2) else (443 if origin.lower().startswith("https") else 80)
+        return port in self._ports
 
     @staticmethod
     def _failed(sdk, exc):
@@ -415,8 +426,9 @@ class Http(Plugin):
             raise Refused(503, f"Second Brain's HTTP front end is on port {now} now" if now else
                           "Second Brain's HTTP front end is turned off (the setting http.port is 0)", "unavailable")
         token = self.settings.get("secret_token") or ""
-        if request["method"] == "OPTIONS" or not api or (local and not token):
-            return
+        forwarded = any(request["headers"].get(h) for h in ("forwarded", "x-forwarded-for", "x-forwarded-host"))
+        if request["method"] == "OPTIONS" or not api or (local and not forwarded and not token):   # a proxy that
+            return                                                  # rewrote Host to 127.0.0.1 is still a proxy
         if not token:
             raise Refused(401, "requests through the proxy need a token, and none is set: set http.secret_token", "unauthorized")
         auth = request["headers"].get("authorization", "")
@@ -536,8 +548,15 @@ class Http(Plugin):
     # --- plugins' pages ------------------------------------------------------------------------------
 
     def _pages(self, sdk):
-        """Every page on disk: a folder pages/<page>/ holding index.html, in a plugin's folder, running or not."""
-        found, starred = [], [str(f) for f in self.settings.get("favorites") or []][:FAVORITES]
+        """Every page on disk: a folder pages/<page>/ holding index.html, in a plugin's folder, running or not. The
+        folders are read again only when a plugin changes or a page is written (self._found is then None)."""
+        starred = [str(f) for f in self.settings.get("favorites") or []][:FAVORITES]
+        found = self._found if self._found is not None else self._read_pages(sdk)
+        self._found = found
+        return [{**p, "favorite": starred.index(p["path"]) + 1 if p["path"] in starred else 0} for p in found]
+
+    def _read_pages(self, sdk):
+        found = []
         for p in sdk.plugins.list():
             folder = p.get("path") or ""
             if not SEGMENT.match(p["name"]) or not sdk.fs.exists(f"{folder}/pages"):   # a one-file plugin has none
@@ -551,7 +570,6 @@ class Http(Plugin):
                 title, said = TITLE.search(head), DESCRIPTION.search(head)
                 path = f"/{p['name']}" if page == "index" else f"/{p['name']}/{page}"
                 found.append({"plugin": p["name"], "page": page, "path": path,
-                              "favorite": starred.index(path) + 1 if path in starred else 0,
                               "title": title.group(1).strip() if title and title.group(1).strip() else page,
                               "description": html.unescape((said.group(1) or said.group(2) or "").strip()) if said else "",
                               "hidden": bool(NOINDEX.search(head)),
@@ -578,6 +596,7 @@ class Http(Plugin):
         """A plugin was added, removed, or changed state: Home's index shows it, and the open pages of one that runs
         (again: a reload is a fresh instance) read again. A plugin that stopped is not told: the shell covers its pages."""
         self._know_plugins(sdk)
+        self._found = None
         self._emit(sdk, {"type": "pages"})
         self._new_pages(sdk)
         self._plugin_news(sdk, [c for c in event.get("changes") or [] if isinstance(c, dict)])
@@ -627,7 +646,7 @@ class Http(Plugin):
         call, args, caller = event["observed"], event.get("args") or {}, (event.get("caller") or {}).get("name", "")
         result = event.get("result") if isinstance(event.get("result"), dict) else {}
         if call == "kinds.call":
-            if args.get("kind") != "page":
+            if args.get("kind") not in ("page", "prompt", "hook"):     # those two run on every turn and change nothing
                 self._used(sdk, {self._owners.get(str(args.get("name") or "").partition(".")[0])})
             return
         if call == "config.write":
@@ -649,6 +668,7 @@ class Http(Plugin):
         for plugin, page in sorted(hit):
             self._emit(sdk, {"type": "page_changed", "plugin": plugin, "page": page})
         if hit:
+            self._found = None
             self._emit(sdk, {"type": "pages"})
             self._new_pages(sdk)
 
@@ -1184,7 +1204,7 @@ class Http(Plugin):
         with self._streams:
             browsers = [dict(sub) for sub in self._subs.values()]
         now = time.monotonic()
-        lines.append(f"  pages open      {len(browsers) or 'none'}")
+        lines.append(f"  pages open         {len(browsers) or 'none'}")
         public_host = urlsplit(public).netloc.lower() if public else ""
         for b in sorted(browsers, key=lambda b: b["since"]):
             host = b["host"].lower()
@@ -1403,6 +1423,18 @@ class Http(Plugin):
         sdk.config.write(f"{plugin}.{name}", value)
         return self._setting(sdk, plugin, name, declared[name])
 
+    # change_setting and take_back write as http, so http's own settings would be free to whoever calls them, and a
+    # standing "always deny" could be taken back unseen. They are the person's, on a page: model code that calls
+    # them (a script, the agent's browser) is refused, and config.write is the way that asks.
+
+    @policy("http.change_setting")
+    def change_setting_policy(self, sdk, request):
+        return _persons_only(sdk, request, "change a setting")
+
+    @policy("http.take_back")
+    def take_back_policy(self, sdk, request):
+        return _persons_only(sdk, request, "take back a standing answer")
+
     @capability("http", kind="page")
     def permissions(self, sdk) -> list:
         """The person's standing answers, for the page /http/permissions: [{key, entry, allow, label}], where label is
@@ -1538,3 +1570,12 @@ def _since(seconds):
 def _frame(id, item):
     """One server-sent event, with its id, so a client that reconnects is sent what it missed."""
     return f"id: {id}\ndata: {json.dumps(item)}\n\n"
+
+
+def _persons_only(sdk, request, what):
+    """None for the person on one of http's pages; never for anyone else."""
+    caller = request["caller"]
+    if caller["name"] == "http" and caller.get("tree") == "bundled" and not (request.get("context") or {}).get("agent_browser"):
+        return None
+    return sdk.never(f"only the person, on the Settings or Permissions page, may {what} here; a script uses config.write, "
+                     "which asks them")

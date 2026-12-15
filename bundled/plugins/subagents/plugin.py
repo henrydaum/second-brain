@@ -58,7 +58,7 @@ BRIEF = ("[You are a task: a helper {who} started to work on the brief below in 
          "make it complete in itself. If you need something first (a decision, a fact), end your turn with the "
          "question instead: it goes back the same way, and an answer may come. The person may also open this task "
          "and write to you themselves: their words come without a label, and your answers to them stay here, for "
-         "them. You cannot start tasks.{away}]")
+         "them. You cannot start, message or end tasks: those tools are the main agent's.{away}]")
 UNATTENDED = (" You run unattended: nobody can answer a question of yours or approve a request now; what the "
               "approval mode does not allow by itself is refused. Nobody watches the browser either: never show the "
               "person a tab or leave a step there for them (a sign-in, a code, a CAPTCHA), and never wait for them. "
@@ -89,13 +89,14 @@ class Subagents(Plugin):
     def start_task(self, sdk, title: str, prompt: str, fork: bool = True, steps: list | None = None) -> str:
         """Hand a piece of work to a helper that works on it in the background, and carry on.
 
-        Tasks are the usual way to get work done, not the exception. Start one whenever a piece of the work
-        stands on its own and takes more than a step or two, even a small one: reading a long file, a folder
-        or a log, a search whose dead ends you do not need to see, research on a question, writing or fixing
-        a plugin or a script, changes to separate files, a second look at your own work. A task keeps your
-        context clear for the person, runs at the same time as you and as other tasks, and can be opened,
-        watched and talked to by the person. For several independent pieces, start several tasks in the same
-        step. Do the work yourself only when it is a step or two, or needs back and forth with the person.
+        Tasks are the usual way to get work done, not the exception: reach for one first. Start one whenever a
+        piece of the work stands on its own and takes more than a step or two, even a small one: reading
+        through a folder or a log, a search whose dead ends you do not need to see, research on a question,
+        writing or fixing a plugin or a script, changes to separate files, a second look at your own work. A
+        task keeps your context clear for the person, runs at the same time as you and as other tasks, and can
+        be opened, watched and talked to by the person. For several independent pieces, start several tasks in
+        the same step. Do the work yourself only when it is a step or two, needs back and forth with the
+        person, or needs the exact text in front of you (a file you are about to edit).
 
         This returns at once. When the task ends its turn (done, or with a question), its last words arrive
         here as a report and you are woken to read it, even if your turn has ended by then. A report is

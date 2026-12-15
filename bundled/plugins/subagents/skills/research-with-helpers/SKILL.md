@@ -5,8 +5,7 @@ description: Split a question across tasks with start_task - clear briefs, indep
 Use this when a question has parts that can be worked on independently and each takes real
 reading: several sources, several folders, several options to compare. Tasks work at the same
 time, in the background, so three briefs cost about the time of one, and the person can talk to
-you meanwhile. For something you can answer in a few steps, do it yourself; a brief takes effort
-to write well.
+you meanwhile. Reach for tasks first: do the work yourself only when it takes a step or two.
 
 ## 1. Split the question
 
@@ -20,7 +19,8 @@ to write well.
 
 A helper starts with this conversation as it stood before your turn (the default), or with
 nothing but what you tell it (fork=False: use it when the work does not need the conversation,
-since a forked helper rereads all of it at every step). Either way, brief it as you would a capable colleague who was not in the
+or a judgment should not lean on yours. A forked helper reads the conversation from the cache,
+cheaply, but has less room left). Either way, brief it as you would a capable colleague who was not in the
 room:
 
 - What to find out, as a question that can be answered.

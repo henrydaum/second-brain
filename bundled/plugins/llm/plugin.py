@@ -10,6 +10,9 @@ Every call that ends is counted in the database (ledger.py): llm.usage(conversat
 gives a conversation's tokens, llm.usage_report(days) every model's, and the Token
 usage page (pages/usage, at /llm/usage) shows them. A call the provider refuses as
 too long teaches how much its model reads (llm.context), kept there too.
+
+The decision plugin's profiles and Models page are a twin of these (overview, catalog, save, drop, choose,
+key): a change to one belongs in the other.
 """
 
 import re
@@ -94,12 +97,13 @@ class Llm(Plugin):
                 "attachments: [{name, media_type, data (base64)}], files to show the model (images, PDFs, audio): put "
                 "each where the provider takes it, or say in the text that it is not shown. Errors are sdk.Failed with code "
                 "auth, rate_limited, context_limit, bad_request, unreachable, timeout or unavailable. "
-                "models() lists [{id, context, provider?}]. providers() lists the providers it reaches "
+                "models(servers) lists [{id, context, provider?}]; servers is [{provider, base_url}], the profiles' "
+                "of this backend, so a local server is asked only when one uses it. providers() lists the providers it reaches "
                 "[{provider, label, base_url, needs_key, takes_key?, key}] (takes_key: it can use a key it does not "
                 "need; key: whether one is stored, never the key); "
                 "set_key(provider, key) stores one."
             ),
-            "methods": {"chat": ["request"], "models": [], "providers": [], "set_key": ["provider", "key"]},
+            "methods": {"chat": ["request"], "models": ["servers"], "providers": [], "set_key": ["provider", "key"]},
             "required": ["chat"],
             "meta": {"display_name": ""},
         },
@@ -222,6 +226,8 @@ class Llm(Plugin):
         """The provider said the request is too long: its model reads at most the number its error gives, else a
         tenth less than what was sent. Kept in the database (the least figure wins), for llm.context."""
         said = next((int(m.group(1)) for pattern in LIMIT_SAID for m in [re.search(pattern, str(exc), re.I)] if m), 0)
+        if said <= 1000 and any(m.get("attachments") for m in messages):
+            return                                 # the guess leaves files out: it would teach far too little
         tokens = said if said > 1000 else int(ledger.guess(messages, tools) * 0.9)
         try:
             ledger.learned(sdk, model[0], model[1] or model[0], model[2], tokens)
@@ -304,12 +310,15 @@ class Llm(Plugin):
             backend's preset, or the backend's name when it has none. A backend whose listing
             fails is logged and skipped.
         """
-        out = []
+        out, profiles = [], sdk.config.read("profiles")
+        profiles = profiles if isinstance(profiles, dict) else {}
         for member in sdk.kinds.list("llm_backend"):
             if member["method"] != "models":
                 continue
+            servers = [{"provider": str(p.get("provider") or ""), "base_url": str(p.get("base_url") or "")}
+                       for p in profiles.values() if isinstance(p, dict) and p.get("backend") == member["capability"]]
             try:
-                rows = sdk.kinds.call("llm_backend", member["name"])
+                rows = sdk.kinds.call("llm_backend", member["name"], {"servers": servers})
             except sdk.Failed as exc:
                 sdk.log.warning(f"llm: {member['name']} failed: {exc}")
                 continue
@@ -323,8 +332,8 @@ class Llm(Plugin):
     @capability("llm", label="find how much a model reads")
     def context(self, sdk, profile: str = "") -> dict:
         """The most tokens a profile's model reads at once: the profile's own "context" parameter when the
-        person set one, else what its backend lists for the model; and less, when a call the provider refused as
-        too long taught less (kept from then on).
+        person set one (it always wins), else what its backend lists for the model; and less, when a call the
+        provider refused as too long taught less (kept from then on).
 
         Args:
             profile: The profile's name; "" for the default.
@@ -354,7 +363,7 @@ class Llm(Plugin):
             taught = ledger.limit(sdk, prof["backend"], want, prof["model"])
         except sdk.Failed:
             taught = 0
-        if taught and (not found["context"] or taught < found["context"]):
+        if taught and found["source"] != "profile" and (not found["context"] or taught < found["context"]):
             found.update(context=taught, source="learned")
         return found
 
@@ -593,11 +602,10 @@ class Llm(Plugin):
 
     @capability("llm", kind="page")
     def key(self, sdk, backend: str, provider: str, key: str) -> dict:
-        """Store a provider's API key through its backend. The person typed it on this page, so the call goes as
-        their own front end's (the backends' set_key policy lets that through unasked). The overview after."""
+        """Store a provider's API key through its backend. The person typed it on this page, so the backends'
+        set_key policy, seeing the chain person, http, llm, lets it through unasked. The overview after."""
         member = f"{backend}.set_key"
         if member not in {m["name"] for m in sdk.kinds.list("llm_backend")}:
             raise sdk.Failed(f"the backend {backend!r} takes no keys", "not_found")
-        with sdk.scope(by="user", frontend="llm"):
-            sdk.kinds.call("llm_backend", member, {"provider": provider, "key": key})
+        sdk.kinds.call("llm_backend", member, {"provider": provider, "key": key})
         return self.overview(sdk)

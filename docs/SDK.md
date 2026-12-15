@@ -236,7 +236,7 @@ depending on the case (the row says when).
 Your own plugin may raise any code. Reuse one of these where it fits, so
 that callers can branch on it, and give `retryable=True` only when the same
 call could work later. A kind may name the codes its members raise: the
-model backends (the kind `llm`) raise `auth`, `rate_limited`,
+model backends (the kind `llm_backend`) raise `auth`, `rate_limited`,
 `context_limit`, `bad_request`, `unreachable`, `timeout` or `unavailable`.
 
 List a capability in `requires` only if the plugin can't work at all

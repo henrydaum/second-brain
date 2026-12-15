@@ -190,7 +190,7 @@ class Backups(Plugin):
         """A backup of the workspace as it is, if it changed since the last (or it is named): its entry, or None."""
         workspace, store = self._where(sdk)
         index = self._index(sdk, store)
-        last = self._manifest(sdk, store, index[-1]["id"]) if index else {"files": {}}
+        last = self._manifest(sdk, store, index[-1]["id"], damaged_ok=True) if index else {"files": {}}
         files, partial = self._scan(sdk, workspace, store, last["files"])
         same = {p: f[0] for p, f in files.items()} == {p: f[0] for p, f in last["files"].items()}
         if same and not name:
@@ -267,7 +267,7 @@ class Backups(Plugin):
         kept.reverse()
         held = set()
         for entry in kept:
-            held.update(f[0] for f in self._manifest(sdk, store, entry["id"])["files"].values())
+            held.update(f[0] for f in self._manifest(sdk, store, entry["id"], damaged_ok=True)["files"].values())
         for entry in index:
             if entry not in kept:
                 sdk.fs.delete(f"{store}/backups/{entry['id']}.json")
@@ -298,13 +298,34 @@ class Backups(Plugin):
             return []
 
     def _index(self, sdk, store):
+        """The list of backups, oldest first. One that cannot be read (a disk fault, or a hand edit) is made again
+        from the backups' own records, so none drops out of the list and a later prune never lets go of what they
+        hold."""
         try:
             index = json.loads(sdk.fs.read(f"{store}/index.json"))
-        except (sdk.Failed, ValueError):
-            return []
-        return index if isinstance(index, list) else []
+        except sdk.Failed as exc:
+            if exc.code == "not_found":
+                return []
+            raise
+        except ValueError:
+            index = None
+        if isinstance(index, list):
+            return index
+        sdk.log.warning("backups: the list of backups was damaged; made again from the backups themselves")
+        rebuilt = []
+        for found in sorted(sdk.fs.list(f"{store}/backups", files_only=True, limit=0)["entries"]):
+            ident = found.replace("\\", "/").rsplit("/", 1)[-1].removesuffix(".json")
+            record = self._manifest(sdk, store, ident, damaged_ok=True) if ident.isdigit() else None
+            if record and record.get("at"):
+                rebuilt.append({"id": ident, "at": record["at"], "label": record.get("label") or "", "name": record.get("name") or "",
+                                "files": len(record["files"]), "added": 0, "removed": 0, "changed": 0,
+                                "first": not rebuilt, "partial": False})
+        rebuilt.sort(key=lambda e: int(e["id"]))
+        return rebuilt
 
-    def _manifest(self, sdk, store, ident):
+    def _manifest(self, sdk, store, ident, damaged_ok=False):
+        """One backup's record. damaged_ok: one that cannot be read is {"files": {}} (the next backup then takes every
+        file afresh), not a failure that would stop every backup from here on."""
         if not str(ident).isdigit():
             raise sdk.Failed("there is no such backup of this workspace", "not_found")
         try:
@@ -313,9 +334,16 @@ class Backups(Plugin):
             if exc.code == "not_found":
                 raise sdk.Failed("there is no such backup of this workspace", "not_found") from None
             raise
+        except ValueError:
+            if damaged_ok:
+                sdk.log.warning(f"backups: the record of backup {ident} is damaged; the next backup takes every file")
+                return {"id": str(ident), "files": {}}
+            raise sdk.Failed("that backup's record is damaged and cannot be restored", "failed") from None
 
     def _write(self, sdk, path, value):
-        sdk.fs.write(path, json.dumps(value, separators=(",", ":")))
+        """Write a record whole or not at all: a crash mid-write leaves the old one, never half of the new."""
+        sdk.fs.write(path + ".tmp", json.dumps(value, separators=(",", ":")))
+        sdk.fs.move(path + ".tmp", path)
 
 
 def _when(at):

@@ -37,6 +37,8 @@ class Skills(Plugin):
     def on_load(self, sdk):
         self.lock = Lock()
         self.described = {}       # SKILL.md path -> ((mtime, size), description): the index without rereading
+        self.shipped = {}         # a plugin's skills folder -> its skills: they change only with the plugin, whose
+                                  # edit or reload is a "plugins" event (the workspace's own folder is read each time)
         self._know_plugins(sdk)
 
     @observe("plugins")
@@ -53,7 +55,7 @@ class Skills(Plugin):
             if (p.get("state") == "active" or p["name"] == self.name) and p.get("path") and sdk.fs.exists(folder):
                 found[p["name"]] = folder
         with self.lock:
-            self.shipping = found
+            self.shipping, self.shipped = found, {}
 
     # --- the prompt ------------------------------------------------------------------------
 
@@ -170,7 +172,14 @@ class Skills(Plugin):
         with self.lock:
             shipping = dict(self.shipping)
         for plugin, folder in shipping.items():
-            for s in self._read(sdk, folder, plugin):
+            with self.lock:
+                kept = self.shipped.get(folder)
+            if kept is None:
+                kept = self._read(sdk, folder, plugin)
+                with self.lock:
+                    if self.shipping.get(plugin) == folder:     # not forgotten by a plugins event meanwhile
+                        self.shipped[folder] = kept
+            for s in kept:
                 found.setdefault(s["name"], s)                  # two plugins with one name: the first listed
         for s in self._read(sdk, FOLDER, ""):
             shadowed = found.get(s["name"])

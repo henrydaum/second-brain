@@ -1,4 +1,4 @@
-description: When the person asks how to do something in Second Brain, where something is, or to set something up for them (a model, an API key, an MCP server, notifications, a setting, a command): find it, do your part, and show them theirs.
+description: When the person asks how to do or set up something in Second Brain (a model, a key, an MCP server, a setting): find it, do your part, and show them theirs.
 
 # Help with Second Brain
 

@@ -8,12 +8,11 @@
 
 import {
   html, mount, useState, useEffect, useRef, Page, List, Button, IconButton, Select, Switch, Callout, Empty, Spinner,
-  Icon, Menu, Cluster, useAddress, useKept, useCrumbs,
+  Icon, Menu, Cluster, useAddress, useKept, useCrumbs, useFollow, sendFile,
 } from "/kit/v1/ui.js";
 
 const VIEWER = "/viewer/view?path=";
 const SORTS = [{ value: "name", label: "By name" }, { value: "newest", label: "Newest first" }, { value: "largest", label: "Largest first" }];
-const PART = 2 * 1024 * 1024;                      // bytes of an upload per call (the plugin's PART)
 const viewer = (path) => VIEWER + encodeURIComponent(path);
 const cls = (...names) => names.filter(Boolean).join(" ");
 
@@ -33,7 +32,7 @@ function App() {
   }, [path, again]);
 
   const here = got && got.path === path && got.data;
-  useFollow(here && !here.file ? here.path : "", read);
+  useFollow("follow", here && !here.file ? { path: here.path } : null, read);   // Second Brain changed something in it
   useCrumbs(here ? levels(here.path).slice(-8).map((l, i, all) => (i === all.length - 1 ? l.label : { label: l.label, search: `?path=${encodeURIComponent(l.path)}` })) : []);
   const open = (to) => go(to ? { path: to } : "");
 
@@ -127,18 +126,9 @@ function Folder({ here, open, read, places }) {
   const send = async (item, replace = false) => {
     const update = (change) => setUploads((all) => all.map((u) => (u.key === item.key ? { ...u, ...change } : u)));
     update({ share: 0, error: null, exists: false });
-    let token = "";
-    let at = 0;
     try {
-      do {
-        const part = item.file.slice(at, at + PART);
-        const data = await base64(part);
-        at += part.size;
-        const answer = await sb.call("upload", { folder: here.path, name: item.file.name, under: item.under, data, token,
-          last: at >= item.file.size, replace });
-        token = answer.token || token;
-        update({ share: item.file.size ? at / item.file.size : 1, path: answer.path || null });
-      } while (at < item.file.size);
+      await sendFile(item.file, (part) => sb.call("upload", { folder: here.path, name: item.file.name, under: item.under,
+        ...part, replace }), (share, answer) => update({ share, path: answer.path || null }));
     } catch (error) {
       update(error.code === "exists" ? { exists: true, share: null } : { error: error.message, share: null });
     }
@@ -354,20 +344,6 @@ function Found({ found, rows }) {
   </section>`;
 }
 
-// Call changed() when Second Brain changes something in the folder, and when this tab comes back into view.
-function useFollow(path, changed) {
-  useEffect(() => {
-    if (!path) return undefined;
-    const items = sb.stream("follow", { path });
-    (async () => {
-      try { for await (const _ of items) changed(); } catch { /* the page reads again on its own */ }
-    })();
-    const seen = () => { if (document.visibilityState === "visible") changed(); };
-    document.addEventListener("visibilitychange", seen);
-    return () => { items.return(); document.removeEventListener("visibilitychange", seen); };
-  }, [path]);
-}
-
 // A dropped file or folder, as [{file, under}]: every file in a folder, with the folders it is in from the one
 // dropped down ("plaid/pages").
 async function walk(entry, under) {
@@ -384,16 +360,6 @@ async function walk(entry, under) {
 
 // The folders in a picked file's path within the folder picked ("plaid/pages/index/app.js" to "plaid/pages/index").
 const folderOf = (relative) => relative.split("/").slice(0, -1).join("/");
-
-// A part of a file as base64, for the plugin.
-function base64(blob) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result).slice(String(reader.result).indexOf(",") + 1));
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(blob);
-  });
-}
 
 // --- paths and words -----------------------------------------------------------------------------------------
 
