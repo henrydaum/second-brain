@@ -51,6 +51,9 @@ body { display: flex; flex-direction: column; background: var(--sb-surface); }
 }
 .tab-close:hover, .tab-close:focus-visible { background: var(--sb-bg); color: var(--sb-fg); }
 .tab.on .tab-close:hover { background: var(--sb-bg); }
+/* On the strip's own colour, a hover takes the bar's, or it would not show. */
+.strip .step:hover:not(:disabled), .strip .step:focus-visible,
+.tab:not(.on) .tab-close:hover, .tab:not(.on) .tab-close:focus-visible { background: var(--sb-surface); }
 .bar { display: flex; align-items: center; border-bottom: 1px solid var(--sb-divider); }
 .step {
   flex: none;
