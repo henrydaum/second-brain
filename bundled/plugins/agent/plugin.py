@@ -95,9 +95,8 @@ class Agent(Plugin):
     kinds = {
         "tool": {
             "description": "A function the model may call. Any parameters; describe each under Args:. "
-                           "Return a JSON value, or {text, attachments, shown}: attachments are paths, and the "
-                           "images, PDFs and audio among them are shown to the model; shown are files or pages "
-                           "(\"/browser?tab=main\") the chat shows the person where the call is. Raise Failed to fail.",
+                           "Return a JSON value, or {text, attachments}: attachments are paths, and the "
+                           "images, PDFs and audio among them are shown to the model. Raise Failed to fail.",
             "meta": {"exclusive": False, "schema": None},
         },
     }
@@ -238,6 +237,31 @@ class Agent(Plugin):
             return self._end_orphan(sdk, conversation)   # one a dead run left open is closed
         except sdk.Failed:
             return False
+
+    @capability("agent", label="show the person something in the chat")
+    def show(self, sdk, src: str) -> bool:
+        """Show the person a file or a page ("/browser?tab=main") in the chat, now, where the tool call this is part of
+        is: a Shown node in its turn, which the model is not sent. For a tool, or what a tool's work calls (a script's
+        browse.page), while the agent's turn runs.
+
+        Args:
+            src: A file's path, or the address of a page of Second Brain's.
+
+        Returns:
+            True if it is shown, False when no turn of the agent's is running for this call.
+        """
+        conversation, call = sdk.context.get("conversation"), sdk.context.get("call")
+        if not conversation or not call or not str(src or "").strip():
+            return False
+        with self._lock:
+            run = self._runs.get(conversation)
+            if run is None or not run["live"]:
+                return False
+        try:
+            sdk.conversations.act(conversation, "Shown", {"src": str(src).strip()[:2000], "call": call})
+        except sdk.Failed:                               # the turn ended meanwhile
+            return False
+        return True
 
     @capability("agent", label="ask whether a turn is running")
     def status(self, sdk, conversation: str) -> dict:
@@ -663,8 +687,6 @@ class Agent(Plugin):
             result = answer.get("result")
             text = compose.render(result)
             body["attachments"] = compose.attachments_of(result)
-            if compose.shown_of(result):
-                body["shown"] = compose.shown_of(result)
             if compose.too_large(text):
                 path = sdk.fs.temp(suffix=".txt")
                 sdk.fs.write(path, text)

@@ -148,7 +148,7 @@ class Conversations(Plugin):
         """Enact one action: check it is legal now, append its node, move the head, fire the hooks.
 
         The one door for every change. UserSaid and CommandRun are legal at any
-        time; the agent's actions (ModelSaid, ToolCalled, ToolAnswered, TurnEnded,
+        time; the agent's actions (ModelSaid, ToolCalled, ToolAnswered, Shown, TurnEnded,
         ApprovalAsked) only while a turn is open and from the caller that opened
         it; TurnBegan only while no turn is open; Compacted and Forked between
         turns; ToolAnswered only for a pending call_id. ContextNoted (the facts
@@ -157,7 +157,7 @@ class Conversations(Plugin):
 
         Args:
             conversation: The conversation's id.
-            kind: The action kind: UserSaid, ModelSaid, ToolCalled, ToolAnswered, CommandRun, FormStep,
+            kind: The action kind: UserSaid, ModelSaid, ToolCalled, ToolAnswered, Shown, CommandRun, FormStep,
                 ApprovalAsked, ApprovalAnswered, Compacted, ContextNoted, Forked, SubagentSpawned, SubagentReturned,
                 TurnBegan, TurnEnded.
             body: The action's body, e.g. {"text": "hello"} for UserSaid.

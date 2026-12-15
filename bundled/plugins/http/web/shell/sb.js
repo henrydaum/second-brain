@@ -40,7 +40,8 @@
 //                                resolves when the person closes it, with {ready}: the ms until its page was ready,
 //                                or null when its frame was kept from an earlier opening (then it opens at once)
 //                                A page whose index.html says <meta name="sb-popup" content="large"> fills most
-//                                of the screen as a popup (a browser, a map)
+//                                of the screen as a popup (a browser, a map); with <meta name="sb-reload"
+//                                content="none">, the shell shows no Reload for it (it has its own)
 //   sb.close()                   in a popup: close it
 //   await sb.pick(kind, start)   the person chooses a "file" or "folder" on this computer in the shell's picker;
 //                                its path, or null. /kit/v1/form.js uses it for a path field.

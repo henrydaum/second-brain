@@ -17,8 +17,8 @@ def items(nodes, tools=False, live=True):
     {type: "turn", id, turn, parts: [{id, text}], end, running, calling, at}: the agent's answers in one turn,
         and with tools its tool calls in their places, {id, tool: {name, hint, called, answered, error}} (hint: what
         it was given, in a few words; called and answered: its nodes' ids, answered "" while it runs), and what a
-        tool's answer showed the person ({text, shown}) as a part {id, text: "![](src)"} where it came, with tools or
-        not; end is None or {reason, label, detail} for a turn that did not complete;
+        tool showed the person (agent.show: a Shown node) as a part {id, text: "![](src)"} where it came, with tools
+        or not; end is None or {reason, label, detail} for a turn that did not complete;
         calling names the tools a running turn has started and not heard back from (the tool as the model called
         it), [] for the rest. A turn something else broke into (the person's words, a task) goes on in a new item.
     {type: "task", id, task, title, number, at}: the agent started a task (a schedule's runs are not shown here).
@@ -54,15 +54,12 @@ def items(nodes, tools=False, live=True):
                 waiting.pop(body.get("call_id"), None)
             if body.get("call_id") in shown:
                 shown[body["call_id"]].update(answered=node["id"], error=body.get("error") is not None)
-            if current is not None and current["type"] == "turn" and current["turn"] == turn:
-                for i, src in enumerate(s for s in body.get("shown") or [] if isinstance(s, str)):
-                    current["parts"].append({"id": f"{node['id']}:{i}", "text": f"![]({src})"})
             if body.get("call_id") not in stopping or body.get("error"):
                 continue
             args = stopping.pop(body["call_id"])
             current = _put(out, {"type": "task_end", "id": node["id"], "which": str(args.get("task") or ""),
                                  "reason": str(args.get("reason") or ""), "at": node["at"]})
-        elif turn and kind in ("TurnBegan", "ModelSaid", "ToolCalled", "TurnEnded"):
+        elif turn and kind in ("TurnBegan", "ModelSaid", "ToolCalled", "Shown", "TurnEnded"):
             if kind == "ToolCalled":
                 calls.setdefault(turn, {})[body.get("call_id")] = str(body.get("tool") or "")
                 if body.get("tool") in STOPS_TASKS and isinstance(body.get("args"), dict):
@@ -77,6 +74,8 @@ def items(nodes, tools=False, live=True):
                 call = shown[body.get("call_id")] = {"name": str(body.get("tool") or ""), "hint": hint(body.get("args")),
                                                      "called": node["id"], "answered": "", "error": False}
                 current["parts"].append({"id": node["id"], "tool": call})
+            elif kind == "Shown" and isinstance(body.get("src"), str):      # as a line ![](src) is drawn, tools or not
+                current["parts"].append({"id": node["id"], "text": f"![]({body['src']})"})
             elif kind == "TurnEnded":
                 ended.add(turn)
                 reason = body.get("reason") or "completed"

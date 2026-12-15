@@ -51,6 +51,8 @@ const HANG_WAIT = 10000;              // ms a page in sight may leave that unans
 const SWAP_WAIT = 1500;               // ms what was on screen stays while the next page loads and draws; after that
                                       // the next is shown as far as it got
 const AHEAD_LIFE = 10000;             // ms a page read ahead (the pointer on its link) is kept for its click
+const OWN_RELOAD = /<meta\s+name=["']sb-reload["']\s+content=["']none["']/i;  // a page with a Reload of its own (the
+// browser's Reconnect): the shell's is not shown for it, in the bar or a popup's head (its cover's stays, for a hang)
 const LARGE = /<meta\s+name=["']sb-popup["']\s+content=["']large["']/i;   // a page that wants a popup the size of the
                                       // screen (a browser, a map) says so in its index.html
 export const SHORT = { "/settings": ["http", "settings"] };    // short addresses for the http plugin's own pages
@@ -368,6 +370,7 @@ function arrived(b, now = false) {
   }
   if (b !== current || !boxes.has(b)) return paint();
   onScreen = b;
+  document.body.classList.toggle("own-reload", OWN_RELOAD.test(b.html));
   if (b.old) {
     const old = b.old;
     b.old = null;
@@ -526,6 +529,7 @@ async function openPanel(path, waiters = []) {
   heading.textContent = b.title;
   sheet.setAttribute("aria-label", b.title);
   sheet.classList.toggle("large", LARGE.test(b.html));
+  sheet.classList.toggle("own-reload", OWN_RELOAD.test(b.html));
   layer.inert = false;
   layer.classList.add("open");
   paint();

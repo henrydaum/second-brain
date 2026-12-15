@@ -136,9 +136,8 @@ def test_actions_are_judged_before_they_happen_and_a_secret_is_typed_by_the_pers
         assert typed == "(secret)"                                       # in the page, never in what comes back
         assert any(it.get("value") == "(secret)" for it in call("browser.snapshot", tab)["items"])  # nor a layer down
 
-        first = call("browse.browser", "snapshot", tab="shop")               # the agent's tool: the page as text, and
-        assert first["shown"] == ["/browser?tab=shop"]                       # the tab shown in the chat the first time
-        assert first["text"].startswith("Shop\n") and 'link "More mugs"' in first["text"]
+        shown = call("browse.browser", "snapshot", tab="shop")                # the agent's tool: the page as text
+        assert shown.startswith("Shop\n") and 'link "More mugs"' in shown
         assert "more" in call("browse.browser", "click", tab="shop", target="the More mugs link").splitlines()[1]
         call("browse.browser", "navigate_back", tab="shop")
         ref = next(it["ref"] for it in call("browse.snapshot", tab)["items"] if it["name"] == "More mugs")

@@ -115,6 +115,16 @@ class ToolAnswered(Action):
         return True, ""
 
 
+class Shown(Action):
+    """What the chat shows the person where it lands in a turn (a file, or a page such as "/browser?tab=main"), while
+    the tool call that showed it runs. The model is not sent it."""
+    kind = "Shown"
+    required = ("src",)
+
+    def is_legal(self, phase):
+        return self._agent_side(phase)
+
+
 class CommandRun(Action):
     kind = "CommandRun"
     required = ("command",)
@@ -228,7 +238,7 @@ class TurnEnded(Action):
 
 
 ACTIONS = {cls.kind: cls for cls in (
-    UserSaid, ModelSaid, ToolCalled, ToolAnswered, CommandRun, FormStep, ApprovalAsked, ApprovalAnswered,
+    UserSaid, ModelSaid, ToolCalled, ToolAnswered, Shown, CommandRun, FormStep, ApprovalAsked, ApprovalAnswered,
     Compacted, ContextNoted, Forked, SubagentSpawned, SubagentReturned, TurnBegan, TurnEnded)}
 
 KINDS = tuple(ACTIONS)

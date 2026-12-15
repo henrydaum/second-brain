@@ -49,7 +49,7 @@ class Browse(Plugin):
         self.passed = set()     # (tool call, site, action) the auto policy let through, which nobody was asked about
         self.secrets = []       # what the person typed into the browser, hidden in everything returned
         self.told = {}          # a tool call (its ToolCalled node) -> what told() says to the agent after it
-        self.shown = set()      # (conversation, tab) whose chat was shown the tab live by the agent's tool
+        self.shown = set()      # (conversation, tab) whose chat was shown the tab live (page)
 
     # --- tabs ------------------------------------------------------------------------------
 
@@ -59,10 +59,16 @@ class Browse(Plugin):
         return sdk.browser.new_page()
 
     @capability("browse", label="open a page in the browser")
-    def page(self, sdk, name: str):
+    def page(self, sdk, name: str, show: bool = True):
         """The tab called name, opened if it is not: any script reaches it by name, and it stays open
-        until close()."""
-        return sdk.browser.page(name)
+        until close(). In the agent's turn the chat shows the person the tab live, where the call is, the first
+        time the agent (or its script) uses it in that conversation, and again once it was opened anew (a tab
+        of the person's too). show=False for work they need not watch."""
+        fresh = show and name not in {t["name"] for t in self.pages(sdk)}
+        tab = sdk.browser.page(name)
+        if show:
+            self._show(sdk, name, fresh)
+        return tab
 
     @capability("browse", label="list the pages in the browser")
     def pages(self, sdk) -> list:
@@ -452,18 +458,17 @@ class Browse(Plugin):
         if act == "tabs":
             return [f"{t['name']}: {t['url']}" for t in self.pages(sdk)] or "No tabs are open."
         name = str(tab or "main").strip() or "main"
-        out = self._show_once(sdk, name, show and act != "close")
-        page = self.page(sdk, name)
+        page = self.page(sdk, name, show and act != "close")
         if act == "click" and not str(target or "").strip():
             if x is None or y is None:
                 raise sdk.Failed("click needs a target, or x and y", "invalid_argument")
             self.click_at(sdk, page, x, y)
         elif act == "read":
-            return out(self.read(sdk, page, target or "body"))
+            return self.read(sdk, page, target or "body")
         elif act == "evaluate":
-            return out(self.evaluate(sdk, page, expression))
+            return self.evaluate(sdk, page, expression)
         elif act == "take_screenshot":
-            return out({"text": f"What is in view on {self.url(sdk, page)}.", "attachments": [self.screenshot(sdk, page)]})
+            return {"text": f"What is in view on {self.url(sdk, page)}.", "attachments": [self.screenshot(sdk, page)]}
         elif act == "close":
             self.close(sdk, page)
             return f"Closed the tab {name}."
@@ -485,27 +490,26 @@ class Browse(Plugin):
                                                timeout=seconds)}[act]()
         if act in view.ACTING:
             self._settle(sdk, page)
-        return out(view.page_text(self.snapshot(sdk, page)))
+        return view.page_text(self.snapshot(sdk, page))
 
-    def _show_once(self, sdk, name, show):
-        """What the tool's answer becomes: with the tab shown to the person, live, where the call is in their chat
-        ({text, shown}), the first time the agent uses it in that conversation, and again when it was opened anew (a
-        tab of the person's included). Otherwise the answer as it is. Called before the tab is opened."""
+    def _show(self, sdk, name, fresh):
+        """The chat shown the tab, if it has not been in this conversation or the tab was opened anew (page), and the
+        agent told so after the call."""
         conversation = str(sdk.context.get("conversation") or "")
-        fresh = name not in {t["name"] for t in self.pages(sdk)}
+        key = (conversation, name)
         with self.lock:
-            if not show or not conversation or ((conversation, name) in self.shown and not fresh):
-                return lambda answer: answer
-
-        def out(answer):
+            if not conversation or (key in self.shown and not fresh):
+                return
+            self.shown.add(key)
+        try:
+            shown = sdk.agent.show("/browser?tab=" + urllib.parse.quote(name))
+        except sdk.Failed:                             # no agent: nothing to show it in
+            shown = False
+        if shown:
+            self._tell(sdk, f"The person sees the tab {name} live in the chat, and can use it too.")
+        else:
             with self.lock:
-                self.shown.add((conversation, name))
-            text = answer if isinstance(answer, str) else answer["text"] if isinstance(answer, dict) and "text" in answer \
-                else json.dumps(answer, indent=2, ensure_ascii=False, default=str)
-            return {**(answer if isinstance(answer, dict) and "text" in answer else {}),
-                    "text": text + "\n\n(The person sees this tab live in the chat.)",
-                    "shown": ["/browser?tab=" + urllib.parse.quote(name)]}
-        return out
+                self.shown.discard(key)
 
     def _settle(self, sdk, tab):
         """Wait, at most SETTLE seconds, until what an action led to has loaded: the page is complete and its

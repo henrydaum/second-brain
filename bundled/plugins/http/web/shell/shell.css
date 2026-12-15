@@ -69,6 +69,7 @@
 /* "Reload", while a page is on screen: that page loaded again (frames.js), not the app. A slash before what follows. */
 .again { flex: none; color: var(--bar-muted); }
 body:not(.paged) .again { display: none; }
+body.own-reload .again, .popup.own-reload .popup-again { display: none; }   /* the page has its own (frames.js) */
 .again::after { content: "/"; display: inline-block; padding: 0 1ch; color: var(--bar-muted); }
 @media (max-width: 40rem) {
   .again:has(+ .bar-toast:not([hidden])) { display: none; }      /* a toast takes the room for a moment */

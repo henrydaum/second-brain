@@ -6,8 +6,8 @@
 //
 // A file the agent shows, ![what it is](path) on a line of its own, is drawn there as a preview (Shown), by the kit's
 // file.js reading through the viewer plugin. The person's pictures show small in their message. A browser tab the
-// agent shows, ![what it is doing](/browser?tab=work) (or a tool's answer shows, {text, shown}: the browse tool the
-// first time the agent uses a tab in this chat), is drawn live and small (TabCard), and opens in a popup, where
+// agent shows, ![what it is doing](/browser?tab=work) (or a tool shows, agent.show: browse, the first time the agent
+// or its script uses a tab in this chat), is drawn live and small (TabCard), and opens in a popup, where
 // the person can use it. Shown again further down, the earlier one folds to a line (TabLine): the newest is live. Any other link to a page of Second Brain opens in a popup too, so the chat stays where it is.
 
 import { html, useState, useEffect, useRef, useLayoutEffect, useCallback, useMemo, Icon, icons, sendFile } from "/kit/v1/ui.js";

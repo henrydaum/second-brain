@@ -298,10 +298,10 @@ def covers(nodes, p):
 # --- tool results ------------------------------------------------------------------------------
 
 def render(result):
-    """A tool's result as text for the model: text as it is, {text, attachments, shown} as its text, else JSON."""
+    """A tool's result as text for the model: text as it is, {text, attachments} as its text, else JSON."""
     if isinstance(result, str):
         return result
-    if isinstance(result, dict) and isinstance(result.get("text"), str) and set(result) <= {"text", "attachments", "shown"}:
+    if isinstance(result, dict) and isinstance(result.get("text"), str) and set(result) <= {"text", "attachments"}:
         text = result["text"]
         if result.get("attachments"):
             text += "\n[attachments: " + ", ".join(str(a) for a in result["attachments"]) + "]"
@@ -316,13 +316,6 @@ def attachments_of(result):
     """The attachments a {text, attachments} result carries, or []."""
     if isinstance(result, dict) and isinstance(result.get("attachments"), list):
         return [str(a) for a in result["attachments"]]
-    return []
-
-
-def shown_of(result):
-    """What a {text, shown} result shows the person in the chat, where its call is (files or pages), or []."""
-    if isinstance(result, dict) and isinstance(result.get("text"), str) and isinstance(result.get("shown"), list):
-        return [str(a) for a in result["shown"]][:10]
     return []
 
 
