@@ -83,6 +83,8 @@ QUALITY = 70            # of a tab's pictures as JPEG, for the person (screencas
 STILL = 10              # seconds with nothing new before a watcher is given the last picture again (it notices a
                         # reader gone only when it writes)
 MAX_ELEMENTS = 250
+HINTS = ("navigator.userAgentData ? navigator.userAgentData.getHighEntropyValues(['architecture', 'bitness', 'model', "
+         "'platformVersion', 'fullVersionList', 'wow64', 'formFactors']) : null")   # see _hints
 REF = re.compile(r"^(?:aria-ref=)?(e\d+)$")
 AGENT_COOKIE = "second_brain_agent"     # on every visit to this computer: Second Brain's front end (the http plugin)
                                         # knows an agent's browser by it, and does not let it act as the person
@@ -157,6 +159,7 @@ class Browser(Plugin):
         self.proc = None
         self.problem = ""
         self.agent = ""
+        self.hints = {}                     # the browser's own client hints, sent with self.agent (_hints)
         self.next_id = 0
         self.waiting = {}              # command id -> [Event, reply]
         self.tabs = {}                 # key -> Tab
@@ -808,6 +811,7 @@ class Browser(Plugin):
             if not self.ws:
                 raise sdk.Failed(f"could not connect to the browser: {self.problem or 'it did not answer'}",
                                  "unavailable", retryable=True)
+            self.hints = self._hints(sdk, url)           # before the agent is replaced: read with it, they would be gone
             self.agent = self._cmd(sdk, "Browser.getVersion").get("userAgent", "").replace("HeadlessChrome", "Chrome")
             self._cmd(sdk, "Browser.setDownloadBehavior", behavior="deny")
             self._cmd(sdk, "Storage.setCookies", cookies=_agent_cookies())
@@ -851,6 +855,30 @@ class Browser(Plugin):
                                  "unavailable")
             time.sleep(0.1)
         raise sdk.Failed("the browser did not start listening within 20 s", "timeout", retryable=True)
+
+    def _hints(self, sdk, address) -> dict:
+        """The client hints the browser gives of itself (navigator.userAgentData: brands, platform, versions), as
+        setUserAgentOverride's userAgentMetadata. An override without them empties the brands, which no ordinary
+        Chrome shows, so sites can tell (KI-195). Read on the browser's own DevTools page: a secure context, as the
+        hints need, that never leaves this computer. {} if they cannot be read: the user agent is replaced alone."""
+        try:
+            target = self._cmd(sdk, "Target.createTarget", url=f"http://{urllib.parse.urlsplit(address).netloc}/json/version")["targetId"]
+        except sdk.Failed:
+            return {}
+        try:
+            session = self._cmd(sdk, "Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
+            end = time.monotonic() + 5
+            while time.monotonic() < end:                # until the page has loaded (about:blank has no hints)
+                got = self._cmd(sdk, "Runtime.evaluate", session, expression=HINTS, awaitPromise=True, returnByValue=True)
+                value = (got.get("result") or {}).get("value")
+                if isinstance(value, dict) and value.get("brands"):
+                    return value
+                time.sleep(0.1)
+        except sdk.Failed as e:
+            sdk.log.info(f"browser: could not read the browser's client hints ({e})")
+        finally:
+            self._post(sdk, "Target.closeTarget", targetId=target)
+        return {}
 
     def _tab(self, sdk, key, name="", private=False) -> Tab:
         """The tab of this key, opened if it is not; private, in a browser context of its own."""
@@ -1038,7 +1066,8 @@ class Browser(Plugin):
             if kind == "page":
                 self._post(sdk, "Page.enable", child)
             if self.agent:
-                self._post(sdk, "Emulation.setUserAgentOverride", child, userAgent=self.agent)
+                self._post(sdk, "Emulation.setUserAgentOverride", child, userAgent=self.agent,
+                           **({"userAgentMetadata": self.hints} if self.hints else {}))
             self._post(sdk, "Target.setAutoAttach", child, autoAttach=True, waitForDebuggerOnStart=True, flatten=True)
         self._post(sdk, "Runtime.runIfWaitingForDebugger", child)
 
