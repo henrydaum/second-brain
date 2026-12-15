@@ -5,8 +5,9 @@ never holds a socket. Each request is one more call into the plugin's box,
 self.handle(sdk, request) -> {"status", "headers", "body"} or {"stream": True}
 (left open: push(id, chunk)..., close(id), how server-sent events are served).
 A WebSocket asked for (request["websocket"]) and answered {"status": 101} stays
-open: each message comes to the same method as {id, message}, in order, and
-{id, closed: True} last; send(id, message) writes to it (websocket.py).
+open: {id, opened: True} comes to the same method once it may be written to
+(send(id, message), websocket.py), then each message as {id, message}, in
+order, and {id, closed: True} last.
 A bundled or installed plugin's request is the person's own work, "user → name";
 a workspace plugin's is "plugin → name". The threads are the kernel's; a
 listener ends with its plugin (Net._drop). docs/SDK.md, "Listening".
@@ -147,8 +148,8 @@ class _Handler(BaseHTTPRequestHandler):
                     "headers": {"Content-Type": "text/plain; charset=utf-8"}, "body": f"the plugin did not answer: {e}"}
 
     def _socket(self, id: str, reply: _Reply, key: str, value: dict) -> None:
-        """A WebSocket the handler took: the handshake, then each message to the handler on this thread, in order,
-        and {id, closed} last, unless the plugin is stopping. Once open, a read waits as long as it takes: whether the
+        """A WebSocket the handler took: the handshake, {id, opened} (it may be written to from then on), then each
+        message to the handler on this thread, in order, and {id, closed} last, unless the plugin is stopping. Once open, a read waits as long as it takes: whether the
         client is still there is the plugin's to ask, by its own messages, and net.close(id) ends it. push(id) does not
         reach it: unframed bytes would break it."""
         accept = base64.b64encode(hashlib.sha1((key + ACCEPT).encode()).digest()).decode()
@@ -163,6 +164,7 @@ class _Handler(BaseHTTPRequestHandler):
             if self.server.closed:                # the plugin stopped while it answered: nothing else would end this
                 return
             self.connection.settimeout(None)
+            self._call({"id": id, "opened": True})
             for message in _messages(self.rfile, entry):
                 if isinstance(message, dict):     # the client's close
                     break

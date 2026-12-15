@@ -701,12 +701,13 @@ class Browser(Plugin):
                 self._post(sdk, "Target.detachFromTarget", sessionId=view.session)
 
     @capability("browser", kind="page")
-    def watch_said(self, sdk, key: str, socket: str, message, fps: float = 30) -> None:
+    def watch_said(self, sdk, key: str, socket: str, message) -> None:
         """For the browser page and the chat (through sb.socket): what a view of a tab says (watch), one message at a time.
             {t: "hello", w, h, dpr}         its size, in CSS pixels, and its screen's density: its pictures are made to
                                             fit that many of the screen's own pixels (sent again when either changes)
             {t: "drawn", n}                 it drew picture n: the next may go
-            {t: "fit", w, h, dpr}           it is the view in use: the tab takes that size (CSS pixels) and density
+            {t: "fit", w, h, dpr, again}    it is the view in use: the tab takes that size (CSS pixels) and density
+                                            (again: even if it was given them already, for Reconnect on the page)
             {t: "look", x, y, fields}       read live.STATE at that point of the tab (fractions of it)
             {t: "input", events, fw, fh, fields}   what the person did (live.py), on a picture of fw by fh CSS pixels.
                                             Their own hands, so nothing is judged, and the agent is told at its next look
@@ -727,6 +728,8 @@ class Browser(Plugin):
                 view.drawn = max(view.drawn, int(_number(said.get("n"), 0)))
                 self.cond.notify_all()
         elif kind == "fit":
+            if said.get("again"):
+                tab.fitted = None
             self._fit(sdk, tab, said.get("w"), said.get("h"), said.get("dpr"))
         elif kind == "look" and view is not None:
             with self.cond:

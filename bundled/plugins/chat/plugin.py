@@ -509,7 +509,7 @@ class Chat(Plugin):
     def tab_watch_said(self, sdk, key: str, socket: str, message) -> None:
         """What the card says of its view: its size, and what it drew (browser.watch_said). Never the person's hands:
         the card only shows the tab."""
-        sdk.browser.watch_said(key, socket, message, TAB_FPS)
+        sdk.browser.watch_said(key, socket, message)
 
     # --- tasks and schedules (the subagents and timekeeper plugins) -----------------------------------
 

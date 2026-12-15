@@ -531,8 +531,10 @@ class Status(Plugin):
 - A WebSocket a client opens comes as a request with `"websocket": True`.
   Answer `{"status": 101}` (headers of your own may go with it) to take it;
   any other answer is an ordinary reply, and a 101 to a request that is not a
-  WebSocket's is a 500. Once it is open, each message comes to the same
-  method as `{"id", "message"}` (text as str, binary as bytes), one at a
+  WebSocket's is a 500. Once it is open, `{"id", "opened": True}` comes to
+  the same method: it may be written to from then on, not before (the
+  handshake is written after your 101 returns). Then each message comes
+  as `{"id", "message"}` (text as str, binary as bytes), one at a
   time and in the order sent, and `{"id", "closed": True}` comes last, however
   it ended (unless your plugin is stopping). A message your method fails on
   is lost, with a line in the log. `send(id, message)` writes to it from any

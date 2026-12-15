@@ -76,8 +76,8 @@ The API, JSON in and JSON out:
     POST /api/sockets {plugin, method, args, receiver}    a page's socket (sb.socket), first step: the members are
                                                 checked, and a ticket comes back, {ticket}, good for 30 s
     GET  /api/sockets/<ticket>   (a WebSocket)  the socket itself, which the shell opens on its own origin (a frame has
-                                                no network) and passes on both ways. Its first message, the shell's
-                                                "open", starts the method, which yields what goes to the page (bytes
+                                                no network) and passes on both ways. Once it is open, the method
+                                                starts, and yields what goes to the page (bytes
                                                 as binary, anything else as JSON) and is given socket=<its id>; each
                                                 message from the page (JSON, or binary as bytes) is one call of the
                                                 receiver, a method of the same plugin marked kind="page" that does not
@@ -285,7 +285,7 @@ class Http(Plugin):
                                              # LOST_GRACE, with its "end", for a reader whose connection died)
         self._tickets = {}                   # sb.socket ticket -> {"plugin", "name", "receiver", "args", "until"}
         self._live = {}                      # a page's socket open now, by its id -> its ticket's entry, with "agent",
-                                             # "stream" (its member, once the shell's "open" started it) and "started"
+                                             # and "stream" (its member, once the socket opened)
         self._web = self._web_stamp(sdk)     # what the shell's files are now: devices are told when they change
         self._know_plugins(sdk)
         self._files = {p["name"]: self._plugin_stamp(sdk, p.get("path")) for p in sdk.plugins.list()}   # see _plugin_news
@@ -340,7 +340,8 @@ class Http(Plugin):
     # --- one request ------------------------------------------------------------------------------
 
     def _request(self, sdk, request):
-        if "message" in request or request.get("closed"):         # a page's socket: what it sent, or its end
+        if "message" in request or request.get("opened") or request.get("closed"):   # a page's socket: opened, what
+                                                                                       # it sent, or its end
             return self._socket_heard(sdk, request)
         if AGENT.search(request["headers"].get("cookie", "")):     # an agent's browser: what it calls is tagged so
             with sdk.scope(agent_browser=True):
@@ -1099,8 +1100,8 @@ class Http(Plugin):
         return {"ticket": ticket}
 
     def _socket_open(self, request):
-        """The WebSocket of a ticket: taken (101) while fewer than MAX_SOCKETS are open. Its method starts at the shell's
-        first message (_socket_heard): only then can the kernel send on it."""
+        """The WebSocket of a ticket: taken (101) while fewer than MAX_SOCKETS are open. Its method starts once the
+        kernel says it is open (_socket_heard): only then can it be written to."""
         parts = request["path"].strip("/").split("/")
         with self._lock:
             entry = self._tickets.pop(parts[2], None) if len(parts) == 3 and parts[1] == "sockets" else None
@@ -1109,12 +1110,12 @@ class Http(Plugin):
             if len(self._live) >= MAX_SOCKETS:
                 raise Refused(503, f"pages have {MAX_SOCKETS} sockets open already; close one first", "busy")
             self._live[request["id"]] = {**entry, "agent": bool(AGENT.search(request["headers"].get("cookie", ""))),
-                                         "stream": None, "started": False}
+                                         "stream": None}
         return {"status": 101}
 
     def _socket_heard(self, sdk, request):
-        """A message on a page's socket, or its end. The kernel brings them one at a time, in order. The first is the
-        shell's "open", which starts the method; each after it is a call of the receiver."""
+        """A page's socket opened, a message on it, or its end. The kernel brings them one at a time, in order. Its
+        opening starts the method; each message is a call of the receiver."""
         sid = request["id"]
         with self._lock:
             entry = self._live.pop(sid, None) if request.get("closed") else self._live.get(sid)
@@ -1125,8 +1126,7 @@ class Http(Plugin):
                 entry["stream"].close()             # the method's finally runs, and the pump ends
             return None
         with sdk.scope(agent_browser=True) if entry["agent"] else nullcontext():   # the agent's browser stays its own
-            if not entry["started"]:
-                entry["started"] = True
+            if request.get("opened"):
                 try:
                     entry["stream"] = sdk.kinds.call("page", entry["name"], {**entry["args"], "socket": sid})
                     sdk.threading.start("_socket_pump", {"sid": sid})

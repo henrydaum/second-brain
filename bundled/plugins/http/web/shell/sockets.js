@@ -1,8 +1,8 @@
 // Pages' sockets (sb.socket): a live connection both ways between a page and a method of its plugin. A frame has no
 // network of its own (its CSP), so the shell opens the WebSocket on its own origin, with the token, and passes the
 // messages on both ways (frames.js): text as it came, binary as an ArrayBuffer. The server first checks the methods
-// and gives a ticket (POST /api/sockets), and the WebSocket is opened with it; the shell's first message, "open",
-// starts the method. What the page sends before the socket is open waits here, in order.
+// and gives a ticket (POST /api/sockets), and the WebSocket is opened with it, which starts the method. What the page
+// sends before the socket is open waits here, in order.
 
 import { openSocket, token } from "./api.js";
 
@@ -18,7 +18,6 @@ export async function open(plugin, method, args, receiver, sink) {
   let waiting = [];
   let over = false;
   ws.onopen = () => {
-    ws.send("open");
     for (const data of waiting) ws.send(data);
     waiting = null;
     sink.open();

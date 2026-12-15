@@ -52,7 +52,6 @@ body { display: flex; flex-direction: column; background: var(--sb-surface); }
 .tab-close:hover, .tab-close:focus-visible { background: var(--sb-bg); color: var(--sb-fg); }
 .tab.on .tab-close:hover { background: var(--sb-bg); }
 .bar { display: flex; align-items: center; border-bottom: 1px solid var(--sb-divider); }
-.bar[hidden] { display: none; }
 .step {
   flex: none;
   display: grid;
@@ -80,7 +79,8 @@ body { display: flex; flex-direction: column; background: var(--sb-surface); }
   color: var(--sb-muted);
   cursor: pointer;
 }
-.level:hover, .level:focus-visible { background: var(--sb-bg); color: var(--sb-fg); }
+.level:hover:not(:disabled), .level:focus-visible { background: var(--sb-bg); color: var(--sb-fg); }
+.level:disabled { opacity: 0.4; cursor: default; }
 .at {
   flex: 1;
   min-width: 0;
@@ -98,7 +98,10 @@ body { display: flex; flex-direction: column; background: var(--sb-surface); }
 .at:hover { color: var(--sb-fg); }
 /* How the picture is: "Live", or why it is not. A problem in the foreground colour, so it is seen. */
 .status {
-  flex: none;
+  flex: 0 1 auto;                     /* shrinks before anything else, so Reconnect stays on the bar */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 0 0.5rem;
   font: var(--sb-text-xs) / 1.5 var(--sb-font-mono);
   color: var(--sb-muted);

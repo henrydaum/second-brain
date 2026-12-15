@@ -43,6 +43,10 @@ class Srv(Plugin):
         if request.get("closed"):
             self.heard.append("closed")
             return None
+        if request.get("opened"):                     # it may be written to from here
+            self.heard.append("opened")
+            sdk.net.send(request["id"], "welcome")
+            return None
         path = request["path"]
         if path == "/socket":
             self.sockets.append(request["id"])
@@ -243,6 +247,7 @@ def test_a_websocket_the_plugin_takes_brings_each_message_to_it_in_order(d, wher
     _, port = serve(d, where)
     s, head = open_socket(port)
     assert head.startswith("HTTP/1.1 101") and "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=" in head
+    assert read_frame(s) == (1, b"welcome")                                # told it is open, the plugin writes first
     for text in ("one", "two", "three"):
         send_frame(s, 1, text.encode())
     send_frame(s, 2, bytes(range(200)))
@@ -254,19 +259,21 @@ def test_a_websocket_the_plugin_takes_brings_each_message_to_it_in_order(d, wher
     assert ask(port, "GET", "/echo")[0] == 201                             # other requests are answered meanwhile
     send_frame(s, 8, b"\x03\xe8")                                         # the client closes: the plugin hears it last
     assert read_frame(s)[0] == 8
-    assert heard(d, "closed")[-5:] == ["one", "two", "three", "bytes " + bytes(range(200)).hex(), "closed"]
+    assert heard(d, "closed")[-6:] == ["opened", "one", "two", "three", "bytes " + bytes(range(200)).hex(), "closed"]
     assert d.dispatch(Chain("user"), "srv.tell_sockets", ["anyone?"], {}) == [False]
 
 
 def test_a_websocket_ends_from_the_plugin_and_with_it_and_only_one_asked_for_opens(d):
     box, port = serve(d)
     s, head = open_socket(port)
+    assert read_frame(s) == (1, b"welcome")
     send_frame(s, 1, b"close it")
     assert read_frame(s)[0] == 8 and s.recv(10) == b""                     # closed from the plugin's side
     assert heard(d, "closed")[-2:] == ["close it", "closed"]
     assert ask(port, "GET", "/not-a-socket")[0] == 500                     # a 101 to a plain request is not sent
     assert ask(port, "GET", "/socket")[0] == 400                           # the handler tells a WebSocket's request
     s, head = open_socket(port)
+    assert read_frame(s) == (1, b"welcome")
     box.stop()
     with pytest.raises((EOFError, OSError)):                               # a socket ends with its plugin
         read_frame(s)

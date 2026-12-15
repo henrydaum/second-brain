@@ -538,7 +538,6 @@ def test_a_pages_socket_needs_a_ticket_for_its_own_plugins_methods_and_carries_m
     device = Socket(base, given["ticket"])
     assert device.status == 101
     assert Socket(base, given["ticket"]).status == 404                                       # a ticket opens one socket
-    device.send(1, b"open")                                                                  # the shell's first word
     assert device.read() == (1, {"hello": 3, "socket": True})
     assert device.read() == (2, b"\x00\x01")                                              # bytes go as binary
     for word in ("one", "two", "three"):
@@ -552,7 +551,6 @@ def test_a_pages_socket_needs_a_ticket_for_its_own_plugins_methods_and_carries_m
     ended = lambda: ask(f"{base}/api/call", {"plugin": "pagey", "method": "chatters_ended", "args": {}})[1]["value"]
     assert ended() == 1
     other = Socket(base, ticket()[1]["ticket"])
-    other.send(1, b"open")
     assert other.read()[0] == 1
     other.send(8, b"\x03\xe8")                                                              # the page closes it: the method ends
     end = time.monotonic() + 20

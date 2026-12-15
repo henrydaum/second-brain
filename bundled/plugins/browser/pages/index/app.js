@@ -2,7 +2,8 @@
 // too. ?tab=<name> picks the tab; with none, the one the agent last used. Nothing else is on the page: the tab strip
 // (every tab open, + for a new one, x to close one; the page itself only, since a popup shows one tab, the one a
 // chat card or a sign-in opened it on), the picture, and one line with back, forward, reload, the address (so a
-// sign-in page shows its real one, and to type another: Enter goes, Escape leaves it) and the zoom. The tab shown is
+// sign-in page shows its real one, and to type another: Enter goes, Escape leaves it), the zoom, how the picture is,
+// and Reconnect, there at all times, which makes the view afresh. The tab shown is
 // the person's to pick: it stays when the agent moves to another. Back and forward by mouse button or key, anywhere
 // on the page, are the tab's too, never the person's own browser's.
 //
@@ -22,10 +23,10 @@ const pen = live.getContext("2d");
 const status = document.getElementById("status");
 const keys = document.getElementById("keys");
 const at = document.getElementById("at");
-const bar = document.getElementById("bar");
 const back = document.getElementById("back");
 const forward = document.getElementById("forward");
 const again = document.getElementById("again");
+const anew = document.getElementById("anew");
 const none = document.getElementById("none");
 const smaller = document.getElementById("smaller");
 const larger = document.getElementById("larger");
@@ -80,7 +81,7 @@ async function show() {
     blank();
     down = tries = 0;                    // nothing to reconnect to
     say("");
-    bar.hidden = true;
+    usable(false);
     none.hidden = false;
     setTimeout(() => { if (mine === run) show(); }, 2000);
     return;
@@ -88,11 +89,34 @@ async function show() {
   if (tab.key !== shownKey) blank();
   chosen = { key: tab.key, name: tab.name };
   none.hidden = true;
-  bar.hidden = false;
+  usable(true);
   showAddress(tab.url);
   if (fine && document.activeElement !== at) keys.focus({ preventScroll: true });
   connect(mine);
 }
+
+// The bar stays, so Reconnect is always there: with no tab, the rest of it is turned off.
+function usable(on) {
+  for (const control of [again, at, smaller, level, larger]) control.disabled = !on;
+  if (!on) {
+    back.disabled = forward.disabled = true;
+    showAddress("");
+  }
+}
+
+// Reconnect, on the bar: the view made afresh at once, whatever it is stuck in (a picture that stopped, a tab strip
+// that stopped changing, a tab laid out for another screen): a new socket and filming, the tab laid out again, the
+// tabs listed again. The site is untouched: what is typed into it stays.
+let fresh = false;                       // the next fit is applied even if the plugin thinks the tab has that size
+function reconnect() {
+  hide();
+  down = tries = 0;
+  fresh = true;
+  say("Reconnecting", true);
+  show();
+  watchTabs();
+}
+anew.addEventListener("click", reconnect);
 
 function connect(mine) {
   const s = sock = sb.socket("watch", { key: tab.key }, "watch_said");
@@ -128,8 +152,11 @@ function retry(mine) {
   setTimeout(() => { if (mine === run) show(); }, PAUSES[Math.min(tries++, PAUSES.length - 1)]);
 }
 
+// A socket silent too long, or a picture come and not drawn for as long (its drawing stuck, and every one after it
+// waiting): the view is made again, as when it drops.
 setInterval(() => {
-  if (sock && sock.open && performance.now() - heard > SILENT) retry(run);
+  const now = performance.now();
+  if (sock && sock.open && (now - heard > SILENT || (pending && now - since > SILENT))) retry(run);
 }, 1000);
 
 function closeView() {
@@ -140,6 +167,8 @@ function closeView() {
   }
   head = null;
   queue = [];
+  drawing = Promise.resolve();           // a drawing stuck in the old view holds up none of the new one's
+  pending = 0;
 }
 
 function blank() {
@@ -150,8 +179,11 @@ function blank() {
 
 // A picture, drawn in order, and then the plugin told, so the next may come.
 let drawing = Promise.resolve();
+let pending = 0;                         // pictures come and not drawn yet
+let since = 0;                           // when the drawing last moved on (one came, or one was drawn)
 function draw(buf, h, s) {
   const key = tab && tab.key;
+  if (!pending++) since = performance.now();
   drawing = drawing.then(async () => {
     const picture = await createImageBitmap(new Blob([buf], { type: "image/jpeg" }));
     if (s !== sock) return picture.close();
@@ -170,7 +202,11 @@ function draw(buf, h, s) {
     }
     if (!saying) sayNow();
     if (h) s.send({ t: "drawn", n: h.n });
-  }).catch(() => {});
+  }).catch(() => {}).finally(() => {
+    if (s !== sock) return;              // the view was made again: its count started afresh
+    pending--;
+    since = performance.now();
+  });
 }
 
 // How the picture is, in the bar: a passing word (ms), or how it is now.
@@ -342,7 +378,8 @@ function fitNow() {
   if (!sock || !sock.open) return;       // said once it is open
   const dpr = window.devicePixelRatio || 1;
   sock.send({ t: "hello", w: width, h: height, dpr });            // this view's pictures: this many of its pixels
-  sock.send({ t: "fit", w: wanted[0], h: wanted[1], dpr: dpr / k });   // the tab, laid out for this screen
+  sock.send({ t: "fit", w: wanted[0], h: wanted[1], dpr: dpr / k, again: fresh });   // the tab, laid out for this screen
+  fresh = false;
   setTimeout(lookForFields, 300);        // the tab's page laid out anew
 }
 
