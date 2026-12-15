@@ -135,23 +135,24 @@ class _Handler(BaseHTTPRequestHandler):
                 server.replies.pop(id, None)
 
     def _call(self, request: dict):
-        """The plugin's handler, called with a request (or a WebSocket's message); its answer."""
+        """The plugin's handler, called with a request (or a WebSocket's opening, message or end); its answer."""
         server = self.server
         try:        # the box adds its own name; a workspace plugin's listener is its own work, as a timer's tick
             root = "user" if server.box.tree in ("bundled", "installed") else "plugin"
             return server.box.call(OWN + server.method, [], {"request": request}, Chain(root), timeout=call_limit(server.box))
         except Exception as e:  # noqa: BLE001 — a handler that fails is an answer to the client, and a line in the log
-            logger.warning("%s: %s %s failed: %s", server.box.name, self.command,
-                           self.path.partition("?")[0] + ("" if "path" in request else " (a WebSocket's message)"), e)
+            what = "" if "path" in request else " (a WebSocket's %s)" % (
+                "opening" if "opened" in request else "end" if "closed" in request else "message")
+            logger.warning("%s: %s %s failed: %s", server.box.name, self.command, self.path.partition("?")[0] + what, e)
             code = getattr(e, "code", "")
             return {"status": 504 if code == "timeout" else 503 if code in ("busy", "box_exited") else 500,
                     "headers": {"Content-Type": "text/plain; charset=utf-8"}, "body": f"the plugin did not answer: {e}"}
 
     def _socket(self, id: str, reply: _Reply, key: str, value: dict) -> None:
         """A WebSocket the handler took: the handshake, {id, opened} (it may be written to from then on), then each
-        message to the handler on this thread, in order, and {id, closed} last, unless the plugin is stopping. Once open, a read waits as long as it takes: whether the
-        client is still there is the plugin's to ask, by its own messages, and net.close(id) ends it. push(id) does not
-        reach it: unframed bytes would break it."""
+        message to the handler on this thread, in order, and {id, closed} last, unless the plugin is stopping. Once
+        open, a read waits as long as it takes: whether the client is still there is the plugin's to ask, by its own
+        messages, and net.close(id) ends it. push(id) does not reach it: unframed bytes would break it."""
         accept = base64.b64encode(hashlib.sha1((key + ACCEPT).encode()).digest()).decode()
         headers = {k: v for k, v in (value.get("headers") or {}).items() if k.lower() not in ("upgrade", "sec-websocket-accept")}
         reply.held = []

@@ -199,8 +199,9 @@ kernel keeps, named by an id only its plugin can `push` to or `close`:
 that is how server-sent events are served. A WebSocket the handler answers
 101 stays on its connection's thread, which reads its frames
 (`websocket.py`, unmasked the other way round) and calls the handler with
-`{opened}` once it may be written to, then once a message, in order; it is registered with the client's sockets, so
-`net.send` and `net.close` reach it by its id. A plugin's listeners stop when it
+`{opened}` once it may be written to, then once a message, in order; it is
+registered with the client's sockets, so `net.send` and `net.close` reach it
+by its id. A plugin's listeners stop when it
 unloads or dies (`Net._drop`, from `withdraw`), before its box stops.
 Everything else (the database, conversations) is a plugin, most of them
 bundled with the app (§9).
