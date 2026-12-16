@@ -181,6 +181,8 @@ function closeView() {
   }
   head = null;
   queue = [];
+  cancelAnimationFrame(glide);           // a swipe's glide never carries on into another view
+  glide = 0;
   drawing = Promise.resolve();           // a drawing stuck in the old view holds up none of the new one's
   pending = 0;
   closeMenu();
@@ -565,7 +567,7 @@ live.addEventListener("wheel", (e) => {
   send({ t: "wheel", ...point(e), dx: e.deltaX * step * k, dy: e.deltaY * step * k, m: mods(e) });
 }, { passive: false });
 
-// --- a finger: a tap clicks, a drag scrolls ----------------------------------------------------------
+// --- a finger: a tap clicks, a drag scrolls, a swipe glides on --------------------------------------------
 
 let touch = null;
 let dragged = false;                     // the last touch scrolled rather than tapped
@@ -593,12 +595,38 @@ live.addEventListener("touchend", (e) => {
   else if (document.activeElement === keys) keys.blur();
 }, { passive: false });
 
+// A swipe glides on once the finger lifts, at the speed it had over its last SWIPE ms, slowing as a phone's own
+// scrolling does (iOS's rate, GLIDE a ms). A finger that stopped before lifting, or a slow drag, does not glide; the
+// next touch stops a glide, and is no tap.
+const SWIPE = 100;
+const GLIDE = 0.998;
+let glide = 0;                           // the animation frame of a glide going on
+function startGlide(vx, vy, at) {        // px a ms of this page, as the drag's own (finger up, page down)
+  if (Math.hypot(vx, vy) < 0.3) return;
+  let last = performance.now();
+  const step = (now) => {
+    const dt = Math.min(50, now - last);
+    last = now;
+    vx *= GLIDE ** dt;
+    vy *= GLIDE ** dt;
+    if (Math.hypot(vx, vy) < 0.02 || !sock || !sock.open) return void (glide = 0);
+    const k = drawn().k;
+    send({ t: "wheel", ...at, dx: vx * dt * k, dy: vy * dt * k });
+    glide = requestAnimationFrame(step);
+  };
+  glide = requestAnimationFrame(step);
+}
+
 // A finger held still is a right click, as a long press is on a phone: the site's menu, or this page's.
 const LONG_PRESS = 500;
 function touchDown(e) {
-  dragged = false;
+  dragged = Boolean(glide);              // a touch that stops a glide raises no keyboard
+  const stopped = Boolean(glide);
+  cancelAnimationFrame(glide);
+  glide = 0;
   lookForFields();
-  const t = touch = { x: e.clientX, y: e.clientY, lastX: e.clientX, lastY: e.clientY, moved: false, id: e.pointerId };
+  const t = touch = { x: e.clientX, y: e.clientY, lastX: e.clientX, lastY: e.clientY, moved: false, id: e.pointerId,
+    stopped, trail: [{ at: performance.now(), x: e.clientX, y: e.clientY }] };
   setTimeout(() => {
     if (touch !== t || t.moved) return;
     t.held = dragged = true;               // no tap when it lifts, and no keyboard
@@ -620,15 +648,23 @@ function touchMove(e) {
     dx: (touch.lastX - e.clientX) * k, dy: (touch.lastY - e.clientY) * k });
   touch.lastX = e.clientX;
   touch.lastY = e.clientY;
+  const now = performance.now();
+  touch.trail.push({ at: now, x: e.clientX, y: e.clientY });
+  while (touch.trail.length > 2 && now - touch.trail[0].at > SWIPE) touch.trail.shift();
 }
 
 function touchUp(e) {
   if (!touch || e.pointerId !== touch.id) return;
-  if (!touch.moved && !touch.held) {
+  if (!touch.moved && !touch.held && !touch.stopped) {
     const p = point(e);
     send({ t: "move", ...p, b: 0 });
     send({ t: "down", ...p, button: "left", n: 1, b: 1 });
     send({ t: "up", ...p, button: "left", n: 1, b: 0 });
+  }
+  const now = performance.now(), from = touch.trail[0], end = touch.trail[touch.trail.length - 1];
+  if (touch.moved && now - end.at < 50 && now > from.at) {     // still moving as it lifted
+    startGlide((from.x - e.clientX) / (now - from.at), (from.y - e.clientY) / (now - from.at),
+      point({ clientX: touch.x, clientY: touch.y }));
   }
   touch = null;
 }
