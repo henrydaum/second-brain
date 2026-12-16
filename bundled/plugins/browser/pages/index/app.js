@@ -11,8 +11,8 @@
 // alone, at this screen's own pixels, and sends a picture only once this page has drawn the one before (it says
 // "drawn"), so a slow device gets fewer pictures and never a backlog. Each picture comes with its head: the tab's CSS
 // pixels it shows, against which a click on it is read. On the same socket come where the tab is (address, back,
-// forward), and the cursor, the selection and the focus after the person acts; and go what the person does, in order,
-// a batch an animation frame (pointer moves and scrolling merged), and the size the tab should take while this page is
+// forward), and the cursor, the selection and the focus after the person acts; and go what the person does, in order
+// (a press or a key at once, pointer moves and scrolling merged a batch an animation frame), and the size the tab should take while this page is
 // the one in use. The bar says "Live", or since when it is not: a socket silent for SILENT is made again, waiting a
 // little longer each time. Keys land in a hidden textarea, which also gives a phone its keyboard, input methods their
 // compositions, and the person's clipboard its paste and copy. A right click (a long press on a phone) on a site that
@@ -76,7 +76,11 @@ async function show() {
   const mine = ++run;
   fields = [];
   closeView();
-  tab = await sb.call("view", { tab: chosen.name, key: chosen.key }).catch(() => null);
+  // A tab the strip lists is shown without asking the plugin first: a round trip less, which a phone feels. Once a
+  // view failed (tries), the plugin is asked: the list may be behind.
+  const listedNow = !tries && chosen.key && listed.find((t) => t.key === chosen.key);
+  tab = listedNow ? { key: listedNow.key, name: listedNow.name, url: listedNow.url }
+    : await sb.call("view", { tab: chosen.name, key: chosen.key }).catch(() => null);
   if (mine !== run) return;
   if (!tab && full && (chosen.key || chosen.name)) return choose(null);   // it closed: the latest instead
   if (!tab && !full && chosen.key) return sb.close();   // a popup's tab closed (a sign-in done): nothing more to show
@@ -457,16 +461,22 @@ zoomTo(zoom);
 
 // --- sending what the person does --------------------------------------------------------------------
 
+// A press, a key, text, a step or an address goes at once, with what waited before it: waiting for the next animation
+// frame would hold each up to 16 ms. Pointer moves and scrolling wait for it, merged.
+const AT_ONCE = new Set(["down", "up", "key", "text", "go", "open"]);
 function send(ev) {
   const last = queue[queue.length - 1];
   if (ev.t === "move" && last && last.t === "move") queue[queue.length - 1] = ev;
   else if (ev.t === "wheel" && last && last.t === "wheel") { last.dx += ev.dx; last.dy += ev.dy; }
   else queue.push(ev);
-  if (!flushing) flushing = requestAnimationFrame(flush);
+  if (AT_ONCE.has(ev.t)) {
+    cancelAnimationFrame(flushing);
+    flush();
+  } else if (!flushing) flushing = requestAnimationFrame(flush);
 }
 
-// What the person did since the last animation frame, as one batch, against the picture on screen. While the picture
-// is not live, nothing is sent: the bar says so.
+// What the person did since the last batch went, as one batch, against the picture on screen. While the picture is
+// not live, nothing is sent: the bar says so.
 function flush() {
   flushing = 0;
   const batch = queue;
@@ -476,11 +486,17 @@ function flush() {
   sock.send({ t: "input", events: batch, fw: onScreen.w, fh: onScreen.h, fields: !fine });
 }
 
-// Where the pointer rests: the tab says what is under it (the cursor). Not after every move.
+// Where the pointer is: the tab says what is under it (the cursor), at most every LOOK_EVERY while it moves, so the
+// cursor follows it, and once more where it stops.
+const LOOK_EVERY = 80;
 let resting = 0;
+let looked = 0;                          // when the tab was last asked
 function rest(p) {
   clearTimeout(resting);
-  resting = setTimeout(() => { if (sock && sock.open) sock.send({ t: "look", x: p.x, y: p.y, fields: false }); }, 150);
+  resting = setTimeout(() => {
+    looked = performance.now();
+    if (sock && sock.open) sock.send({ t: "look", x: p.x, y: p.y, fields: false });
+  }, Math.max(0, LOOK_EVERY - (performance.now() - looked)));
 }
 
 // The picture as drawn: inside the canvas, letterboxed when another screen sized the tab; k is the tab's CSS pixels
