@@ -55,6 +55,8 @@ let heard = 0;                           // when the socket last said anything
 let tries = 0;                           // connections made again in a row: the pause before the next grows
 let down = 0;                            // since when the picture is not live (a time), 0 while it is
 let shownKey = "";                       // the tab whose picture is on the canvas
+const lastSeen = new Map();              // key -> {buf, h}: each tab's last picture, shown at once when it is picked
+const icons = new Map();                 // key -> its site's icon (tabs_open sends one only when it changed)
 let queue = [];                          // what the person did, not yet sent
 let flushing = 0;
 let acted = false;                       // a press or a key went since the tab last said where the focus is
@@ -88,7 +90,11 @@ async function show() {
     setTimeout(() => { if (mine === run) show(); }, 2000);
     return;
   }
-  if (tab.key !== shownKey) blank();
+  if (tab.key !== shownKey) {
+    blank();
+    const kept = lastSeen.get(tab.key);
+    if (kept) showKept(kept, tab.key, mine);
+  }
   chosen = { key: tab.key, name: tab.name };
   none.hidden = true;
   usable(true);
@@ -182,6 +188,20 @@ function blank() {
   shownKey = "";
 }
 
+// A tab's last picture, drawn while its first live one is coming (never over one): the plugin is not told.
+async function showKept(kept, key, mine) {
+  const picture = await createImageBitmap(new Blob([kept.buf], { type: "image/jpeg" })).catch(() => null);
+  if (!picture) return;
+  if (mine === run && shownKey === "" && tab && tab.key === key) {
+    live.width = picture.width;
+    live.height = picture.height;
+    pen.drawImage(picture, 0, 0);
+    live.classList.remove("blank");
+    onScreen = kept.h;
+  }
+  picture.close();
+}
+
 // A picture, drawn in order, and then the plugin told, so the next may come.
 let drawing = Promise.resolve();
 let pending = 0;                         // pictures come and not drawn yet
@@ -201,6 +221,7 @@ function draw(buf, h, s) {
     live.classList.remove("blank");
     onScreen = h;
     shownKey = key;
+    if (key) lastSeen.set(key, { buf, h });
     if (down || tries) {
       down = 0;
       tries = 0;
@@ -272,6 +293,9 @@ async function watchTabs() {
   strip.hidden = false;
   try {
     for await (const now of mine) {
+      for (const t of now) if ("icon" in t) icons.set(t.key, t.icon);
+      const open = new Set(now.map((t) => t.key));
+      for (const key of [...lastSeen.keys(), ...icons.keys()]) if (!open.has(key)) lastSeen.delete(key), icons.delete(key);
       listed = now;
       drawTabs();
     }
@@ -329,7 +353,7 @@ function drawTabs() {
     if (t.latest) pick.append(Object.assign(document.createElement("span"), { className: "tab-latest" }));
     if (t.private) pick.insertAdjacentHTML("beforeend", LOCK);
     if (t.loading && !tooLong(t)) pick.append(Object.assign(document.createElement("span"), { className: "tab-busy", role: "img", ariaLabel: "Loading" }));
-    else if (t.icon) pick.append(Object.assign(document.createElement("img"), { className: "tab-icon", src: t.icon, alt: "" }));
+    else if (icons.get(t.key)) pick.append(Object.assign(document.createElement("img"), { className: "tab-icon", src: icons.get(t.key), alt: "" }));
     pick.append(Object.assign(document.createElement("span"), { className: "tab-name", textContent: label }));
     pick.addEventListener("click", () => { if (!tab || t.key !== tab.key) choose(t); });
     const shut = document.createElement("button");

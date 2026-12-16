@@ -572,7 +572,8 @@ class Browser(Plugin):
     def tabs_open(self, sdk):
         """For the browser page's tab strip: the tabs open now, in the order they opened, and again whenever one
         opens, closes, or changes its title or address, or another becomes the one last gone to or looked at:
-        [{key, name, title, url, icon, loading, private, latest}]. It runs until the page lets it go."""
+        [{key, name, title, url, icon, loading, private, latest}]. A tab's icon is sent only when it changed: the
+        page keeps the last one. It runs until the page lets it go."""
         gone = Event()
 
         def stop():
@@ -581,7 +582,7 @@ class Browser(Plugin):
                 self.cond.notify_all()
 
         when_closed(stop)
-        shown = None
+        shown, sent = None, {}                         # sent: each tab's icon, as last sent
         while not gone.is_set():
             with self.cond:
                 self.cond.wait_for(lambda: gone.is_set() or self._listing() != shown or self._untitled(), 60)
@@ -604,7 +605,14 @@ class Browser(Plugin):
                 now = self._listing()
             if not gone.is_set() and now != shown:
                 shown = now
-                yield now
+                out = []
+                for t in now:
+                    if sent.get(t["key"]) == t["icon"]:
+                        t = {k: v for k, v in t.items() if k != "icon"}
+                    else:
+                        sent[t["key"]] = t["icon"]
+                    out.append(t)
+                yield out
 
     def _untitled(self) -> list:
         """The tabs loaded at an address their title was not read at (called holding self.cond)."""
