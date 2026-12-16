@@ -19,6 +19,7 @@ import signal
 import sys
 import threading
 import traceback
+import types
 from typing import Any, Callable
 
 from kernel import loader, wire
@@ -244,10 +245,24 @@ def is_policy_answer(answer: Any) -> bool:
     return False
 
 
+def signature(fn) -> inspect.Signature:
+    """inspect.signature(fn), read once per function (and once more for its bound methods): it is slow, and every
+    call binds its arguments to one. Kept on the function itself, not in a table: a signature can hold its module
+    (a default, an annotation), so a table would keep an unloaded plugin alive."""
+    bound = isinstance(fn, types.MethodType)
+    func = fn.__func__ if bound else fn
+    if not isinstance(func, types.FunctionType):         # a builtin, a class, a callable object: read each time
+        return inspect.signature(fn)
+    kept = func.__dict__.setdefault("_kernel_signatures", {})
+    if bound not in kept:
+        kept[bound] = inspect.signature(fn)
+    return kept[bound]
+
+
 def check_arguments(fn, args: list, kwargs: dict, name: str) -> None:
     """Raise Failed('invalid_argument') if fn can't take these arguments, before calling it."""
     try:
-        inspect.signature(fn).bind(*args, **kwargs)
+        signature(fn).bind(*args, **kwargs)
     except TypeError as e:
         raise Failed(f"{name}: {e}", "invalid_argument") from None
 

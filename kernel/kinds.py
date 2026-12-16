@@ -42,6 +42,9 @@ def kernel_kinds() -> dict[str, dict]:
     return out
 
 
+_sorted: tuple = (None, [], [])       # (the bundled tree, the manifests last sorted, their order): sorted again when either changes
+
+
 def definitions(manifests: Iterable[Manifest], running: Iterable[Manifest] = ()) -> dict[str, dict]:
     """Every kind defined: name -> {"definer": plugin name or "kernel", **its definition}.
     The kernel's come first, then the running plugins' ('running': a kind stays with
@@ -49,8 +52,11 @@ def definitions(manifests: Iterable[Manifest], running: Iterable[Manifest] = ())
     bundled first, by name: the first wins a kind two define (the other fails to
     load: Dispatcher.provide)."""
     out = {name: _whole(KERNEL, spec) for name, spec in kernel_kinds().items()}
-    shipped = paths.tree("bundled").path
-    for m in list(running) + sorted(manifests, key=lambda m: (not m.path.is_relative_to(shipped), m.name)):
+    global _sorted
+    shipped, manifests, last = paths.tree("bundled").path, list(manifests), _sorted   # every call to a member asks
+    if last[0] != shipped or len(last[1]) != len(manifests) or any(a is not b for a, b in zip(last[1], manifests)):
+        last = _sorted = (shipped, manifests, sorted(manifests, key=lambda m: (not m.path.is_relative_to(shipped), m.name)))
+    for m in list(running) + last[2]:
         for name, spec in m.kinds.items():
             out.setdefault(name, _whole(m.name, spec))
     return out

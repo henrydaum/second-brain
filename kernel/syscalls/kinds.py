@@ -50,7 +50,9 @@ class Kinds:
         self._known(caller, kind)
         if args is not None and not isinstance(args, dict):
             raise Failed("args are the member's arguments by name, a dict", "invalid_argument")
-        if not any(m.full_name == name for _, m in kinds.members(caller.dispatcher, kind)):
+        box = caller.dispatcher.providers.get(str(name).partition(".")[0])    # kinds.members, for this one name
+        if not (box and not box.dead and name in box.methods and any(
+                m.full_name == name and m.kind == kind for m in getattr(getattr(box, "manifest", None), "methods", ()))):
             raise Failed(f"'{name}' is not a member of the kind '{kind}'; kinds.list('{kind}') names them", "not_found")
         return caller.dispatcher.dispatch(caller.chain, name, [], dict(args or {}), via=kind)
 

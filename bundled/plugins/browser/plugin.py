@@ -87,7 +87,8 @@ MOST_NOTES = 20         # what happened on a tab, kept until the next snapshot
 BACK_PAGE = ("<!doctype html><title>Signed in</title><body style=\"font:16px system-ui;margin:2rem;color:#555\">"
              "Back from signing in. Second Brain is finishing it, and this closes by itself.</body>").encode()
 NEW_TAB = "https://www.google.com/"      # where the person's + on the browser page opens a tab
-AHEAD = 2               # pictures sent to a view and not yet drawn there: no more go until it draws one
+AHEAD = 3               # pictures sent to a view and not yet drawn there: no more go until it draws one (2 gave a
+                        # phone 80 ms away two pictures at a time, KI-210)
 STILL = 3               # seconds with nothing to send before a view is told {"t": "still"}, so it knows it is live
 FIRST = 1.0             # seconds a view waits for its first picture before a screenshot stands in (a page that never paints)
 MAX_ELEMENTS = 250
@@ -189,7 +190,7 @@ class Browser(Plugin):
                                       "little to spare. Sites then share one process, which weakens the wall "
                                       "between them, and pages that need a graphics card (3D games, some maps) may "
                                       "not work. Takes effect the next time the browser starts."},
-        "picture_rate": {"type": "integer", "minimum": 1, "maximum": 60, "default": 30,
+        "picture_rate": {"type": "integer", "minimum": 1, "maximum": 60, "default": 60,
                          "description": "The most pictures a second the browser page shows of a tab while it "
                                         "changes. Fewer use less of the network and of this computer: lower it for "
                                         "a phone on a slow connection. Takes effect in views opened after."},
@@ -645,7 +646,7 @@ class Browser(Plugin):
             self.close(sdk, tab)
 
     @capability("browser", kind="page")
-    def watch(self, sdk, key: str, socket: str, fps: float = 30):
+    def watch(self, sdk, key: str, socket: str, fps: float = 0):
         """For the browser page and the chat (through sb.socket): one view of a tab, live, while its socket is open.
         It films the tab for this view alone, on a DevTools session of its own, at the size its hello gave (in the
         screen's own pixels), and yields:
@@ -676,14 +677,17 @@ class Browser(Plugin):
             while True:
                 now = time.monotonic()
                 with self.cond:
-                    pause = STILL
-                    if view.frame is not None and view.n - view.drawn < AHEAD:
-                        pause = max(0.0, view.next_at - now)
-                    elif view.n == 0 and view.filming:          # (its first picture's stand-in, if none comes)
-                        pause = FIRST
-                    self.cond.wait_for(lambda: view.gone or tab.closed or view.out or view.look is not None
-                                       or tab.url != shown or bool(tab.loading) != busy
-                                       or view.want != view.filming or self._due(view), pause)
+                    # The wait is worked out again at each wake: a picture come before it is due goes when it is due,
+                    # not when something else happens (the last picture of a scroll waited 3 s, KI-208).
+                    end = now + (FIRST if view.n == 0 and view.filming else STILL)   # FIRST: its first picture's stand-in
+                    while not (view.gone or tab.closed or view.out or view.look is not None or tab.url != shown
+                               or bool(tab.loading) != busy or view.want != view.filming or self._due(view)):
+                        left = end - time.monotonic()
+                        if view.frame is not None and view.n - view.drawn < AHEAD:
+                            left = min(left, view.next_at - time.monotonic())
+                        if left <= 0:
+                            break
+                        self.cond.wait(left)
                     if view.gone:
                         return
                     out, view.out, look, view.look = view.out, [], view.look, None
@@ -716,7 +720,8 @@ class Browser(Plugin):
                 if frame is not None:
                     data, meta, fid = frame
                     view.n += 1
-                    view.next_at = time.monotonic() + 1 / view.fps
+                    now, beat = time.monotonic(), 1 / view.fps      # a steady beat, so a wake a little late is not
+                    view.next_at = (view.next_at if now - view.next_at < beat else now) + beat   # lost; after a pause, afresh
                     size = tab.size or self._size(sdk, tab)
                     yield {"t": "frame", "n": view.n, "w": meta.get("deviceWidth") or size[0],
                            "h": meta.get("deviceHeight") or size[1]}

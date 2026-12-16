@@ -49,8 +49,9 @@ class ProtocolError(Exception):
     """The other side sent something that is not a valid message."""
 
 
-def encode(value: Any) -> Any:
-    """Turn a value into plain JSON data, or raise Failed naming what can't cross."""
+def encode(value: Any, held: list | None = None) -> Any:
+    """Turn a value into plain JSON data, or raise Failed naming what can't cross. With 'held' (roundtrip's), bytes
+    are kept there, as they are, rather than written out: they cannot change, so they need no copy."""
     if isinstance(value, str):
         try:
             value.encode("utf-8")
@@ -66,9 +67,12 @@ def encode(value: Any) -> Any:
     if isinstance(value, Handle):
         return {"__stream__" if value.stream else "__handle__": value.token}
     if isinstance(value, (bytes, bytearray, memoryview)):
+        if held is not None:
+            held.append(bytes(value))
+            return {"__bytes__": len(held) - 1}
         return {"__bytes__": base64.b64encode(bytes(value)).decode("ascii")}
     if isinstance(value, (list, tuple)):
-        return [encode(v) for v in value]
+        return [encode(v, held) for v in value]
     if isinstance(value, dict):
         out = {}
         for k, v in value.items():
@@ -76,24 +80,24 @@ def encode(value: Any) -> Any:
                 raise Failed(f"dict key {k!r} cannot cross the box boundary; keys must be strings", "not_crossable")
             if k in RESERVED and len(value) == 1:
                 raise Failed(f"a dict whose only key is {k!r} cannot cross the box boundary", "not_crossable")
-            out[k] = encode(v)
+            out[k] = encode(v, held)
         return out
     raise Failed(f"a {type(value).__name__} cannot cross the box boundary; send data (text, numbers, "
                  "lists, dicts, bytes) or a file path instead", "not_crossable")
 
 
-def decode(value: Any) -> Any:
+def decode(value: Any, held: list | None = None) -> Any:
     if isinstance(value, list):
-        return [decode(v) for v in value]
+        return [decode(v, held) for v in value]
     if isinstance(value, dict):
         if len(value) == 1:
             if "__bytes__" in value:
-                return base64.b64decode(value["__bytes__"])
+                return held[value["__bytes__"]] if held is not None else base64.b64decode(value["__bytes__"])
             if "__handle__" in value:
                 return Handle(str(value["__handle__"]))
             if "__stream__" in value:
                 return Handle(str(value["__stream__"]), stream=True)
-        return {k: decode(v) for k, v in value.items()}
+        return {k: decode(v, held) for k, v in value.items()}
     return value
 
 
@@ -110,12 +114,15 @@ def walk(value: Any, fn) -> Any:
 
 def roundtrip(value: Any) -> Any:
     """What the other side of a wire would receive — same values, same errors,
-    same size limit. Inline boxes use this so both kinds behave alike."""
-    text = json.dumps(encode(value), ensure_ascii=False, allow_nan=False)
-    if len(text) > MAX_MESSAGE:
-        raise Failed(f"a value of {len(text)} characters is over the {MAX_MESSAGE} byte limit; "
+    same size limit. Inline boxes use this so both kinds behave alike. Bytes go through as they are (encode's
+    'held'), counted at the size their base64 would be on a pipe."""
+    held: list = []
+    text = json.dumps(encode(value, held), ensure_ascii=False, allow_nan=False)
+    size = len(text) + sum(4 * ((len(b) + 2) // 3) + 2 - len(str(i)) for i, b in enumerate(held))
+    if size > MAX_MESSAGE:
+        raise Failed(f"a value of {size} characters is over the {MAX_MESSAGE} byte limit; "
                      "send large data as a file path", "too_large")
-    return decode(json.loads(text))
+    return decode(json.loads(text), held)
 
 
 def pack(message: dict) -> bytes:

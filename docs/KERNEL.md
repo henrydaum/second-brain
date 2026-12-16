@@ -444,7 +444,9 @@ the SDK.
   0.1 ms on Windows. So an empty call takes about 0.16 ms inline to inline,
   and 0.34 ms between two process boxes.
 - **Converting the data.** Every value crosses as JSON, and bytes as base64.
-  One conversion moves about 125 MB/s. A value is converted once each time
+  One conversion moves about 125 MB/s. Between inline boxes bytes are not
+  converted: they cannot change, so they go as they are, counted against the
+  size limit at their base64 size. A value is converted once each time
   it leaves a box: an inline plugin's arguments as it calls, its results as
   it returns, and a process box's messages on the pipe. Values the kernel
   makes itself are converted once more on the way in: built-ins' results,

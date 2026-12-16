@@ -27,6 +27,7 @@ from kernel.dialogs import Answerer, Dialog, Dialogs
 from kernel.security import MAX_DEPTH, Chain, Policy, Question, Verdict
 from kernel.manifest import ManifestError, Method
 from kernel.observers import Observers, hide
+from kernel.sandbox import signature
 from kernel.plugin import LABEL_MARK
 from kernel.syscalls import config
 from kernel.syscalls.dialog import ANSWER
@@ -528,7 +529,7 @@ def _named(fn, caller, args: list, kwargs: dict, method: str) -> dict:
     """The call's arguments by parameter name, defaults filled in (what rules judge);
     Failed('invalid_argument') if fn can't take them."""
     try:
-        bound = inspect.signature(fn).bind(caller, *args, **kwargs)
+        bound = signature(fn).bind(caller, *args, **kwargs)
     except TypeError as e:
         raise Failed(f"{method}: {e}", "invalid_argument") from None
     bound.apply_defaults()
