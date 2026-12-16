@@ -223,7 +223,6 @@ function loads(on) {
   clearTimeout(loadTimer);
   loading = on;
   if (on) loadTimer = setTimeout(() => loads(false), LOAD_SHOWN);
-  again.classList.toggle("loading", on);
   if (!saying) sayNow();
 }
 
@@ -302,7 +301,18 @@ const LOCK = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke
 const CROSS = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" '
   + 'stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
 
+// A tab loading for longer than LOAD_SHOWN (a site that keeps requests open) shows its icon again.
+const loadingSince = new Map();          // key -> when it was first listed loading
+function tooLong(t) {
+  if (!loadingSince.has(t.key)) {
+    loadingSince.set(t.key, performance.now());
+    setTimeout(drawTabs, LOAD_SHOWN);
+  }
+  return performance.now() - loadingSince.get(t.key) >= LOAD_SHOWN;
+}
+
 function drawTabs() {
+  for (const t of listed) if (!t.loading) loadingSince.delete(t.key);
   if (!full) return;
   list.replaceChildren(...listed.map((t) => {
     const label = labelOf(t);
@@ -318,6 +328,8 @@ function drawTabs() {
       + (t.latest ? "\nThe one the agent used last" : "");
     if (t.latest) pick.append(Object.assign(document.createElement("span"), { className: "tab-latest" }));
     if (t.private) pick.insertAdjacentHTML("beforeend", LOCK);
+    if (t.loading && !tooLong(t)) pick.append(Object.assign(document.createElement("span"), { className: "tab-busy", role: "img", ariaLabel: "Loading" }));
+    else if (t.icon) pick.append(Object.assign(document.createElement("img"), { className: "tab-icon", src: t.icon, alt: "" }));
     pick.append(Object.assign(document.createElement("span"), { className: "tab-name", textContent: label }));
     pick.addEventListener("click", () => { if (!tab || t.key !== tab.key) choose(t); });
     const shut = document.createElement("button");

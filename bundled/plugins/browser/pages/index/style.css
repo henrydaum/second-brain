@@ -184,7 +184,11 @@ body { display: flex; flex-direction: column; background: var(--sb-surface); }
   pointer-events: none;
 }
 
-/* The reload icon turns while the tab loads (app.js). */
-.step.loading svg { animation: turn 0.8s linear infinite; }
-@keyframes turn { to { rotate: 360deg; } }
-@media (prefers-reduced-motion: reduce) { .step.loading svg { animation: none; } }
+/* A tab's site icon, and in its place while it loads the line of old terminals, | / - \: the four in a column behind
+   a window one character high that steps down them. */
+.tab-icon { flex: none; width: 14px; height: 14px; object-fit: contain; }
+.tab-busy { flex: none; width: 14px; height: 1.5em; overflow: hidden; font-family: var(--sb-font-mono); line-height: 1.5;
+  text-align: center; }
+.tab-busy::before { content: "|\A/\A-\A\\"; display: block; white-space: pre; animation: tab-busy 440ms steps(4) infinite; }
+@keyframes tab-busy { to { transform: translateY(-6em); } }
+@media (prefers-reduced-motion: reduce) { .tab-busy::before { animation-duration: 2s; } }

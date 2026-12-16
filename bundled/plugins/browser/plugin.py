@@ -91,6 +91,19 @@ AHEAD = 2               # pictures sent to a view and not yet drawn there: no mo
 STILL = 3               # seconds with nothing to send before a view is told {"t": "still"}, so it knows it is live
 FIRST = 1.0             # seconds a view waits for its first picture before a screenshot stands in (a page that never paints)
 MAX_ELEMENTS = 250
+# The site's icon, for the browser page's tab strip, read in the tab once it has loaded: the one its <link rel="icon">
+# names, else /favicon.ico, as a data: address (the page may show no other). '' when it has none, or it is too big.
+ICON = """async () => {
+  const link = document.querySelector('link[rel~="icon" i]');
+  const href = link ? link.href : location.origin + "/favicon.ico";
+  if (!/^https?:/.test(location.href) || !/^(https?|data):/.test(href)) return "";
+  try {
+    const got = await fetch(href, { credentials: "include" });
+    const blob = got.ok ? await got.blob() : null;
+    if (!blob || !blob.type.startsWith("image/") || blob.size > 32768) return "";
+    return await new Promise((done) => { const r = new FileReader(); r.onload = () => done(r.result); r.onerror = () => done(""); r.readAsDataURL(blob); });
+  } catch { return ""; }
+}"""
 HINTS = ("navigator.userAgentData ? navigator.userAgentData.getHighEntropyValues(['architecture', 'bitness', 'model', "
          "'platformVersion', 'fullVersionList', 'wow64', 'formFactors']) : null")   # see _hints
 REF = re.compile(r"^(?:aria-ref=)?(e\d+)$")
@@ -132,6 +145,7 @@ class Tab:
         self.told = False              # the agent was told the person used it, and has not looked since
         self.context = ""              # a private tab's own browser context (sign_in), thrown away when it closes
         self.titled = ""               # the address its title was read at (tabs_open)
+        self.icon = ""                 # its site's icon, a data: address, read with its title (tabs_open)
         self.back = ""                 # a sign-in tab's way back (sign_in): an address it is caught going to
         self.returned = ""             # the address it was caught going to, for came_back
 
@@ -558,7 +572,7 @@ class Browser(Plugin):
     def tabs_open(self, sdk):
         """For the browser page's tab strip: the tabs open now, in the order they opened, and again whenever one
         opens, closes, or changes its title or address, or another becomes the one last gone to or looked at:
-        [{key, name, title, url, private, latest}]. It runs until the page lets it go."""
+        [{key, name, title, url, icon, loading, private, latest}]. It runs until the page lets it go."""
         gone = Event()
 
         def stop():
@@ -579,6 +593,12 @@ class Browser(Plugin):
                     tab.title = str((got.get("result") or {}).get("value") or "")[:300]
                 except sdk.Failed:
                     pass                               # gone somewhere else meanwhile: the browser may tell it
+                try:
+                    got = self._cmd(sdk, "Runtime.evaluate", tab.session, expression=f"({ICON})()", timeout=5,
+                                    returnByValue=True, awaitPromise=True)
+                    tab.icon = str((got.get("result") or {}).get("value") or "")
+                except sdk.Failed:
+                    tab.icon = ""
                 tab.titled = tab.url
             with self.cond:
                 now = self._listing()
@@ -592,7 +612,8 @@ class Browser(Plugin):
 
     def _listing(self) -> list:
         """The tabs open, for tabs_open (called holding self.cond)."""
-        return [{"key": t.key, "name": t.name, "title": t.title, "url": t.url, "private": bool(t.context),
+        return [{"key": t.key, "name": t.name, "title": t.title, "url": t.url, "icon": t.icon,
+                 "loading": bool(t.loading), "private": bool(t.context),
                  "latest": t is self.latest} for t in self.tabs.values() if not t.closed]
 
     @capability("browser", kind="page")
