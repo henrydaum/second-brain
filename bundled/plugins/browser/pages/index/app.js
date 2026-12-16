@@ -123,6 +123,7 @@ anew.addEventListener("click", reconnect);
 function connect(mine) {
   const s = sock = sb.socket("watch", { key: tab.key }, "watch_said");
   heard = performance.now();
+  loads(false);                          // a fresh view: the plugin says so if this tab is loading
   s.on("open", () => {
     if (s !== sock) return;
     fitNow();                            // this view's size, and the tab's while it is the one in use
@@ -138,6 +139,7 @@ function connect(mine) {
       back.disabled = !m.back;
       forward.disabled = !m.forward;
     } else if (m.t === "state") took(m);
+    else if (m.t === "loading") loads(m.on);
     else if (m.t === "stale") say("The page changed size. Try again", true, 3000);
     else if (m.t === "closed") show();
   });
@@ -212,6 +214,19 @@ function draw(buf, h, s) {
   });
 }
 
+// While the tab loads, the reload icon turns and the bar says "Loading". A site that never stops (requests kept
+// open) is shown loading for LOAD_SHOWN at most.
+const LOAD_SHOWN = 10000;
+let loading = false;
+let loadTimer = 0;
+function loads(on) {
+  clearTimeout(loadTimer);
+  loading = on;
+  if (on) loadTimer = setTimeout(() => loads(false), LOAD_SHOWN);
+  again.classList.toggle("loading", on);
+  if (!saying) sayNow();
+}
+
 // How the picture is, in the bar: a passing word (ms), or how it is now.
 let saying = 0;
 function say(text, problem = false, ms = 0) {
@@ -223,7 +238,7 @@ function say(text, problem = false, ms = 0) {
 }
 function sayNow() {
   if (down) say("Reconnecting since " + new Date(down).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), true);
-  else say(onScreen ? "Live" : "");
+  else say(!onScreen ? "" : loading ? "Loading" : "Live");
 }
 
 // What the tab said after the person acted, or when asked (look): the cursor, the selection, the focus.

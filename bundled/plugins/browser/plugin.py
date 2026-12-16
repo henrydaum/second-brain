@@ -643,7 +643,7 @@ class Browser(Plugin):
             view.session = self._cmd(sdk, "Target.attachToTarget", targetId=tab.target, flatten=True)["sessionId"]
             with self.cond:
                 self.viewing[view.session] = view
-            shown, said = None, time.monotonic()
+            shown, busy, said = None, False, time.monotonic()
             while True:
                 now = time.monotonic()
                 with self.cond:
@@ -653,14 +653,15 @@ class Browser(Plugin):
                     elif view.n == 0 and view.filming:          # (its first picture's stand-in, if none comes)
                         pause = FIRST
                     self.cond.wait_for(lambda: view.gone or tab.closed or view.out or view.look is not None
-                                       or tab.url != shown or view.want != view.filming or self._due(view), pause)
+                                       or tab.url != shown or bool(tab.loading) != busy
+                                       or view.want != view.filming or self._due(view), pause)
                     if view.gone:
                         return
                     out, view.out, look, view.look = view.out, [], view.look, None
                     frame = view.frame if self._due(view) else None
                     if frame is not None:
                         view.frame = None
-                    url, want = tab.url, view.want
+                    url, want, loading = tab.url, view.want, bool(tab.loading)
                 if tab.closed:
                     yield {"t": "closed"}
                     return
@@ -670,6 +671,10 @@ class Browser(Plugin):
                 if url != shown:
                     shown = url
                     yield {"t": "tab", "url": url, **self._can_step(sdk, tab)}
+                    said = time.monotonic()
+                if loading != busy:                           # the page's reload icon turns while it loads
+                    busy = loading
+                    yield {"t": "loading", "on": loading}
                     said = time.monotonic()
                 for message in out:
                     yield message

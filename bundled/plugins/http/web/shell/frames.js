@@ -51,8 +51,6 @@ const HANG_WAIT = 10000;              // ms a page in sight may leave that unans
 const SWAP_WAIT = 1500;               // ms what was on screen stays while the next page loads and draws; after that
                                       // the next is shown as far as it got
 const AHEAD_LIFE = 10000;             // ms a page read ahead (the pointer on its link) is kept for its click
-const OWN_RELOAD = /<meta\s+name=["']sb-reload["']\s+content=["']none["']/i;  // a page with a Reload of its own (the
-// browser's Reconnect): its last breadcrumb does not reload it (its cover's Reload stays, for a hang)
 const LARGE = /<meta\s+name=["']sb-popup["']\s+content=["']large["']/i;   // a page that wants a popup the size of the
                                       // screen (a browser, a map) says so in its index.html
 export const SHORT = { "/settings": ["http", "settings"] };    // short addresses for the http plugin's own pages
@@ -389,7 +387,7 @@ function where(b) {
   const path = address(b.plugin, b.page);
   crumbs([{ label: "Home", href: "/" }, { label: b.title, href: path },
     ...b.crumbs.map((c) => ({ label: c.label, href: c.search === null ? "" : path + c.search }))],
-    OWN_RELOAD.test(b.html) ? null : { title: AGAIN, run: () => reload(b) });
+    { title: AGAIN, run: () => reload(b) });
 }
 
 // A page's own address: its short one, "/<plugin>" for a page named index, else "/<plugin>/<page>".

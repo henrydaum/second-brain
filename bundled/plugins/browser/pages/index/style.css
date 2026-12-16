@@ -183,3 +183,8 @@ body { display: flex; flex-direction: column; background: var(--sb-surface); }
   font-size: 16px;
   pointer-events: none;
 }
+
+/* The reload icon turns while the tab loads (app.js). */
+.step.loading svg { animation: turn 0.8s linear infinite; }
+@keyframes turn { to { rotate: 360deg; } }
+@media (prefers-reduced-motion: reduce) { .step.loading svg { animation: none; } }

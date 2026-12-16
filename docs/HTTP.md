@@ -93,7 +93,6 @@ my_plugin/
                             its <meta name="description"> says what it is for, in a line in the person's words: the info tool shows it
                             (topic "pages", the http plugin's member pages) and its search finds the page by it
                             <meta name="sb-popup" content="large"> opens it as a popup that fills most of the screen (a browser, a map)
-                            <meta name="sb-reload" content="none"> keeps its last breadcrumb from reloading it (a page with its own, as the browser's Reconnect); a hang's cover still has one
       app.js                anything else beside it: scripts, styles, images
 ```
 
