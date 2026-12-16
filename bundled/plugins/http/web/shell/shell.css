@@ -44,6 +44,7 @@
 .crumbs a, .crumbs span { display: flex; align-items: center; height: 100%; color: var(--bar-muted); text-decoration: none; }
 .crumbs a:hover { color: var(--bar-fg); text-decoration: underline; text-underline-offset: 3px; }
 .crumbs [aria-current] { color: var(--bar-fg); }
+.crumbs button { display: flex; align-items: center; white-space: nowrap; }   /* the last: reloads the page (frames.js) */
 .bar-end { display: flex; align-items: stretch; flex: 0 1 auto; min-width: 0; }
 .bar.crowded .bar-end::before { content: "|"; align-self: center; padding-right: 1ch; color: var(--bar-muted); }   /* only when the crumbs scroll */
 .bar-text {
@@ -66,14 +67,6 @@
   .bar-toast:not([hidden]) + .bell { display: none; }
 }
 .bell.unread, .bell[aria-expanded="true"] { color: var(--bar-fg); font-weight: 600; }
-/* "Reload", while a page is on screen: that page loaded again (frames.js), not the app. A slash before what follows. */
-.again { flex: none; color: var(--bar-muted); }
-body:not(.paged) .again { display: none; }
-body.own-reload .again, .popup.own-reload .popup-again { display: none; }   /* the page has its own (frames.js) */
-.again::after { content: "/"; display: inline-block; padding: 0 1ch; color: var(--bar-muted); }
-@media (max-width: 40rem) {
-  .again:has(+ .bar-toast:not([hidden])) { display: none; }      /* a toast takes the room for a moment */
-}
 .connection { align-self: center; padding-right: 1ch; color: var(--bar-muted); }
 .connection:empty, .connection[data-state="online"] { display: none; }
 .connection[data-state="offline"] { color: var(--sb-bad); }
@@ -267,8 +260,6 @@ body.paged #pages::before { content: "Loading..."; position: fixed; top: calc(va
 .popup-head { display: flex; align-items: center; gap: 0.5rem; padding: 0 0 0 0.75rem; border-bottom: 1px solid var(--bar-edge); }
 .popup-title { flex: 1; margin: 0; font-size: 0.8125rem; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .popup-x { width: var(--sb-touch); padding: 0; font-size: 1.25rem; color: var(--bar-fg); }
-.popup-again { padding: 0 0.25rem; font: inherit; font-size: 0.8125rem; color: var(--bar-muted); }
-.popup-again:hover { color: var(--bar-fg); }
 .popup-body { position: relative; flex: 1; }
 .popup-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: var(--sb-bg); opacity: 0; pointer-events: none; visibility: hidden; }
 .popup-frame.shown { opacity: 1; pointer-events: auto; visibility: visible; z-index: 1; }

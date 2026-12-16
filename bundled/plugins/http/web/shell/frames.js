@@ -52,7 +52,7 @@ const SWAP_WAIT = 1500;               // ms what was on screen stays while the n
                                       // the next is shown as far as it got
 const AHEAD_LIFE = 10000;             // ms a page read ahead (the pointer on its link) is kept for its click
 const OWN_RELOAD = /<meta\s+name=["']sb-reload["']\s+content=["']none["']/i;  // a page with a Reload of its own (the
-// browser's Reconnect): the shell's is not shown for it, in the bar or a popup's head (its cover's stays, for a hang)
+// browser's Reconnect): its last breadcrumb does not reload it (its cover's Reload stays, for a hang)
 const LARGE = /<meta\s+name=["']sb-popup["']\s+content=["']large["']/i;   // a page that wants a popup the size of the
                                       // screen (a browser, a map) says so in its index.html
 export const SHORT = { "/settings": ["http", "settings"] };    // short addresses for the http plugin's own pages
@@ -109,12 +109,8 @@ export function start() {
   body = h("div", { class: "popup-body" });
   sheet = h("div", { class: "popup", role: "dialog", "aria-modal": "true" },
     h("div", { class: "popup-head" }, heading,
-      h("button", { type: "button", class: "sb-ghost popup-again", title: AGAIN, onclick: () => shown && reload(shown) }, "Reload"),
       h("button", { type: "button", class: "sb-ghost popup-x", "aria-label": "Close", title: "Close", onclick: closePanel }, "×")),
     body);
-  const reloader = document.getElementById("again");   // the bar's Reload, for the page on screen
-  reloader.title = AGAIN;
-  reloader.addEventListener("click", () => onScreen && reload(onScreen));
   setInterval(watch, ALIVE_GAP);
   layer = h("div", { class: "popup-layer", onclick: (event) => { if (event.target === layer) closePanel(); } }, sheet);
   layer.inert = true;                  // shut: nothing in it takes the keyboard (a kept frame stays drawn, unseen)
@@ -370,7 +366,6 @@ function arrived(b, now = false) {
   }
   if (b !== current || !boxes.has(b)) return paint();
   onScreen = b;
-  document.body.classList.toggle("own-reload", OWN_RELOAD.test(b.html));
   if (b.old) {
     const old = b.old;
     b.old = null;
@@ -388,12 +383,13 @@ function arrived(b, now = false) {
 }
 
 // The bar's breadcrumbs for the page on screen: Home > its title > its own. Only places one can go: a plugin is not
-// a page, so it is not one of them.
+// a page, so it is not one of them. The last, where the person is, loads the page again when clicked.
 function where(b) {
   if (b !== current) return;
   const path = address(b.plugin, b.page);
   crumbs([{ label: "Home", href: "/" }, { label: b.title, href: path },
-    ...b.crumbs.map((c) => ({ label: c.label, href: c.search === null ? "" : path + c.search }))]);
+    ...b.crumbs.map((c) => ({ label: c.label, href: c.search === null ? "" : path + c.search }))],
+    OWN_RELOAD.test(b.html) ? null : { title: AGAIN, run: () => reload(b) });
 }
 
 // A page's own address: its short one, "/<plugin>" for a page named index, else "/<plugin>/<page>".
@@ -529,7 +525,6 @@ async function openPanel(path, waiters = []) {
   heading.textContent = b.title;
   sheet.setAttribute("aria-label", b.title);
   sheet.classList.toggle("large", LARGE.test(b.html));
-  sheet.classList.toggle("own-reload", OWN_RELOAD.test(b.html));
   layer.inert = false;
   layer.classList.add("open");
   paint();
