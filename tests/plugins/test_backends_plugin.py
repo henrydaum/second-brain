@@ -1,11 +1,12 @@
-"""The real backends (bundled/plugins/openai_compat, bundled/plugins/anthropic) through llm.chat,
-against a fake server on 127.0.0.1 that speaks both wire formats: streamed text, a streamed
+"""The real backends (bundled/plugins/openai_compat, bundled/plugins/anthropic, bundled/plugins/codex) through
+llm.chat, against a fake server on 127.0.0.1 that speaks all three wire formats: streamed text, a streamed
 tool call, reasoning, usage, errors (401, 429, 400 context) and model listings. Nothing here
 reaches the internet: every profile points its base_url at the fake server.
 
 Plugin tests (see tests/README.md): each backend's main paths end to end, its key
 in the request's headers.
 """
+import base64
 import importlib.util
 import json
 import textwrap
@@ -121,6 +122,34 @@ def anthropic_reply(body):
     return [f"event: {name}\ndata: {json.dumps(data)}\n\n".encode() for name, data in ev]
 
 
+def codex_reply(body):
+    """The events the Codex Responses endpoint streams for the last user text (or a tool's answer)."""
+    last = body["input"][-1]
+    text = "say got " + last["output"] if last["type"] == "function_call_output" else last["content"][-1]["text"]
+    ev = [{"type": "response.created", "response": {"model": body["model"]}}]
+    if "think" in text:
+        item = {"type": "reasoning", "id": "rs_1", "summary": [{"type": "summary_text", "text": "Hmm, yes."}],
+                "encrypted_content": "enc-1"}
+        ev += [{"type": "response.output_item.added", "output_index": 0, "item": {"type": "reasoning", "id": "rs_1"}},
+               {"type": "response.reasoning_summary_text.delta", "output_index": 0, "summary_index": 0, "delta": "Hmm, "},
+               {"type": "response.reasoning_summary_text.delta", "output_index": 0, "summary_index": 0, "delta": "yes."},
+               {"type": "response.output_item.done", "output_index": 0, "item": item}]
+    if "tool" in text:
+        args = json.dumps({"path": "notes.txt"})
+        call = {"type": "function_call", "id": "fc_1", "call_id": "call_x", "name": "tools__read_file"}
+        ev += [{"type": "response.output_item.added", "output_index": 1, "item": dict(call, arguments="")},
+               {"type": "response.function_call_arguments.delta", "output_index": 1, "delta": args[:9]},
+               {"type": "response.function_call_arguments.delta", "output_index": 1, "delta": args[9:]},
+               {"type": "response.output_item.done", "output_index": 1, "item": dict(call, arguments=args)}]
+    else:
+        words = text.split("say ", 1)[1].split() if "say " in text else ["hello", "from", "codex"]
+        ev += [{"type": "response.output_text.delta", "output_index": 1, "delta": w if i == 0 else " " + w}
+               for i, w in enumerate(words)]
+    ev.append({"type": "response.completed", "response": {"model": body["model"], "usage": {
+        "input_tokens": 50, "input_tokens_details": {"cached_tokens": 30}, "output_tokens": 9}}})
+    return [f"event: {e['type']}\ndata: {json.dumps(e)}\n\n".encode() for e in ev]
+
+
 def last_user(messages):
     for m in reversed(messages):
         if m["role"] == "user":
@@ -150,6 +179,20 @@ class Handler(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         path = urllib.parse.urlsplit(self.path).path
         SEEN.append((path, {k.lower(): v for k, v in self.headers.items()}, body))
+        if path == "/codex/responses":
+            last = body["input"][-1]
+            text = last["content"][-1]["text"] if last.get("type") == "message" else ""
+            if "fail401" in text:
+                return self.reply(401, [b'{"detail": "Unauthorized"}'], content_type="application/json")
+            if "faillimit" in text:
+                return self.reply(429, [json.dumps({"error": {"type": "usage_limit_reached", "plan_type": "plus",
+                    "message": "The usage limit has been reached", "resets_in_seconds": 3600}}).encode()],
+                    content_type="application/json")
+            if "failctx" in text:
+                return self.reply(400, [json.dumps({"error": {"code": "context_length_exceeded",
+                    "message": "Your input exceeds the context window of this model."}}).encode()],
+                    content_type="application/json")
+            return self.reply(200, codex_reply(body))
         anthropic = path.endswith("/v1/messages")
         text = last_user(body["messages"])
         if "fail401" in text:
@@ -171,6 +214,10 @@ class Handler(BaseHTTPRequestHandler):
                     if after == "claude-a" else
                     {"data": [{"id": "claude-a", "display_name": "Claude A"}], "has_more": True, "last_id": "claude-a"})
             return self.reply(200, [json.dumps(page).encode()], content_type="application/json")
+        if parts.path == "/codex/models":
+            listing = {"models": [{"slug": "gpt-hidden", "visibility": "hide", "priority": 0},
+                                  {"slug": "gpt-test", "display_name": "GPT Test", "context_window": 272000, "priority": 1}]}
+            return self.reply(200, [json.dumps(listing).encode()], content_type="application/json")
         if parts.path == "/v1/models":
             listing = {"object": "list", "data": [{"id": "big-model", "context_length": 131072},
                                                   {"id": "deepseek-chat"},
@@ -188,6 +235,16 @@ def server():
 
 
 # --- Second Brain on a scratch data folder -------------------------------------------------------
+
+def jwt(claims):
+    """An unsigned JWT with these claims: what the codex plugin reads its expiry and account from."""
+    part = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+    return f"e30.{part}.sig"
+
+
+CODEX_TOKEN = jwt({"exp": 4102444800, "https://api.openai.com/auth": {"chatgpt_account_id": "acct-1",
+                                                                       "chatgpt_plan_type": "plus"}})
+
 
 def start(tmp_path, monkeypatch, settings):
     paths.relocate(tmp_path / "data")                         # the real bundled plugins load
@@ -211,6 +268,7 @@ def life(tmp_path, logfile, monkeypatch, server):
         "openai_compat.custom_base_url": f"{server}/v1",
         "anthropic.secret_api_key": "sk-ant-456",
         "anthropic.base_url": server,
+        "codex.secret_signin": {"access_token": CODEX_TOKEN},       # no refresh token: nothing reaches auth.openai.com
         "llm.profiles": {
             "default": {"backend": "mock", "model": "mock-small", "params": {}},
             "oa": {"backend": "openai_compat", "provider": "custom", "model": "big-model",
@@ -222,6 +280,8 @@ def life(tmp_path, logfile, monkeypatch, server):
                       "params": {}},
             "nokey": {"backend": "openai_compat", "provider": "groq", "base_url": f"{server}/v1", "model": "x",
                       "params": {}},
+            "cx": {"backend": "codex", "base_url": f"{server}/codex", "model": "gpt-test",
+                   "params": {"reasoning_effort": "low", "temperature": 0.3}},
         },
     })
     yield life
@@ -412,6 +472,52 @@ def test_files_are_shown_where_each_api_takes_them(life):
     assert sent[3]["content"] == "pic.png: an image" and sent[5]["content"][1:] == [     # after the tool answers
         {"type": "image_url", "image_url": {"url": "data:image/png;base64," + png}},
         {"type": "file", "file": {"filename": "doc.pdf", "file_data": "data:application/pdf;base64," + pdf}}]
+
+
+# --- codex ------------------------------------------------------------------------------------
+
+def test_codex_streams_text_reasoning_and_usage(life):
+    events = call(life, "client.chat", user("think, then say hi there"), profile="cx")
+    assert [e["delta"] for e in events if e["type"] == "reasoning"] == ["Hmm, ", "yes."]
+    assert [e["delta"] for e in events if e["type"] == "text"] == ["hi", " there"]
+    done = events[-1]
+    assert done["text"] == "hi there" and done["stop"] == "end" and done["model"] == "gpt-test"
+    assert done["usage"] == {"input_tokens": 50, "output_tokens": 9, "cached_tokens": 30}
+    assert done["replay"]["codex_reasoning"][0]["encrypted_content"] == "enc-1"
+    path, headers, body = SEEN[-1]
+    assert path == "/codex/responses"
+    assert headers["authorization"] == f"Bearer {CODEX_TOKEN}" and headers["chatgpt-account-id"] == "acct-1"
+    assert body["store"] is False and body["stream"] is True and body["instructions"] == "be brief"
+    assert body["input"] == [{"type": "message", "role": "user",
+                              "content": [{"type": "input_text", "text": "think, then say hi there"}]}]
+    assert body["reasoning"] == {"summary": "auto", "effort": "low"} and "temperature" not in body   # it refuses one
+
+
+def test_codex_tool_call_and_its_reasoning_sent_back(life):
+    done = call(life, "client.chat", user("think, then use a tool"), TOOLS, profile="cx")[-1]
+    assert done["stop"] == "tool_calls" and done["tool_calls"] == [
+        {"id": "call_x", "name": "tools__read_file", "args": {"path": "notes.txt"}}]
+    assert SEEN[-1][2]["tools"] == [{"type": "function", **TOOLS[0], "strict": False}]
+    history = user("think, then use a tool") + [
+        {"role": "assistant", "content": "", "tool_calls": done["tool_calls"], "replay": done["replay"]},
+        {"role": "tool", "tool_call_id": "call_x", "content": "file text"}]
+    assert call(life, "client.chat", history, TOOLS, profile="cx")[-1]["text"] == "got file text"
+    sent = SEEN[-1][2]["input"]
+    assert sent[1:] == [                          # nothing is kept on the server: the reasoning goes back, less its id
+        {"type": "reasoning", "summary": [{"type": "summary_text", "text": "Hmm, yes."}], "encrypted_content": "enc-1"},
+        {"type": "function_call", "call_id": "call_x", "name": "tools__read_file", "arguments": '{"path": "notes.txt"}'},
+        {"type": "function_call_output", "call_id": "call_x", "output": "file text"}]
+
+
+def test_codex_errors_and_its_model_list(life):
+    n = len(SEEN)
+    err = failure(life, user("faillimit"), profile="cx")
+    assert err.code == "rate_limited" and not err.retryable and "resets" in str(err)
+    assert len(SEEN) - n == 1                                              # a plan's limit is not retried
+    assert failure(life, user("fail401"), profile="cx").code == "auth"     # and nothing can renew the sign-in
+    assert failure(life, user("failctx"), profile="cx").code == "context_limit"
+    rows = [m for m in call(life, "client.models") if m["backend"] == "codex"]
+    assert [(m["id"], m["context"], m["label"]) for m in rows] == [("gpt-test", 272000, "GPT Test")]
 
 
 # --- the router -------------------------------------------------------------------------------

@@ -2,7 +2,7 @@
 
 The router owns the *profiles* (a name -> which backend, which model, which
 parameters) and the kind `llm_backend`; a backend plugin (the bundled
-openai_compat or anthropic) is a member of that kind and talks to one
+openai_compat, anthropic or codex) is a member of that kind and talks to one
 provider. Callers write `sdk.llm.chat(messages, tools)` and read a stream of
 events; which provider answers is the person's settings, not the caller's code.
 
@@ -12,7 +12,7 @@ usage page (pages/usage, at /llm/usage) shows them. A call the provider refuses 
 too long teaches how much its model reads (llm.context), kept there too.
 
 The decision plugin's profiles and Models page are a twin of these (overview, catalog, save, drop, choose,
-key): a change to one belongs in the other.
+key): a change to one belongs in the other. sign_in has no twin there yet: no decision backend signs in.
 """
 
 import re
@@ -74,7 +74,7 @@ class Llm(Plugin):
     settings = {
         "profiles": {"type": "object", 
             "default": {},
-            "description": ("Profiles by name: {backend: the backend plugin's capability (openai_compat, anthropic), "
+            "description": ("Profiles by name: {backend: the backend plugin's capability (openai_compat, anthropic, codex), "
                             "provider: a preset of that backend (openai, deepseek, ollama...; optional), model: its model id, "
                             "base_url: a different server address (optional), params: {temperature, max_output_tokens, "
                             "reasoning_effort, top_p, stop, context (the most tokens the model reads: set it when the "
@@ -99,11 +99,13 @@ class Llm(Plugin):
                 "auth, rate_limited, context_limit, bad_request, unreachable, timeout or unavailable. "
                 "models(servers) lists [{id, context, provider?}]; servers is [{provider, base_url}], the profiles' "
                 "of this backend, so a local server is asked only when one uses it. providers() lists the providers it reaches "
-                "[{provider, label, base_url, needs_key, takes_key?, key}] (takes_key: it can use a key it does not "
-                "need; key: whether one is stored, never the key); "
-                "set_key(provider, key) stores one."
+                "[{provider, label, base_url, needs_key, takes_key?, signs_in?, key}] (takes_key: it can use a key it does "
+                "not need; signs_in: it is reached by signing in to an account instead, and key says whether someone is; "
+                "key: whether one is stored, never the key); set_key(provider, key) stores one, and sign_in(provider) "
+                "signs in, asking the person what it needs, and answers who is signed in."
             ),
-            "methods": {"chat": ["request"], "models": ["servers"], "providers": [], "set_key": ["provider", "key"]},
+            "methods": {"chat": ["request"], "models": ["servers"], "providers": [], "set_key": ["provider", "key"],
+                        "sign_in": ["provider"]},
             "required": ["chat"],
             "meta": {"display_name": ""},
         },
@@ -532,9 +534,9 @@ class Llm(Plugin):
     @capability("llm", kind="page")
     def overview(self, sdk) -> dict:
         """What the Models page shows: {profiles: [{name, backend, provider, label, model, base_url, params, default}],
-        providers: [{backend, provider, label, base_url, needs_key, takes_key, key}]}: label is the provider's name as
-        people read it; takes_key says a key can be stored (always, when one is needed); key says whether one is
-        (never what it is)."""
+        providers: [{backend, provider, label, base_url, needs_key, takes_key, signs_in, key}]}: label is the provider's
+        name as people read it; takes_key says a key can be stored (always, when one is needed); signs_in that the
+        provider is signed in to instead; key says whether a key is stored, or someone signed in (never the key)."""
         providers = []
         for member in sdk.kinds.list("llm_backend"):
             if member["method"] != "providers":
@@ -547,7 +549,8 @@ class Llm(Plugin):
             providers += [{"backend": member["capability"], "provider": str(r.get("provider") or ""),
                            "label": str(r.get("label") or r.get("provider") or ""), "base_url": str(r.get("base_url") or ""),
                            "needs_key": bool(r.get("needs_key")),
-                           "takes_key": bool(r.get("needs_key") or r.get("takes_key")), "key": bool(r.get("key"))}
+                           "takes_key": bool(r.get("needs_key") or r.get("takes_key")), "signs_in": bool(r.get("signs_in")),
+                           "key": bool(r.get("key"))}
                           for r in rows if isinstance(r, dict)]
         labels = {(p["backend"], p["provider"]): p["label"] for p in providers}
         profiles = [{"name": name, **p, "label": labels.get((p["backend"], p["provider"] or p["backend"]))
@@ -609,3 +612,14 @@ class Llm(Plugin):
             raise sdk.Failed(f"the backend {backend!r} takes no keys", "not_found")
         sdk.kinds.call("llm_backend", member, {"provider": provider, "key": key})
         return self.overview(sdk)
+
+    @capability("llm", kind="page")
+    def sign_in(self, sdk, backend: str, provider: str) -> dict:
+        """Sign in to a provider that is signed in to instead of keyed (providers' signs_in), through its backend:
+        it asks the person what it needs (a code to type, say) and waits for them. The overview after, with
+        "said": the backend's words about who is signed in."""
+        member = f"{backend}.sign_in"
+        if member not in {m["name"] for m in sdk.kinds.list("llm_backend")}:
+            raise sdk.Failed(f"the backend {backend!r} has no sign-in", "not_found")
+        said = sdk.kinds.call("llm_backend", member, {"provider": provider})
+        return {**self.overview(sdk), "said": str(said or "")}

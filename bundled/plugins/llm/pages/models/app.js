@@ -1,7 +1,8 @@
 // The Models page, at /llm/models: the model profiles the agent's chats choose from (one is the default), and the
 // API keys that reach the providers. Adding or editing a profile opens a form in place: the provider (its key, when
 // it takes one and has none: a custom server's is optional), the model (from the provider's list, or typed), a name, and a few parameters.
-// A key is sent once and never shown again; the page only learns whether one is stored.
+// A key is sent once and never shown again; the page only learns whether one is stored. A provider signed in to instead
+// (signs_in: a ChatGPT plan) has a Sign in button where its key would be: its backend asks what it needs, in a dialog.
 
 import {
   html, mount, useState, useEffect, Page, Section, List, Row, Button, Field, Select, Menu, Pill, Callout, Empty, Spinner, Card,
@@ -28,7 +29,7 @@ function App() {
       actions=${form ? null : html`<${Button} icon="plus" onClick=${() => setForm({})}>Add a model<//>`}>
     ${problem ? html`<${Callout} tone="bad">${problem.message}<//>` : null}
     ${form ? html`<${ProfileForm} key=${form.name || "new"} profile=${form} providers=${providers} first=${!profiles.length}
-        done=${() => { setForm(null); got.reload(); }} />` : null}
+        done=${() => { setForm(null); got.reload(); }} signedIn=${got.reload} />` : null}
     <${Section} title="Profiles">
       ${profiles.length ? html`<${List}>${profiles.map((p) => html`<${Row} key=${p.name}
           title=${html`${p.name}${p.default ? html`<${Pill} tone="notice">default<//>` : null}`}
@@ -40,8 +41,10 @@ function App() {
           ]} />`} />`)}<//>`
         : html`<${Empty} title="No models yet">Add one to start chatting.<//>`}
     <//>
-    <${Section} title="Keys">
-      <${List}>${providers.filter((p) => p.takes_key).map((p) => html`<${KeyRow} key=${where(p)} provider=${p} saved=${got.reload} />`)}<//>
+    <${Section} title=${providers.some((p) => p.signs_in) ? "Keys and sign-ins" : "Keys"}>
+      <${List}>${providers.filter((p) => p.takes_key || p.signs_in).map((p) => p.signs_in
+        ? html`<${SignInRow} key=${where(p)} provider=${p} saved=${got.reload} />`
+        : html`<${KeyRow} key=${where(p)} provider=${p} saved=${got.reload} />`)}<//>
     <//>
   <//>`;
 }
@@ -65,6 +68,29 @@ function KeyRow({ provider, saved }) {
   <//>`;
 }
 
+// One provider signed in to instead of keyed: signed in or not, and a button that signs in (the backend's dialog asks the rest).
+function SignInRow({ provider, saved }) {
+  return html`<${Row} title=${provider.label} meta=${provider.key ? "signed in" : "not signed in"}
+      actions=${html`<${SignIn} provider=${provider} done=${saved} />`} />`;
+}
+
+// The Sign in button: waits for the person to finish in the dialog, then says who is signed in, or what went wrong.
+function SignIn({ provider, done }) {
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState("");
+  const go = async () => {
+    setBusy(true);
+    setSaid("");
+    try { const out = await sb.call("sign_in", { backend: provider.backend, provider: provider.provider }); setSaid(out.said || ""); done(); }
+    catch (error) { setSaid(error.message); }
+    finally { setBusy(false); }
+  };
+  return html`<span class="sign-in">
+    ${said ? html`<span class="sb-hint" role="status">${said}</span>` : null}
+    <${Button} variant="secondary" size="sm" busy=${busy} onClick=${go}>${provider.key ? "Sign in again" : "Sign in"}<//>
+  </span>`;
+}
+
 function KeyForm({ provider, done }) {
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
@@ -86,7 +112,7 @@ function KeyForm({ provider, done }) {
 }
 
 // Add a profile ({}), or edit one. first: it is the first, so it becomes the default.
-function ProfileForm({ profile, providers: offered, first, done }) {
+function ProfileForm({ profile, providers: offered, first, done, signedIn }) {
   const editing = Boolean(profile.name);
   const mine = editing && offered.find((p) => p.backend === profile.backend
     && (p.provider === profile.provider || (!profile.provider && p.provider === p.backend)));
@@ -111,7 +137,7 @@ function ProfileForm({ profile, providers: offered, first, done }) {
   const [models, setModels] = useState([]);
 
   useEffect(() => {                            // the provider's models, for the model field's suggestions
-    if (!chosen || (chosen.needs_key && !chosen.key)) { setModels([]); return undefined; }
+    if (!chosen || ((chosen.needs_key || chosen.signs_in) && !chosen.key)) { setModels([]); return undefined; }
     let live = true;
     sb.call("catalog", { backend: chosen.backend, provider: chosen.provider }).then((m) => live && setModels(m), () => live && setModels([]));
     return () => { live = false; };
@@ -138,15 +164,20 @@ function ProfileForm({ profile, providers: offered, first, done }) {
       setBusy(false);
     }
   };
-  const local = chosen && (!chosen.needs_key || chosen.provider === "custom");
+  const local = chosen && !chosen.signs_in && (!chosen.needs_key || chosen.provider === "custom");
+  const signsIn = chosen && chosen.signs_in && !chosen.key;      // signed in to, and nobody is yet
   return html`<${Card} title=${editing ? `Edit ${profile.name}` : "Add a model"} class="model-form">
     <${Field} label="Provider">
       <${Select} value=${at} onChange=${(e) => setAt(e.currentTarget.value)}
-        options=${providers.map((p) => ({ value: where(p), label: p.needs_key && !p.key ? `${p.label} (no key yet)` : p.label }))} />
+        options=${providers.map((p) => ({ value: where(p), label: p.needs_key && !p.key ? `${p.label} (no key yet)`
+          : p.signs_in && !p.key ? `${p.label} (not signed in)` : p.label }))} />
     <//>
     ${asksKey ? html`<${Field} label=${`${chosen.label} API key${needsKey ? "" : " (optional)"}`}
         hint=${needsKey ? "Stored as a secret: it is never shown again." : "Only if the server asks for one. Stored as a secret: it is never shown again."}>
         <input type="password" autocomplete="off" value=${key} onInput=${(e) => setKey(e.currentTarget.value)} />
+      <//>` : null}
+    ${signsIn ? html`<${Field} label=${`${chosen.label} account`} hint="Sign in to list its models. A profile can be added before, and works once you have.">
+        <div><${SignIn} provider=${chosen} done=${signedIn} /></div>
       <//>` : null}
     <div class="two">
       <${Field} label="Model" hint=${models.length ? `${models.length} on offer; pick one or type its id` : "Its id, as the provider names it"}>

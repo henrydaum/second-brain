@@ -10,6 +10,8 @@ server preset, which model) and the kind `decision_backend`; a backend plugin (t
 typesafe_compat) is a member of it and talks to one kind of server. Callers write
 `sdk.decision.answer(state, questions)`; which model answers is the person's settings. Its profile code and its
 page are a twin of llm's (overview, catalog, save, drop, choose, key): a change to one belongs in the other.
+llm's sign_in (a provider signed in to instead of keyed, the codex backend's) has no twin here: no decision
+backend signs in. Add one when one does.
 
 The page (pages/models, at /decision/models) sets up profiles and keys. Its "Try it" sends a sample
 question through a profile as the person's own request, so the "Reach a site" question for the model's
