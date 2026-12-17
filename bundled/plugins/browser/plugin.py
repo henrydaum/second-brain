@@ -181,6 +181,12 @@ class View:
         self.fps = max(1.0, min(float(most), float(fps or most)))
         self.session = ""              # its own session on the tab's page
         self.want = None               # (maxWidth, maxHeight) in device pixels its pictures should fit: from its hello
+        self.screen = None             # requested bounds before adapting to a slow connection
+        self.hidden = False
+        self.resume = 0                # reject any pictures still on the wire when the viewer returns
+        self.sent = {}                 # number -> send time of outstanding screencast pictures
+        self.detail = 0                # how far to reduce resolution during motion
+        self.slow = self.fast = 0
         self.filming = None            # what the browser films for it now: only watch's thread starts and stops it
         self.frame = None              # the newest picture not yet sent: (base64 JPEG, metadata, the browser's frame id)
         self.n = 0                     # pictures sent
@@ -191,6 +197,38 @@ class View:
         self.refresh = False           # a fresh picture after a resize or handoff
         self.look = None               # [x, y, fields]: the state to read for it at watch's next turn (live.STATE)
         self.gone = False              # its socket closed
+
+    def bounds(self):
+        if self.hidden or not self.screen:
+            return ()
+        # Chrome cannot film more pixels than it draws, even if the viewer has a dense screen.
+        w, h = self.screen
+        if self.detail and self.tab.size:
+            width, height = self.tab.size
+            factor = min(w / width, h / height, 1) * (0.78, 0.60, 0.46)[self.detail - 1]
+            w, h = round(width * factor), round(height * factor)
+        return max(100, w), max(100, h)
+
+    def received(self, n):
+        """A few full JPEGs can queue a second of data ahead of the result of a click. Measure the
+        round trip through decode on one clock. Cut quickly, recover slowly. Never resize the site."""
+        self.drawn = max(self.drawn, min(n, self.n))
+        sent = self.sent.get(n)
+        self.sent = {i: t for i, t in self.sent.items() if i > n}
+        if sent is None or self.hidden:
+            return
+        elapsed = time.monotonic() - sent
+        self.slow = self.slow + 1 if elapsed > 0.135 else 0
+        self.fast = self.fast + 1 if elapsed < 0.050 else 0
+        if self.slow >= 3 and self.detail < 3:
+            self.detail += 1
+        elif self.fast >= 120 and self.detail:
+            self.detail -= 1
+        else:
+            return
+        self.slow = self.fast = 0
+        self.sent.clear()
+        self.want = self.bounds()
 
 
 class Browser(Plugin):
@@ -725,7 +763,7 @@ class Browser(Plugin):
                     if view.gone:
                         return
                     out, view.out, look, view.look = view.out, [], view.look, None
-                    layout = view.layout
+                    layout, resume = view.layout, view.resume
                     refresh, view.refresh = view.refresh, False
                     frame = view.frame if self._due(view) else None
                     if frame is not None:
@@ -746,7 +784,7 @@ class Browser(Plugin):
                     yield message
                 if look is not None:
                     yield {"t": "state", **self._state(sdk, tab, *look)}
-                if view.n - view.drawn >= AHEAD and time.monotonic() >= end:
+                if view.filming and view.n - view.drawn >= AHEAD and time.monotonic() >= end:
                     return                              # an abandoned view cannot keep control indefinitely
                 # A heartbeat proves only the socket is alive. Sample the tab itself during silent periods,
                 # even when state replies keep coming. A resize also needs a fresh picture before accepting input.
@@ -763,7 +801,11 @@ class Browser(Plugin):
                     now, beat = time.monotonic(), 1 / view.fps      # a steady beat, so a wake a little late is not
                     view.next_at = (view.next_at if now - view.next_at < beat else now) + beat   # lost; after a pause, afresh
                     size = tab.size or self._size(sdk, tab)
-                    yield {"t": "frame", "n": view.n, "layout": layout, "w": meta.get("deviceWidth") or size[0],
+                    if fid is not None:
+                        with self.cond:
+                            view.sent[view.n] = time.monotonic()
+                    yield {"t": "frame", "n": view.n, "layout": layout, "resume": resume,
+                           "w": meta.get("deviceWidth") or size[0],
                            "h": meta.get("deviceHeight") or size[1], "at": meta.get("timestamp")}
                     yield base64.b64decode(data)
                     if fid is not None:                       # the browser films the next once this one is taken
@@ -787,6 +829,7 @@ class Browser(Plugin):
         """For the browser page and the chat (through sb.socket): what a view of a tab says (watch), one message at a time.
             {t: "hello", w, h, dpr}         its size, in CSS pixels, and its screen's density: its pictures are made to
                                             fit that many of the screen's own pixels (sent again when either changes)
+            {t: "visibility", hidden}       stop filming a background tab and resume on the same socket
             {t: "drawn", n}                 it drew picture n: the next may go
             {t: "take"} or {t: "release"}   take exclusive control between agent actions, or give it back
             {t: "close"}                   close the controlled tab from its own view
@@ -806,11 +849,20 @@ class Browser(Plugin):
             dpr = max(1.0, min(4.0, _number(said.get("dpr"), 1)))
             want = tuple(max(100, min(4000, round(_number(said.get(n), 800) * dpr))) for n in ("w", "h"))
             with self.cond:
-                view.want = want
+                view.screen = want
+                view.want = view.bounds()
+                self.cond.notify_all()
+        elif kind == "visibility":
+            with self.cond:
+                view.hidden = bool(said.get("hidden"))
+                view.resume = said.get("resume", 0)
+                view.want = view.bounds()
+                view.refresh = not view.hidden
+                view.sent.clear()
                 self.cond.notify_all()
         elif kind == "drawn":
             with self.cond:
-                view.drawn = max(view.drawn, int(_number(said.get("n"), 0)))
+                view.received(int(_number(said.get("n"), 0)))
                 self.cond.notify_all()
         elif kind in ("take", "release", "fit", "input", "close"):
             self._drive(sdk, tab, view, kind, said)
@@ -849,6 +901,7 @@ class Browser(Plugin):
                 elif kind == "fit":
                     self._fit(sdk, tab, said.get("w"), said.get("h"))
                     with self.cond:
+                        view.want = view.bounds()
                         view.layout = said.get("seq")
                         view.refresh = True
                 elif kind == "input":
@@ -896,8 +949,10 @@ class Browser(Plugin):
         """Film the tab for one view at its size (watch's thread alone does, so a start and a stop never cross)."""
         if view.filming:
             self._post(sdk, "Page.stopScreencast", view.session)
-        self._post(sdk, "Page.startScreencast", view.session, format="jpeg", quality=self._quality(), maxWidth=want[0],
-                   maxHeight=want[1])
+        if want:
+            quality = min(self._quality(), (100, 55, 45, 38)[view.detail])
+            self._post(sdk, "Page.startScreencast", view.session, format="jpeg", quality=quality,
+                       maxWidth=want[0], maxHeight=want[1])
         view.filming = want
 
     def _quality(self) -> int:
@@ -918,7 +973,7 @@ class Browser(Plugin):
         size = tab.size or self._size(sdk, tab)
         point = [None, None] if x is None or y is None else [_number(x, 0) * size[0], _number(y, 0) * size[1]]
         try:
-            got = self._cmd(sdk, "Runtime.evaluate", tab.session, returnByValue=True, timeout=5,
+            got = self._cmd(sdk, "Runtime.evaluate", tab.session, returnByValue=True, timeout=0.4,
                             expression=f"{live.STATE}({json.dumps([*point, bool(fields)])})")
             return (got.get("result") or {}).get("value") or {}
         except sdk.Failed:                             # the page is being replaced, or busy

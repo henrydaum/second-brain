@@ -798,6 +798,7 @@ function TabCard({ name, alt, src }) {
   const [again, setAgain] = useState(0);                          // its connection is made again after a drop
   const [inSight, setInSight] = useState(false);
   const [seen, setSeen] = useState(true);
+  const [covered, setCovered] = useState(false);                  // the popup has its own stream
   const [looks, setLooks] = useState(0);                          // another look at the tab, after the popup closes
   const closed = useClosed(name);
   useEffect(() => sb.on("seen", (e) => setSeen(Boolean(e.seen))), []);
@@ -812,7 +813,7 @@ function TabCard({ name, alt, src }) {
     return () => { on = false; };
   }, [name, looks, closed]);                                       // closed, or open again under that name: look
   const key = tab && !closed ? tab.key : "";
-  const live = Boolean(key) && inSight && seen;
+  const live = Boolean(key) && inSight && seen && !covered;
   useEffect(() => {                                               // the picture and the address, only while seen
     if (!live) { setUrl(""); return undefined; }
     let on = true;
@@ -839,7 +840,11 @@ function TabCard({ name, alt, src }) {
     s.on("close", () => { if (on) setTimeout(() => on && setAgain((n) => n + 1), 2000); });   // dropped: once more
     return () => { on = false; s.close(); if (shown) URL.revokeObjectURL(shown); };
   }, [key, live, again]);
-  const open = async () => { await sb.panel(src); setLooks((n) => n + 1); };
+  const open = async () => {
+    setCovered(true);
+    try { await sb.panel(src); }
+    finally { setCovered(false); setLooks((n) => n + 1); }
+  };
   const where = at || (tab && tab.url) || "";
   return html`<figure class="shown tab-card" ref=${box}>
     <figcaption class="shown-head">

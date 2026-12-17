@@ -45,6 +45,9 @@ let newTab = "";
 let seq = 0;
 const waiting = new Map();               // sequence -> time and kind, never keys or text
 let painted = 0;
+let resuming = false;
+let resume = 0;
+let delayed = false;
 let resizing = 0;
 let lastFit = "";
 let layoutSeq = 0;
@@ -112,7 +115,7 @@ function usable(on) {
 
 let canBack = false, canForward = false;
 function active() {
-  return inControl && !failedPicture && !changing && !resizing && sock?.open && !stale();
+  return inControl && !resuming && !failedPicture && !changing && !resizing && sock?.open && !stale();
 }
 
 function controls() {
@@ -130,9 +133,16 @@ function warn(text) {
 notice.onclick = () => { notice.hidden = true; };
 
 function request(t, data = {}) {
-  waiting.set(++seq, { t, time: performance.now() });
-  sock.send({ t, seq, ...data });
-  return seq;
+  const id = ++seq;
+  waiting.set(id, { t, time: performance.now() });
+  if (t === "input") setTimeout(() => {
+    if (waiting.has(id)) {
+      delayed = true;
+      sayNow();
+    }
+  }, 150);
+  sock.send({ t, seq: id, ...data });
+  return id;
 }
 
 function handoff() {
@@ -168,6 +178,13 @@ function ownership(m) {
 function receipt(m) {
   const job = waiting.get(m.seq);
   waiting.delete(m.seq);
+  if (job?.t === "input") {
+    status.title = "Last input round trip to Chrome: " + Math.round(performance.now() - job.time) + " ms";
+    if (delayed && ![...waiting.values()].some((item) => item.t === "input")) {
+      delayed = false;
+      sayNow();
+    }
+  }
   if (!m.error) return;
   warn(m.error);
   if (job?.t === "take" || job?.t === "release") {
@@ -199,6 +216,7 @@ function connect(mine) {
     if (m instanceof ArrayBuffer) return draw(m, head, s);
     if (m.t === "ready") {
       busy = m.busy;
+      if (document.hidden) s.send({ t: "visibility", hidden: true });
       fitNow();
     } else if (m.t === "control") ownership(m);
     else if (m.t === "ack") receipt(m);
@@ -228,12 +246,25 @@ function retry(mine) {
   setTimeout(() => { if (mine === run) show(); }, PAUSES[Math.min(tries++, PAUSES.length - 1)]);
 }
 
+// Animation frames stop in a background tab. Pause its stream instead of mistaking the lack of
+// paints for a broken connection. Keep control and wait for a fresh frame before accepting clicks.
+document.addEventListener("visibilitychange", () => {
+  if (!sock?.open) return;
+  if (!document.hidden) {
+    painted = performance.now();
+    resuming = true;
+    resume++;
+    controls();
+  }
+  sock.send({ t: "visibility", hidden: document.hidden, resume });
+});
+
 // A socket silent too long, or a picture come and not drawn for as long (its drawing stuck, and every one after it
 // waiting): the view is made again, as when it drops.
 setInterval(() => {
   const now = performance.now();
   const first = waiting.values().next().value;
-  if (sock && (now - painted > SILENT || (first && now - first.time > SILENT)
+  if (sock && !document.hidden && (now - painted > SILENT || (first && now - first.time > SILENT)
       || (resizing && now - resizing > SILENT))) retry(run);
 }, 1000);
 
@@ -248,6 +279,9 @@ function closeView() {
   inControl = changing = busy = canBack = canForward = editable = pressed = false;
   touch = asked = null;
   selection = lastFit = "";
+  resuming = delayed = false;
+  status.title = "";
+  resume = 0;
   failedPicture = false;
   failures = resizing = 0;
   head = onScreen = null;
@@ -283,8 +317,8 @@ let ready = [];                          // {picture, h, due}: ready, not drawn 
 let quickest = Infinity;                 // ms from the browser's clock to this page's: the least of late (+ SLACK)
 let showing = 0;                         // the animation frame that draws them
 function draw(buf, h, s) {
-
   drawing = drawing.then(async () => {
+    if (document.hidden) return;
     const picture = await createImageBitmap(new Blob([buf], { type: "image/jpeg" }));
     if (s !== sock) return picture.close();
     const now = performance.now();
@@ -330,6 +364,11 @@ function showReady(now) {
     painted = performance.now();
     down = false;
     tries = 0;
+    if (resuming && shown.h.resume === resume) {
+      resuming = false;
+      controls();
+      if (fine && active() && document.activeElement !== at) keys.focus({ preventScroll: true });
+    }
     if (resizing && shown.h.layout === layoutSeq && !stale()) {
       resizing = 0;
       controls();
@@ -368,6 +407,7 @@ function sayNow() {
   else if (!onScreen) say(tab ? "Connecting" : "");
   else if (changing || (inControl && !active())) say("Waiting");
   else if (!inControl) say(busy ? "In use" : "Watching");
+  else if (delayed) say("Sending", true);
   else if (fine && (!document.hasFocus() || document.activeElement !== keys) && document.activeElement !== at) say("Click tab", true);
   else say(loading ? "Loading" : "Live");
 }
@@ -379,7 +419,7 @@ document.addEventListener("click", (e) => {
   if (fine && active() && e.target !== at && !menu.contains(e.target)) keys.focus({ preventScroll: true });
 });
 window.addEventListener("keydown", (e) => {
-  if ((down || changing || resizing) && (e.key.length === 1 || e.key === "Backspace") && !e.ctrlKey && !e.metaKey) {
+  if ((down || changing || resizing || resuming) && (e.key.length === 1 || e.key === "Backspace") && !e.ctrlKey && !e.metaKey) {
     warn("Waiting for the picture. Typing was not sent.");
   }
 });
