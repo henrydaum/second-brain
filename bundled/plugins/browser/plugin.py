@@ -21,14 +21,13 @@ person, once per site and tab, as reaching a site with sdk.net.http does. What a
 judged (KI-177). Its visits to this computer carry a cookie
 (AGENT_COOKIE) by which Second Brain's own front end knows an agent's browser from the person.
 
-The person sees and uses the same tabs on the browser page (pages/index, at /browser?tab=<name>), at the same time
-as the agent, and the chat shows one in a small card. Each of those is a view (watch, through http's sb.socket): a
+The person sees and uses the same tabs on the browser page (pages/index, at /browser?tab=<name>), one driver at a time,
+and the chat shows one in a small card. Each of those is a view (watch, through http's sb.socket): a
 DevTools session of its own on the tab, filming it for that view alone, at that screen's own pixels (as many as
 picture_sharpness lets a CSS pixel have) and as fast as that view draws what it is sent, so a slow phone never slows a
 computer and a closed view takes its filming with it.
-The view in use sets the tab's size; the others show it scaled. Their clicks and keys (watch_said, live.py) are the
-person's own hands, never judged. There is no taking over and giving back: the agent is told at its next look that
-the person used the tab, and a hand-over is a question in the chat.
+Only the view holding control sets the size or sends input. It takes control between actions, and gives it back
+explicitly or when its socket goes away. The agent can still look, and learns of the person's actions at its next look.
 """
 
 import base64
@@ -38,6 +37,7 @@ import math
 import re
 import time
 import urllib.parse
+from contextlib import contextmanager
 from threading import Condition, Event, RLock
 
 from kernel import Plugin, capability, handle, policy, when_closed
@@ -70,8 +70,8 @@ FLAGS = ["--headless=new", "--no-first-run", "--no-default-browser-check",
          "--disable-background-timer-throttling",
          "--disable-features=WebUIOmniboxPopup"]  # each tab's window would hold an address bar's popup: 20 MB each
 MIDDLE = (640, 450)                       # of the window above
-# How many device pixels each CSS pixel of a tab is drawn with (the picture_sharpness setting). The tab's own
-# devicePixelRatio is set apart, from the view in use (_fit): only this flag makes the pictures themselves sharper, and
+# How many device pixels each CSS pixel of a tab is drawn with (the picture_sharpness setting). Keep this scale for
+# the whole window, including frames from other sites (_fit). Only this flag makes the pictures sharper, and
 # the browser never makes them larger than it draws. At 2 a dense screen (Retina, a phone, Windows at 200%) is sent
 # pictures four times as big, and they stutter: measured 2026-12-17, Chrome 159 on Windows, a page scrolling, 1280 by
 # 900 CSS pixels: 66 a second with a fifth of the gaps over 25 ms and 273 KB each, against 100 a second, none over
@@ -94,7 +94,7 @@ BACK_PAGE = ("<!doctype html><title>Signed in</title><body style=\"font:16px sys
 NEW_TAB = "https://www.google.com/"      # where the person's + on the browser page opens a tab
 AHEAD = 3               # pictures sent to a view and not yet drawn there: no more go until it draws one (2 gave a
                         # phone 80 ms away two pictures at a time, KI-210)
-STILL = 3               # seconds with nothing to send before a view is told {"t": "still"}, so it knows it is live
+STILL = 3               # seconds without a screencast frame before sampling the page directly
 FIRST = 1.0             # seconds a view waits for its first picture before a screenshot stands in (a page that never paints)
 MAX_ELEMENTS = 250
 # The site's icon, for the browser page's tab strip, read in the tab once it has loaded: the one its <link rel="icon">
@@ -144,16 +144,26 @@ class Tab:
         self.visits = set()            # the sites the person let it go to by address
         self.elements = {}             # the last snapshot's elements by ref
         self.middle = MIDDLE           # where the mouse wheel turns: the middle of the view
+        self.controller = None         # the View driving this tab, changed under lock between actions
         self.lock = RLock()            # one action at a time
         self.closed = False
         self.size = None               # the CSS pixels it shows (width, height), from a view's pictures or _fit
-        self.fitted = None             # (width, height, density) the view in use last made it (_fit)
+        self.fitted = None             # (width, height) last set by the controller (_fit)
         self.told = False              # the agent was told the person used it, and has not looked since
         self.context = ""              # a private tab's own browser context (sign_in), thrown away when it closes
         self.titled = ""               # the address its title was read at (tabs_open)
         self.icon = ""                 # its site's icon, a data: address, read with its title (tabs_open)
         self.back = ""                 # a sign-in tab's way back (sign_in): an address it is caught going to
         self.returned = ""             # the address it was caught going to, for came_back
+
+    @contextmanager
+    def action(self, sdk):
+        """A handoff happens between actions. A caller can try again once the person hands back."""
+        with self.lock:
+            if self.controller:
+                raise sdk.Failed("The person has control of this tab. Wait for them to hand it back, then look again.",
+                                 "conflict")
+            yield
 
     def close(self):
         """The kernel calls this when the last handle to the tab is let go. It has no SDK to close the tab
@@ -172,12 +182,13 @@ class View:
         self.session = ""              # its own session on the tab's page
         self.want = None               # (maxWidth, maxHeight) in device pixels its pictures should fit: from its hello
         self.filming = None            # what the browser films for it now: only watch's thread starts and stops it
-        self.started = 0.0             # when that filming started
         self.frame = None              # the newest picture not yet sent: (base64 JPEG, metadata, the browser's frame id)
         self.n = 0                     # pictures sent
         self.drawn = 0                 # the last one it said it drew
         self.next_at = 0.0             # when the next picture may go (fps)
-        self.out = []                  # what it is told besides pictures ("stale")
+        self.out = []                  # replies to input and handoff requests
+        self.layout = 0                # last fit request applied to this view
+        self.refresh = False           # a fresh picture after a resize or handoff
         self.look = None               # [x, y, fields]: the state to read for it at watch's next turn (live.STATE)
         self.gone = False              # its socket closed
 
@@ -281,7 +292,7 @@ class Browser(Plugin):
             raise sdk.Failed(f"a tab named {name!r} is open, and it is not private", "conflict")
         tab = self._tab(sdk, "n:" + name, name, private=True)
         self._went(tab)
-        with tab.lock:
+        with tab.action(sdk):
             if back:
                 tab.back, tab.returned = str(back), ""
                 self._cmd(sdk, "Fetch.enable", tab.session,
@@ -315,7 +326,7 @@ class Browser(Plugin):
         url = _address(sdk, url)
         site = _site(url)
         self._went(tab)
-        with tab.lock:
+        with tab.action(sdk):
             if site not in tab.visits:                 # an address typed in can carry data out: a new site asks
                 sdk.browser.visit(site, url)
                 tab.visits.add(site)
@@ -343,14 +354,14 @@ class Browser(Plugin):
     @capability("browser", label="click in the browser")
     def click(self, sdk, tab, selector: str) -> None:
         """Click an element, given by its ref from snapshot() ("e12"). It is scrolled into view first."""
-        with tab.lock:
+        with tab.action(sdk):
             point = self._point(sdk, tab, selector)
             self._mouse(sdk, tab, point["x"], point["y"])
 
     @capability("browser", label="point at something in the browser")
     def hover(self, sdk, tab, selector: str) -> None:
         """Move the mouse over an element, given by its ref, as for a menu that opens on hover."""
-        with tab.lock:
+        with tab.action(sdk):
             point = self._point(sdk, tab, selector)
             self._cmd(sdk, "Input.dispatchMouseEvent", tab.session, type="mouseMoved", x=point["x"], y=point["y"])
 
@@ -358,7 +369,7 @@ class Browser(Plugin):
     def mouse_click(self, sdk, tab, x: float, y: float) -> None:
         """Click at a point of the page in view, in CSS pixels from its top left (Playwright's
         page.mouse.click), for what has no ref: a canvas, a map, a game."""
-        with tab.lock:
+        with tab.action(sdk):
             self._mouse(sdk, tab, float(x), float(y))
 
     @capability("browser", label="drag in the browser")
@@ -369,7 +380,7 @@ class Browser(Plugin):
         x, y, to_x, to_y = float(x), float(y), float(to_x), float(to_y)
         steps = max(5, min(25, int(math.hypot(to_x - x, to_y - y) / 15)))
         held = {"button": "left", "buttons": 1}
-        with tab.lock:
+        with tab.action(sdk):
             self._cmd(sdk, "Input.dispatchMouseEvent", tab.session, type="mouseMoved", x=x, y=y)
             self._cmd(sdk, "Input.dispatchMouseEvent", tab.session, type="mousePressed", x=x, y=y, clickCount=1, **held)
             for i in range(1, steps + 1):                # a page follows a drag only as the mouse moves
@@ -384,7 +395,7 @@ class Browser(Plugin):
         """Fill a field, given by its ref, replacing what is in it. "" empties it. To send it after,
         press(tab, selector, "Enter")."""
         text = str(value or "")
-        with tab.lock:
+        with tab.action(sdk):
             ref = self._target(sdk, tab, selector)
             field = self._eval(sdk, tab, FOCUS, ref)
             if field.get("error"):
@@ -414,7 +425,7 @@ class Browser(Plugin):
         if name not in KEYS and len(name) != 1:
             raise sdk.Failed(f"no key named {key!r}. Known: {', '.join(k for k, _, _ in KEYS.values())}, "
                              "or one character", "invalid_argument")
-        with tab.lock:
+        with tab.action(sdk):
             if str(selector or "").strip():
                 ref = self._target(sdk, tab, selector)
                 if self._eval(sdk, tab, FOCUS_ONLY, ref).get("error"):
@@ -427,7 +438,7 @@ class Browser(Plugin):
         button, its label or its form), as Playwright's set_input_files. files are full paths on this
         computer, read by the browser itself; [] empties the field."""
         files = [files] if isinstance(files, str) else [str(f) for f in files or []]
-        with tab.lock:
+        with tab.action(sdk):
             ref = self._target(sdk, tab, selector)
             got = self._cmd(sdk, "Runtime.evaluate", tab.session, expression=f"({FILE_INPUT})({json.dumps(ref)})")
             found = (got.get("result") or {}).get("objectId")
@@ -439,7 +450,7 @@ class Browser(Plugin):
     def select_option(self, sdk, tab, selector: str, value: str) -> None:
         """Choose an option of a drop-down list, given by its ref, by the option's value or its text (or a
         part of the text)."""
-        with tab.lock:
+        with tab.action(sdk):
             ref = self._target(sdk, tab, selector)
             got = self._eval(sdk, tab, SELECT, [ref, str(value)])
             if got.get("error"):
@@ -450,7 +461,7 @@ class Browser(Plugin):
     def mouse_wheel(self, sdk, tab, delta_x: float, delta_y: float) -> None:
         """Turn the mouse wheel over the middle of the page (Playwright's page.mouse.wheel): delta_y 700
         scrolls down by most of a screen, -700 up."""
-        with tab.lock:
+        with tab.action(sdk):
             self._cmd(sdk, "Input.dispatchMouseEvent", tab.session, type="mouseWheel", x=tab.middle[0], y=tab.middle[1],
                       deltaX=float(delta_x or 0), deltaY=float(delta_y or 0))
 
@@ -464,7 +475,7 @@ class Browser(Plugin):
             raise sdk.Failed("give a width and height from 200 to 4000 pixels, or 0 and 0 for the window's own",
                              "invalid_argument")
         mobile = bool(mobile) and width > 0
-        with tab.lock:
+        with tab.action(sdk):
             if width:
                 self._cmd(sdk, "Emulation.setDeviceMetricsOverride", tab.session, width=width, height=height,
                           deviceScaleFactor=1, mobile=mobile)
@@ -487,7 +498,7 @@ class Browser(Plugin):
     @capability("browser", label="reload a page in the browser")
     def reload(self, sdk, tab) -> None:
         """Load the page again, and wait for its load event."""
-        with tab.lock:
+        with tab.action(sdk):
             self._moved(sdk, tab, lambda: self._cmd(sdk, "Page.reload", tab.session))
 
     @capability("browser", label="run a script in a page in the browser")
@@ -496,7 +507,7 @@ class Browser(Plugin):
         ("document.readyState"), or a function, called with arg ("(n) => n * 2"). A promise is awaited.
         The value comes back as JSON: an element or a window does not."""
         call = f"(() => {{ const f = ({expression}); return typeof f === 'function' ? f({json.dumps(arg)}) : f; }})()"
-        with tab.lock:
+        with tab.action(sdk):
             got = self._cmd(sdk, "Runtime.evaluate", tab.session, expression=call, returnByValue=True, awaitPromise=True)
         problem = got.get("exceptionDetails")
         if problem:
@@ -532,7 +543,7 @@ class Browser(Plugin):
         Playwright returns the bytes, which cannot cross to a plugin in its own process."""
         with tab.lock:
             seen = self._cmd(sdk, "Page.getLayoutMetrics", tab.session).get("cssVisualViewport") or {}
-            # A CSS pixel is drawn with as many of the browser's as the view in use gave it: the shot
+            # A CSS pixel may be drawn with several of the browser's own pixels: the shot
             # is scaled back to one, so its pixels are the ones mouse_click takes.
             got = self._cmd(sdk, "Runtime.evaluate", tab.session, expression="devicePixelRatio", returnByValue=True)
             sharp = _number((got.get("result") or {}).get("value"), 1) or 1
@@ -546,6 +557,14 @@ class Browser(Plugin):
     @capability("browser", label="close a tab in the browser")
     def close(self, sdk, tab) -> bool:
         """Close a tab, from new_page() or page(name)."""
+        with tab.lock:
+            # A sign-in closes itself after the return address has been caught.
+            if tab.controller and not (tab.context and tab.returned):
+                raise sdk.Failed("The person has control of this tab. Ask them to hand it back before closing it.",
+                                 "conflict")
+            return self._close_tab(sdk, tab)
+
+    def _close_tab(self, sdk, tab):
         with self.cond:
             self.tabs.pop(tab.key, None)
             tab.closed = True
@@ -666,8 +685,9 @@ class Browser(Plugin):
                                             at (the browser's clock, in seconds; None for a stand-in); at most fps a
                                             second, and never more than AHEAD sent ahead of the last the view drew
             {t: "state", ...}               what live.STATE read, when the view asked (look) or after it acted
-            {t: "stale"}                    a press it sent was on a picture of another size than the tab's now
-            {t: "still"}                    nothing else for STILL seconds: the view knows it is live
+            {t: "control", mine, busy}      who can act on the tab
+            {t: "ack", seq, error?}         Chromium replied to the input batch, or delivery failed
+            {t: "ready", busy}              the view is registered and can receive hello
             {t: "closed"}                   the tab closed (then it ends)
         watch_said takes what the view says."""
         tab = self._open_tab(sdk, key)
@@ -685,14 +705,16 @@ class Browser(Plugin):
             view.session = self._cmd(sdk, "Target.attachToTarget", targetId=tab.target, flatten=True)["sessionId"]
             with self.cond:
                 self.viewing[view.session] = view
-            shown, busy, said = None, False, time.monotonic()
+            yield {"t": "ready", "busy": bool(tab.controller)}   # hello can now reach this view
+            painted = time.monotonic()
+            shown, busy = None, False
             while True:
                 now = time.monotonic()
                 with self.cond:
                     # The wait is worked out again at each wake: a picture come before it is due goes when it is due,
                     # not when something else happens (the last picture of a scroll waited 3 s, KI-208).
-                    end = now + (FIRST if view.n == 0 and view.filming else STILL)   # FIRST: its first picture's stand-in
-                    while not (view.gone or tab.closed or view.out or view.look is not None or tab.url != shown
+                    end = painted + (FIRST if view.n == 0 else STILL) if view.filming else now + STILL
+                    while not (view.gone or tab.closed or view.out or view.refresh or view.look is not None or tab.url != shown
                                or bool(tab.loading) != busy or view.want != view.filming or self._due(view)):
                         left = end - time.monotonic()
                         if view.frame is not None and view.n - view.drawn < AHEAD:
@@ -703,6 +725,8 @@ class Browser(Plugin):
                     if view.gone:
                         return
                     out, view.out, look, view.look = view.out, [], view.look, None
+                    layout = view.layout
+                    refresh, view.refresh = view.refresh, False
                     frame = view.frame if self._due(view) else None
                     if frame is not None:
                         view.frame = None
@@ -710,44 +734,50 @@ class Browser(Plugin):
                 if tab.closed:
                     yield {"t": "closed"}
                     return
-                before = said
                 if want != view.filming and want is not None:
                     self._film(sdk, view, want)
                 if url != shown:
                     shown = url
                     yield {"t": "tab", "url": url, **self._can_step(sdk, tab)}
-                    said = time.monotonic()
                 if loading != busy:                           # the page's reload icon turns while it loads
                     busy = loading
                     yield {"t": "loading", "on": loading}
-                    said = time.monotonic()
                 for message in out:
                     yield message
-                    said = time.monotonic()
                 if look is not None:
                     yield {"t": "state", **self._state(sdk, tab, *look)}
-                    said = time.monotonic()
-                if frame is None and view.n == 0 and view.filming and time.monotonic() - view.started > FIRST:
-                    frame = self._still(sdk, tab, view)       # a page that never paints: a screenshot stands in
+                if view.n - view.drawn >= AHEAD and time.monotonic() >= end:
+                    return                              # an abandoned view cannot keep control indefinitely
+                # A heartbeat proves only the socket is alive. Sample the tab itself during silent periods,
+                # even when state replies keep coming. A resize also needs a fresh picture before accepting input.
+                silent = frame is None and time.monotonic() >= end
+                if view.filming and view.n - view.drawn < AHEAD and (refresh or silent):
+                    if frame and frame[2] is not None:
+                        self._post(sdk, "Page.screencastFrameAck", view.session, sessionId=frame[2])
+                    frame = self._still(sdk, tab)
+                    painted = time.monotonic()
                 if frame is not None:
                     data, meta, fid = frame
+                    painted = time.monotonic()
                     view.n += 1
                     now, beat = time.monotonic(), 1 / view.fps      # a steady beat, so a wake a little late is not
                     view.next_at = (view.next_at if now - view.next_at < beat else now) + beat   # lost; after a pause, afresh
                     size = tab.size or self._size(sdk, tab)
-                    yield {"t": "frame", "n": view.n, "w": meta.get("deviceWidth") or size[0],
+                    yield {"t": "frame", "n": view.n, "layout": layout, "w": meta.get("deviceWidth") or size[0],
                            "h": meta.get("deviceHeight") or size[1], "at": meta.get("timestamp")}
                     yield base64.b64decode(data)
                     if fid is not None:                       # the browser films the next once this one is taken
                         self._post(sdk, "Page.screencastFrameAck", view.session, sessionId=fid)
-                    said = time.monotonic()
-                if said == before and time.monotonic() - said >= STILL:
-                    yield {"t": "still"}
-                    said = time.monotonic()
         finally:
             with self.cond:
                 self.views.pop(view.socket, None)
                 self.viewing.pop(view.session, None)
+            view.gone = True
+            if tab.controller is view:
+                with tab.lock:
+                    if tab.controller is view:
+                        tab.controller = None
+                        self._control(tab)
             if view.session and not tab.closed:               # its filming goes with its session
                 self._post(sdk, "Page.stopScreencast", view.session)
                 self._post(sdk, "Target.detachFromTarget", sessionId=view.session)
@@ -758,42 +788,91 @@ class Browser(Plugin):
             {t: "hello", w, h, dpr}         its size, in CSS pixels, and its screen's density: its pictures are made to
                                             fit that many of the screen's own pixels (sent again when either changes)
             {t: "drawn", n}                 it drew picture n: the next may go
-            {t: "fit", w, h, dpr, again}    it is the view in use: the tab takes that size (CSS pixels) and density
-                                            (again: even if it was given them already, for Reconnect on the page)
+            {t: "take"} or {t: "release"}   take exclusive control between agent actions, or give it back
+            {t: "close"}                   close the controlled tab from its own view
+            {t: "fit", w, h}                the controller alone can change the layout
             {t: "look", x, y, fields}       read live.STATE at that point of the tab (fractions of it)
-            {t: "input", events, fw, fh, fields}   what the person did (live.py), on a picture of fw by fh CSS pixels.
+            {t: "input", seq, events, fw, fh, fields}   what the person did (live.py), on a picture of fw by fh CSS pixels.
                                             Their own hands, so nothing is judged, and the agent is told at its next look
                                             that they used the tab. A press on a picture of another size is not sent."""
         tab = self._open_tab(sdk, key)
         with self.cond:
             view = self.views.get(str(socket))
+        if view is None or view.tab is not tab or view.gone:
+            return
         said = message if isinstance(message, dict) else {}
         kind = said.get("t")
-        if kind == "hello" and view is not None:
+        if kind == "hello":
             dpr = max(1.0, min(4.0, _number(said.get("dpr"), 1)))
             want = tuple(max(100, min(4000, round(_number(said.get(n), 800) * dpr))) for n in ("w", "h"))
             with self.cond:
                 view.want = want
                 self.cond.notify_all()
-        elif kind == "drawn" and view is not None:
+        elif kind == "drawn":
             with self.cond:
                 view.drawn = max(view.drawn, int(_number(said.get("n"), 0)))
                 self.cond.notify_all()
-        elif kind == "fit":
-            if said.get("again"):
-                tab.fitted = None
-            self._fit(sdk, tab, said.get("w"), said.get("h"), said.get("dpr"))
-        elif kind == "look" and view is not None:
+        elif kind in ("take", "release", "fit", "input", "close"):
+            self._drive(sdk, tab, view, kind, said)
+        elif kind == "look":
             with self.cond:
                 view.look = [said.get("x"), said.get("y"), bool(said.get("fields"))]
                 self.cond.notify_all()
-        elif kind == "input":
-            self._input(sdk, tab, view, said)
+
+    def _control(self, tab):
+        """Tell all views of this tab when control changes. Called with tab.lock held."""
+        with self.cond:
+            for other in self.views.values():
+                if other.tab is tab:
+                    other.out.append({"t": "control", "mine": tab.controller is other, "busy": bool(tab.controller)})
+            self.cond.notify_all()
+
+    def _drive(self, sdk, tab, view, kind, said):
+        # An agent might be waiting on an approval. Don't block the socket (including frame receipts) behind it.
+        reply = {"t": "ack", "seq": said.get("seq")}
+        if not tab.lock.acquire(blocking=kind != "take"):
+            reply["error"] = "Tab busy. Try taking control again."
+        else:
+            try:
+                if view.gone or tab.closed:
+                    return
+                if kind == "take" and tab.controller is None:
+                    tab.controller = view
+                    self._control(tab)
+                elif tab.controller is not view:
+                    reply["error"] = "Another view has control." if tab.controller else "Take control first."
+                elif kind == "close":
+                    self._close_tab(sdk, tab)
+                elif kind == "release":
+                    tab.controller = None
+                    self._control(tab)
+                elif kind == "fit":
+                    self._fit(sdk, tab, said.get("w"), said.get("h"))
+                    with self.cond:
+                        view.layout = said.get("seq")
+                        view.refresh = True
+                elif kind == "input":
+                    self._input(sdk, tab, view, said)
+            except sdk.Failed as error:
+                if error.code == "conflict":
+                    reply["error"] = "The page changed size. Click again after reconnecting."
+                else:
+                    reply["error"] = "Chrome did not confirm the action. Check the page."
+                if tab.controller is view:             # never type after a failed press into the old field
+                    tab.controller = None
+                    self._control(tab)
+            finally:
+                tab.lock.release()
+        if reply["seq"] is None and "error" not in reply:
+            return                     # motion is pipelined, without a receipt for every pixel
+        with self.cond:
+            view.out.append(reply)
+            self.cond.notify_all()
 
     @policy("browser.watch_said")
     def watch_said_policy(self, sdk, request):
         message = request["args"].get("message")
-        if not (isinstance(message, dict) and message.get("t") in ("input", "fit")):
+        if not (isinstance(message, dict) and message.get("t") in ("input", "fit", "take", "release", "close")):
             return None                                # a view's size and pace are not anyone's hands on the tab
         caller = request["caller"]
         if caller["name"] != "http" or caller.get("tree") != "bundled" or (request.get("context") or {}).get("agent_browser"):
@@ -819,18 +898,17 @@ class Browser(Plugin):
             self._post(sdk, "Page.stopScreencast", view.session)
         self._post(sdk, "Page.startScreencast", view.session, format="jpeg", quality=self._quality(), maxWidth=want[0],
                    maxHeight=want[1])
-        view.filming, view.started = want, time.monotonic()
+        view.filming = want
 
     def _quality(self) -> int:
         return int(self.settings["picture_quality"])
 
-    def _still(self, sdk, tab, view):
-        """A screenshot in place of a first picture that does not come: (base64 JPEG, metadata, None)."""
+    def _still(self, sdk, tab):
+        """A fresh picture after a layout change or when the screencast falls silent."""
         try:
             data = self._cmd(sdk, "Page.captureScreenshot", tab.session, format="jpeg", quality=self._quality(),
                              timeout=5)["data"]
         except sdk.Failed:
-            view.started = time.monotonic()            # tried again a moment later
             return None
         size = tab.size or self._size(sdk, tab)
         return data, {"deviceWidth": size[0], "deviceHeight": size[1]}, None
@@ -846,56 +924,57 @@ class Browser(Plugin):
         except sdk.Failed:                             # the page is being replaced, or busy
             return {}
 
-    def _fit(self, sdk, tab, width, height, dpr):
-        """The view in use makes the tab its size (CSS pixels) and density: its pages lay out for that screen."""
+    def _fit(self, sdk, tab, width, height):
+        """Fit the layout in CSS pixels. Zero keeps Chrome's own display scale. Overriding it with a phone's
+        density left cross-site frames at a different scale, so a click inside one hit its border instead (KI-211)."""
         width, height = (max(200, min(4000, int(_number(n, 800)))) for n in (width, height))
-        dpr = max(1.0, min(2.0, round(_number(dpr, 1) * 4) / 4))
-        if tab.fitted == (width, height, dpr):
+        if tab.fitted == (width, height):
             return
-        tab.fitted, tab.size, tab.middle = (width, height, dpr), (width, height), (width / 2, height / 2)
         self._cmd(sdk, "Emulation.setDeviceMetricsOverride", tab.session, width=width, height=height,
-                  deviceScaleFactor=dpr, mobile=False)
+                  deviceScaleFactor=0, mobile=False)
+        tab.fitted = tab.size = (width, height)
+        tab.middle = width / 2, height / 2
 
     def _input(self, sdk, tab, view, said):
-        """What the person did, sent on as the browser takes it, in order and without waiting for the page (a busy page
-        must not hold back the view's other messages). A press on a picture of another size than the tab's now would
-        land where the tab no longer is: it is dropped, and the view told."""
+        """Confirm presses and typing with Chrome. Motion and wheel updates stay pipelined."""
         size = tab.size or self._size(sdk, tab)
         fw, fh = _number(said.get("fw"), 0), _number(said.get("fh"), 0)
         stale = bool(fw and fh) and (abs(fw - size[0]) > 2 or abs(fh - size[1]) > 2)
-        mac, point, acted, dropped = sdk.paths.get("platform") == "darwin", None, False, False
+        mac, point, acted = sdk.paths.get("platform") == "darwin", None, False
         for ev in [e for e in (said.get("events") or []) if isinstance(e, dict)][:200]:
             kind = ev.get("t")
             if kind in ("move", "down", "up", "wheel"):
                 if stale and kind in ("down", "up"):
-                    dropped = True
-                    continue
+                    raise sdk.Failed("The layout changed", "conflict")
                 event = live.mouse(ev, size)
                 point = [ev.get("x"), ev.get("y")]
-                self._post(sdk, "Input.dispatchMouseEvent", tab.session, **event)
+                if kind in ("down", "up"):
+                    self._cmd(sdk, "Input.dispatchMouseEvent", tab.session, timeout=3, **event)
+                else:
+                    self._post(sdk, "Input.dispatchMouseEvent", tab.session, **event)
                 acted = acted or kind != "move"
             elif kind == "key":
-                self._post(sdk, "Input.dispatchKeyEvent", tab.session, **live.key(ev, mac))
+                self._cmd(sdk, "Input.dispatchKeyEvent", tab.session, timeout=3, **live.key(ev, mac))
                 acted = True
             elif kind == "text" and ev.get("text"):
-                self._post(sdk, "Input.insertText", tab.session, text=str(ev["text"])[:100000])
+                self._cmd(sdk, "Input.insertText", tab.session, timeout=3, text=str(ev["text"])[:100000])
                 acted = True
             elif kind == "go":
                 self._step(sdk, tab, ev.get("to"))
                 acted = True
-            elif kind == "open" and (url := live.address(ev.get("text"))):   # their own typing: nothing asked
-                self._post(sdk, "Page.navigate", tab.session, url=url)
+            elif kind == "open":
+                url = live.address(ev.get("text"))
+                if not url:
+                    raise sdk.Failed("Use a web address", "invalid_argument")
+                self._cmd(sdk, "Page.navigate", tab.session, timeout=3, url=url)
                 acted = True
         if acted and not tab.told:
             tab.told = True
             self._note(tab, "The person used this tab with their own hands since you last looked: look again "
                             "before you act.")
-        if view is not None and (acted or dropped):
+        if acted:
             with self.cond:
-                if dropped:
-                    view.out.append({"t": "stale"})
-                if acted:                              # the cursor, the selection and the focus may have changed
-                    view.look = [*(point or [None, None]), bool(said.get("fields"))]
+                view.look = [*(point or [None, None]), bool(said.get("fields"))]
                 self.cond.notify_all()
 
     # The acting methods are free to browse, which judges an action first, and to the person, whose own
@@ -1180,7 +1259,7 @@ class Browser(Plugin):
         while self.orphans:                            # tabs nobody holds any more
             gone = self.orphans.pop()
             if not gone.closed:
-                self.close(sdk, gone)
+                self._close_tab(sdk, gone)      # an unnamed tab goes with its last handle
         slot = [Event(), None]
         with self.cond:
             if not self.ws:
@@ -1258,7 +1337,7 @@ class Browser(Plugin):
                 view = self.viewing.get(session)
                 if view is not None:
                     old, view.frame = view.frame, (p.get("data"), meta, p.get("sessionId"))
-                    if meta.get("deviceWidth") and meta.get("deviceHeight"):
+                    if not view.tab.fitted and meta.get("deviceWidth") and meta.get("deviceHeight"):
                         view.tab.size = (meta["deviceWidth"], meta["deviceHeight"])
                     self.cond.notify_all()
             if view is None or old is not None:          # nobody's, or one never sent: let go, so the browser films on
@@ -1400,7 +1479,7 @@ class Browser(Plugin):
 
     def _history(self, sdk, tab, step):
         """Go back (-1) or forward (1) in the tab's history, if there is a page there."""
-        with tab.lock:
+        with tab.action(sdk):
             history = self._cmd(sdk, "Page.getNavigationHistory", tab.session)
             at, entries = history.get("currentIndex", 0) + step, history.get("entries") or []
             if 0 <= at < len(entries):
@@ -1408,16 +1487,16 @@ class Browser(Plugin):
                                                         entryId=entries[at]["id"]))
 
     def _step(self, sdk, tab, to):
-        """The person's back (-1), forward (1) or reload (0): asked for, not waited for."""
+        """Wait for Chrome to accept back, forward or reload, not for the next page to load."""
         if to == 0:
-            self._post(sdk, "Page.reload", tab.session)
+            self._cmd(sdk, "Page.reload", tab.session, timeout=3)
             return
-        history = self._cmd(sdk, "Page.getNavigationHistory", tab.session)
+        history = self._cmd(sdk, "Page.getNavigationHistory", tab.session, timeout=3)
         at, entries = history.get("currentIndex", 0), history.get("entries") or []
         real = [i for i, e in enumerate(entries) if e.get("url") != "about:blank"]     # never back to the blank page
         step = max((i for i in real if i < at), default=None) if to == -1 else min((i for i in real if i > at), default=None)
         if step is not None:
-            self._post(sdk, "Page.navigateToHistoryEntry", tab.session, entryId=entries[step]["id"])
+            self._cmd(sdk, "Page.navigateToHistoryEntry", tab.session, timeout=3, entryId=entries[step]["id"])
 
     def _can_step(self, sdk, tab) -> dict:
         """Whether the tab has a page to go back or forward to ({back, forward}): the blank page it opened on is

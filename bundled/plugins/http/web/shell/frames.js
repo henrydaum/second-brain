@@ -109,6 +109,10 @@ export function start() {
     h("div", { class: "popup-head" }, heading,
       h("button", { type: "button", class: "sb-ghost popup-x", "aria-label": "Close", title: "Close", onclick: closePanel }, "×")),
     body);
+  // Clicking the title or its empty space must not take typing away from a field in the popup.
+  heading.parentElement.addEventListener("mousedown", (event) => {
+    if (!event.target.closest("button")) event.preventDefault();
+  });
   setInterval(watch, ALIVE_GAP);
   layer = h("div", { class: "popup-layer", onclick: (event) => { if (event.target === layer) closePanel(); } }, sheet);
   layer.inert = true;                  // shut: nothing in it takes the keyboard (a kept frame stays drawn, unseen)

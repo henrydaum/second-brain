@@ -819,12 +819,13 @@ function TabCard({ name, alt, src }) {
     let head = null;
     let shown = "";
     const s = sb.socket("tab_watch", { key }, "tab_watch_said");   // a view of its own, at the card's size
-    s.on("open", () => {
+    function hello() {
       const r = box.current.getBoundingClientRect();
       s.send({ t: "hello", w: Math.round(r.width), h: Math.round(r.width * 10 / 16), dpr: window.devicePixelRatio || 1 });
-    });
+    }
     s.on("message", (m) => {
       if (!on) return;
+      if (m.t === "ready") return hello();
       if (m instanceof ArrayBuffer) {
         const next = URL.createObjectURL(new Blob([m], { type: "image/jpeg" }));
         if (shown) URL.revokeObjectURL(shown);

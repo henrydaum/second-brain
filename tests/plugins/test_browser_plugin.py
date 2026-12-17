@@ -43,9 +43,12 @@ class Site(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
-        self.send_header("Content-Length", str(len(PAGE)))
+        body = PAGE if self.path != "/field" else b"""<!doctype html>
+        <input style="position:absolute;left:60px;top:60px;width:180px;height:40px"
+               oninput="parent.postMessage(this.value, '*')">"""
+        self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(PAGE)
+        self.wfile.write(body)
 
     def do_POST(self):
         self.rfile.read(int(self.headers.get("Content-Length") or 0))
@@ -151,10 +154,63 @@ def test_only_the_person_uses_a_tab_unjudged_and_a_sign_in_tab_is_private(tmp_pa
         call(user, "snapshot", tab)
         key = from_page(page, "view", tab="work")["key"]
         typed = {"t": "input", "events": [{"t": "text", "text": "x"}]}
-        from_page(page, "watch_said", key=key, socket="a view", message=typed)
+
+        def say(socket, message):
+            from_page(page, "watch_said", key=key, socket=socket, message=message)
+
+        stream = from_page(page, "watch", key=key, socket="a view")
+        life.dispatcher.dispatch(page, "stream.next", [stream], {})
+        say("a view", typed)
+        assert not any("own hands" in n for n in call(user, "snapshot", tab)["notes"])
+        with pytest.raises(Exception, match="own hands"):
+            from_page(agents_browser, "watch_said", key=key, socket="a view", message={"t": "take"})
+        # Add a cross-site frame after the view opens. The field must be where the picture shows it,
+        # including on a phone whose screen density differs from the headless window's (KI-211).
+        call(user, "evaluate", tab, """url => new Promise(resolve => {
+            const frame = document.createElement('iframe');
+            frame.style = 'position:absolute;left:80px;top:150px;width:500px;height:300px';
+            frame.onload = () => resolve(true);
+            window.onmessage = e => document.title = e.data;
+            frame.src = url;
+            document.body.append(frame);
+        })""", base.replace("127.0.0.1", "localhost") + "field")
+        other = from_page(page, "watch", key=key, socket="another")
+        life.dispatcher.dispatch(page, "stream.next", [other], {})
+        say("a view", {"t": "take"})
+        say("another", {"t": "take"})
+        say("another", typed)
+        assert not any("own hands" in n for n in call(user, "snapshot", tab)["notes"])
+        say("a view", {"t": "hello", "w": 388, "h": 680, "dpr": 2})
+        say("a view", {"t": "fit", "seq": 1, "w": 388, "h": 680, "dpr": 2})
+        say("another", {"t": "fit", "w": 900, "h": 600})
+        life.dispatcher.dispatch(page, "stream.close", [other], {})
+        with pytest.raises(Exception, match="control"):
+            call(user, "press", tab, "body", "Tab")
+        for _ in range(12):
+            item = life.dispatcher.dispatch(page, "stream.next", [stream], {})["items"][0]
+            if isinstance(item, dict) and item.get("t") == "frame":
+                assert (item["w"], item["h"]) == (388, 680)
+                life.dispatcher.dispatch(page, "stream.next", [stream], {})   # its JPEG
+                break
+        else:
+            pytest.fail("no picture after taking control")
+        say("a view", {"t": "input", "fw": 388, "fh": 680, "events": [
+            {"t": t, "x": 175 / 388, "y": 235 / 680, "button": "left", "b": int(t == "down")}
+            for t in ("down", "up")]})
+        say("a view", typed)
+        end = time.monotonic() + 3
+        while call(user, "title", tab) != "x" and time.monotonic() < end:
+            time.sleep(0.05)
+        assert call(user, "title", tab) == "x"
         assert any("own hands" in n for n in call(user, "snapshot", tab)["notes"])    # the agent is told, once
         with pytest.raises(Exception, match="own hands"):     # the agent's browser does not pose as them
             from_page(agents_browser, "watch_said", key=key, socket="a view", message=typed)
+
+        say("a view", {"t": "release"})
+        call(user, "evaluate", tab, "() => document.body.focus()")
+        say("a view", {"t": "take"})
+        life.dispatcher.dispatch(page, "stream.close", [stream], {})
+        call(user, "reload", tab)
 
         asked.clear()
         call(Chain("user", links=("http", "mcp")), "sign_in", base + "more", "sign in to notes")   # a Sign in button
