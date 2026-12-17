@@ -7,15 +7,14 @@
 // the person's to pick: it stays when the agent moves to another. Back and forward by mouse button or key, anywhere
 // on the page, are the tab's too, never the person's own browser's.
 //
-// This page is one view of the tab (the plugin's watch, through sb.socket): the tab as H.264 video, encoded for this
-// view alone at this screen's own pixels (never more than the tab is filmed at: its picture_sharpness setting), and
-// decoded here with WebCodecs. The page says which piece it decoded ("drawn"): a device that falls behind gets no more
-// until it caught up, then a key frame, so it never has a backlog. Each frame is drawn on a refresh of the screen, as
-// evenly as the browser made them (showReady). The video's config says the tab's CSS pixels it shows, against which a
-// click on it is read. On the same socket come where the tab is (address, back, forward), and the cursor, the
-// selection and the focus after the person acts; and go what the person does, in order (a press or a key at once,
-// pointer moves and scrolling merged a batch an animation frame), and the size the tab should take while this page is
-// the one in use. A browser without WebCodecs (Firefox on Android) cannot show the tab, and says so. The bar says "Live", or since when it is not: a socket silent for SILENT is made again, waiting a
+// This page is one view of the tab (the plugin's watch, through sb.socket): the plugin films the tab for this view
+// alone, at this screen's own pixels (up to its picture_sharpness setting), and sends a picture only once this page has
+// made the one before ready to draw (it says "drawn"), so a slow device gets fewer pictures and never a backlog. Each
+// is drawn on a refresh of the screen, as evenly as the browser made them (showReady). Each picture comes with its
+// head: the tab's CSS pixels it shows, against which a click on it is read. On the same socket come where the tab is (address, back,
+// forward), and the cursor, the selection and the focus after the person acts; and go what the person does, in order
+// (a press or a key at once, pointer moves and scrolling merged a batch an animation frame), and the size the tab should take while this page is
+// the one in use. The bar says "Live", or since when it is not: a socket silent for SILENT is made again, waiting a
 // little longer each time. Keys land in a hidden textarea, which also gives a phone its keyboard, input methods their
 // compositions, and the person's clipboard its paste and copy. A right click (a long press on a phone) on a site that
 // shows no menu of its own shows this page's.
@@ -50,14 +49,14 @@ let chosen = { key: "", name: new URLSearchParams(ctx.url.search).get("tab") || 
 let listing = null;                      // the tabs open as they change (the tabs_open stream), on the page itself
 let listed = [];
 let run = 0;                             // which showing this is: one that was replaced stops
-let sock = null;                         // this view's socket (watch): its video and news come on it
-let head = null;                         // the head of the piece of video coming next
-let onScreen = null;                     // what the picture drawn shows: {n, w, h}, the tab's CSS pixels
+let sock = null;                         // this view's socket (watch): its pictures and news come on it
+let head = null;                         // the head of the picture coming next
+let onScreen = null;                     // the head of the picture drawn: {n, w, h}, the tab's CSS pixels it shows
 let heard = 0;                           // when the socket last said anything
 let tries = 0;                           // connections made again in a row: the pause before the next grows
 let down = 0;                            // since when the picture is not live (a time), 0 while it is
 let shownKey = "";                       // the tab whose picture is on the canvas
-const lastSeen = new Map();              // key -> {bitmap, h}: each tab's last picture, shown at once when it is picked
+const lastSeen = new Map();              // key -> {buf, h}: each tab's last picture, shown at once when it is picked
 const icons = new Map();                 // key -> its site's icon (tabs_open sends one only when it changed)
 let queue = [];                          // what the person did, not yet sent
 let flushing = 0;
@@ -133,10 +132,6 @@ function reconnect() {
 anew.addEventListener("click", reconnect);
 
 function connect(mine) {
-  if (typeof VideoDecoder === "undefined") {
-    say("This browser cannot play the tab's video. A recent Chrome, Edge or Safari can, or Firefox on a computer", true);
-    return;
-  }
   const s = sock = sb.socket("watch", { key: tab.key }, "watch_said");
   heard = performance.now();
   loads(false);                          // a fresh view: the plugin says so if this tab is loading
@@ -148,13 +143,8 @@ function connect(mine) {
   s.on("message", (m) => {
     if (s !== sock) return;
     heard = performance.now();
-    if (m instanceof ArrayBuffer) {
-      decode(m, head, s);
-      head = null;
-      return;
-    }
-    if (m.t === "chunk") head = m;
-    else if (m.t === "video") configure(m, s);
+    if (m instanceof ArrayBuffer) return draw(m, head, s);
+    if (m.t === "frame") head = m;
     else if (m.t === "tab") {
       showAddress(m.url);
       back.disabled = !m.back;
@@ -162,7 +152,6 @@ function connect(mine) {
     } else if (m.t === "state") took(m);
     else if (m.t === "loading") loads(m.on);
     else if (m.t === "stale") say("The page changed size. Try again", true, 3000);
-    else if (m.t === "unable") say("The tab cannot be shown: " + m.why, true);
     else if (m.t === "closed") show();
   });
   s.on("close", () => { if (s === sock) retry(mine); });
@@ -178,7 +167,7 @@ function retry(mine) {
   setTimeout(() => { if (mine === run) show(); }, PAUSES[Math.min(tries++, PAUSES.length - 1)]);
 }
 
-// A socket silent too long, or video come and not decoded for as long (the decoder stuck, and every piece after it
+// A socket silent too long, or a picture come and not drawn for as long (its drawing stuck, and every one after it
 // waiting): the view is made again, as when it drops.
 setInterval(() => {
   const now = performance.now();
@@ -186,7 +175,6 @@ setInterval(() => {
 }, 1000);
 
 function closeView() {
-  keep();
   if (sock) {
     const s = sock;
     sock = null;
@@ -196,8 +184,9 @@ function closeView() {
   queue = [];
   cancelAnimationFrame(glide);           // a swipe's glide never carries on into another view
   glide = 0;
-  closeDecoder();
-  cancelAnimationFrame(showing);         // the old view's frames not yet drawn are let go
+  drawing = Promise.resolve();           // a drawing stuck in the old view holds up none of the new one's
+  pending = 0;
+  cancelAnimationFrame(showing);         // the old view's pictures not yet drawn are let go
   showing = 0;
   for (const old of ready) old.picture.close();
   ready = [];
@@ -211,120 +200,57 @@ function blank() {
   shownKey = "";
 }
 
-// The picture on the canvas, kept as its tab's last, as the view onto it closes.
-function keep() {
-  if (!shownKey || !onScreen || !live.width) return;
-  const key = shownKey;
-  const h = onScreen;
-  createImageBitmap(live).then((bitmap) => {
-    const old = lastSeen.get(key);
-    if (old) old.bitmap.close();
-    lastSeen.set(key, { bitmap, h });
-  }).catch(() => {});
-}
-
 // A tab's last picture, drawn while its first live one is coming (never over one): the plugin is not told.
-function showKept(kept, key, mine) {
-  if (mine !== run || shownKey !== "" || !tab || tab.key !== key) return;
-  live.width = kept.bitmap.width;
-  live.height = kept.bitmap.height;
-  pen.drawImage(kept.bitmap, 0, 0);
-  live.classList.remove("blank");
-  onScreen = kept.h;
-}
-
-// The video: a decoder made from each config the plugin sends (before the first piece, and at each new size), fed the
-// pieces in order. A decoder starts at a key frame: a piece before one is let go (and said "drawn", so the plugin
-// counts it). One that fails is made again, and the plugin told "again": it sends a key frame once this page caught up.
-let decoder = null;
-let config = null;                       // the decoder's config, to make it again with
-let shape = null;                        // {w, h}: the tab's CSS pixels the video shows
-let needKey = true;
-let heads = [];                          // the heads of the pieces being decoded, in order: frames come out in order
-let got = 0;                             // the last piece come
-let fails = 0;                           // decoders failed in a row, with no frame between
-
-function configure(m, s) {
-  closeDecoder();
-  shape = { w: m.w, h: m.h };
-  config = { codec: m.codec, codedWidth: m.pw, codedHeight: m.ph, optimizeForLatency: true };
-  if (m.description) config.description = Uint8Array.from(atob(m.description), (c) => c.charCodeAt(0));
-  quickest = Infinity;                   // a new capture's clock may start afresh
-  fails = 0;
-  makeDecoder(s);
-}
-
-function makeDecoder(s) {
-  needKey = true;
-  heads = [];
-  pending = 0;
-  const made = new VideoDecoder({
-    output: (frame) => decoded(frame, s, made),
-    error: () => {
-      if (s !== sock || decoder !== made) return;
-      decoder = null;
-      if (++fails > 3) return say("This browser cannot play the tab's video", true);
-      makeDecoder(s);
-      s.send({ t: "again", n: got });
-    },
-  });
-  decoder = made;
-  try {
-    made.configure(config);
-  } catch {
-    // its error comes to the callback above
+async function showKept(kept, key, mine) {
+  const picture = await createImageBitmap(new Blob([kept.buf], { type: "image/jpeg" })).catch(() => null);
+  if (!picture) return;
+  if (mine === run && shownKey === "" && tab && tab.key === key) {
+    live.width = picture.width;
+    live.height = picture.height;
+    pen.drawImage(picture, 0, 0);
+    live.classList.remove("blank");
+    onScreen = kept.h;
   }
+  picture.close();
 }
 
-function closeDecoder() {
-  if (decoder && decoder.state !== "closed") decoder.close();
-  decoder = null;
-  heads = [];
-  pending = 0;
-}
-
-function decode(buf, h, s) {
-  if (!h) return;
-  got = h.n;
-  if (!decoder || decoder.state !== "configured" || (needKey && !h.key)) return s.send({ t: "drawn", n: h.n });
-  needKey = false;
-  heads.push(h);
-  if (!pending++) since = performance.now();
-  try {
-    decoder.decode(new EncodedVideoChunk({ type: h.key ? "key" : "delta", timestamp: h.ts, data: buf }));
-  } catch {
-    // its error comes to the decoder's callback
-  }
-}
-
-// A frame decoded, and the plugin told, so more may come. It is drawn on the screen's next refresh after it is due: as
-// long after the browser made it as frames take to come here, at the quickest of late, and HOLD more. So video that
-// comes unevenly (the network, Second Brain's own threads) is still shown as evenly as the browser made it, and a late
-// frame draws at once.
-const HOLD = 12;                         // ms a frame may be held, to keep the ones before and after it even: 95 in
+// A picture, made ready in order (decoded), and then the plugin told, so the next may come. It is drawn on the
+// screen's next refresh after it is due: as long after the browser made it as the pictures take to come here, at the
+// quickest of late, and HOLD more. So pictures that come unevenly (the network, Second Brain's own threads) are still
+// shown as evenly as the browser made them, and a late one draws at once.
+const HOLD = 12;                         // ms a picture may be held, to keep the ones before and after it even: 95 in
                                          // 100 came within 6 to 12 ms of their place (2026-12-17, at sharpness 1)
-const SLACK = 0.5;                       // ms the quickest-of-late rises by at each frame, so a slower path is learnt
-let pending = 0;                         // pieces given to the decoder and not out yet
-let since = 0;                           // when the decoding last moved on (a piece went in, or a frame came out)
-let ready = [];                          // {picture, h, key, due}: frames decoded, not drawn yet, in order
-let quickest = Infinity;                 // ms from the capture's clock to this page's: the least of late (+ SLACK)
+const SLACK = 0.5;                       // ms the quickest-of-late rises by at each picture, so a slower path is learnt
+let drawing = Promise.resolve();
+let pending = 0;                         // pictures come and not ready yet
+let since = 0;                           // when the making ready last moved on (one came, or one was ready)
+let ready = [];                          // {picture, buf, h, key, due}: ready, not drawn yet, in order
+let quickest = Infinity;                 // ms from the browser's clock to this page's: the least of late (+ SLACK)
 let showing = 0;                         // the animation frame that draws them
-
-function decoded(frame, s, made) {
-  const h = heads.shift();
-  if (s !== sock || made !== decoder) return frame.close();
-  pending = Math.max(0, pending - 1);
-  since = performance.now();
-  fails = 0;
-  const lag = since - frame.timestamp / 1000;
-  quickest = Math.min(lag, quickest + SLACK);
-  const due = frame.timestamp / 1000 + quickest + HOLD;   // never past now + HOLD: quickest is at most this one's lag
-  ready.push({ picture: frame, h: { n: h ? h.n : 0, w: shape.w, h: shape.h }, key: tab && tab.key, due });
-  if (!showing) showing = requestAnimationFrame(showReady);
-  if (h) s.send({ t: "drawn", n: h.n });
+function draw(buf, h, s) {
+  const key = tab && tab.key;
+  if (!pending++) since = performance.now();
+  drawing = drawing.then(async () => {
+    const picture = await createImageBitmap(new Blob([buf], { type: "image/jpeg" }));
+    if (s !== sock) return picture.close();
+    const now = performance.now();
+    let due = now;
+    if (h && typeof h.at === "number") {
+      const lag = now - h.at * 1000;
+      quickest = Math.min(lag, quickest + SLACK);
+      due = h.at * 1000 + quickest + HOLD;   // never past now + HOLD: quickest is at most this one's lag
+    }
+    ready.push({ picture, buf, h, key, due });
+    if (!showing) showing = requestAnimationFrame(showReady);
+    if (h) s.send({ t: "drawn", n: h.n });
+  }).catch(() => {}).finally(() => {
+    if (s !== sock) return;              // the view was made again: its count started afresh
+    pending--;
+    since = performance.now();
+  });
 }
 
-// At each refresh, the newest frame that is due is drawn, and any older one due with it is let go.
+// At each refresh, the newest picture that is due is drawn, and any older one due with it is let go.
 function showReady(now) {
   showing = 0;
   let last = -1;
@@ -333,15 +259,16 @@ function showReady(now) {
     const shown = ready[last];
     for (const old of ready.splice(0, last + 1)) if (old !== shown) old.picture.close();
     const picture = shown.picture;
-    if (live.width !== picture.displayWidth || live.height !== picture.displayHeight) {
-      live.width = picture.displayWidth;
-      live.height = picture.displayHeight;
+    if (live.width !== picture.width || live.height !== picture.height) {
+      live.width = picture.width;
+      live.height = picture.height;
     }
-    pen.drawImage(picture, 0, 0, live.width, live.height);
+    pen.drawImage(picture, 0, 0);
     picture.close();
     live.classList.remove("blank");
     onScreen = shown.h;
     shownKey = shown.key;
+    if (shown.key) lastSeen.set(shown.key, { buf: shown.buf, h: shown.h });
     if (down || tries) {
       down = 0;
       tries = 0;
@@ -411,12 +338,7 @@ async function watchTabs() {
     for await (const now of mine) {
       for (const t of now) if ("icon" in t) icons.set(t.key, t.icon);
       const open = new Set(now.map((t) => t.key));
-      for (const key of [...lastSeen.keys(), ...icons.keys()]) {
-        if (open.has(key)) continue;
-        if (lastSeen.has(key)) lastSeen.get(key).bitmap.close();
-        lastSeen.delete(key);
-        icons.delete(key);
-      }
+      for (const key of [...lastSeen.keys(), ...icons.keys()]) if (!open.has(key)) lastSeen.delete(key), icons.delete(key);
       listed = now;
       drawTabs();
     }

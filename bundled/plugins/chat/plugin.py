@@ -39,7 +39,7 @@ DRAFTS = ("CREATE TABLE IF NOT EXISTS chat_drafts (conversation TEXT PRIMARY KEY
           "at REAL NOT NULL)")                 # the text left in each chat's box, for every device
 TOOL_SHOWN = 50_000                            # characters of a tool call's arguments, or of its answer, shown
 DRAFT_MOST = 100_000                           # characters of a draft kept
-TAB_FPS = 2                                    # frames a second of a tab the agent shows in its answer
+TAB_FPS = 2                                    # pictures a second of a tab the agent shows in its answer
 LISTED = ("UserSaid", "TurnBegan", "TurnEnded", "SubagentSpawned", "SubagentReturned")   # nodes the lists show
 
 
@@ -497,7 +497,7 @@ class Chat(Plugin):
 
     @capability("chat", kind="page")
     def tab_watch(self, sdk, key: str, socket: str):
-        """The tab, live and small, through sb.socket: a view of its own, a few frames a second of video, enough to see what
+        """The tab, live and small, through sb.socket: a view of its own, a few pictures a second, enough to see what
         the agent is doing, and where it is (browser.watch)."""
         stream = sdk.browser.watch(key, socket, TAB_FPS)
         try:
