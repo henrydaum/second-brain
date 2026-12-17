@@ -789,12 +789,14 @@ function useClosed(name) {
 
 // A browser tab the agent showed: live and small while it is in sight, under what it is doing and where. A click
 // opens the browser page in a popup, at full size, where the person can use the tab too. Once the tab is closed it
-// says so in a line.
+// says so in a line. The tab comes as H.264 video, a few frames a second (browser.watch), decoded here with WebCodecs:
+// a browser without them shows the line and no picture.
 function TabCard({ name, alt, src }) {
   const box = useRef(null);
+  const pic = useRef(null);                                       // the canvas the video is drawn on
   const [tab, setTab] = useState(undefined);                      // {key, name, url}; null once it is closed
   const [at, setAt] = useState("");                               // where it is now
-  const [url, setUrl] = useState("");                             // the newest picture, while in sight
+  const [drawn, setDrawn] = useState(false);                      // a frame is on the canvas, while in sight
   const [again, setAgain] = useState(0);                          // its connection is made again after a drop
   const [inSight, setInSight] = useState(false);
   const [seen, setSeen] = useState(true);
@@ -813,12 +815,40 @@ function TabCard({ name, alt, src }) {
   }, [name, looks, closed]);                                       // closed, or open again under that name: look
   const key = tab && !closed ? tab.key : "";
   const live = Boolean(key) && inSight && seen;
-  useEffect(() => {                                               // the picture and the address, only while seen
-    if (!live) { setUrl(""); return undefined; }
+  useEffect(() => {                                               // the video and the address, only while seen
+    if (!live || typeof VideoDecoder === "undefined") { setDrawn(false); return undefined; }
     let on = true;
     let head = null;
-    let shown = "";
+    let decoder = null;
+    let config = null;
+    let needKey = true;
+    let got = 0;
+    const heads = [];
     const s = sb.socket("tab_watch", { key }, "tab_watch_said");   // a view of its own, at the card's size
+    const make = () => {                                          // a decoder starts at a key frame
+      needKey = true;
+      heads.length = 0;
+      const made = decoder = new VideoDecoder({
+        output: (frame) => {
+          const h = heads.shift();
+          const canvas = pic.current;
+          if (on && made === decoder && canvas) {
+            if (canvas.width !== frame.displayWidth) canvas.width = frame.displayWidth;
+            if (canvas.height !== frame.displayHeight) canvas.height = frame.displayHeight;
+            canvas.getContext("2d").drawImage(frame, 0, 0, canvas.width, canvas.height);
+            setDrawn(true);
+            if (h) s.send({ t: "drawn", n: h.n });
+          }
+          frame.close();
+        },
+        error: () => {                                            // made again: the plugin sends a key frame
+          if (!on || made !== decoder) return;
+          make();
+          s.send({ t: "again", n: got });
+        },
+      });
+      try { made.configure(config); } catch { /* its error comes to the callback */ }
+    };
     s.on("open", () => {
       const r = box.current.getBoundingClientRect();
       s.send({ t: "hello", w: Math.round(r.width), h: Math.round(r.width * 10 / 16), dpr: window.devicePixelRatio || 1 });
@@ -826,17 +856,25 @@ function TabCard({ name, alt, src }) {
     s.on("message", (m) => {
       if (!on) return;
       if (m instanceof ArrayBuffer) {
-        const next = URL.createObjectURL(new Blob([m], { type: "image/jpeg" }));
-        if (shown) URL.revokeObjectURL(shown);
-        shown = next;
-        setUrl(next);
-        if (head) s.send({ t: "drawn", n: head.n });
-      } else if (m.t === "frame") head = m;
-      else if (m.t === "tab") setAt(m.url);
+        const h = head;
+        head = null;
+        if (!h) return;
+        got = h.n;
+        if (!decoder || decoder.state !== "configured" || (needKey && !h.key)) { s.send({ t: "drawn", n: h.n }); return; }
+        needKey = false;
+        heads.push(h);
+        try { decoder.decode(new EncodedVideoChunk({ type: h.key ? "key" : "delta", timestamp: h.ts, data: m })); } catch { /* as above */ }
+      } else if (m.t === "chunk") head = m;
+      else if (m.t === "video") {
+        if (decoder && decoder.state !== "closed") decoder.close();
+        config = { codec: m.codec, codedWidth: m.pw, codedHeight: m.ph, optimizeForLatency: true };
+        if (m.description) config.description = Uint8Array.from(atob(m.description), (c) => c.charCodeAt(0));
+        make();
+      } else if (m.t === "tab") setAt(m.url);
       else if (m.t === "closed") setTab(null);
     });
     s.on("close", () => { if (on) setTimeout(() => on && setAgain((n) => n + 1), 2000); });   // dropped: once more
-    return () => { on = false; s.close(); if (shown) URL.revokeObjectURL(shown); };
+    return () => { on = false; s.close(); if (decoder && decoder.state !== "closed") decoder.close(); };
   }, [key, live, again]);
   const open = async () => { await sb.panel(src); setLooks((n) => n + 1); };
   const where = at || (tab && tab.url) || "";
@@ -847,7 +885,7 @@ function TabCard({ name, alt, src }) {
     </figcaption>
     ${tab === null || closed ? html`<p class="shown-gone">-- the tab ${name ? `"${name}" ` : ""}is closed</p>`
       : html`<button type="button" class="tab-live" onClick=${open} title="Open it, to watch at full size or use it yourself">
-          ${url ? html`<img src=${url} alt=${alt || "the browser tab"} draggable="false" />` : null}
+          <canvas ref=${pic} hidden=${!drawn} aria-label=${alt || "the browser tab"}></canvas>
         </button>`}
   </figure>`;
 }

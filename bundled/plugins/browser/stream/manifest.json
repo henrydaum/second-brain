@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Second Brain browser stream",
+  "version": "1.0",
+  "description": "Films the tabs Second Brain's browser plugin asks for, as H.264 video. See offscreen.js.",
+  "permissions": ["tabCapture", "offscreen"],
+  "action": {},
+  "incognito": "split",
+  "background": { "service_worker": "sw.js" }
+}
