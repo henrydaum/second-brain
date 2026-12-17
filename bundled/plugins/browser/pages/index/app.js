@@ -8,9 +8,10 @@
 // on the page, are the tab's too, never the person's own browser's.
 //
 // This page is one view of the tab (the plugin's watch, through sb.socket): the plugin films the tab for this view
-// alone, at this screen's own pixels, and sends a picture only once this page has drawn the one before (it says
-// "drawn"), so a slow device gets fewer pictures and never a backlog. Each picture comes with its head: the tab's CSS
-// pixels it shows, against which a click on it is read. On the same socket come where the tab is (address, back,
+// alone, at this screen's own pixels (up to its picture_sharpness setting), and sends a picture only once this page has
+// made the one before ready to draw (it says "drawn"), so a slow device gets fewer pictures and never a backlog. Each
+// is drawn on a refresh of the screen, as evenly as the browser made them (showReady). Each picture comes with its
+// head: the tab's CSS pixels it shows, against which a click on it is read. On the same socket come where the tab is (address, back,
 // forward), and the cursor, the selection and the focus after the person acts; and go what the person does, in order
 // (a press or a key at once, pointer moves and scrolling merged a batch an animation frame), and the size the tab should take while this page is
 // the one in use. The bar says "Live", or since when it is not: a socket silent for SILENT is made again, waiting a
@@ -185,6 +186,11 @@ function closeView() {
   glide = 0;
   drawing = Promise.resolve();           // a drawing stuck in the old view holds up none of the new one's
   pending = 0;
+  cancelAnimationFrame(showing);         // the old view's pictures not yet drawn are let go
+  showing = 0;
+  for (const old of ready) old.picture.close();
+  ready = [];
+  quickest = Infinity;
   closeMenu();
 }
 
@@ -208,16 +214,50 @@ async function showKept(kept, key, mine) {
   picture.close();
 }
 
-// A picture, drawn in order, and then the plugin told, so the next may come.
+// A picture, made ready in order (decoded), and then the plugin told, so the next may come. It is drawn on the
+// screen's next refresh after it is due: as long after the browser made it as the pictures take to come here, at the
+// quickest of late, and HOLD more. So pictures that come unevenly (the network, Second Brain's own threads) are still
+// shown as evenly as the browser made them, and a late one draws at once.
+const HOLD = 25;                         // ms a picture may be held, to keep the ones before and after it even
+const SLACK = 0.5;                       // ms the quickest-of-late rises by at each picture, so a slower path is learnt
 let drawing = Promise.resolve();
-let pending = 0;                         // pictures come and not drawn yet
-let since = 0;                           // when the drawing last moved on (one came, or one was drawn)
+let pending = 0;                         // pictures come and not ready yet
+let since = 0;                           // when the making ready last moved on (one came, or one was ready)
+let ready = [];                          // {picture, buf, h, key, due}: ready, not drawn yet, in order
+let quickest = Infinity;                 // ms from the browser's clock to this page's: the least of late (+ SLACK)
+let showing = 0;                         // the animation frame that draws them
 function draw(buf, h, s) {
   const key = tab && tab.key;
   if (!pending++) since = performance.now();
   drawing = drawing.then(async () => {
     const picture = await createImageBitmap(new Blob([buf], { type: "image/jpeg" }));
     if (s !== sock) return picture.close();
+    const now = performance.now();
+    let due = now;
+    if (h && typeof h.at === "number") {
+      const lag = now - h.at * 1000;
+      quickest = Math.min(lag, quickest + SLACK);
+      due = h.at * 1000 + quickest + HOLD;   // never past now + HOLD: quickest is at most this one's lag
+    }
+    ready.push({ picture, buf, h, key, due });
+    if (!showing) showing = requestAnimationFrame(showReady);
+    if (h) s.send({ t: "drawn", n: h.n });
+  }).catch(() => {}).finally(() => {
+    if (s !== sock) return;              // the view was made again: its count started afresh
+    pending--;
+    since = performance.now();
+  });
+}
+
+// At each refresh, the newest picture that is due is drawn, and any older one due with it is let go.
+function showReady(now) {
+  showing = 0;
+  let last = -1;
+  while (last + 1 < ready.length && ready[last + 1].due <= now + 4) last++;   // due by this refresh, about
+  if (last >= 0) {
+    const shown = ready[last];
+    for (const old of ready.splice(0, last + 1)) if (old !== shown) old.picture.close();
+    const picture = shown.picture;
     if (live.width !== picture.width || live.height !== picture.height) {
       live.width = picture.width;
       live.height = picture.height;
@@ -225,20 +265,16 @@ function draw(buf, h, s) {
     pen.drawImage(picture, 0, 0);
     picture.close();
     live.classList.remove("blank");
-    onScreen = h;
-    shownKey = key;
-    if (key) lastSeen.set(key, { buf, h });
+    onScreen = shown.h;
+    shownKey = shown.key;
+    if (shown.key) lastSeen.set(shown.key, { buf: shown.buf, h: shown.h });
     if (down || tries) {
       down = 0;
       tries = 0;
     }
     if (!saying) sayNow();
-    if (h) s.send({ t: "drawn", n: h.n });
-  }).catch(() => {}).finally(() => {
-    if (s !== sock) return;              // the view was made again: its count started afresh
-    pending--;
-    since = performance.now();
-  });
+  }
+  if (ready.length) showing = requestAnimationFrame(showReady);
 }
 
 // While the tab loads, the reload icon turns and the bar says "Loading". A site that never stops (requests kept

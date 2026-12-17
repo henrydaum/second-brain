@@ -23,8 +23,9 @@ judged (KI-177). Its visits to this computer carry a cookie
 
 The person sees and uses the same tabs on the browser page (pages/index, at /browser?tab=<name>), at the same time
 as the agent, and the chat shows one in a small card. Each of those is a view (watch, through http's sb.socket): a
-DevTools session of its own on the tab, filming it for that view alone, at that screen's own pixels and as fast as
-that view draws what it is sent, so a slow phone never slows a computer and a closed view takes its filming with it.
+DevTools session of its own on the tab, filming it for that view alone, at that screen's own pixels (as many as
+picture_sharpness lets a CSS pixel have) and as fast as that view draws what it is sent, so a slow phone never slows a
+computer and a closed view takes its filming with it.
 The view in use sets the tab's size; the others show it scaled. Their clicks and keys (watch_said, live.py) are the
 person's own hands, never judged. There is no taking over and giving back: the agent is told at its next look that
 the person used the tab, and a hand-over is a question in the chat.
@@ -69,10 +70,14 @@ FLAGS = ["--headless=new", "--no-first-run", "--no-default-browser-check",
          "--disable-background-timer-throttling",
          "--disable-features=WebUIOmniboxPopup"]  # each tab's window would hold an address bar's popup: 20 MB each
 MIDDLE = (640, 450)                       # of the window above
-# Every tab is drawn at 2 device pixels a CSS pixel, so a view's pictures are sharp on a dense screen (Retina, a phone)
-# and a plain one gets them made smaller. The tab's own devicePixelRatio is set apart, from the view in use (_fit): only
-# this flag makes the pictures themselves sharper (measured 2026-12-15, Chrome on Windows: 75 MB more for a busy page).
-SHARP = ["--force-device-scale-factor=2"]
+# How many device pixels each CSS pixel of a tab is drawn with (the picture_sharpness setting). The tab's own
+# devicePixelRatio is set apart, from the view in use (_fit): only this flag makes the pictures themselves sharper, and
+# the browser never makes them larger than it draws. At 2 a dense screen (Retina, a phone, Windows at 200%) is sent
+# pictures four times as big, and they stutter: measured 2026-12-17, Chrome 159 on Windows, a page scrolling, 1280 by
+# 900 CSS pixels: 66 a second with a fifth of the gaps over 25 ms and 273 KB each, against 100 a second, none over
+# 25 ms and 106 KB at 1. At 1.5 (1920 by 1350): 98 a second, none over 25 ms, 180 KB. 2 also costs 75 MB more for a busy
+# page (2026-12-15).
+SHARP = "--force-device-scale-factor="
 # The low_memory setting's flags. Measured on Windows 11 with Chrome, 2026-12-11 (private memory, 10 s after the
 # load): a blank page 350 MB to 195, a Wikipedia article 490 to 325, BBC News 1,270 MB in 39 processes to 475 in 10.
 # Most comes from one renderer for every site (no site isolation) and no GPU process.
@@ -198,6 +203,12 @@ class Browser(Plugin):
                             "description": "How faithful each picture of a tab is, as JPEG quality. Lower sends less "
                                            "over the network and blurs fine text; higher is crisper and larger. "
                                            "Takes effect in views opened after."},
+        "picture_sharpness": {"type": "number", "minimum": 1, "maximum": 2, "default": 1,
+                              "description": "How sharp the pictures of a tab are on a dense screen (a phone, a Mac, "
+                                             "Windows scaled to 150% or more), from 1 to 2. 1 is the smoothest, with "
+                                             "softer text. 2 is the sharpest, and sends pictures four times as big, "
+                                             "which can stutter. A plain screen looks the same at any. Takes effect "
+                                             "the next time the browser starts."},
     }
 
     def on_load(self, sdk):
@@ -521,7 +532,7 @@ class Browser(Plugin):
         Playwright returns the bytes, which cannot cross to a plugin in its own process."""
         with tab.lock:
             seen = self._cmd(sdk, "Page.getLayoutMetrics", tab.session).get("cssVisualViewport") or {}
-            # A CSS pixel is drawn with as many of the browser's as the view in use gave it (or SHARP's 2): the shot
+            # A CSS pixel is drawn with as many of the browser's as the view in use gave it: the shot
             # is scaled back to one, so its pixels are the ones mouse_click takes.
             got = self._cmd(sdk, "Runtime.evaluate", tab.session, expression="devicePixelRatio", returnByValue=True)
             sharp = _number((got.get("result") or {}).get("value"), 1) or 1
@@ -651,8 +662,9 @@ class Browser(Plugin):
         It films the tab for this view alone, on a DevTools session of its own, at the size its hello gave (in the
         screen's own pixels), and yields:
             {t: "tab", url, back, forward}  now, and whenever the tab goes elsewhere
-            {t: "frame", n, w, h}, then the JPEG (bytes)   a picture of the tab, w by h of its CSS pixels; at most fps
-                                            a second, and never more than AHEAD sent ahead of the last the view drew
+            {t: "frame", n, w, h, at}, then the JPEG (bytes)   a picture of the tab, w by h of its CSS pixels, made at
+                                            at (the browser's clock, in seconds; None for a stand-in); at most fps a
+                                            second, and never more than AHEAD sent ahead of the last the view drew
             {t: "state", ...}               what live.STATE read, when the view asked (look) or after it acted
             {t: "stale"}                    a press it sent was on a picture of another size than the tab's now
             {t: "still"}                    nothing else for STILL seconds: the view knows it is live
@@ -724,7 +736,7 @@ class Browser(Plugin):
                     view.next_at = (view.next_at if now - view.next_at < beat else now) + beat   # lost; after a pause, afresh
                     size = tab.size or self._size(sdk, tab)
                     yield {"t": "frame", "n": view.n, "w": meta.get("deviceWidth") or size[0],
-                           "h": meta.get("deviceHeight") or size[1]}
+                           "h": meta.get("deviceHeight") or size[1], "at": meta.get("timestamp")}
                     yield base64.b64decode(data)
                     if fid is not None:                       # the browser films the next once this one is taken
                         self._post(sdk, "Page.screencastFrameAck", view.session, sessionId=fid)
@@ -998,7 +1010,9 @@ class Browser(Plugin):
             # The same port every time, so the person's "always" for 127.0.0.1:<port> lasts. If something
             # else has it, the browser listens on [::1] instead, and says so: its own word is what is used.
             port = 40000 + int(hashlib.sha256(profile.encode()).hexdigest()[:8], 16) % 9000
-            flags = FLAGS + (LOW_MEMORY if self.settings.get("low_memory") else SHARP)
+            low = bool(self.settings.get("low_memory"))
+            sharp = 1 if low else max(1.0, min(2.0, float(self.settings.get("picture_sharpness") or 1)))
+            flags = FLAGS + (LOW_MEMORY if low else []) + [f"{SHARP}{sharp:g}"]
             started = sdk.proc.start([program, *flags, f"--remote-debugging-port={port}", f"--user-data-dir={profile}",
                                       "about:blank"], label="the headless browser")
             self.proc = started["id"]
