@@ -817,7 +817,7 @@ async function handle(b, method, params) {
       try {
         s = await sockets.open(b.plugin, String(params.name), params.arguments || {}, String(params.receiver || ""), {
           open: () => post("sb/socket-open", {}),
-          message: (data) => post("sb/socket-message", { data }, data instanceof ArrayBuffer ? [data] : []),
+          message: (data) => post("sb/socket-message", { data }, data instanceof ArrayBuffer ? [data] : data?.bitmap ? [data.bitmap] : []),
           closed: (why) => {
             b.sockets.delete(name);
             post("sb/socket-closed", why);

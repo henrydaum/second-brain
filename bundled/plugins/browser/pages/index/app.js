@@ -48,6 +48,7 @@ let painted = 0;
 let resuming = false;
 let resume = 0;
 let delayed = false;
+let video = false;
 let resizing = 0;
 let lastFit = "";
 let layoutSeq = 0;
@@ -214,6 +215,28 @@ function connect(mine) {
   s.on("message", (m) => {
     if (s !== sock) return;
     if (m instanceof ArrayBuffer) return draw(m, head, s);
+    if (m.t === "video") {
+      if (!m.bitmap) {
+        video = false;
+        sayNow();
+        return;
+      }
+      if (m.layout !== layoutSeq || document.hidden) return m.bitmap.close();
+      if (resuming) {
+        resuming = false;
+        controls();
+        if (fine && active() && document.activeElement !== at) keys.focus({ preventScroll: true });
+      }
+      if (!active()) return m.bitmap.close();
+      paint(m.bitmap);
+      painted = performance.now();
+      if (!video) {
+        video = true;
+        s.send({ t: "media", layout: layoutSeq, playing: true });
+        sayNow();
+      }
+      return;
+    }
     if (m.t === "ready") {
       busy = m.busy;
       if (document.hidden) s.send({ t: "visibility", hidden: true });
@@ -263,6 +286,11 @@ document.addEventListener("visibilitychange", () => {
 // waiting): the view is made again, as when it drops.
 setInterval(() => {
   const now = performance.now();
+  if (video && !document.hidden && now - painted > 3500) {
+    video = false;
+    sock?.send({ t: "media", layout: layoutSeq, stop: true });
+    sayNow();
+  }
   const first = waiting.values().next().value;
   if (sock && !document.hidden && (now - painted > SILENT || (first && now - first.time > SILENT)
       || (resizing && now - resizing > SILENT))) retry(run);
@@ -279,7 +307,7 @@ function closeView() {
   inControl = changing = busy = canBack = canForward = editable = pressed = false;
   touch = asked = null;
   selection = lastFit = "";
-  resuming = delayed = false;
+  video = resuming = delayed = false;
   status.title = "";
   resume = 0;
   failedPicture = false;
@@ -343,6 +371,16 @@ function draw(buf, h, s) {
   });
 }
 
+function paint(picture) {
+  if (live.width !== picture.width || live.height !== picture.height) {
+    live.width = picture.width;
+    live.height = picture.height;
+  }
+  pen.drawImage(picture, 0, 0);
+  picture.close();
+  live.classList.remove("blank");
+}
+
 // At each refresh, the newest picture that is due is drawn, and any older one due with it is let go.
 function showReady(now) {
   showing = 0;
@@ -351,14 +389,12 @@ function showReady(now) {
   if (last >= 0) {
     const shown = ready[last];
     for (const old of ready.splice(0, last + 1)) if (old !== shown) old.picture.close();
-    const picture = shown.picture;
-    if (live.width !== picture.width || live.height !== picture.height) {
-      live.width = picture.width;
-      live.height = picture.height;
+    if (video && !resuming && !resizing) {
+      shown.picture.close();
+      if (ready.length) showing = requestAnimationFrame(showReady);
+      return;
     }
-    pen.drawImage(picture, 0, 0);
-    picture.close();
-    live.classList.remove("blank");
+    paint(shown.picture);
     const previous = onScreen;
     onScreen = shown.h;
     painted = performance.now();
@@ -409,7 +445,7 @@ function sayNow() {
   else if (!inControl) say(busy ? "In use" : "Watching");
   else if (delayed) say("Sending", true);
   else if (fine && (!document.hasFocus() || document.activeElement !== keys) && document.activeElement !== at) say("Click tab", true);
-  else say(loading ? "Loading" : "Live");
+  else say(loading ? "Loading" : video ? "Video" : "Live");
 }
 
 window.addEventListener("blur", sayNow);
@@ -595,7 +631,8 @@ function fitNow() {
   if (!inControl || changing || layout === lastFit) return;
   lastFit = layout;
   resizing = performance.now();
-  layoutSeq = request("fit", { w: wanted[0], h: wanted[1] });
+  video = false;
+  layoutSeq = request("fit", { w: wanted[0], h: wanted[1], video: true });
   controls();
   setTimeout(lookForFields, 300);        // the tab's page laid out anew
 }
@@ -1034,7 +1071,10 @@ function hide() {
   listing = null;
 }
 
+let visible = true;
 sb.on("seen", ({ seen }) => {
+  if (seen === visible) return;
+  visible = seen;
   if (!seen) return hide();
   show();
   watchTabs();

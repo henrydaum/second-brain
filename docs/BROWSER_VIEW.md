@@ -1,6 +1,6 @@
 # The browser's live view: problems, history and options
 
-*Written 2026-12-17, after typing into a site's popup stopped reaching the tab. Open: the owner has not chosen an option yet.*
+*Written 2026-12-17, after typing into a site's popup stopped reaching the tab. Update the same day. The owner chose a trial of direct WebRTC during human control. See [the measurements](BROWSER_VIEW_RESEARCH.md#mac-mini-trial) for the current implementation. The history below describes earlier versions.*
 
 The **live view** is how the person sees and uses the agent's browser: the browser page (`/browser`), the small live card in the chat, and the same page opened from that card as a popup. This document records what goes wrong with it, what has been tried, what other projects do, and the options from here.
 

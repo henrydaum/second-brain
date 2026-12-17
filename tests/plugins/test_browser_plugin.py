@@ -162,8 +162,9 @@ def test_only_the_person_uses_a_tab_unjudged_and_a_sign_in_tab_is_private(tmp_pa
         life.dispatcher.dispatch(page, "stream.next", [stream], {})
         say("a view", typed)
         assert not any("own hands" in n for n in call(user, "snapshot", tab)["notes"])
-        with pytest.raises(Exception, match="own hands"):
-            from_page(agents_browser, "watch_said", key=key, socket="a view", message={"t": "take"})
+        for kind in ("take", "media"):
+            with pytest.raises(Exception, match="own hands"):
+                from_page(agents_browser, "watch_said", key=key, socket="a view", message={"t": kind})
         # Add a cross-site frame after the view opens. The field must be where the picture shows it,
         # including on a phone whose screen density differs from the headless window's (KI-211).
         call(user, "evaluate", tab, """url => new Promise(resolve => {

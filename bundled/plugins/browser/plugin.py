@@ -62,6 +62,7 @@ BROWSERS = {
 }
 FLAGS = ["--headless=new", "--no-first-run", "--no-default-browser-check",
          "--window-size=1280,900", "--password-store=basic", "--use-mock-keychain",
+         "--enable-unsafe-extension-debugging",  # load only the bundled tab capture extension with DevTools
          "--mute-audio",                          # a page's sounds (a game, a video) never reach the speakers
          # Each tab has a window of its own, never on a screen: macOS counts such a window as covered, and the browser
          # would stop drawing a covered or background page, so the person's picture of it froze (Puppeteer's and
@@ -182,6 +183,8 @@ class View:
         self.session = ""              # its own session on the tab's page
         self.want = None               # (maxWidth, maxHeight) in device pixels its pictures should fit: from its hello
         self.screen = None             # requested bounds before adapting to a slow connection
+        self.video = None             # (layout, offscreen session) while negotiating or showing direct video
+        self.direct = False
         self.hidden = False
         self.resume = 0                # reject any pictures still on the wire when the viewer returns
         self.sent = {}                 # number -> send time of outstanding screencast pictures
@@ -199,7 +202,7 @@ class View:
         self.gone = False              # its socket closed
 
     def bounds(self):
-        if self.hidden or not self.screen:
+        if self.hidden or self.direct or not self.screen:
             return ()
         # Chrome cannot film more pixels than it draws, even if the viewer has a dense screen.
         w, h = self.screen
@@ -262,6 +265,7 @@ class Browser(Plugin):
 
     def on_load(self, sdk):
         self.cond = Condition()
+        self.extension = ""
         self.starting = RLock()
         self.ready = Event()
         self.ws = None
@@ -820,6 +824,7 @@ class Browser(Plugin):
                     if tab.controller is view:
                         tab.controller = None
                         self._control(tab)
+            self._end_video(sdk, view)
             if view.session and not tab.closed:               # its filming goes with its session
                 self._post(sdk, "Page.stopScreencast", view.session)
                 self._post(sdk, "Target.detachFromTarget", sessionId=view.session)
@@ -833,7 +838,8 @@ class Browser(Plugin):
             {t: "drawn", n}                 it drew picture n: the next may go
             {t: "take"} or {t: "release"}   take exclusive control between agent actions, or give it back
             {t: "close"}                   close the controlled tab from its own view
-            {t: "fit", w, h}                the controller alone can change the layout
+            {t: "fit", w, h, video}         the controller alone can change the layout and request video
+            {t: "media", layout, ...}       answer, confirm playback or return to pictures for that layout
             {t: "look", x, y, fields}       read live.STATE at that point of the tab (fractions of it)
             {t: "input", seq, events, fw, fh, fields}   what the person did (live.py), on a picture of fw by fh CSS pixels.
                                             Their own hands, so nothing is judged, and the agent is told at its next look
@@ -864,6 +870,10 @@ class Browser(Plugin):
             with self.cond:
                 view.received(int(_number(said.get("n"), 0)))
                 self.cond.notify_all()
+        elif kind == "media":
+            with tab.lock:
+                if tab.controller is view and view.video and said.get("layout") == view.layout:
+                    self._media(sdk, view, said)
         elif kind in ("take", "release", "fit", "input", "close"):
             self._drive(sdk, tab, view, kind, said)
         elif kind == "look":
@@ -896,14 +906,21 @@ class Browser(Plugin):
                 elif kind == "close":
                     self._close_tab(sdk, tab)
                 elif kind == "release":
+                    self._end_video(sdk, view)
                     tab.controller = None
                     self._control(tab)
                 elif kind == "fit":
+                    self._end_video(sdk, view)
                     self._fit(sdk, tab, said.get("w"), said.get("h"))
                     with self.cond:
                         view.want = view.bounds()
                         view.layout = said.get("seq")
                         view.refresh = True
+                    if said.get("video") and not self.settings.get("low_memory"):
+                        try:
+                            sdk.threading.start("_offer", {"socket": view.socket, "layout": view.layout})
+                        except sdk.Failed as error:
+                            sdk.log.warning(f"browser: keeping pictures ({error})")
                 elif kind == "input":
                     self._input(sdk, tab, view, said)
             except sdk.Failed as error:
@@ -912,6 +929,7 @@ class Browser(Plugin):
                 else:
                     reply["error"] = "Chrome did not confirm the action. Check the page."
                 if tab.controller is view:             # never type after a failed press into the old field
+                    self._end_video(sdk, view)
                     tab.controller = None
                     self._control(tab)
             finally:
@@ -925,7 +943,7 @@ class Browser(Plugin):
     @policy("browser.watch_said")
     def watch_said_policy(self, sdk, request):
         message = request["args"].get("message")
-        if not (isinstance(message, dict) and message.get("t") in ("input", "fit", "take", "release", "close")):
+        if not (isinstance(message, dict) and message.get("t") in ("input", "fit", "take", "release", "close", "media")):
             return None                                # a view's size and pace are not anyone's hands on the tab
         caller = request["caller"]
         if caller["name"] != "http" or caller.get("tree") != "bundled" or (request.get("context") or {}).get("agent_browser"):
@@ -940,6 +958,97 @@ class Browser(Plugin):
         if caller["name"] != "http" or caller.get("tree") != "bundled" or (request.get("context") or {}).get("agent_browser"):
             return sdk.never("only the person, on the browser page, opens a link in a new tab with new_tab")
         return None
+
+    # Direct video is optional. The socket always owns control and carries input. Keep filming
+    # JPEGs until the receiver actually sees video. A failed negotiation must never stop input.
+    def _offer(self, sdk, socket, layout):
+        with self.cond:
+            view = self.views.get(socket)
+        if not view or view.gone or view.tab.controller is not view or view.layout != layout:
+            return
+        tab, doc = view.tab, ""
+        try:
+            with self.starting:
+                if not self.extension:
+                    base = sdk.paths.get("self").rstrip("/\\")
+                    folder = base + ("\\" if "\\" in base else "/") + "stream"
+                    self.extension = self._cmd(sdk, "Extensions.loadUnpacked", path=folder, enableInIncognito=True)["id"]
+            window = self._cmd(sdk, "Browser.getWindowForTarget", targetId=tab.target)["windowId"]
+            target = self._tab_target(sdk, window)
+            url = f"chrome-extension://{self.extension}/offscreen.html"
+            end = time.monotonic() + 3
+            while not view.gone and time.monotonic() < end:
+                infos = self._cmd(sdk, "Target.getTargets", filter=[{}])["targetInfos"]
+                page = next((i for i in infos if i["targetId"] == tab.target), {})
+                found = next((i for i in infos if i.get("url") == url
+                              and i.get("browserContextId") == page.get("browserContextId")), None)
+                if found:
+                    doc = self._cmd(sdk, "Target.attachToTarget", targetId=found["targetId"], flatten=True)["sessionId"]
+                    break
+                time.sleep(0.05)
+            if not doc or view.gone or view.layout != layout or tab.controller is not view:
+                return
+            self._cmd(sdk, "Extensions.triggerAction", id=self.extension, targetId=target)
+            args = [socket, layout, window, *tab.fitted, view.fps]
+            result = self._cmd(sdk, "Runtime.evaluate", doc, awaitPromise=True, returnByValue=True, timeout=6,
+                               expression=f"offer(...{json.dumps(args)})")
+            offer = result.get("result", {}).get("value")
+            if not offer:
+                detail = (result.get("exceptionDetails", {}).get("exception", {}).get("description") or "capture failed")
+                raise sdk.Failed(detail.splitlines()[0])
+            with tab.lock, self.cond:
+                if not view.gone and tab.controller is view and view.layout == layout:
+                    view.video = (layout, doc)
+                    doc = ""
+                    view.out.append({"t": "media", "layout": layout, "offer": offer})
+                    self.cond.notify_all()
+        except (sdk.Failed, KeyError) as e:
+            sdk.log.warning(f"browser: direct video unavailable, keeping pictures ({e})")
+        finally:
+            if doc:
+                self._stop_peer(sdk, doc, socket, layout)
+
+    def _stop_peer(self, sdk, doc, socket, layout):
+        self._post(sdk, "Runtime.evaluate", doc, expression=f"stopPeer({json.dumps(socket)}, {json.dumps(layout)})")
+        self._post(sdk, "Target.detachFromTarget", sessionId=doc)
+
+    def _end_video(self, sdk, view):
+        with self.cond:
+            video, view.video = view.video, None
+            if not video:
+                return
+            view.direct = False
+            view.want = view.bounds()
+            view.out.append({"t": "media", "layout": video[0], "stop": True})
+            self.cond.notify_all()
+        try:
+            self._stop_peer(sdk, video[1], view.socket, video[0])
+        except sdk.Failed:
+            pass  # Chrome disconnected
+
+    def _media(self, sdk, view, said):
+        layout, doc = view.video
+        if said.get("stop"):
+            self._end_video(sdk, view)
+        elif said.get("answer"):
+            args = [view.socket, layout, said["answer"]]
+            self._post(sdk, "Runtime.evaluate", doc, expression=f"answer(...{json.dumps(args)})")
+        elif said.get("playing"):
+            with self.cond:
+                view.direct = True
+                view.want = ()
+                self.cond.notify_all()
+
+    def _tab_target(self, sdk, window) -> str:
+        """The target of the type "tab" in a window: the one the extension's action runs on (a page's own target is
+        refused). Each tab the plugin opens has a window of its own, so the window names it."""
+        for info in self._cmd(sdk, "Target.getTargets", filter=[{"type": "tab"}]).get("targetInfos") or []:
+            try:
+                if self._cmd(sdk, "Browser.getWindowForTarget", targetId=info["targetId"]).get("windowId") == window:
+                    return info["targetId"]
+            except sdk.Failed:
+                continue                               # closed meanwhile
+        raise sdk.Failed("the browser shows no tab in that tab's window", "not_found")
 
     def _due(self, view) -> bool:
         """Whether a view's picture may go now (called holding self.cond)."""
@@ -1294,6 +1403,7 @@ class Browser(Plugin):
     def _gone(self):
         with self.cond:
             self.ws = None
+            self.extension = ""
             for slot in self.waiting.values():
                 slot[0].set()
             self.waiting.clear()
