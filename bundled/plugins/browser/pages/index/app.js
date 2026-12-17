@@ -218,7 +218,8 @@ async function showKept(kept, key, mine) {
 // screen's next refresh after it is due: as long after the browser made it as the pictures take to come here, at the
 // quickest of late, and HOLD more. So pictures that come unevenly (the network, Second Brain's own threads) are still
 // shown as evenly as the browser made them, and a late one draws at once.
-const HOLD = 25;                         // ms a picture may be held, to keep the ones before and after it even
+const HOLD = 12;                         // ms a picture may be held, to keep the ones before and after it even: 95 in
+                                         // 100 came within 6 to 12 ms of their place (2026-12-17, at sharpness 1)
 const SLACK = 0.5;                       // ms the quickest-of-late rises by at each picture, so a slower path is learnt
 let drawing = Promise.resolve();
 let pending = 0;                         // pictures come and not ready yet
