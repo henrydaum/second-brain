@@ -209,8 +209,7 @@ class Codex(Plugin):
             sdk.config.write("secret_signin", state)
             self.cache = {"at": 0.0, "rows": []}
         email, plan = signin.who(state)
-        return ("Signed in to ChatGPT" + (f" as {email}" if email else "") + (f" ({plan} plan)" if plan else "")
-                + ". Its Codex models are on the Models page (/llm/models).")
+        return "Signed in to ChatGPT" + (f" as {email}" if email else "") + (f" ({plan} plan)" if plan else "") + "."
 
     def _show_code(self, sdk, code):
         """The question that shows the code, on a thread of its own: sign_in takes it down once the code is typed.
@@ -239,7 +238,7 @@ class Codex(Plugin):
         code you type on OpenAI's page), 'sign-out' forgets the sign-in and keeps the profiles."""
         word = args.strip().lower()
         if word in ("sign-in", "signin", "login"):
-            return self.sign_in(sdk, "codex")
+            return self.sign_in(sdk, "codex") + " Its Codex models are on the Models page (/llm/models)."
         if word in ("sign-out", "signout", "logout"):
             with self.lock:
                 sdk.config.write("secret_signin", {})

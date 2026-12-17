@@ -68,14 +68,19 @@ function KeyRow({ provider, saved }) {
   <//>`;
 }
 
-// One provider signed in to instead of keyed: signed in or not, and a button that signs in (the backend's dialog asks the rest).
+// One provider signed in to instead of keyed: signed in or not, a button that signs in (the backend's dialog asks
+// the rest), and under it, once it has, who is signed in or what went wrong.
 function SignInRow({ provider, saved }) {
+  const signing = useSignIn(provider, saved);
   return html`<${Row} title=${provider.label} meta=${provider.key ? "signed in" : "not signed in"}
-      actions=${html`<${SignIn} provider=${provider} done=${saved} />`} />`;
+      actions=${html`<${SignInButton} provider=${provider} signing=${signing} />`}>
+    ${signing.said ? html`<p class="sb-hint signed" role="status">${signing.said}</p>` : null}
+  <//>`;
 }
 
-// The Sign in button: waits for the person to finish in the dialog, then says who is signed in, or what went wrong.
-function SignIn({ provider, done }) {
+// Signing in: waits for the person to finish in the dialog; said is the backend's words after (who is signed in), or
+// what went wrong.
+function useSignIn(provider, done) {
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState("");
   const go = async () => {
@@ -85,10 +90,12 @@ function SignIn({ provider, done }) {
     catch (error) { setSaid(error.message); }
     finally { setBusy(false); }
   };
-  return html`<span class="sign-in">
-    ${said ? html`<span class="sb-hint" role="status">${said}</span>` : null}
-    <${Button} variant="secondary" size="sm" busy=${busy} onClick=${go}>${provider.key ? "Sign in again" : "Sign in"}<//>
-  </span>`;
+  return { busy, said, go };
+}
+
+function SignInButton({ provider, signing }) {
+  return html`<${Button} variant="secondary" size="sm" busy=${signing.busy} onClick=${signing.go}>
+    ${provider.key ? "Sign in again" : "Sign in"}<//>`;
 }
 
 function KeyForm({ provider, done }) {
@@ -166,6 +173,7 @@ function ProfileForm({ profile, providers: offered, first, done, signedIn }) {
   };
   const local = chosen && !chosen.signs_in && (!chosen.needs_key || chosen.provider === "custom");
   const signsIn = chosen && chosen.signs_in && !chosen.key;      // signed in to, and nobody is yet
+  const signing = useSignIn(chosen || {}, signedIn);
   return html`<${Card} title=${editing ? `Edit ${profile.name}` : "Add a model"} class="model-form">
     <${Field} label="Provider">
       <${Select} value=${at} onChange=${(e) => setAt(e.currentTarget.value)}
@@ -177,7 +185,8 @@ function ProfileForm({ profile, providers: offered, first, done, signedIn }) {
         <input type="password" autocomplete="off" value=${key} onInput=${(e) => setKey(e.currentTarget.value)} />
       <//>` : null}
     ${signsIn ? html`<${Field} label=${`${chosen.label} account`} hint="Sign in to list its models. A profile can be added before, and works once you have.">
-        <div><${SignIn} provider=${chosen} done=${signedIn} /></div>
+        <div><${SignInButton} provider=${chosen} signing=${signing} /></div>
+        ${signing.said ? html`<p class="sb-hint signed" role="status">${signing.said}</p>` : null}
       <//>` : null}
     <div class="two">
       <${Field} label="Model" hint=${models.length ? `${models.length} on offer; pick one or type its id` : "Its id, as the provider names it"}>

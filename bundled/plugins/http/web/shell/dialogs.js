@@ -58,6 +58,20 @@ function draw() {
   if (first) first.focus({ preventScroll: true });
 }
 
+// A question's text with its web addresses made links, opening in a new tab (a sign-in's page, to open rather than
+// copy). Not an approval's: a site it asks about is not one to visit. Text stays text (h puts it in as text).
+const ADDRESS = /https?:\/\/[^\s<>"']+[^\s<>"'.,;:!?)\]]/g;
+function addresses(text) {
+  const out = [];
+  let at = 0;
+  for (const m of text.matchAll(ADDRESS)) {
+    out.push(text.slice(at, m.index), h("a", { href: m[0], target: "_blank", rel: "noopener noreferrer" }, m[0]));
+    at = m.index + m[0].length;
+  }
+  out.push(text.slice(at));
+  return out;
+}
+
 function build(dialog) {
   const schema = dialog.schema || { type: "string" };
   const problem = h("p", { class: "sb-problem", role: "alert" });
@@ -107,7 +121,7 @@ function build(dialog) {
   const box = h("div", { class: "dialog", role: "dialog", "aria-modal": "true", "aria-labelledby": `title-${dialog.id}` },
     h("button", { type: "button", class: "sb-ghost x", "aria-label": "Close", title: "Close", onclick: () => send({ dismiss: true }) }, "×"),
     h("h2", { id: `title-${dialog.id}` }, dialog.title),
-    dialog.body ? h("p", { class: "body" }, dialog.body) : null,
+    dialog.body ? h("p", { class: "body" }, dialog.kind === "approval" ? dialog.body : addresses(dialog.body)) : null,
     content,
     problem);
   return box;
