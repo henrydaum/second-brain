@@ -1,6 +1,5 @@
 // The first viewer and the agent can both interact. Never replay input after a reconnect.
 const shared = document.getElementById("shared");
-const keyboard = document.getElementById("keyboard");
 const notice = document.getElementById("notice");
 const screen = document.getElementById("screen");
 const live = document.getElementById("live");
@@ -105,7 +104,7 @@ async function show() {
 
 // The bar stays, so Reconnect is always there: with no tab, the rest of it is turned off.
 function usable(on) {
-  for (const button of [again, smaller, level, larger, keyboard]) button.disabled = !on;
+  for (const button of [again, smaller, level, larger]) button.disabled = !on;
   at.readOnly = !on;
   keys.disabled = !on;
   back.disabled = !on || !canBack;
@@ -129,6 +128,12 @@ function warn(text) {
   notice.hidden = false;
 }
 notice.onclick = () => { notice.hidden = true; };
+document.getElementById("caution").onclick = () => warn(shared.title);
+
+function showAgent(active) {
+  shared.hidden = !active;
+  if (!active && notice.textContent === shared.title) notice.hidden = true;
+}
 
 function request(t, data = {}) {
   const id = ++seq;
@@ -149,8 +154,6 @@ function claim() {
   request("take");
   controls();
 }
-
-keyboard.onclick = () => keys.focus({ preventScroll: true });
 
 function ownership(m) {
   busy = m.busy;
@@ -234,7 +237,7 @@ function connect(mine) {
       }
       return;
     }
-    if (m.t === "ready" || m.t === "control") shared.hidden = !m.agent;
+    if (m.t === "ready" || m.t === "control") showAgent(m.agent);
     if (m.t === "ready") {
       busy = m.busy;
       if (document.hidden) s.send({ t: "visibility", hidden: true });
@@ -296,7 +299,7 @@ setInterval(() => {
 }, 1000);
 
 function closeView() {
-  shared.hidden = true;
+  showAgent(false);
   if (sock) {
     const s = sock;
     sock = null;

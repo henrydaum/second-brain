@@ -123,9 +123,10 @@ body { display: flex; flex-direction: column; background: var(--sb-surface); }
   border-radius: 0.25rem;
   white-space: nowrap;
 }
+#caution { display: none; }
 @media (max-width: 52rem) {
   #shared { width: 15ch; padding: 0 0.2rem; text-align: center; white-space: normal; font-size: 11px; line-height: 1.2; }
-  #shared span { display: none; }
+  #shared span span { display: none; }
 }
 #notice {
   flex: none;
@@ -139,19 +140,36 @@ body { display: flex; flex-direction: column; background: var(--sb-surface); }
 #notice { position: fixed; z-index: 2; bottom: 1rem; align-self: center; max-width: 95%; }
 #notice[hidden] { display: none; }
 #notice::after { content: "  \00d7"; }
-#keyboard { font-size: 1.25rem; }
-@media (pointer: fine) { #keyboard { display: none; } }
 @media (max-width: 42rem) {
-  .bar { flex-wrap: wrap; }
-  .at { flex-basis: calc(100% - 12rem); }
-  #anew { order: -1; }
-  #shared { order: 1; margin-left: auto; }
-  .status { flex: 1; max-width: 24vw; padding: 0 0.25rem; }
-  #zoom { padding: 0; }
-}
-@media (max-width: 24rem) {
-  .bar .step { width: 2rem; }
-  .at { flex-basis: calc(100% - 8rem); }
+  .bar {
+    display: grid;
+    grid-template-columns: auto auto auto auto minmax(0, 1fr) auto auto;
+    grid-template-rows: 2.75rem 2.75rem;
+  }
+  .at {
+    grid-area: 1 / 1 / 2 / -1;
+    width: 100%;
+    box-sizing: border-box;
+    padding-inline: 0.75rem;
+    border-bottom: 1px solid var(--sb-divider);
+  }
+  /* Leave room for the connection and agent labels without moving the buttons. */
+  .bar .step { width: min(2.75rem, (100vw - 9.25rem) / 6); }
+  #anew { grid-area: 2 / 7; }
+  #zoom { min-width: 2.75rem; padding: 0; }
+  .status { grid-area: 2 / 5; padding: 0; }
+  #shared { grid-area: 2 / 6; width: auto; padding: 0; background: none; }
+  #shared span { display: none; }
+  #caution {
+    display: grid;
+    place-items: center;
+    width: 2.5rem;
+    height: 2.75rem;
+    border: 0;
+    background: none;
+    padding: 0;
+    cursor: pointer;
+  }
 }
 .at:focus { background: var(--sb-bg); color: var(--sb-fg); }
 .at::placeholder { color: var(--sb-muted); }
