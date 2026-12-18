@@ -147,8 +147,8 @@ class Conversations(Plugin):
     def act(self, sdk, conversation: str, kind: str, body: dict | None = None) -> dict:
         """Enact one action: check it is legal now, append its node, move the head, fire the hooks.
 
-        The one door for every change. UserSaid and CommandRun are legal at any
-        time; the agent's actions (ModelSaid, ToolCalled, ToolAnswered, Shown, TurnEnded,
+        The one door for every change. UserSaid, CommandRun and ControlReleased are
+        legal at any time; the agent's actions (ModelSaid, ToolCalled, ToolAnswered, Shown, TurnEnded,
         ApprovalAsked) only while a turn is open and from the caller that opened
         it; TurnBegan only while no turn is open; Compacted and Forked between
         turns; ToolAnswered only for a pending call_id. ContextNoted (the facts
@@ -159,7 +159,7 @@ class Conversations(Plugin):
             conversation: The conversation's id.
             kind: The action kind: UserSaid, ModelSaid, ToolCalled, ToolAnswered, Shown, CommandRun, FormStep,
                 ApprovalAsked, ApprovalAnswered, Compacted, ContextNoted, Forked, SubagentSpawned, SubagentReturned,
-                TurnBegan, TurnEnded.
+                ControlReleased, TurnBegan, TurnEnded.
             body: The action's body, e.g. {"text": "hello"} for UserSaid.
 
         Returns:

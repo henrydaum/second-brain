@@ -17,25 +17,27 @@ SUMMARY_ROOM = 2000                            # tokens a summary is allowed for
 MESSAGE_CAP = 16000                            # characters of one message a cut summary request carries (cut)
 ENDED = {"cancelled": "[Your turn was stopped here.]",       # a turn that did not complete, as the model reads it
          "blocked": "[Your turn stopped here: it took too many steps.]",
-         "error": "[Your turn stopped here: something went wrong.]"}
+         "error": "[Your turn stopped here: something went wrong.]",
+         "yielded": "[Your turn paused here, to wait for the person.]"}
 SPEAKING = ("UserSaid", "ModelSaid", "ToolAnswered", "CommandRun", "Compacted", "SubagentReturned")   # what someone said
 
 
 # --- what wants an answer ----------------------------------------------------------------------
 
 def wants_answer(node):
-    """Whether a node asks the agent for an answer: the person's words (not a hook's note), or a task's
-    report that is not quiet. The one definition the loop (words that came mid-turn) and the driver
-    (is anything left to answer?) share."""
+    """Whether a node asks the agent for an answer: the person's words (not a hook's note), a task's
+    report that is not quiet, or the person letting go of a browser tab (ControlReleased). The one definition
+    the loop (words that came mid-turn) and the driver (is anything left to answer?) share."""
     body = node.get("body") or {}
-    return (node["kind"] == "UserSaid" and not body.get("hook")) or \
+    return (node["kind"] == "UserSaid" and not body.get("hook")) or node["kind"] == "ControlReleased" or \
         (node["kind"] == "SubagentReturned" and not body.get("quiet"))
 
 
 def unanswered(nodes):
     """Whether something in the nodes wants an answer after the last one given. An answer is a whole
-    reply in text, or a turn that stopped short (a stopped turn waits for something new): but words that
-    came after the stop was asked for ("stopped_at": the turn may take a moment to end) still want one."""
+    reply in text, or a turn that stopped short (a stopped or paused turn waits for something new): but words
+    that came after the stop was asked for, or the pause decided ("stopped_at": the turn may take a moment to
+    end), still want one."""
     stopped_at = None
     for node in reversed(nodes):
         body = node.get("body") or {}
@@ -117,7 +119,8 @@ def messages(nodes):
     the images, PDFs and audio among them) and are named in its text;
     CommandRun -> a user-role note when the command is shown to the model; Compacted -> a
     user-role note with the summary (a system one would move into the system text, and the
-    provider's cache with it); a ToolAnswered's hook notes (after_tool) follow its result; SubagentReturned -> a user-role note (report_note); the main agent's
+    provider's cache with it); a ToolAnswered's hook notes (after_tool) follow its result; SubagentReturned -> a user-role note (report_note);
+    ControlReleased -> a user-role note (control_note); the main agent's
     words to a task (UserSaid "from" agent or schedule) carry their preface, or a label; ContextNoted -> a
     user-role "<context>" note; a TurnEnded that did not complete -> a user-role note saying the turn
     stopped there (so a message after a stop reads as "go on"); everything else is skipped. A ModelSaid's reasoning text is never
@@ -173,6 +176,8 @@ def messages(nodes):
             out.append({"role": "user", "content": summary_note(body["summary"])})
         elif kind == "SubagentReturned":
             out.append({"role": "user", "content": report_note(body)})
+        elif kind == "ControlReleased":
+            out.append({"role": "user", "content": control_note(body)})
         elif kind == "ContextNoted" and body.get("text"):
             out.append({"role": "user", "content": context_note(body["text"])})
         elif kind == "TurnEnded" and body.get("reason") in ENDED:
@@ -190,6 +195,17 @@ def report_note(body):
     how = f"stopped: {body['failed']}" if body.get("failed") else "reported"
     return (f"[{name} {how}. This is information for you, not the person's words. If it asked you something, "
             f"answer with message_task; if its work is done, close it with end_task.]\n{body['report']}")
+
+
+def control_note(body):
+    """The user-role message a ControlReleased node becomes: the person let go of the browser tab, or closed it."""
+    tab, url = str(body.get("tab") or "the tab"), str(body.get("url") or "")
+    where = f" ({url})" if url else ""
+    if body.get("why") == "closed":
+        return (f'[The person closed the browser tab "{tab}"{where} while they had it. It is gone. Look at what is '
+                "left of your work, or say what you could not do.]")
+    return (f'[The person let go of the browser tab "{tab}"{where}. It is yours again. Look at the page again '
+            "before you act.]")
 
 
 def summary_note(summary):

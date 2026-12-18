@@ -49,7 +49,8 @@ FIRST_WORDS = 30                    # characters of the prompt that name an unti
 RELAY = 1                           # seconds between relay ticks, which wake the conversations reports came back to
 DOING = 140                         # characters of a task's last words list_tasks shows
 NOTICE = 500                        # characters of a schedule's report its notice carries
-ENDED = {"completed": "ready", "cancelled": "interrupted", "blocked": "out of steps"}   # TurnEnded reason -> why
+ENDED = {"completed": "ready", "cancelled": "interrupted", "blocked": "out of steps",   # TurnEnded reason -> why
+         "yielded": "waiting for the person"}
 STOPPED = {"agent": "stopped by the agent", "person": "stopped by you", "schedule": "finished"}
 
 BRIEF = ("[You are a task: a helper {who} started to work on the brief below in the background. Work until it is "
@@ -306,7 +307,7 @@ class Subagents(Plugin):
         """A task's turn ended: when the agent or a schedule asked for it, and the task is not stopped, its last
         words go back to the conversation that started it (quietly when a schedule asked, with a notice, or not at
         all for a silent job; the run stops). A turn the person asked for keeps its answer: they read it in the
-        task."""
+        task. A turn that paused (yielded: the person took its browser tab) sends nothing: the task sleeps."""
         task = event.get("conversation")
         meta = self._meta(sdk, task)
         if meta.get("kind") != "task" or not meta.get("parent"):
@@ -314,6 +315,8 @@ class Subagents(Plugin):
         body = (event.get("node") or {}).get("body") or {}
         reason = str(body.get("reason") or "completed")
         sdk.conversations.set(task, "ended", reason)
+        if reason == "yielded":
+            return                                       # asleep, not done: it reports when it carries on and ends
         asked = meta.get("asked")
         if meta.get("stopped") or asked not in ("agent", "schedule"):
             return                                       # closed, or the person's own turn: nothing goes back

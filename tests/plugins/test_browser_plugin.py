@@ -3,7 +3,8 @@
 Plugin tests (see tests/README.md): the SDK drives a real page (an address asks once per site and tab,
 filling and a click reach it, and an action returns without waiting for what it leads to), a named tab
 is the same tab to every caller, and a file: address is refused. Only the person, on the browser page,
-uses a tab unjudged, and a sign-in tab is private and free only when the person asked on a page.
+uses a tab unjudged, and a sign-in tab is private and free only when the person asked on a page. A conversation
+asleep on a tab the person has (wake_on_release) gets a ControlReleased note when they let go.
 """
 import os
 import socket
@@ -207,7 +208,18 @@ def test_only_the_person_uses_a_tab_unjudged_and_a_sign_in_tab_is_private(tmp_pa
         with pytest.raises(Exception, match="own hands"):     # the agent's browser does not pose as them
             from_page(agents_browser, "watch_said", key=key, socket="a view", message=typed)
 
+        chat = life.dispatcher.dispatch(user, "conversations.create", ["chat"], {})
+        in_chat = Chain("user", tags=MappingProxyType({"conversation": chat}))
+        assert call(in_chat, "wake_on_release", tab)          # the agent sleeps on the tab the person has
         say("a view", {"t": "release"})
+        end = time.monotonic() + 5
+        while time.monotonic() < end and not [n for n in life.dispatcher.dispatch(user, "conversations.read", [chat], {})
+                                              if n["kind"] == "ControlReleased"]:
+            time.sleep(0.05)
+        [note] = [n["body"] for n in life.dispatcher.dispatch(user, "conversations.read", [chat], {})
+                  if n["kind"] == "ControlReleased"]
+        assert (note["tab"], note["why"]) == ("work", "released")
+        assert not call(in_chat, "wake_on_release", tab)      # they let go: nothing to sleep on
         # Just watching must leave the agent free to work. The first deliberate
         # input protects the person's work until the viewer closes.
         say("a view", {"t": "take", "automatic": True})

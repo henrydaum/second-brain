@@ -7,7 +7,8 @@ followers. What is not a node is published (conversations.publish) as it happens
 "reasoning", "delta"} while the model writes, {"type": "done", "reason", "detail"} when a turn ends, and
 {"type": "compacting", "on": True, then False} around a compaction (a page waits to send meanwhile).
 Cancel (stop) is a flag checked between steps and between tools; a turn is never left open (TurnEnded
-always lands).
+always lands). A tool may put the agent to sleep (yield_turn: the person took the browser tab it works in): the
+turn ends once its tools have answered, and whatever wakes it later says why.
 
 The prompt comes from the prompt plugin: its system text is the system message at every step, and its
 context text (the date, the approval mode...) lands as a ContextNoted node when it changes.
@@ -110,9 +111,10 @@ class Agent(Plugin):
     @staticmethod
     def _fresh():
         """A run's state for its next turn. live: a turn runs (or is about to look for something to answer);
-        again: woken meanwhile, so look again after it; stop: stop() was asked (stopped_at: when)."""
+        again: woken meanwhile, so look again after it; stop: stop() was asked (stopped_at: when); yielded: a tool
+        asked the turn to end once its calls have answered (yield_turn: why), yielded_at: when the turn decided to."""
         return {"live": False, "again": False, "stop": False, "stopped_at": None, "step": 0, "turn": None,
-                "profile": "", "limit": None, "model": None, "threads": set()}
+                "profile": "", "limit": None, "model": None, "threads": set(), "yielded": None, "yielded_at": None}
 
     # --- driving turns --------------------------------------------------------------------------
 
@@ -263,6 +265,30 @@ class Agent(Plugin):
             return False
         return True
 
+    @capability("agent", label="pause a turn after its tool calls")
+    def yield_turn(self, sdk, why: str) -> bool:
+        """End the turn this tool call is part of once its tool calls have answered, with no model call after them:
+        the agent sleeps. Its TurnEnded says reason "yielded", and why, which the person sees at the turn's end.
+        Nothing here wakes the conversation again: the caller sees to that (the browser does when the person lets go
+        of a tab). Something to answer that lands before the turn ends (the person's words, the note that would wake
+        it) keeps the turn going instead. For a tool, or what a tool's work calls, while the agent's turn runs.
+
+        Args:
+            why: What the turn waits for, in a few words for the person.
+
+        Returns:
+            True if the turn will end so, False when no turn of the agent's is running for this call.
+        """
+        conversation, call = sdk.context.get("conversation"), sdk.context.get("call")
+        if not conversation or not call:
+            return False
+        with self._lock:
+            run = self._runs.get(conversation)
+            if run is None or not run["live"]:
+                return False
+            run["yielded"] = " ".join(str(why or "").split())[:300] or "a tool paused the turn"
+        return True
+
     @capability("agent", label="ask whether a turn is running")
     def status(self, sdk, conversation: str) -> dict:
         """Whether a turn is running on a conversation, and at which step.
@@ -325,7 +351,8 @@ class Agent(Plugin):
                 reason, detail = self._loop(sdk, conversation, run)
             except Exception as exc:  # noqa: BLE001 — whatever went wrong, the turn must end
                 reason, detail = "error", f"{type(exc).__name__}: {exc}"
-            self._end(sdk, conversation, reason, detail, run["stopped_at"] if reason == "cancelled" else None)
+            self._end(sdk, conversation, reason, detail, {"cancelled": run["stopped_at"],
+                                                          "yielded": run["yielded_at"]}.get(reason))
             self._publish(sdk, conversation, {"type": "done", "reason": reason, "detail": detail})
 
     def _begin(self, sdk, conversation):
@@ -383,6 +410,11 @@ class Agent(Plugin):
                 self._tools(sdk, conversation, calls, names, run)
                 if run["stop"]:
                     return "cancelled", "stopped after the tools"
+                if run["yielded"]:                       # a tool asked to sleep (yield_turn)
+                    run["yielded_at"] = time.time()      # what lands after this still wants an answer (unanswered)
+                    if not self._new_input(sdk, conversation, seen):
+                        return "yielded", run["yielded"]
+                    run["yielded"] = None                # it came already (the person let go, or spoke): go on
                 continue
             if self._new_input(sdk, conversation, seen):
                 continue                                 # the person spoke while the model answered: answer that too
@@ -729,7 +761,8 @@ class Agent(Plugin):
 
     def _end(self, sdk, conversation, reason, detail, stopped_at=None):
         """Append TurnEnded; the one thing that must happen however the turn went. A turn stop() cut short
-        says when it was asked ("stopped_at"): what was said after that still wants an answer."""
+        says when it was asked ("stopped_at"), and one that yielded when it decided to: what was said after that
+        still wants an answer."""
         body = {"reason": reason}
         if detail:
             body["detail"] = detail

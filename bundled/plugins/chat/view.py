@@ -1,6 +1,7 @@
 """What the chat page shows, read from a conversation's nodes: plain functions, no SDK."""
 
-ENDINGS = {"cancelled": "Stopped", "error": "Something went wrong", "blocked": "Stopped: too many steps"}
+ENDINGS = {"cancelled": "Stopped", "error": "Something went wrong", "blocked": "Stopped: too many steps",
+           "yielded": "Paused"}
 STOPS_TASKS = ("end_task", "subagents__end_task")    # the agent's tool that stops a task, by both its names
 # A turn open on disk that nothing runs: Second Brain stopped in it (a crash, a kill). Shown as the agent will end it
 # at the next message (its _end_orphan), not as working with nothing to stop.
