@@ -1,39 +1,125 @@
-# Second Brain
+<div align="center">
 
-**An operating system for AI agents.** The agent loop is a plugin, and every call is mediated.
+---
 
-A self-hosted AI agent built on a small *kernel* (the plugin contract, the SDK,
-boxes that plugins run in, the security policy and the loading and unloading of plugins),
-with everything else as plugins. Read AGENTS.md before changing the code,
-docs/KERNEL.md for the map and docs/SDK.md for writing plugins.
+Second Brain is an AI assistant that runs on your own computer. You talk to it from a web app on your laptop or your phone, and it does real work for you: it browses the web, keeps track of things, runs jobs on a schedule, and teaches itself new skills.
 
-## Run
+Most AI agents are one big program. Second Brain is built like an operating system instead. A small core, the *kernel*, runs everything, and every capability is a plugin that can be added, swapped or removed while it runs. That includes the agent itself. The plugin system is completely modular, and safety keeps up with it, because the security policy is modular too: every plugin brings its own rules, and the kernel checks every single action against them.
 
-    python3 -m venv .venv && .venv/bin/pip install -e .[dev]
-    .venv/bin/python main.py          # the terminal front end (/help lists the commands); --no-repl runs headless
-    .venv/bin/python -m pytest        # tests
+## See it work
 
-Then open http://localhost:8765 in a browser (the terminal says so: `/web`). Chatting is there, and the
-agent needs a model first: add one on the Models page, http://localhost:8765/llm/models.
+<!-- Paste the uploaded link to second-brain-demo-plugin.mp4 on the line below, on its own line, and GitHub will embed it. -->
 
-On Windows use `py -3 -m venv .venv` and `.venv\Scripts\python` in place of `.venv/bin/python`.
-On macOS, Python from python.org needs "Install Certificates.command" run once (in its
-Applications folder), or every call to a model provider fails with a certificate error.
+## What it does
 
-## Layout
+**A browser you share with your agent.** The agent browses in a real Chrome on your computer, and you can watch the same tabs live from any device, right inside the chat. Step in whenever you like, to sign in or to solve a puzzle, and the agent is told what you did and carries on. Start on your laptop and take over from your phone with a tap.
 
-    main.py          bootstrap
-    kernel/          the kernel; plugins import only its front door (from kernel import Plugin, capability)
-    bundled/         plugins and scripts that ship with the app
-    docs/            KERNEL.md       the map: boxes, loading and unloading, every fixed limit
-                     SDK.md          the plugin author's reference
-                     POLICY.md       the security policy
-                     KNOWN_ISSUES.md the one list of known bugs and gaps
-                     templates/      a worked example plugin and script
-    tests/           README.md says what the tests pin
-    AGENTS.md        read before changing the code
+<!-- Paste the uploaded link to second-brain-demo-browser.mp4 on the line below, on its own line. -->
 
-Mutable data (settings, installed plugins, the agent's workspace, logs) lives
-outside the checkout: ~/.local/share/second-brain on Linux, ~/Library/Application Support/Second Brain
-on macOS, %LOCALAPPDATA%\Second Brain on Windows; or $SECOND_BRAIN_DATA.
-Every path is defined once, in kernel/paths.py.
+
+**Autonomous work.** Hand a job to a helper and keep chatting while it works in the background. Ask for a reminder, or a report every morning at 8, and it arrives as a notification on your phone, even with the app closed.
+
+**Self-improvement.** Ask for a new ability and the agent can write it as a plugin. The kernel loads it the moment the file is saved, with no restart. It can also build you pages, small apps that show up in the web app beside the built-in ones.
+
+**Careful by default.** Before it visits a new website, touches a file outside its folder, or runs code it cannot see inside, it asks you. Say "always" once and it stops asking about that. Or turn on Auto mode, where a fast judge model answers the routine questions in your place and still brings the important ones to you.
+
+**Any model you like.** Sign in with a ChatGPT plan and no API key, or use Claude, OpenAI, Gemini, OpenRouter, DeepSeek, Groq, Mistral, xAI, or a model running on your own machine through Ollama or LM Studio.
+
+**And the rest of what an assistant needs.** Memory kept as plain notes you can read and edit, skills it writes down and follows again, MCP servers for Google integration, web search with no key needed, a file explorer and viewer, and backups of everything it changes.
+
+It runs on Windows, macOS and Linux, and installs to your iPhone's home screen as an app.
+
+## Install
+
+You need [Python 3.12 or newer](https://www.python.org/downloads/) and [git](https://git-scm.com/downloads). For the browser, have Chrome, Edge, Brave or Chromium installed. That's all: there is no `pip install` and no `npm install`.
+
+**macOS or Linux**
+
+```bash
+git clone https://github.com/henrydaum/second-brain
+cd second-brain
+python3 -m venv .venv
+.venv/bin/python main.py
+```
+
+**Windows**
+
+```powershell
+git clone https://github.com/henrydaum/second-brain
+cd second-brain
+py -3 -m venv .venv
+.venv\Scripts\python main.py
+```
+
+Then open **http://localhost:8765**, go to the **Models** page, and add a model. That's the only setup. Say hello, and ask Second Brain itself about anything else, such as *"what can you do?"* or *"how do I use you from my phone?"*
+
+<details>
+<summary><b>Rather have your AI coding agent install it?</b></summary>
+
+Paste this into Claude Code, Codex, Cursor or any agent that can run commands on your computer:
+
+```text
+Install Second Brain (https://github.com/henrydaum/second-brain) on this computer for me.
+
+1. Check that Python 3.12 or newer and git are installed. If anything is missing, tell me, then install it with the normal installer for my operating system.
+2. Clone the repository into my home folder, or ask me where I'd like it.
+3. Inside the clone, create a virtual environment named .venv.
+4. Don't start Second Brain yourself, because it needs my terminal. Give me the exact command for my operating system to run main.py with the virtual environment's Python.
+5. Tell me that once it runs, the web app is at http://localhost:8765, and the next step is to add a model on its Models page.
+
+Don't change any of Second Brain's settings or files beyond these steps. If something fails, show me the error and explain it plainly.
+```
+
+</details>
+
+<details>
+<summary><b>Using it from your phone, and other notes</b></summary>
+
+- **Your phone:** put [Tailscale](https://tailscale.com/) in front with `tailscale serve`, then set `http.public_url` and `http.secret_token`. Open it in Safari and choose Share, Add to Home Screen. Never publish the port to the open internet.
+- **macOS:** Python from python.org needs "Install Certificates.command" run once (it is in Python's Applications folder), or calls to model providers fail with a certificate error.
+- **Where your data lives:** settings, installed plugins, the agent's workspace and logs are kept outside the code, in `%LOCALAPPDATA%\Second Brain` on Windows, `~/Library/Application Support/Second Brain` on macOS and `~/.local/share/second-brain` on Linux.
+- **Uninstalling:** quit it and delete two folders, the one you cloned and the data folder above. It installs nothing anywhere else.
+
+</details>
+
+## Under the hood
+
+For developers, and anyone who wants to borrow ideas.
+
+- **Zero dependencies.** Every line of Python, kernel and plugins alike, uses the standard library alone. The model backends speak each provider's API directly, with no vendor SDKs. The browser is driven over Chrome's DevTools protocol, with no Playwright. Phone notifications are encrypted and signed in plain Python. The web app is plain HTML and JavaScript with no build step and no npm, carrying only Preact and pdf.js in the repo. There is nothing to audit but the code you can read here.
+- **A microkernel.** The kernel is about 10,700 lines of standard library Python. Everything else is a plugin in [`bundled/plugins/`](bundled/plugins): the agent loop, the conversation store, the model backends, the tools, the browser, and the terminal and web front ends. Any of them can be read, replaced or removed.
+- **One call path.** Every call a plugin makes goes through a single dispatcher, which records the *chain*: who started the work (you, the kernel, or a plugin on its own) and every plugin it passed through. The security policy reads that chain and answers *free*, *ask* or *never*.
+- **Trust comes from the code, not its claims.** The kernel reads a plugin's source without running it. Pure Python that only uses the SDK runs inline. Anything that reaches around the SDK is refused with the way to do it instead, and a library the kernel cannot see inside runs in its own subprocess, behind your yes. A plugin can tighten its own rules, never loosen them.
+- **Live.** Save a plugin and it loads. Edit it and it reloads along with everything that depends on it. Delete it and it uninstalls cleanly.
+- **Nobody home means no.** Scheduled work is marked unattended, and anything it would have asked you about is refused instead of left waiting.
+- **Pinned by tests.** About 435 tests guard [twelve promises](tests/README.md) the kernel makes.
+
+A whole plugin can be this small. Drop it in the workspace's `plugins` folder and the agent has a new tool, with no restart. The first time it reaches wttr.in, you are asked.
+
+```python
+from kernel import Plugin, capability
+
+class Weather(Plugin):
+    name = "weather"
+    description = "Today's weather, for the agent."
+
+    @capability("weather", kind="tool", label="check the weather")
+    def forecast(self, sdk, city: str) -> str:
+        """Today's weather in a city."""
+        return sdk.net.http(f"https://wttr.in/{city}?format=3")["body"]
+```
+
+Read on in [docs/KERNEL.md](docs/KERNEL.md) (the map), [docs/SDK.md](docs/SDK.md) (writing plugins), [docs/POLICY.md](docs/POLICY.md) (the security policy) and [AGENTS.md](AGENTS.md) (working on the kernel).
+
+## Track record
+
+- 650+ stars on GitHub.
+- Formerly sponsored by [Atlas Cloud](https://www.atlascloud.ai/).
+- An earlier version outscored OpenClaw and Hermes on [harness-bench](https://www.harness-bench.ai/), 106 offline agent tasks. The [evaluation framework](https://github.com/henrydaum/second-brain-evals) and [full results](https://github.com/henrydaum/second-brain-eval-results) are public.
+- That version also ran DOOM in a page the agent wrote.
+
+Second Brain was rebuilt from the ground up as this kernel in November 2026.
+
+## License
+
+MIT. Built by Henry Daum.
