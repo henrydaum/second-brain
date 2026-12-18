@@ -94,6 +94,11 @@ AHEAD = 3               # pictures sent to a view and not yet drawn there: no mo
                         # phone 80 ms away two pictures at a time, KI-210)
 STILL = 3               # seconds without a screencast frame before sampling the page directly
 FIRST = 1.0             # seconds a view waits for its first picture before a screenshot stands in (a page that never paints)
+# A page that navigates itself as it loads (Google's start page does, to ?zx=...) can take away the extension's grant to
+# capture it while direct video is being set up: Chrome says it "has not been invoked for the current page". So the
+# offer is tried again, after a pause, a few times, or a new tab would stay on JPEG pictures until Reconnect (KI-217).
+OFFER_TRIES = 3
+OFFER_PAUSE = 1.0       # seconds
 MAX_ELEMENTS = 250
 # The site's icon, for the browser page's tab strip, read in the tab once it has loaded: the one its <link rel="icon">
 # names, else /favicon.ico, as a data: address (the page may show no other). '' when it has none, or it is too big.
@@ -955,54 +960,59 @@ class Browser(Plugin):
     # Direct video is optional. The socket always owns control and carries input. Keep filming
     # JPEGs until the receiver actually sees video. A failed negotiation must never stop input.
     def _offer(self, sdk, socket, layout):
-        with self.cond:
-            view = self.views.get(socket)
-        if not view or view.gone or view.tab.controller is not view or view.layout != layout:
-            return
-        tab, doc = view.tab, ""
-        try:
-            with self.starting:
-                if not self.extension:
-                    base = sdk.paths.get("self").rstrip("/\\")
-                    folder = base + ("\\" if "\\" in base else "/") + "stream"
-                    self.extension = self._cmd(sdk, "Extensions.loadUnpacked", path=folder, enableInIncognito=True)["id"]
-            window = self._cmd(sdk, "Browser.getWindowForTarget", targetId=tab.target)["windowId"]
-            target = self._tab_target(sdk, window)
-            if not target:
+        for attempt in range(OFFER_TRIES):
+            with self.cond:
+                view = self.views.get(socket)
+            if not view or view.gone or view.tab.controller is not view or view.layout != layout:
                 return
-            url = f"chrome-extension://{self.extension}/offscreen.html"
-            end = time.monotonic() + 3
-            while not view.gone and time.monotonic() < end:
-                infos = self._cmd(sdk, "Target.getTargets", filter=[{}])["targetInfos"]
-                page = next((i for i in infos if i["targetId"] == tab.target), {})
-                found = next((i for i in infos if i.get("url") == url
-                              and i.get("browserContextId") == page.get("browserContextId")), None)
-                if found:
-                    doc = self._cmd(sdk, "Target.attachToTarget", targetId=found["targetId"], flatten=True)["sessionId"]
-                    break
-                time.sleep(0.05)
-            fitted = tab.fitted
-            if not doc or not fitted or view.gone or view.layout != layout or tab.controller is not view:
+            tab, doc = view.tab, ""
+            try:
+                with self.starting:
+                    if not self.extension:
+                        base = sdk.paths.get("self").rstrip("/\\")
+                        folder = base + ("\\" if "\\" in base else "/") + "stream"
+                        self.extension = self._cmd(sdk, "Extensions.loadUnpacked", path=folder, enableInIncognito=True)["id"]
+                window = self._cmd(sdk, "Browser.getWindowForTarget", targetId=tab.target)["windowId"]
+                target = self._tab_target(sdk, window)
+                if not target:
+                    return
+                url = f"chrome-extension://{self.extension}/offscreen.html"
+                end = time.monotonic() + 3
+                while not view.gone and time.monotonic() < end:
+                    infos = self._cmd(sdk, "Target.getTargets", filter=[{}])["targetInfos"]
+                    page = next((i for i in infos if i["targetId"] == tab.target), {})
+                    found = next((i for i in infos if i.get("url") == url
+                                  and i.get("browserContextId") == page.get("browserContextId")), None)
+                    if found:
+                        doc = self._cmd(sdk, "Target.attachToTarget", targetId=found["targetId"], flatten=True)["sessionId"]
+                        break
+                    time.sleep(0.05)
+                fitted = tab.fitted
+                if not doc or not fitted or view.gone or view.layout != layout or tab.controller is not view:
+                    return
+                self._cmd(sdk, "Extensions.triggerAction", id=self.extension, targetId=target)
+                args = [socket, layout, window, *fitted, view.fps, *view.video_limits]
+                result = self._cmd(sdk, "Runtime.evaluate", doc, awaitPromise=True, returnByValue=True, timeout=6,
+                                   expression=f"offer(...{json.dumps(args)})")
+                offer = result.get("result", {}).get("value")
+                if not offer:
+                    detail = (result.get("exceptionDetails", {}).get("exception", {}).get("description") or "capture failed")
+                    raise sdk.Failed(detail.splitlines()[0])
+                with tab.viewer_lock, self.cond:
+                    if not view.gone and tab.controller is view and view.layout == layout:
+                        view.video = (layout, doc)
+                        doc = ""
+                        view.out.append({"t": "media", "layout": layout, "offer": offer})
+                        self.cond.notify_all()
                 return
-            self._cmd(sdk, "Extensions.triggerAction", id=self.extension, targetId=target)
-            args = [socket, layout, window, *fitted, view.fps, *view.video_limits]
-            result = self._cmd(sdk, "Runtime.evaluate", doc, awaitPromise=True, returnByValue=True, timeout=6,
-                               expression=f"offer(...{json.dumps(args)})")
-            offer = result.get("result", {}).get("value")
-            if not offer:
-                detail = (result.get("exceptionDetails", {}).get("exception", {}).get("description") or "capture failed")
-                raise sdk.Failed(detail.splitlines()[0])
-            with tab.viewer_lock, self.cond:
-                if not view.gone and tab.controller is view and view.layout == layout:
-                    view.video = (layout, doc)
-                    doc = ""
-                    view.out.append({"t": "media", "layout": layout, "offer": offer})
-                    self.cond.notify_all()
-        except (sdk.Failed, KeyError) as e:
-            sdk.log.warning(f"browser: direct video unavailable, keeping pictures ({e})")
-        finally:
-            if doc:
-                self._stop_peer(sdk, doc, socket, layout)
+            except (sdk.Failed, KeyError) as e:
+                if attempt == OFFER_TRIES - 1:
+                    sdk.log.warning(f"browser: direct video unavailable, keeping pictures ({e})")
+                    return
+            finally:
+                if doc:
+                    self._stop_peer(sdk, doc, socket, layout)
+            time.sleep(OFFER_PAUSE)
 
     def _stop_peer(self, sdk, doc, socket, layout):
         self._post(sdk, "Runtime.evaluate", doc, expression=f"stopPeer({json.dumps(socket)}, {json.dumps(layout)})")
