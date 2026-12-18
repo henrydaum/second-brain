@@ -145,6 +145,7 @@ class Tab:
         self.elements = {}             # the last snapshot's elements by ref
         self.middle = MIDDLE           # where the mouse wheel turns: the middle of the view
         self.controller = None         # the View driving this tab, changed under lock between actions
+        self.control_waiters = 0       # browser tool calls waiting for the person to finish
         self.lock = RLock()            # one action at a time
         self.closed = False
         self.size = None               # the CSS pixels it shows (width, height), from a view's pictures or _fit
@@ -162,7 +163,7 @@ class Tab:
         """A viewer's first input and an agent action cannot pass each other."""
         with self.lock:
             if self.controller and self.controller.exclusive:
-                raise sdk.Failed("The person has control. Wait for them to leave the viewer, then look again.",
+                raise sdk.Failed("The person has control. Wait for them to release the tab, then look again.",
                                  "conflict")
             yield
 
@@ -381,11 +382,38 @@ class Browser(Plugin):
         self._went(tab)
         with tab.lock:
             snap = self._snapshot(sdk, tab)
-        with self.cond:
-            snap["notes"] = list(tab.notes)
-            if notes:
-                tab.notes, tab.told = [], False
+            with self.cond:
+                snap["notes"] = list(tab.notes)
+                if notes:
+                    tab.notes, tab.told = [], False
         return snap
+
+    @capability("browser", label="wait for browser control")
+    def wait_for_control(self, sdk, tab) -> bool:
+        """Wait for the person to release this tab. True means look again before acting,
+        including when they finished between tool calls. Never hold the action lock while waiting."""
+        with self.cond:
+            if not (tab.controller and tab.controller.exclusive):
+                return tab.told
+            tab.control_waiters += 1
+            self._control(tab)
+        try:
+            end = time.monotonic() + 240  # leave room in the SDK call for a fresh snapshot
+            while not sdk.threading.cancelled():
+                with self.cond:
+                    if tab.closed:
+                        raise sdk.Failed("The tab was closed while waiting for control.", "not_found")
+                    if not (tab.controller and tab.controller.exclusive):
+                        return True
+                    if time.monotonic() >= end:
+                        raise sdk.Failed("The person still has control after four minutes. Leave the tab to them.",
+                                         "timeout")
+                    self.cond.wait_for(lambda: tab.closed or not tab.controller or not tab.controller.exclusive, 0.5)
+            raise sdk.Failed("Stopped waiting for browser control.", "cancelled")
+        finally:
+            with self.cond:
+                tab.control_waiters -= 1
+                self._control(tab)
 
     @capability("browser", label="click in the browser")
     def click(self, sdk, tab, selector: str) -> None:
@@ -612,7 +640,7 @@ class Browser(Plugin):
         with tab.lock:
             # A sign-in closes itself after the return address has been caught.
             if tab.controller and tab.controller.exclusive and not (tab.context and tab.returned):
-                raise sdk.Failed("The person has control. Ask them to leave the viewer before closing this tab.",
+                raise sdk.Failed("The person has control. Ask them to release the tab before closing it.",
                                  "conflict")
             return self._close_tab(sdk, tab)
 
@@ -853,7 +881,7 @@ class Browser(Plugin):
             {t: "visibility", hidden}       stop filming a background tab and resume on the same socket
             {t: "drawn", n}                 it drew picture n: the next may go
             {t: "take", automatic?}         reserve the viewer. Automatic permits agent actions until input
-            {t: "release"}                 give the tab back
+            {t: "release", automatic?}      give the tab back, optionally keeping this interactive viewer
             {t: "close"}                   close the controlled tab from its own view
             {t: "fit", w, h, video}         the controller alone can change the layout and request video
             {t: "media", layout, ...}       answer, confirm playback or return to pictures for that layout
@@ -897,11 +925,14 @@ class Browser(Plugin):
                 self.cond.notify_all()
 
     def _control(self, tab):
-        """Tell all views of this tab when control changes. Called with tab.lock held."""
+        """Tell all views of this tab when control or the waiting tool changes."""
         with self.cond:
             for other in self.views.values():
                 if other.tab is tab:
-                    other.out.append({"t": "control", "mine": tab.controller is other, "busy": bool(tab.controller)})
+                    mine = tab.controller is other
+                    other.out.append({"t": "control", "mine": mine, "busy": bool(tab.controller),
+                                      "exclusive": mine and other.exclusive,
+                                      "waiting": mine and other.exclusive and bool(tab.control_waiters)})
             self.cond.notify_all()
 
     def _drive(self, sdk, tab, view, kind, said):
@@ -931,6 +962,9 @@ class Browser(Plugin):
                     reply["error"] = "Another view has control." if tab.controller else "This view is read-only."
                 elif kind == "close":
                     self._close_tab(sdk, tab)
+                elif kind == "release" and said.get("automatic"):
+                    view.exclusive = False
+                    self._control(tab)
                 elif kind == "release":
                     self._end_video(sdk, view)
                     tab.controller = None
@@ -1171,8 +1205,9 @@ class Browser(Plugin):
                     raise sdk.Failed("Use a web address", "invalid_argument")
                 self._cmd(sdk, "Page.navigate", tab.session, timeout=3, url=url)
                 acted = True
-        if acted:
+        if acted and not view.exclusive:
             view.exclusive = True
+            self._control(tab)
         if acted and not tab.told:
             tab.told = True
             self._note(tab, "The person used this tab with their own hands since you last looked: look again "

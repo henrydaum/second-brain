@@ -2,6 +2,8 @@
 // person acts. Never replay a click or a password after a reconnect.
 const keyboard = document.getElementById("keyboard");
 const notice = document.getElementById("notice");
+const release = document.getElementById("release");
+const handoff = document.getElementById("handoff");
 const screen = document.getElementById("screen");
 const live = document.getElementById("live");
 const pen = live.getContext("2d");
@@ -38,6 +40,9 @@ let onScreen = null;                     // the head of the picture drawn: {n, w
 let tries = 0;                           // connections made again in a row: the pause before the next grows
 let down = false;
 let inControl = false;
+let agentWaiting = false;
+let handoffTimer = 0;
+const forwardedKeys = new Set();
 let lastInput = "";
 let busy = false;
 let changing = false;
@@ -152,7 +157,39 @@ function claim() {
 
 keyboard.onclick = () => keys.focus({ preventScroll: true });
 
+release.onclick = () => {
+  if (!sock?.open || release.disabled || release.hidden) return;
+  // Finish pending motion before giving the tab back. Inertial scrolling must
+  // not claim it again after the release.
+  cancelAnimationFrame(glide);
+  glide = 0;
+  cancelAnimationFrame(flushing);
+  flush();
+  forwardedKeys.clear();
+  release.disabled = true;
+  request("release", { automatic: true });
+};
+
+function showControl(exclusive, waiting) {
+  const acquired = exclusive && release.hidden;
+  release.hidden = !exclusive;
+  release.disabled = !exclusive;
+  agentWaiting = waiting;
+  clearTimeout(handoffTimer);
+  if (waiting) {
+    handoff.textContent = "Agent waiting for control. Choose Release control to let it continue.";
+    handoff.hidden = false;
+  } else if (acquired) {
+    handoff.textContent = "You have control. The agent can see this tab but can’t act until you release it.";
+    handoff.hidden = false;
+  } else {
+    handoff.hidden = true;
+  }
+  if (!handoff.hidden) handoffTimer = setTimeout(() => { handoff.hidden = true; }, 5000);
+}
+
 function ownership(m) {
+  showControl(m.exclusive, m.waiting);
   busy = m.busy;
   if (!busy && !inControl) claim();
   if (inControl !== m.mine) {
@@ -302,6 +339,8 @@ function closeView() {
   }
   if ([...waiting.values()].some((job) => job.t === "input")) warn("Input unconfirmed. Check the page before trying again.");
   waiting.clear();
+  forwardedKeys.clear();
+  showControl(false, false);
   inControl = changing = busy = canBack = canForward = editable = pressed = false;
   touch = asked = null;
   selection = lastFit = "";
@@ -441,6 +480,7 @@ function sayNow() {
   else if (busy && !inControl) say("Read-only", "Another viewer is using this tab.", true);
   else if (!active()) say("Connecting", "Waiting for the current picture before accepting input.");
   else if (delayed) say("Sending", "Waiting for Chrome to confirm input.", true);
+  else if (agentWaiting) say("Agent waiting", "Release control to let the agent continue.", true);
   else if (fine && document.hasFocus() && document.activeElement !== keys && document.activeElement !== at)
     say("Click to type", "Click the page to restore keyboard focus.", true);
   else say("Live", (video ? "Direct video." : "JPEG stream.") + (loading ? " Site loading." : ""));
@@ -958,11 +998,15 @@ keys.addEventListener("keydown", (e) => {
     return send({ t: "go", to: 0 });
   }
   if (!(primary && !e.altKey && (letter === "c" || letter === "x"))) e.preventDefault();   // copy and cut fire here
+  if (active()) forwardedKeys.add(e.code);
   send(keyOf(e, false, primary));
 });
 
 keys.addEventListener("keyup", (e) => {
   if (e.isComposing || e.keyCode === 229) return;
+  // Enter on Release control moves focus here before keyup. Sending that
+  // unpaired event would immediately take control back.
+  if (!forwardedKeys.delete(e.code)) return;
   e.preventDefault();
   send(keyOf(e, true, mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey));
 });
