@@ -150,6 +150,7 @@ class Tab:
         self.closed = False
         self.size = None               # the CSS pixels it shows (width, height), from a view's pictures or _fit
         self.fitted = None             # (width, height) last set by the controller (_fit)
+        self.capturing = False         # Chrome can publish a partially white frame during a clipped screenshot
         self.told = False              # the agent was told the person used it, and has not looked since
         self.context = ""              # a private tab's own browser context (sign_in), thrown away when it closes
         self.titled = ""               # the address its title was read at (tabs_open)
@@ -162,7 +163,7 @@ class Tab:
         """A handoff happens between actions. A caller can try again once the person hands back."""
         with self.lock:
             if self.controller:
-                raise sdk.Failed("The person has control of this tab. Wait for them to hand it back, then look again.",
+                raise sdk.Failed("The person has control. Wait for them to close the viewer or choose Watch only, then look again.",
                                  "conflict")
             yield
 
@@ -198,6 +199,7 @@ class View:
         self.out = []                  # replies to input and handoff requests
         self.layout = 0                # last fit request applied to this view
         self.refresh = False           # a fresh picture after a resize or handoff
+        self.covered = False           # Chrome selected a different tab in this window
         self.look = None               # [x, y, fields]: the state to read for it at watch's next turn (live.STATE)
         self.gone = False              # its socket closed
 
@@ -591,7 +593,13 @@ class Browser(Plugin):
             sharp = _number((got.get("result") or {}).get("value"), 1) or 1
             clip = {"x": seen.get("pageX", 0), "y": seen.get("pageY", 0), "width": seen.get("clientWidth") or MIDDLE[0] * 2,
                     "height": seen.get("clientHeight") or MIDDLE[1] * 2, "scale": 1 / sharp}
-            shot = self._cmd(sdk, "Page.captureScreenshot", tab.session, format="png", clip=clip)["data"]
+            # Chrome briefly resizes the surface to the clip, even for a screenshot
+            # of the viewport. Never show these intermediate frames to a viewer.
+            tab.capturing = True
+            try:
+                shot = self._cmd(sdk, "Page.captureScreenshot", tab.session, format="png", clip=clip)["data"]
+            finally:
+                tab.capturing = False
         path = str(path or "") or sdk.fs.temp(suffix=".png")
         sdk.fs.write_bytes(path, base64.b64decode(shot))
         return path
@@ -602,7 +610,7 @@ class Browser(Plugin):
         with tab.lock:
             # A sign-in closes itself after the return address has been caught.
             if tab.controller and not (tab.context and tab.returned):
-                raise sdk.Failed("The person has control of this tab. Ask them to hand it back before closing it.",
+                raise sdk.Failed("The person has control. Ask them to close the viewer or choose Watch only before closing this tab.",
                                  "conflict")
             return self._close_tab(sdk, tab)
 
@@ -769,6 +777,7 @@ class Browser(Plugin):
                     out, view.out, look, view.look = view.out, [], view.look, None
                     layout, resume = view.layout, view.resume
                     refresh, view.refresh = view.refresh, False
+                    covered, view.covered = view.covered, False
                     frame = view.frame if self._due(view) else None
                     if frame is not None:
                         view.frame = None
@@ -776,6 +785,11 @@ class Browser(Plugin):
                 if tab.closed:
                     yield {"t": "closed"}
                     return
+                if covered and want:
+                    self._cmd(sdk, "Page.bringToFront", view.session)
+                    with tab.lock:
+                        if tab.fitted:
+                            self._fit(sdk, tab, *tab.fitted)
                 if want != view.filming and want is not None:
                     self._film(sdk, view, want)
                 if url != shown:
@@ -893,7 +907,7 @@ class Browser(Plugin):
         # An agent might be waiting on an approval. Don't block the socket (including frame receipts) behind it.
         reply = {"t": "ack", "seq": said.get("seq")}
         if not tab.lock.acquire(blocking=kind != "take"):
-            reply["error"] = "Tab busy. Try taking control again."
+            reply["error"] = "Tab busy. Choose Interact when the current action finishes."
         else:
             try:
                 if view.gone or tab.closed:
@@ -902,7 +916,7 @@ class Browser(Plugin):
                     tab.controller = view
                     self._control(tab)
                 elif tab.controller is not view:
-                    reply["error"] = "Another view has control." if tab.controller else "Take control first."
+                    reply["error"] = "Another view has control." if tab.controller else "This view is read-only."
                 elif kind == "close":
                     self._close_tab(sdk, tab)
                 elif kind == "release":
@@ -975,6 +989,8 @@ class Browser(Plugin):
                     self.extension = self._cmd(sdk, "Extensions.loadUnpacked", path=folder, enableInIncognito=True)["id"]
             window = self._cmd(sdk, "Browser.getWindowForTarget", targetId=tab.target)["windowId"]
             target = self._tab_target(sdk, window)
+            if not target:
+                return
             url = f"chrome-extension://{self.extension}/offscreen.html"
             end = time.monotonic() + 3
             while not view.gone and time.monotonic() < end:
@@ -1040,15 +1056,19 @@ class Browser(Plugin):
                 self.cond.notify_all()
 
     def _tab_target(self, sdk, window) -> str:
-        """The target of the type "tab" in a window: the one the extension's action runs on (a page's own target is
-        refused). Each tab the plugin opens has a window of its own, so the window names it."""
+        """The action requires a tab target, but input uses a page target. Chrome can open
+        Settings in our window. If the mapping is ambiguous stay on the page's own stream."""
+        target = ""
         for info in self._cmd(sdk, "Target.getTargets", filter=[{"type": "tab"}]).get("targetInfos") or []:
             try:
-                if self._cmd(sdk, "Browser.getWindowForTarget", targetId=info["targetId"]).get("windowId") == window:
-                    return info["targetId"]
+                owner = self._cmd(sdk, "Browser.getWindowForTarget", targetId=info["targetId"])["windowId"]
             except sdk.Failed:
-                continue                               # closed meanwhile
-        raise sdk.Failed("the browser shows no tab in that tab's window", "not_found")
+                continue  # offscreen documents have no window; the extension checks the window again
+            if owner == window:
+                if target:
+                    return ""
+                target = info["targetId"]
+        return target
 
     def _due(self, view) -> bool:
         """Whether a view's picture may go now (called holding self.cond)."""
@@ -1059,6 +1079,8 @@ class Browser(Plugin):
         if view.filming:
             self._post(sdk, "Page.stopScreencast", view.session)
         if want:
+            if not view.filming:
+                self._post(sdk, "Page.bringToFront", view.session)
             quality = min(self._quality(), (100, 55, 45, 38)[view.detail])
             self._post(sdk, "Page.startScreencast", view.session, format="jpeg", quality=quality,
                        maxWidth=want[0], maxHeight=want[1])
@@ -1069,6 +1091,8 @@ class Browser(Plugin):
 
     def _still(self, sdk, tab):
         """A fresh picture after a layout change or when the screencast falls silent."""
+        if tab.capturing:
+            return None
         try:
             data = self._cmd(sdk, "Page.captureScreenshot", tab.session, format="jpeg", quality=self._quality(),
                              timeout=5)["data"]
@@ -1092,8 +1116,8 @@ class Browser(Plugin):
         """Fit the layout in CSS pixels. Zero keeps Chrome's own display scale. Overriding it with a phone's
         density left cross-site frames at a different scale, so a click inside one hit its border instead (KI-211)."""
         width, height = (max(200, min(4000, int(_number(n, 800)))) for n in (width, height))
-        if tab.fitted == (width, height):
-            return
+        # Chrome can lose the override when another tab comes to the front. Reapply
+        # even at the same size on a new handoff. The viewer already skips duplicate fits.
         self._cmd(sdk, "Emulation.setDeviceMetricsOverride", tab.session, width=width, height=height,
                   deviceScaleFactor=0, mobile=False)
         tab.fitted = tab.size = (width, height)
@@ -1496,10 +1520,26 @@ class Browser(Plugin):
                 if tab is not None and (info.get("title") or "") != tab.title:
                     tab.title = info.get("title") or ""
                     self.cond.notify_all()
+        elif method == "Page.screencastVisibilityChanged" and p.get("visible") is False:
+            # Chrome itself can put another tab in front of the page while the person watches.
+            with self.cond:
+                view = self.viewing.get(session)
+                if view and view.filming and not view.hidden:
+                    view.covered = view.refresh = True
+                    self.cond.notify_all()
         elif method == "Page.screencastFrame":           # a view's picture: kept until watch sends it, acked then
             meta, old = p.get("metadata") or {}, None
             with self.cond:
                 view = self.viewing.get(session)
+                if view and view.tab.capturing:
+                    view = None
+                # During a switch the compositor can send frames of the underlying
+                # window, even after reporting the correct page layout. Discard and ack
+                # them here so they never replace a usable picture or take keyboard focus.
+                if view and view.tab.fitted and meta.get("deviceWidth") and meta.get("deviceHeight"):
+                    w, h = view.tab.fitted
+                    if abs(meta["deviceWidth"] - w) > 2 or abs(meta["deviceHeight"] - h) > 2:
+                        view = None
                 if view is not None:
                     old, view.frame = view.frame, (p.get("data"), meta, p.get("sessionId"))
                     if not view.tab.fitted and meta.get("deviceWidth") and meta.get("deviceHeight"):

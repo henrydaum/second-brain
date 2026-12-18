@@ -1,5 +1,5 @@
-// A view starts as a spectator. Only the socket which took control can resize or drive the tab.
-// A new socket needs a new handoff. Never replay a click or a password into a possibly different page.
+// Opening the viewer requests exclusive use. Watch only leaves the tab free for the agent.
+// A new socket must acquire it again. Never replay input into a possibly different page.
 const control = document.getElementById("control");
 const keyboard = document.getElementById("keyboard");
 const notice = document.getElementById("notice");
@@ -39,6 +39,7 @@ let onScreen = null;                     // the head of the picture drawn: {n, w
 let tries = 0;                           // connections made again in a row: the pause before the next grows
 let down = false;
 let inControl = false;
+let watchOnly = false;
 let busy = false;
 let changing = false;
 let newTab = "";
@@ -121,7 +122,8 @@ function active() {
 
 function controls() {
   control.disabled = !sock?.open || !onScreen || changing || (busy && !inControl);
-  control.textContent = inControl ? "Hand back" : "Take control";
+  control.textContent = inControl ? "Watch only" : "Interact";
+  control.title = inControl ? "Let the agent use this tab" : "Use this tab yourself";
   control.classList.toggle("mine", inControl);
   usable(active());
   sayNow();
@@ -146,15 +148,16 @@ function request(t, data = {}) {
   return id;
 }
 
-function handoff() {
+function handoff(automatic = false) {
   if (control.disabled) return;
   if (inControl) flush();
-  notice.hidden = true;
+  if (!automatic) notice.hidden = true;
+  watchOnly = inControl;
   changing = true;
   request(inControl ? "release" : "take");
   controls();
 }
-control.onclick = handoff;
+control.onclick = () => handoff();
 keyboard.onclick = () => keys.focus({ preventScroll: true });
 
 function ownership(m) {
@@ -415,7 +418,7 @@ function showReady(now) {
       } else if (fine) keys.focus({ preventScroll: true });
     } else if (!previous || (inControl && (previous.w !== onScreen.w || previous.h !== onScreen.h))) controls();
     if (failedPicture) { failedPicture = false; controls(); }
-    if (!previous && newTab === tab.key && !inControl && !changing) handoff();
+    if (!previous && !watchOnly && !inControl && !changing && !busy) handoff(true);
   }
   if (ready.length) showing = requestAnimationFrame(showReady);
 }
@@ -471,6 +474,7 @@ function took(m) {
 
 // The person picks a tab (t), or none (the latest). Its name goes in the page's address, so a reload keeps it.
 function choose(t) {
+  watchOnly = false;
   chosen = t ? { key: t.key, name: t.name } : { key: "", name: "" };
   if (full) sb.go(t && t.name ? "?tab=" + encodeURIComponent(t.name) : "", { replace: true });
   show();
@@ -658,7 +662,7 @@ const AT_ONCE = new Set(["down", "up", "key", "text", "go", "open"]);
 function send(ev) {
   if (!active()) {
     if (AT_ONCE.has(ev.t) && !ev.up && ev.t !== "up") {
-      warn(inControl ? "Waiting for the picture. Input not sent." : "Take control to use the tab. Input not sent.");
+      warn(inControl ? "Waiting for the picture. Input not sent." : "This view is read-only. Input not sent.");
     }
     return;
   }
@@ -726,7 +730,8 @@ let pressed = false;                     // a button's press was sent, so its re
 live.addEventListener("pointerdown", (e) => {
   e.preventDefault();
   if (!active()) {
-    warn(inControl ? "Waiting for the picture. Click again when live." : "Take control to use this tab.");
+    warn(inControl ? "Waiting for the picture. Click again when live." :
+      busy ? "Another view is using this tab." : "Choose Interact to use this tab.");
     return;
   }
   if (e.pointerType === "touch") return touchDown(e);
