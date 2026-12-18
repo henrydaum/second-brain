@@ -23,11 +23,10 @@ judged (KI-177). Its visits to this computer carry a cookie
 
 The person sees and uses the same tabs on the browser page (pages/index, at /browser?tab=<name>), one driver at a time,
 and the chat shows one in a small card. Each of those is a view (watch, through http's sb.socket): a
-DevTools session of its own on the tab, filming it for that view alone, at that screen's own pixels (as many as
-picture_sharpness lets a CSS pixel have) and as fast as that view draws what it is sent, so a slow phone never slows a
-computer and a closed view takes its filming with it.
-Only the view holding control sets the size or sends input. It takes control between actions, and gives it back
-explicitly or when its socket goes away. The agent can still look, and learns of the person's actions at its next look.
+DevTools session of its own on the tab, filming for that view at its chosen quality and as fast as it can
+draw what it is sent, so a slow phone never slows a computer and a closed view takes its filming with it.
+Only one view sets the size or sends input. An automatic view lets the agent work until the person uses the page.
+The agent can still look, and learns of the person's actions at its next look.
 """
 
 import base64
@@ -71,14 +70,14 @@ FLAGS = ["--headless=new", "--no-first-run", "--no-default-browser-check",
          "--disable-background-timer-throttling",
          "--disable-features=WebUIOmniboxPopup"]  # each tab's window would hold an address bar's popup: 20 MB each
 MIDDLE = (640, 450)                       # of the window above
-# How many device pixels each CSS pixel of a tab is drawn with (the picture_sharpness setting). Keep this scale for
-# the whole window, including frames from other sites (_fit). Only this flag makes the pictures sharper, and
-# the browser never makes them larger than it draws. At 2 a dense screen (Retina, a phone, Windows at 200%) is sent
-# pictures four times as big, and they stutter: measured 2026-12-17, Chrome 159 on Windows, a page scrolling, 1280 by
-# 900 CSS pixels: 66 a second with a fifth of the gaps over 25 ms and 273 KB each, against 100 a second, none over
-# 25 ms and 106 KB at 1. At 1.5 (1920 by 1350): 98 a second, none over 25 ms, 180 KB. 2 also costs 75 MB more for a busy
-# page (2026-12-15).
-SHARP = "--force-device-scale-factor="
+# Keep Chrome at one device pixel per CSS pixel. Doubling the scale quadruples the
+# work even before a viewer downsizes the picture. Quality only changes the stream.
+# Each view keeps its fps cap, JPEG quality and video limits (width, height, bits per second).
+QUALITY = {
+    "Low": (30, 55, 960, 600, 2_500_000),
+    "Medium": (60, 70, 1440, 900, 6_500_000),
+    "High": (60, 85, 1920, 1200, 10_000_000),
+}
 # The low_memory setting's flags. Measured on Windows 11 with Chrome, 2026-12-11 (private memory, 10 s after the
 # load): a blank page 350 MB to 195, a Wikipedia article 490 to 325, BBC News 1,270 MB in 39 processes to 475 in 10.
 # Most comes from one renderer for every site (no site isolation) and no GPU process.
@@ -160,10 +159,10 @@ class Tab:
 
     @contextmanager
     def action(self, sdk):
-        """A handoff happens between actions. A caller can try again once the person hands back."""
+        """A viewer's first input and an agent action cannot pass each other."""
         with self.lock:
-            if self.controller:
-                raise sdk.Failed("The person has control. Wait for them to close the viewer or choose Watch only, then look again.",
+            if self.controller and self.controller.exclusive:
+                raise sdk.Failed("The person has control. Wait for them to leave the viewer, then look again.",
                                  "conflict")
             yield
 
@@ -178,8 +177,11 @@ class View:
     """One window onto a tab (the browser page, the chat's card) on one device, for as long as its socket is open
     (watch): a DevTools session of its own on the tab, filming it for this view alone."""
 
-    def __init__(self, socket, tab, fps, most):
+    def __init__(self, socket, tab, fps, quality):
         self.socket, self.tab = socket, tab
+        self.exclusive = False          # explicit takeover or the person's first deliberate input
+        self.interrupted = False        # never dispatch the rest of a gesture after rejecting its start
+        most, self.jpeg, *self.video_limits = QUALITY[quality]
         self.fps = max(1.0, min(float(most), float(fps or most)))
         self.session = ""              # its own session on the tab's page
         self.want = None               # (maxWidth, maxHeight) in device pixels its pictures should fit: from its hello
@@ -244,25 +246,15 @@ class Browser(Plugin):
         "browser_path": {"type": "string", "format": "file", "default": "",
                          "description": "The Chrome, Edge, Chromium or Brave program to run. Leave empty to use the "
                                         "first one found in the usual places."},
-        "low_memory": {"type": "boolean", "default": False,
-                       "description": "Run the browser in about half the memory, for a computer or container with "
-                                      "little to spare. Sites then share one process, which weakens the wall "
-                                      "between them, and pages that need a graphics card (3D games, some maps) may "
-                                      "not work. Takes effect the next time the browser starts."},
-        "picture_rate": {"type": "integer", "minimum": 1, "maximum": 60, "default": 60,
-                         "description": "The most pictures a second the browser page shows of a tab while it "
-                                        "changes. Fewer use less of the network and of this computer: lower it for "
-                                        "a phone on a slow connection. Takes effect in views opened after."},
-        "picture_quality": {"type": "integer", "minimum": 10, "maximum": 100, "default": 70,
-                            "description": "How faithful each picture of a tab is, as JPEG quality. Lower sends less "
-                                           "over the network and blurs fine text; higher is crisper and larger. "
-                                           "Takes effect in views opened after."},
-        "picture_sharpness": {"type": "number", "minimum": 1, "maximum": 2, "default": 1,
-                              "description": "How sharp the pictures of a tab are on a dense screen (a phone, a Mac, "
-                                             "Windows scaled to 150% or more), from 1 to 2. 1 is the smoothest, with "
-                                             "softer text. 2 is the sharpest, and sends pictures four times as big, "
-                                             "which can stutter. A plain screen looks the same at any. Takes effect "
-                                             "the next time the browser starts."},
+        "stream_quality": {"type": "string", "title": "Stream quality", "enum": ["Low", "Medium", "High"],
+                           "default": "Medium",
+                           "description": "Medium balances smooth motion and detail. Choose Low for a slow connection "
+                                          "or High for sharper text on a fast one. The stream still adapts. "
+                                          "Reopen the viewer to apply a change."},
+        "low_memory": {"type": "boolean", "title": "Low memory mode", "default": False,
+                       "description": "Only for a computer or container short on memory. Disables direct video, "
+                                      "weakens isolation between sites and may break 3D pages. Takes effect "
+                                      "the next time the browser starts."},
     }
 
     def on_load(self, sdk):
@@ -528,6 +520,16 @@ class Browser(Plugin):
             self._cmd(sdk, "Emulation.setTouchEmulationEnabled", tab.session, enabled=mobile, maxTouchPoints=5)
             tab.middle = (width / 2, height / 2) if width else MIDDLE
             tab.fitted = None                    # the browser page fits it to the person's window again
+            if tab.controller:
+                # Follow a size chosen by the agent without stretching the old video
+                # or mapping a click through the old layout.
+                view = tab.controller
+                self._end_video(sdk, view)
+                self._size(sdk, tab)
+                with self.cond:
+                    view.layout = None
+                    view.refresh = True
+                    self.cond.notify_all()
 
     @capability("browser", label="go back in the browser")
     def go_back(self, sdk, tab) -> None:
@@ -609,8 +611,8 @@ class Browser(Plugin):
         """Close a tab, from new_page() or page(name)."""
         with tab.lock:
             # A sign-in closes itself after the return address has been caught.
-            if tab.controller and not (tab.context and tab.returned):
-                raise sdk.Failed("The person has control. Ask them to close the viewer or choose Watch only before closing this tab.",
+            if tab.controller and tab.controller.exclusive and not (tab.context and tab.returned):
+                raise sdk.Failed("The person has control. Ask them to leave the viewer before closing this tab.",
                                  "conflict")
             return self._close_tab(sdk, tab)
 
@@ -741,7 +743,7 @@ class Browser(Plugin):
             {t: "closed"}                   the tab closed (then it ends)
         watch_said takes what the view says."""
         tab = self._open_tab(sdk, key)
-        view = View(str(socket), tab, fps, self.settings["picture_rate"])
+        view = View(str(socket), tab, fps, self.settings["stream_quality"])
 
         def stop():
             view.gone = True
@@ -810,7 +812,7 @@ class Browser(Plugin):
                 if view.filming and view.n - view.drawn < AHEAD and (refresh or silent):
                     if frame and frame[2] is not None:
                         self._post(sdk, "Page.screencastFrameAck", view.session, sessionId=frame[2])
-                    frame = self._still(sdk, tab)
+                    frame = self._still(sdk, tab, view.jpeg)
                     painted = time.monotonic()
                 if frame is not None:
                     data, meta, fid = frame
@@ -850,7 +852,8 @@ class Browser(Plugin):
                                             fit that many of the screen's own pixels (sent again when either changes)
             {t: "visibility", hidden}       stop filming a background tab and resume on the same socket
             {t: "drawn", n}                 it drew picture n: the next may go
-            {t: "take"} or {t: "release"}   take exclusive control between agent actions, or give it back
+            {t: "take", automatic?}         reserve the viewer. Automatic permits agent actions until input
+            {t: "release"}                 give the tab back
             {t: "close"}                   close the controlled tab from its own view
             {t: "fit", w, h, video}         the controller alone can change the layout and request video
             {t: "media", layout, ...}       answer, confirm playback or return to pictures for that layout
@@ -885,9 +888,7 @@ class Browser(Plugin):
                 view.received(int(_number(said.get("n"), 0)))
                 self.cond.notify_all()
         elif kind == "media":
-            with tab.lock:
-                if tab.controller is view and view.video and said.get("layout") == view.layout:
-                    self._media(sdk, view, said)
+            self._media(sdk, view, said)
         elif kind in ("take", "release", "fit", "input", "close"):
             self._drive(sdk, tab, view, kind, said)
         elif kind == "look":
@@ -906,13 +907,24 @@ class Browser(Plugin):
     def _drive(self, sdk, tab, view, kind, said):
         # An agent might be waiting on an approval. Don't block the socket (including frame receipts) behind it.
         reply = {"t": "ack", "seq": said.get("seq")}
-        if not tab.lock.acquire(blocking=kind != "take"):
-            reply["error"] = "Tab busy. Choose Interact when the current action finishes."
+        first_input = kind == "input" and not view.exclusive
+        if kind == "input" and view.interrupted:
+            return
+        # Allow a brief read (e.g. a screenshot) to finish, but never queue a first
+        # click behind a long action that might open a different page.
+        wait = 0 if kind == "take" else 0.2 if first_input else -1
+        if not tab.lock.acquire(timeout=wait):
+            if first_input:
+                if all(e.get("t") == "move" for e in said.get("events", []) if isinstance(e, dict)):
+                    return
+                view.interrupted = True
+            reply["error"] = "Tab busy. Input not sent. Try again when live."
         else:
             try:
                 if view.gone or tab.closed:
                     return
                 if kind == "take" and tab.controller is None:
+                    view.exclusive = not said.get("automatic")
                     tab.controller = view
                     self._control(tab)
                 elif tab.controller is not view:
@@ -930,7 +942,7 @@ class Browser(Plugin):
                         view.want = view.bounds()
                         view.layout = said.get("seq")
                         view.refresh = True
-                    if said.get("video") and not self.settings.get("low_memory"):
+                    if said.get("video") and not self.low_memory:
                         try:
                             sdk.threading.start("_offer", {"socket": view.socket, "layout": view.layout})
                         except sdk.Failed as error:
@@ -1002,10 +1014,11 @@ class Browser(Plugin):
                     doc = self._cmd(sdk, "Target.attachToTarget", targetId=found["targetId"], flatten=True)["sessionId"]
                     break
                 time.sleep(0.05)
-            if not doc or view.gone or view.layout != layout or tab.controller is not view:
+            fitted = tab.fitted
+            if not doc or not fitted or view.gone or view.layout != layout or tab.controller is not view:
                 return
             self._cmd(sdk, "Extensions.triggerAction", id=self.extension, targetId=target)
-            args = [socket, layout, window, *tab.fitted, view.fps]
+            args = [socket, layout, window, *fitted, view.fps, *view.video_limits]
             result = self._cmd(sdk, "Runtime.evaluate", doc, awaitPromise=True, returnByValue=True, timeout=6,
                                expression=f"offer(...{json.dumps(args)})")
             offer = result.get("result", {}).get("value")
@@ -1043,17 +1056,22 @@ class Browser(Plugin):
             pass  # Chrome disconnected
 
     def _media(self, sdk, view, said):
-        layout, doc = view.video
+        # Media and input share the receiver. Waiting on the agent's action lock
+        # here would queue a click behind it while the viewer switched to video.
+        with self.cond:
+            if view.tab.controller is not view or not view.video or said.get("layout") != view.layout:
+                return
+            layout, doc = view.video
+            if said.get("playing"):
+                view.direct = True
+                view.want = ()
+                self.cond.notify_all()
+                return
         if said.get("stop"):
             self._end_video(sdk, view)
         elif said.get("answer"):
             args = [view.socket, layout, said["answer"]]
             self._post(sdk, "Runtime.evaluate", doc, expression=f"answer(...{json.dumps(args)})")
-        elif said.get("playing"):
-            with self.cond:
-                view.direct = True
-                view.want = ()
-                self.cond.notify_all()
 
     def _tab_target(self, sdk, window) -> str:
         """The action requires a tab target, but input uses a page target. Chrome can open
@@ -1081,20 +1099,17 @@ class Browser(Plugin):
         if want:
             if not view.filming:
                 self._post(sdk, "Page.bringToFront", view.session)
-            quality = min(self._quality(), (100, 55, 45, 38)[view.detail])
+            quality = min(view.jpeg, (100, 55, 45, 38)[view.detail])
             self._post(sdk, "Page.startScreencast", view.session, format="jpeg", quality=quality,
                        maxWidth=want[0], maxHeight=want[1])
         view.filming = want
 
-    def _quality(self) -> int:
-        return int(self.settings["picture_quality"])
-
-    def _still(self, sdk, tab):
+    def _still(self, sdk, tab, quality):
         """A fresh picture after a layout change or when the screencast falls silent."""
         if tab.capturing:
             return None
         try:
-            data = self._cmd(sdk, "Page.captureScreenshot", tab.session, format="jpeg", quality=self._quality(),
+            data = self._cmd(sdk, "Page.captureScreenshot", tab.session, format="jpeg", quality=quality,
                              timeout=5)["data"]
         except sdk.Failed:
             return None
@@ -1156,6 +1171,8 @@ class Browser(Plugin):
                     raise sdk.Failed("Use a web address", "invalid_argument")
                 self._cmd(sdk, "Page.navigate", tab.session, timeout=3, url=url)
                 acted = True
+        if acted:
+            view.exclusive = True
         if acted and not tab.told:
             tab.told = True
             self._note(tab, "The person used this tab with their own hands since you last looked: look again "
@@ -1277,9 +1294,8 @@ class Browser(Plugin):
             # The same port every time, so the person's "always" for 127.0.0.1:<port> lasts. If something
             # else has it, the browser listens on [::1] instead, and says so: its own word is what is used.
             port = 40000 + int(hashlib.sha256(profile.encode()).hexdigest()[:8], 16) % 9000
-            low = bool(self.settings.get("low_memory"))
-            sharp = 1 if low else max(1.0, min(2.0, float(self.settings.get("picture_sharpness") or 1)))
-            flags = FLAGS + (LOW_MEMORY if low else []) + [f"{SHARP}{sharp:g}"]
+            self.low_memory = bool(self.settings["low_memory"])
+            flags = FLAGS + (LOW_MEMORY if self.low_memory else []) + ["--force-device-scale-factor=1"]
             started = sdk.proc.start([program, *flags, f"--remote-debugging-port={port}", f"--user-data-dir={profile}",
                                       "about:blank"], label="the headless browser")
             self.proc = started["id"]

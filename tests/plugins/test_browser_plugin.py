@@ -208,8 +208,14 @@ def test_only_the_person_uses_a_tab_unjudged_and_a_sign_in_tab_is_private(tmp_pa
             from_page(agents_browser, "watch_said", key=key, socket="a view", message=typed)
 
         say("a view", {"t": "release"})
+        # Just watching must leave the agent free to work. The first deliberate
+        # input protects the person's work until the viewer closes.
+        say("a view", {"t": "take", "automatic": True})
+        say("a view", {"t": "input", "events": [{"t": "move", "x": 0.5, "y": 0.5}]})
         call(user, "evaluate", tab, "() => document.body.focus()")
-        say("a view", {"t": "take"})
+        say("a view", typed)
+        with pytest.raises(Exception, match="control"):
+            call(user, "reload", tab)
         life.dispatcher.dispatch(page, "stream.close", [stream], {})
         call(user, "reload", tab)
 

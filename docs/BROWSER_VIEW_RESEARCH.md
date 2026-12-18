@@ -62,7 +62,7 @@ The Mac had 8 GB of RAM. Swap allocation stayed near 413 MB, with no new swap-ou
 
 On Windows, opening Chrome Settings beside a synthetic form reproduced the switch to Settings in video and back to the form in JPEG. On the Mac, Chrome hid the form and sent frames for a 1280 by 813 window while the page still reported a 2558 by 1420 viewport. The viewer refused input indefinitely. The new code restores visibility, reapplies the viewport and discards frames for the wrong size. If more than one Chrome tab shares a window, the viewer uses JPEG for that handoff.
 
-To repeat the check, use a disposable profile. Put a form with a distinct background in a new window and open Settings in the same window. Check both the address and the actual pixels through a few cycles of Watch only and Interact. Verify each click at the form itself. Repeat with Settings opening while already watching, with agent scrolls and screenshots, and from a chat card. A second viewer must stay read-only until the first releases the tab.
+To repeat the check, use a disposable profile. Put a form with a distinct background in a new window and open Settings in the same window. Check both the address and the actual pixels while opening, closing and reopening the viewer. Verify each click at the form itself. Repeat with Settings opening while already watching, with agent scrolls and screenshots, and from a chat card. A second viewer must stay read-only until the first releases the tab.
 
 With the fix, three cycles on the Mac kept the same form, keyboard focus and layout. Nine points on each of 649 viewer frames and 25 chat preview images had the expected background in separate runs with scrolling and screenshots. A separate double-density test reproduced partial white frames during agent screenshots. Two Tailscale runs with Settings open and a mostly solid background each delivered 100 visible changes for 100 clicks and the exact string typed into a late cross-site iframe. The 95th percentiles were 85 and 98 ms. The simple scene compresses much more easily than the earlier textured test.
 
@@ -70,6 +70,20 @@ For the white-frame test, jump 1550 CSS pixels at a time through a long page wit
 
 One earlier run scrolled the marker and field out of position on reload. The page counted 100 clicks, but a key receipt took 895 ms and a title read timed out in Chrome. The cause of the timeout is unknown. The two repeat runs disabled scroll restoration in the test fixture so the marker and field stayed in view.
 
+### Stream quality
+
+Choose **Stream quality** under Browser in Settings. Reopen the viewer or use Reconnect for the new limits. The chat preview remains capped at two frames per second. JPEG adapts to slow receipts, and WebRTC can send less depending on available bandwidth and the page.
+
+| Preset | Maximum fps | JPEG quality | Video bounds | Video bitrate cap |
+| --- | ---: | ---: | --- | ---: |
+| Low | 30 | 55 | 960 by 600 | 2.5 Mbps |
+| Medium (default) | 60 | 70 | 1440 by 900 | 6.5 Mbps |
+| High | 60 | 85 | 1920 by 1200 | 10 Mbps |
+
+Medium keeps the previous defaults. Custom `picture_rate`, `picture_quality` and `picture_sharpness` values are no longer read. Chrome renders at scale 1 in every preset to avoid the extra work of rendering four times as many pixels at scale 2. High increases the detail sent to the viewer without changing the page layout or input coordinates. Low memory mode is separate. It changes how Chrome runs on the host and disables direct video on the next browser start.
+
 ### Trying it
 
-Start a fresh Second Brain browser process with the updated plugins and reload the web shell. Save any unfinished work before restarting. Opening the browser page or popup requests exclusive use between actions. Choose **Watch only** to let the agent work, then **Interact** to resume. A second viewer stays read-only until the first releases the tab and the second explicitly asks for it. **Video** means the page is drawing the tab's WebRTC track. **Live** means it is using the JPEG path. Watching, the chat card and low-memory mode use JPEG. Closing the viewer or choosing Watch only releases the capture. If Chrome adds another tab to the same window, new captures use the page-specific JPEG stream so another tab cannot supply the picture. The browser plugin starts Chrome with `--enable-unsafe-extension-debugging` to load the bundled capture extension through DevTools. Keep the debugging endpoint private. Only video travels through the peer connection. The authenticated socket carries the offer and answer, input and control changes.
+Start a fresh Second Brain browser process with the updated plugins and reload the web shell. Save any unfinished work before restarting. Open the browser page or popup to watch. The agent can keep working until you click, scroll, type or navigate. Moving the pointer alone does not reserve the tab. After input, close the popup or leave that Second Brain tab to let the agent work again. A second viewer is read-only until the first leaves. If a long action blocks your first input, the viewer warns you and reconnects without replaying it.
+
+**Connecting** covers setup, resizing and recovery. **Live** means the viewer is ready. Hover over the status for the stream type and the last input round trip. JPEG and direct WebRTC video can both be live. The chat preview and low-memory mode use JPEG. Closing the viewer releases capture. If Chrome adds another tab to the same window, new captures use the page-specific JPEG stream so another tab cannot supply the picture. The browser plugin starts Chrome with `--enable-unsafe-extension-debugging` to load the bundled capture extension through DevTools. Keep the debugging endpoint private. Only video travels through the peer connection. The authenticated socket carries the offer and answer, input and control changes.

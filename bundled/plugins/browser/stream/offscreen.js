@@ -15,7 +15,7 @@ function stopPeer(socket, layout) {
   peer.track.stop();
 }
 
-async function offer(socket, layout, windowId, width, height, fps) {
+async function offer(socket, layout, windowId, width, height, fps, maxWidth, maxHeight, bitrate) {
   for (let i = 0; i < 80 && !streams.has(windowId); i++) await new Promise((r) => setTimeout(r, 25));
   const token = streams.get(windowId);
   streams.delete(windowId);
@@ -40,8 +40,8 @@ async function offer(socket, layout, windowId, width, height, fps) {
   const sender = pc.addTrack(track);
   const params = sender.getParameters();
   params.degradationPreference = "maintain-resolution";
-  params.encodings[0].maxBitrate = 6500000;
-  params.encodings[0].scaleResolutionDownBy = Math.max(1, width / 1440, height / 900);
+  params.encodings[0].maxBitrate = bitrate;
+  params.encodings[0].scaleResolutionDownBy = Math.max(1, width / maxWidth, height / maxHeight);
   await sender.setParameters(params);
   await pc.setLocalDescription(await pc.createOffer());
   if (pc.iceGatheringState !== "complete") await new Promise((resolve) => {

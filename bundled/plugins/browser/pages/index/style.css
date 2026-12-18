@@ -111,7 +111,7 @@ body { display: flex; flex-direction: column; background: var(--sb-surface); }
   white-space: nowrap;
 }
 .status.problem { color: var(--sb-fg); }
-#control, #notice {
+#notice {
   flex: none;
   border: 0;
   padding: 0.4rem 0.7rem;
@@ -120,8 +120,6 @@ body { display: flex; flex-direction: column; background: var(--sb-surface); }
   color: var(--sb-surface);
   cursor: pointer;
 }
-#control:disabled { opacity: 0.55; cursor: default; }
-#control.mine { box-shadow: inset 0 -3px var(--sb-accent); }
 #notice { position: fixed; z-index: 2; bottom: 1rem; align-self: center; max-width: 95%; }
 #notice[hidden] { display: none; }
 #notice::after { content: "  \00d7"; }
@@ -131,7 +129,6 @@ body { display: flex; flex-direction: column; background: var(--sb-surface); }
   .bar { flex-wrap: wrap; }
   .at { flex-basis: calc(100% - 12rem); }
   #anew { order: -1; }
-  #control { margin-left: auto; }
   .status { max-width: 24vw; padding: 0 0.25rem; }
   #zoom { padding: 0; }
 }

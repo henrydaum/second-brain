@@ -1,6 +1,5 @@
-// Opening the viewer requests exclusive use. Watch only leaves the tab free for the agent.
-// A new socket must acquire it again. Never replay input into a possibly different page.
-const control = document.getElementById("control");
+// The first viewer can interact. Watching leaves the agent free to work until the
+// person acts. Never replay a click or a password after a reconnect.
 const keyboard = document.getElementById("keyboard");
 const notice = document.getElementById("notice");
 const screen = document.getElementById("screen");
@@ -39,7 +38,7 @@ let onScreen = null;                     // the head of the picture drawn: {n, w
 let tries = 0;                           // connections made again in a row: the pause before the next grows
 let down = false;
 let inControl = false;
-let watchOnly = false;
+let lastInput = "";
 let busy = false;
 let changing = false;
 let newTab = "";
@@ -121,10 +120,6 @@ function active() {
 }
 
 function controls() {
-  control.disabled = !sock?.open || !onScreen || changing || (busy && !inControl);
-  control.textContent = inControl ? "Watch only" : "Interact";
-  control.title = inControl ? "Let the agent use this tab" : "Use this tab yourself";
-  control.classList.toggle("mine", inControl);
   usable(active());
   sayNow();
 }
@@ -148,20 +143,18 @@ function request(t, data = {}) {
   return id;
 }
 
-function handoff(automatic = false) {
-  if (control.disabled) return;
-  if (inControl) flush();
-  if (!automatic) notice.hidden = true;
-  watchOnly = inControl;
+function claim() {
+  if (!sock?.open || !onScreen || inControl || changing || busy || document.hidden) return;
   changing = true;
-  request(inControl ? "release" : "take");
+  request("take", { automatic: true });
   controls();
 }
-control.onclick = () => handoff();
+
 keyboard.onclick = () => keys.focus({ preventScroll: true });
 
 function ownership(m) {
   busy = m.busy;
+  if (!busy && !inControl) claim();
   if (inControl !== m.mine) {
     inControl = m.mine;
     changing = false;
@@ -183,19 +176,20 @@ function receipt(m) {
   const job = waiting.get(m.seq);
   waiting.delete(m.seq);
   if (job?.t === "input") {
-    status.title = "Last input round trip to Chrome: " + Math.round(performance.now() - job.time) + " ms";
-    if (delayed && ![...waiting.values()].some((item) => item.t === "input")) {
-      delayed = false;
-      sayNow();
-    }
+    lastInput = "Last input round trip to Chrome took " + Math.round(performance.now() - job.time) + " ms.";
+    if (delayed && ![...waiting.values()].some((item) => item.t === "input")) delayed = false;
+    sayNow();
   }
   if (!m.error) return;
-  warn(m.error);
-  if (job?.t === "take" || job?.t === "release") {
+  if (job?.t === "take") {
     changing = false;
-    newTab = "";
-  } else return retry(run);
-  controls();
+    const current = sock;
+    setTimeout(() => { if (sock === current) claim(); }, 350);
+    controls();
+    return;
+  }
+  retry(run);
+  warn(m.error);
 }
 
 // Reconnect, on the bar: the view made afresh at once, whatever it is stuck in (a picture that stopped, a tab strip
@@ -205,7 +199,7 @@ function reconnect() {
   hide();
   down = false;
   tries = 0;
-  say("Reconnecting", true);
+  say("Connecting");
   show();
   watchTabs();
 }
@@ -263,7 +257,7 @@ function connect(mine) {
 }
 
 // The socket went (the connection dropped, Second Brain restarted, the plugin reloaded) or fell silent: the last
-// picture stays, the bar says Reconnecting, and the view is made again after a pause.
+// picture stays, the bar says Connecting, and the view is made again after a pause.
 function retry(mine) {
   closeView();
   if (mine !== run) return;
@@ -280,6 +274,7 @@ document.addEventListener("visibilitychange", () => {
     painted = performance.now();
     resuming = true;
     resume++;
+    claim();
     controls();
   }
   sock.send({ t: "visibility", hidden: document.hidden, resume });
@@ -311,7 +306,7 @@ function closeView() {
   touch = asked = null;
   selection = lastFit = "";
   video = resuming = delayed = false;
-  status.title = "";
+  lastInput = "";
   resume = 0;
   failedPicture = false;
   failures = resizing = 0;
@@ -408,7 +403,7 @@ function showReady(now) {
       controls();
       if (fine && active() && document.activeElement !== at) keys.focus({ preventScroll: true });
     }
-    if (resizing && shown.h.layout === layoutSeq && !stale()) {
+    if (resizing && (shown.h.layout === layoutSeq || shown.h.layout === null) && !stale()) {
       resizing = 0;
       controls();
       lookForFields();
@@ -418,13 +413,12 @@ function showReady(now) {
       } else if (fine) keys.focus({ preventScroll: true });
     } else if (!previous || (inControl && (previous.w !== onScreen.w || previous.h !== onScreen.h))) controls();
     if (failedPicture) { failedPicture = false; controls(); }
-    if (!previous && !watchOnly && !inControl && !changing && !busy) handoff(true);
+    if (!previous) claim();
   }
   if (ready.length) showing = requestAnimationFrame(showReady);
 }
 
-// While the tab loads, the reload icon turns and the bar says "Loading". A site that never stops (requests kept
-// open) is shown loading for LOAD_SHOWN at most.
+// The connection can stay live while a site loads or Chrome changes transports.
 const LOAD_SHOWN = 10000;
 let loading = false;
 let loadTimer = 0;
@@ -435,20 +429,21 @@ function loads(on) {
   sayNow();
 }
 
-// How the picture is, in the bar: a passing word (ms), or how it is now.
-function say(text, problem = false) {
-  status.textContent = text;
+function say(text, detail = "", problem = false) {
+  if (status.textContent !== text) status.textContent = text;
+  status.title = [detail, lastInput].filter(Boolean).join(" ");
   status.classList.toggle("problem", problem);
 }
 function sayNow() {
-  if (down) say("Reconnecting", true);
-  else if (failedPicture) say("Picture failed", true);
+  if (down) say("Connecting", "Reconnecting to the same tab.");
+  else if (failedPicture) say("Picture failed", "Trying to recover the picture.", true);
   else if (!onScreen) say(tab ? "Connecting" : "");
-  else if (changing || (inControl && !active())) say("Waiting");
-  else if (!inControl) say(busy ? "In use" : "Watching");
-  else if (delayed) say("Sending", true);
-  else if (fine && (!document.hasFocus() || document.activeElement !== keys) && document.activeElement !== at) say("Click tab", true);
-  else say(loading ? "Loading" : video ? "Video" : "Live");
+  else if (busy && !inControl) say("Read-only", "Another viewer is using this tab.", true);
+  else if (!active()) say("Connecting", "Waiting for the current picture before accepting input.");
+  else if (delayed) say("Sending", "Waiting for Chrome to confirm input.", true);
+  else if (fine && document.hasFocus() && document.activeElement !== keys && document.activeElement !== at)
+    say("Click to type", "Click the page to restore keyboard focus.", true);
+  else say("Live", (video ? "Direct video." : "JPEG stream.") + (loading ? " Site loading." : ""));
 }
 
 window.addEventListener("blur", sayNow);
@@ -474,7 +469,6 @@ function took(m) {
 
 // The person picks a tab (t), or none (the latest). Its name goes in the page's address, so a reload keeps it.
 function choose(t) {
-  watchOnly = false;
   chosen = t ? { key: t.key, name: t.name } : { key: "", name: "" };
   if (full) sb.go(t && t.name ? "?tab=" + encodeURIComponent(t.name) : "", { replace: true });
   show();
@@ -644,6 +638,7 @@ function fitNow() {
 // Whether the picture shown is of another size than this page gives the tab: another screen's, or one from before
 // the window changed. (A press on it is not sent on by the plugin, which says so.)
 function stale() {
+  if (onScreen?.layout === null) return false;  // the agent sized the page, drawn to fit
   return !onScreen || Math.abs(onScreen.w - wanted[0]) > 2 || Math.abs(onScreen.h - wanted[1]) > 2;
 }
 
@@ -731,7 +726,7 @@ live.addEventListener("pointerdown", (e) => {
   e.preventDefault();
   if (!active()) {
     warn(inControl ? "Waiting for the picture. Click again when live." :
-      busy ? "Another view is using this tab." : "Choose Interact to use this tab.");
+      busy ? "Another view is using this tab." : "Connecting. Click again when live.");
     return;
   }
   if (e.pointerType === "touch") return touchDown(e);
