@@ -572,6 +572,7 @@ export function Messages({ conv, tasks = [], onTask, scroller }) {
         }
         case "report": return html`<${Report} key=${item.id} item=${item} onTask=${onTask} link=${link} />`;
         case "task_end": return html`<div key=${item.id} class="line"><span class="glyph">x</span> the agent stopped task ${item.which}${item.reason ? `: ${item.reason}` : ""}</div>`;
+        case "released": return html`<div key=${item.id} class="line">-- Resumed: you ${item.closed ? "closed" : "let go of"} the browser tab "${item.tab}"</div>`;
         case "compacted": return html`<div key=${item.id} class="line compacted" title="What came before was summarized for the model. You still see all of it.">~~~ summarized for the model ~~~</div>`;
         default: return null;
       }
