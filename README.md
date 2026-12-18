@@ -1,4 +1,4 @@
-<div align="center">
+<img width="1280" height="640" alt="GitHubBanner" src="https://github.com/user-attachments/assets/28151dfe-7203-47b5-a0ae-c7d72c26bcf5" />
 
 ---
 
@@ -8,14 +8,11 @@ Most AI agents are one big program. Second Brain is built like an operating syst
 
 ## See it work
 
-<!-- Paste the uploaded link to second-brain-demo-plugin.mp4 on the line below, on its own line, and GitHub will embed it. -->
+https://github.com/user-attachments/assets/c8e59f61-70ae-4095-9a65-fcbb20de1c72
 
 ## What it does
 
 **A browser you share with your agent.** The agent browses in a real Chrome on your computer, and you can watch the same tabs live from any device, right inside the chat. Step in whenever you like, to sign in or to solve a puzzle, and the agent is told what you did and carries on. Start on your laptop and take over from your phone with a tap.
-
-<!-- Paste the uploaded link to second-brain-demo-browser.mp4 on the line below, on its own line. -->
-
 
 **Autonomous work.** Hand a job to a helper and keep chatting while it works in the background. Ask for a reminder, or a report every morning at 8, and it arrives as a notification on your phone, even with the app closed.
 
