@@ -18,19 +18,20 @@
     <button id="again" class="step" type="button" title="Reload the site (what is typed into it is lost)" aria-label="Reload the site"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg></button>
     <input id="at" class="at" type="text" inputmode="url" enterkeyhint="go" aria-label="Address" placeholder="An address, or words to search for"
       autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
-    <span id="shared" role="status" hidden title="The agent is working on this tab. Be careful when making changes.">
-      <span>Agent active<span> on this tab &middot;</span> Edit&nbsp;carefully</span>
-      <button id="caution" type="button" aria-label="Agent active on this tab. Edit carefully.">
-        <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path fill="#f5b52f" stroke="#925400" stroke-linejoin="round" d="M12 2 23 21H1Z"/><path stroke="#402800" stroke-width="2.2" stroke-linecap="round" d="M12 9v5m0 3v.2"/></svg>
-      </button>
-    </span>
-    <div class="zoom-controls" role="group" aria-label="Zoom">
-      <button id="smaller" class="step" type="button" title="Zoom out" aria-label="Zoom out"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
-      <button id="zoom" class="level" type="button" title="Reset the zoom"></button>
-      <button id="larger" class="step" type="button" title="Zoom in" aria-label="Zoom in"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg></button>
+    <button id="status" class="status" type="button" aria-live="polite" aria-haspopup="menu"></button>
+    <button id="more" class="step" type="button" title="Zoom and connection" aria-label="Zoom and connection"
+      aria-haspopup="menu" aria-expanded="false" aria-controls="panel"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><rect x="3" y="10.5" width="3.5" height="3.5"/><rect x="10.25" y="10.5" width="3.5" height="3.5"/><rect x="17.5" y="10.5" width="3.5" height="3.5"/></svg></button>
+    <div id="panel" class="menu panel" role="menu" aria-label="Zoom and connection" hidden>
+      <div class="panel-zoom" role="group" aria-label="Zoom">
+        <span class="panel-label">Zoom</span>
+        <button id="smaller" class="step" type="button" title="Zoom out" aria-label="Zoom out"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+        <button id="zoom" class="level" type="button" title="Reset the zoom"></button>
+        <button id="larger" class="step" type="button" title="Zoom in" aria-label="Zoom in"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg></button>
+      </div>
+      <button id="anew" type="button" role="menuitem" title="The site is not reloaded: what is typed into it stays">Reconnect the picture</button>
+      <p id="detail" class="panel-detail"></p>
+      <p id="caution" class="panel-detail agent-note" hidden>The agent is working on this tab. Be careful when making changes.</p>
     </div>
-    <span id="status" class="status" role="status"></span>
-    <button id="anew" class="step" type="button" title="Reconnect the picture (the site is not reloaded)" aria-label="Reconnect the picture"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2v6h6"/><path d="M21 12A9 9 0 0 0 6 5.3L3 8"/><path d="M21 22v-6h-6"/><path d="M3 12a9 9 0 0 0 15 6.7l3-2.7"/><circle cx="12" cy="12" r="1"/></svg></button>
   </div>
   <button type="button" id="notice" role="alert" hidden title="Dismiss"></button>
   <div id="screen" class="screen">

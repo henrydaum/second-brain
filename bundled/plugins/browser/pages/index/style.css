@@ -70,7 +70,6 @@ body { display: flex; flex-direction: column; background: var(--sb-surface); }
 }
 .step:hover:not(:disabled), .step:focus-visible { background: var(--sb-bg); }
 .step:disabled { color: var(--sb-muted); opacity: 0.4; cursor: default; }
-.zoom-controls { display: flex; flex: none; align-self: stretch; }
 .level {
   flex: none;
   align-self: stretch;
@@ -100,34 +99,46 @@ body { display: flex; flex-direction: column; background: var(--sb-surface); }
   text-overflow: ellipsis;
 }
 .at:hover { color: var(--sb-fg); }
-/* How the picture is: "Live", or why it is not. A problem in the foreground colour, so it is seen. */
+/* How the picture is: "Live", "Agent active", or why it is not. A problem in the foreground colour, so it is seen;
+   the agent in the caution colour, as is the frame round the picture. Pressed, it opens the panel, which says more.
+   Only the address is to its left, so a word of another width moves no button. */
 .status {
-  /* A status change between press and release must not move the zoom buttons. */
-  box-sizing: border-box;
-  flex: 0 1 calc(14ch + 1rem);
-  text-align: center;
-  min-width: 0;
+  flex: none;
+  align-self: stretch;
+  max-width: 40%;
   overflow: hidden;
   text-overflow: ellipsis;
   padding: 0 0.5rem;
+  border: 0;
+  border-radius: 0;
+  background: none;
   font: var(--sb-text-xs) / 1.5 var(--sb-font-mono);
   color: var(--sb-muted);
   white-space: nowrap;
+  cursor: pointer;
 }
+.status:hover, .status:focus-visible { background: var(--sb-bg); }
+.status:empty { padding: 0; }
 .status.problem { color: var(--sb-fg); }
-#shared {
-  padding: 0 0.5rem;
-  font: 600 var(--sb-text-xs) / 1.5 var(--sb-font);
-  color: var(--sb-fg);
-  background: color-mix(in srgb, orange 20%, var(--sb-surface));
-  border-radius: 0.25rem;
-  white-space: nowrap;
+.status.agent { color: var(--sb-caution); font-weight: 600; }
+/* The panel the bar's last button opens: the zoom, Reconnect, and what the status means. */
+.panel { width: 16rem; max-width: calc(100vw - 1rem); box-sizing: border-box; }
+.panel-zoom { display: flex; align-items: center; padding: 0 0.25rem 0 0.75rem; min-height: 2rem; }
+.panel-label { flex: 1; font: var(--sb-text-sm) / 1.5 var(--sb-font); color: var(--sb-fg); }
+/* The menu's rows are full-width text; the zoom's buttons keep their own shape. */
+.panel .step, .panel .level { display: grid; place-items: center; width: 2rem; min-height: 2rem; padding: 0; }
+.panel .level { width: auto; min-width: 3.25rem; font: var(--sb-text-xs) / 1.5 var(--sb-font-mono); color: var(--sb-muted); }
+.panel .level:hover:not(:disabled), .panel .level:focus-visible { color: var(--sb-fg); }
+.panel #anew { border-top: 1px solid var(--sb-divider); }
+.panel-detail {
+  margin: 0;
+  padding: 0.4rem 0.75rem;
+  border-top: 1px solid var(--sb-divider);
+  font: var(--sb-text-xs) / 1.5 var(--sb-font);
+  color: var(--sb-muted);
 }
-#caution { display: none; }
-@media (max-width: 52rem) {
-  #shared { width: 15ch; padding: 0 0.2rem; text-align: center; white-space: normal; font-size: 11px; line-height: 1.2; }
-  #shared span span { display: none; }
-}
+.panel-detail:empty, .panel-detail[hidden] { display: none; }
+.agent-note { color: var(--sb-caution); font-weight: 600; }
 #notice {
   flex: none;
   border: 0;
@@ -143,7 +154,7 @@ body { display: flex; flex-direction: column; background: var(--sb-surface); }
 @media (max-width: 42rem) {
   .bar {
     display: grid;
-    grid-template-columns: auto auto auto auto minmax(0, 1fr) auto auto;
+    grid-template-columns: auto auto auto minmax(0, 1fr) auto;
     grid-template-rows: 2.75rem 2.75rem;
   }
   .at {
@@ -153,23 +164,8 @@ body { display: flex; flex-direction: column; background: var(--sb-surface); }
     padding-inline: 0.75rem;
     border-bottom: 1px solid var(--sb-divider);
   }
-  /* Leave room for the connection and agent labels without moving the buttons. */
-  .bar .step { width: min(2.75rem, (100vw - 9.25rem) / 6); }
-  #anew { grid-area: 2 / 7; }
-  #zoom { min-width: 2.75rem; padding: 0; }
-  .status { grid-area: 2 / 5; padding: 0; }
-  #shared { grid-area: 2 / 6; width: auto; padding: 0; background: none; }
-  #shared span { display: none; }
-  #caution {
-    display: grid;
-    place-items: center;
-    width: 2.5rem;
-    height: 2.75rem;
-    border: 0;
-    background: none;
-    padding: 0;
-    cursor: pointer;
-  }
+  .bar .step { width: 2.75rem; }
+  .status { justify-self: end; max-width: 100%; padding: 0 0.75rem; }
 }
 .at:focus { background: var(--sb-bg); color: var(--sb-fg); }
 .at::placeholder { color: var(--sb-muted); }
@@ -178,6 +174,8 @@ body { display: flex; flex-direction: column; background: var(--sb-surface); }
   .at { font-size: 16px; }
   .bar, .tab-pick { min-height: 2.75rem; }         /* a finger needs about 44px */
   .step, .tab-close { width: 2.75rem; }
+  .panel .step, .panel .level, .panel-zoom, .panel #anew { min-height: 2.75rem; }
+  .panel .step { width: 2.75rem; }
 }
 .screen {
   position: relative;
@@ -202,6 +200,8 @@ body { display: flex; flex-direction: column; background: var(--sb-surface); }
   -webkit-touch-callout: none;
 }
 .screen canvas.blank { visibility: hidden; }
+/* While the agent works on the tab. An outline takes no room, so the tab is not fitted again as it comes and goes. */
+.screen canvas.agent { outline: 2px solid var(--sb-caution); outline-offset: -1px; }
 .none { margin: 0; padding: 0 1.5rem; text-align: center; color: var(--sb-muted); font-size: var(--sb-text-sm); }
 /* The menu a right click (a long press on a phone) opens where the site shows none of its own. */
 .menu {

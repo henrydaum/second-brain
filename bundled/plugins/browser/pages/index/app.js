@@ -1,5 +1,4 @@
 // One viewer and the agent can both interact. Never replay input after a reconnect.
-const shared = document.getElementById("shared");
 const notice = document.getElementById("notice");
 const screen = document.getElementById("screen");
 const live = document.getElementById("live");
@@ -19,6 +18,10 @@ const strip = document.getElementById("strip");
 const list = document.getElementById("tabs");
 const plus = document.getElementById("plus");
 const menu = document.getElementById("menu");
+const more = document.getElementById("more");
+const panel = document.getElementById("panel");
+const detail = document.getElementById("detail");
+const caution = document.getElementById("caution");
 
 const ctx = await sb.ready();
 const full = ctx.displayMode !== "popup";  // the page itself, with every tab; a popup has the one it opened on
@@ -62,6 +65,7 @@ let clicks = { n: 0, at: 0, x: 0, y: 0, button: -1 };
 let wanted = [0, 0];                     // the size this page last gave the tab
 let fields = [];                         // a phone's: where the tab's text fields are, for its keyboard (touchend)
 let address = "";                        // where the tab is: the address line shows it unless the person is typing
+let agent = false;                       // the agent is working on the tab shown
 
 // --- showing a tab ---------------------------------------------------------------------------------
 
@@ -128,11 +132,13 @@ function warn(text) {
   notice.hidden = false;
 }
 notice.onclick = () => { notice.hidden = true; };
-document.getElementById("caution").onclick = () => warn(shared.title);
 
-function showAgent(active) {
-  shared.hidden = !active;
-  if (!active && notice.textContent === shared.title) notice.hidden = true;
+// While the agent works on the tab: a frame round the picture, the status says so, and the panel says to take care.
+function showAgent(on) {
+  agent = Boolean(on);
+  live.classList.toggle("agent", agent);
+  caution.hidden = !agent;
+  sayNow();
 }
 
 function request(t, data = {}) {
@@ -208,7 +214,10 @@ function reconnect() {
   show();
   watchTabs();
 }
-anew.addEventListener("click", reconnect);
+anew.addEventListener("click", () => {
+  closePanel();
+  reconnect();
+});
 
 function connect(mine) {
   const s = sock = sb.socket("watch", { key: tab.key }, "watch_said");
@@ -443,22 +452,33 @@ function loads(on) {
   sayNow();
 }
 
-function say(text, detail = "", problem = false) {
+// The status word, and what it means in the panel (a phone has no tooltips). A word must say by itself what is going
+// on: a problem is in the foreground colour, the agent at work in the caution colour.
+function say(text, why = "", look = "") {
   if (status.textContent !== text) status.textContent = text;
-  status.title = [detail, lastInput].filter(Boolean).join(" ");
-  status.classList.toggle("problem", problem);
+  const words = [why, lastInput].filter(Boolean).join(" ");
+  status.title = words;
+  if (detail.textContent !== words) detail.textContent = words;
+  status.classList.toggle("problem", look === "problem");
+  status.classList.toggle("agent", look === "agent");
 }
 function sayNow() {
-  if (down) say("Connecting", "Reconnecting to the same tab.");
-  else if (failedPicture) say("Picture failed", "Trying to recover the picture.", true);
-  else if (!onScreen) say(tab ? "Connecting" : "");
+  const use = fine ? "Click to use" : "Tap to use";
+  if (down) say("Reconnecting", "The connection dropped. Reconnecting to the same tab.", "problem");
+  else if (failedPicture) say("Picture failed", "Trying to recover the picture.", "problem");
+  else if (!onScreen) say(tab ? "Connecting" : "", tab ? "Waiting for the first picture." : "");
   else if (busy && !inControl && !changing)
-    say(fine ? "Click page" : "Tap page", "Switch input to this view. The first tap only switches views.", true);
+    say(use, "Another view has the input. The first " + (fine ? "click" : "tap") + " on the page only moves it here.",
+      "problem");
   else if (!active()) say("Connecting", "Waiting for the current picture before accepting input.");
-  else if (delayed) say("Sending", "Waiting for Chrome to confirm input.", true);
-  else if (fine && document.hasFocus() && document.activeElement !== keys && document.activeElement !== at)
-    say("Click to type", "Click the page to restore keyboard focus.", true);
-  else say("Live", (video ? "Direct video." : "JPEG stream.") + (loading ? " Site loading." : ""));
+  else if (delayed) say("Sending", "Waiting for Chrome to confirm input.", "problem");
+  else if (fine && document.hasFocus() && document.activeElement !== keys && document.activeElement !== at
+      && !panel.contains(document.activeElement))
+    say(use, "Keys are not going to the page. Click it to type into it.", "problem");
+  else {
+    const how = (video ? "Live: direct video." : "Live: JPEG stream.") + (loading ? " The site is loading." : "");
+    say(agent ? "Agent active" : "Live", how, agent ? "agent" : "");
+  }
 }
 
 window.addEventListener("blur", sayNow);
@@ -468,8 +488,51 @@ document.addEventListener("focusin", sayNow);
 document.getElementById("bar").addEventListener("mousedown", (e) => {
   if (e.button === 0 && e.target.closest("button")) e.preventDefault();
 });
+
+// --- the panel: zoom, Reconnect, and what the status means --------------------------------------------
+
+// Under the bar's last button, its right edge on the button's.
+function placePanel() {
+  const r = more.getBoundingClientRect(), w = panel.getBoundingClientRect().width;
+  panel.style.top = r.bottom + "px";
+  panel.style.left = Math.max(0, Math.min(r.right - w, innerWidth - w)) + "px";
+}
+function openPanel(byKeys) {
+  closeMenu();
+  panel.hidden = false;
+  more.setAttribute("aria-expanded", "true");
+  placePanel();
+  if (byKeys) panel.querySelector("button:not(:disabled)")?.focus();
+}
+function closePanel(focusBack = false) {
+  if (panel.hidden) return;
+  panel.hidden = true;
+  more.setAttribute("aria-expanded", "false");
+  if (focusBack) more.focus();
+  else if (fine && active() && panel.contains(document.activeElement)) keys.focus({ preventScroll: true });
+}
+for (const opener of [more, status]) {
+  opener.addEventListener("click", (e) => {
+    if (panel.hidden) openPanel(e.detail === 0);
+    else closePanel();
+  });
+}
+window.addEventListener("pointerdown", (e) => {
+  if (!panel.contains(e.target) && !more.contains(e.target) && !status.contains(e.target)) closePanel();
+}, true);
+// Escape closes it, wherever the focus is: the keys keep it while the mouse works the panel, and the tab is not sent
+// this Escape.
+window.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || panel.hidden) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  closePanel(panel.contains(document.activeElement));
+}, true);
+window.addEventListener("blur", () => closePanel());
+window.addEventListener("resize", () => { if (!panel.hidden) placePanel(); });
 document.addEventListener("click", (e) => {
-  if (fine && active() && e.target !== at && !menu.contains(e.target)) keys.focus({ preventScroll: true });
+  const panelKeys = e.detail === 0 && [panel, more, status].some((part) => part.contains(e.target));  // a keyboard's
+  if (fine && active() && e.target !== at && !menu.contains(e.target) && !panelKeys) keys.focus({ preventScroll: true });
 });
 window.addEventListener("keydown", (e) => {
   if ((down || changing || resizing || resuming) && (e.key.length === 1 || e.key === "Backspace") && !e.ctrlKey && !e.metaKey) {
@@ -610,13 +673,14 @@ function zoomTo(z) {
   larger.disabled = !active() || z === ZOOMS[ZOOMS.length - 1];
   fit(true);
 }
-function zoomBy(to) {
+function zoomBy(to, byKeys = false) {
   zoomTo(to === 0 ? usual : ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, ZOOMS.indexOf(zoom) + to))]);
-  if (fine) keys.focus({ preventScroll: true });       // the keys go back to the tab
+  if (fine && !byKeys) keys.focus({ preventScroll: true });       // the keys go back to the tab
 }
-smaller.addEventListener("click", () => zoomBy(-1));
-larger.addEventListener("click", () => zoomBy(1));
-level.addEventListener("click", () => zoomBy(0));
+// The panel stays open, so the zoom can be stepped more than once. A keyboard keeps its place in the panel.
+smaller.addEventListener("click", (e) => zoomBy(-1, e.detail === 0));
+larger.addEventListener("click", (e) => zoomBy(1, e.detail === 0));
+level.addEventListener("click", (e) => zoomBy(0, e.detail === 0));
 
 // Spectators scale the image locally. Only the controller can cause a layout change.
 let fitting = 0;
@@ -1083,6 +1147,14 @@ window.addEventListener("keydown", (e) => {
     e.preventDefault();                  // a browser's own key for its address line: this one's
     e.stopImmediatePropagation();
     return at.focus();
+  }
+  // A browser's own zoom keys zoom this view (the tab's Chrome does not zoom on keys sent to it).
+  const zoomKey = { "=": 1, "+": 1, "-": -1, "_": -1, "0": 0 }[e.key];
+  if (primary && !e.altKey && zoomKey !== undefined) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (active()) zoomBy(zoomKey, true);
+    return;
   }
   const to = stepOf(e);
   if (!to) return;
