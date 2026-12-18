@@ -7,9 +7,7 @@ task and close it; the back and forth stops after ROUNDS reports; a scheduled ta
 with one notice marked to push, and the run stops once it has reported; a silent one reports nowhere; a stopped turn goes on at the next message; tasks run unattended when set. The loop: a transcript too long for the model is summarized, never lost; turn_starting
 hooks add a note before the model is called, or end the turn without it; after_tool
 hooks change what the model reads of a tool's answer; a reply cut off at its length limit runs no tool
-call and goes on, but not for ever (tenet 8: the backend and the hook are members of kinds). A tool can put the
-agent to sleep (yield_turn): the turn ends with no model call after it, and a ControlReleased note wakes it; one
-that came before the turn ended keeps it going, never lost.
+call and goes on, but not for ever (tenet 8: the backend and the hook are members of kinds).
 """
 import textwrap
 import time
@@ -81,8 +79,6 @@ SCRIPTED = '''
                 text, calls, stop = "half a", [{"id": "c9", "name": "todo", "args": {}}], "max_tokens"
             elif said.startswith("LONG"):
                 text = "noted"
-            elif said.startswith("NAP"):
-                text, calls = tool("nap", early="early" in said)
             elif said.startswith("TODO"):
                 text, calls = tool("todo", items=[{"text": "one", "status": "todo"}])
             elif last["role"] == "tool":
@@ -133,7 +129,7 @@ HOOK = '''
 
     class Checker(Plugin):
         name = "checker"
-        requires = ["conversations", "agent"]
+        requires = ["conversations"]
 
         def on_load(self, sdk):
             self.shown = []
@@ -150,17 +146,6 @@ HOOK = '''
         def check(self, sdk, event):
             if event["tool"] == "todo" and (event["args"].get("items") or [{}])[0].get("text") == "one":
                 return {"result": "replaced", "note": "checked by the hook"}
-
-        @capability("checker", kind="tool")
-        def nap(self, sdk, early: bool = False):
-            """Sleep until the person lets go of the tab.
-
-            Args:
-                early: They let go before the turn ended.
-            """
-            if early:
-                sdk.conversations.act(sdk.context["conversation"], "ControlReleased", {"tab": "main", "why": "released"})
-            return "asleep" if sdk.agent.yield_turn("waiting for the person") else "awake"
 
         @capability("checker", kind="hook", points=["turn_starting"])
         def starting(self, sdk, event):
@@ -371,31 +356,6 @@ def test_turn_starting_adds_a_note_before_the_model_or_ends_the_turn_without_it(
     assert [n["kind"] for n in last] == ["UserSaid", "TurnBegan", "UserSaid", "TurnEnded"]
     assert last[2]["body"]["hook"] and last[2]["body"]["text"] == "set up by the hook"   # the model was never called
     assert last[3]["body"]["reason"] == "completed"
-
-
-def test_a_tool_pauses_the_turn_until_a_note_wakes_it(life):
-    c = call(life, "conversations.create", "chat")
-    call(life, "agent.say", c, "NAP please")
-    settle(life, lambda: any(n["kind"] == "TurnEnded" for n in call(life, "conversations.read", c)))
-    nodes = call(life, "conversations.read", c)
-    [end] = [n["body"] for n in nodes if n["kind"] == "TurnEnded"]
-    assert end["reason"] == "yielded" and end["detail"] == "waiting for the person" and end["stopped_at"]
-    assert sum(n["kind"] == "ModelSaid" for n in nodes) == 1          # no model call after the tool
-    assert [n["body"]["result"] for n in nodes if n["kind"] == "ToolAnswered"] == ["asleep"]
-    settle(life, lambda: not call(life, "agent.status", c)["running"])
-    assert not call(life, "agent.status", c)["queued"]                 # asleep: nothing wakes it by itself
-    call(life, "conversations.act", c, "ControlReleased", {"tab": "main", "why": "released"})
-    call(life, "agent.wake", c)
-    settle(life, lambda: any(s.startswith('re: [The person let go of the browser tab "main"') for s in said(life, c)))
-
-
-def test_a_release_before_the_pause_lands_keeps_the_turn_going(life):
-    c = call(life, "conversations.create", "chat")
-    call(life, "agent.say", c, "NAP early")
-    settle(life, lambda: any(s.startswith("re: [The person let go") for s in said(life, c))
-           and not call(life, "agent.status", c)["running"])
-    nodes = call(life, "conversations.read", c)
-    assert [n["body"]["reason"] for n in nodes if n["kind"] == "TurnEnded"] == ["completed"]
 
 
 def test_a_reply_cut_off_runs_no_tool_and_goes_on(life):

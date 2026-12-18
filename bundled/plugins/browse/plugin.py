@@ -459,73 +459,38 @@ class Browse(Plugin):
             return [f"{t['name']}: {t['url']}" for t in self.pages(sdk)] or "No tabs are open."
         name = str(tab or "main").strip() or "main"
         page = self.page(sdk, name, show and act != "close")
-        if act not in ("snapshot", "take_screenshot", "read"):
-            if self._sleep(sdk, page, name):           # the person has the tab: the agent sleeps until they let go
-                return (f'The person has control of the tab "{name}" now, so {act} was not done. Your turn pauses '
-                        "here, and you will be woken when they let go. Call no more tools.")
-            # A target or a decision made before the person edited the page can be stale.
-            # Give the model a fresh look instead of running a queued click, type or submit.
-            if sdk.browser.wait_for_control(page):
-                return (f"Skipped {act} because the person used this tab. Review the current page before deciding "
-                        "what is still needed.\n" + view.page_text(self.snapshot(sdk, page)))
-        try:
-            if act == "click" and not str(target or "").strip():
-                if x is None or y is None:
-                    raise sdk.Failed("click needs a target, or x and y", "invalid_argument")
-                self.click_at(sdk, page, x, y)
-            elif act == "read":
-                return self.read(sdk, page, target or "body")
-            elif act == "evaluate":
-                return self.evaluate(sdk, page, expression)
-            elif act == "take_screenshot":
-                return {"text": f"What is in view on {self.url(sdk, page)}.", "attachments": [self.screenshot(sdk, page)]}
-            elif act == "close":
-                self.close(sdk, page)
-                return f"Closed the tab {name}."
-            elif act != "snapshot":
-                {"navigate": lambda: self.navigate(sdk, page, url),
-                 "navigate_back": lambda: self.back(sdk, page),
-                 "navigate_forward": lambda: self.forward(sdk, page),
-                 "reload": lambda: self.reload(sdk, page),
-                 "click": lambda: self.click(sdk, page, target),
-                 "drag": lambda: self.drag(sdk, page, target, to, x, y, to_x, to_y),
-                 "type": lambda: self.type(sdk, page, target, text, submit),
-                 "press_key": lambda: self.press(sdk, page, key, target),
-                 "hover": lambda: self.hover(sdk, page, target),
-                 "select_option": lambda: self.select(sdk, page, target, value),
-                 "scroll": lambda: self.scroll(sdk, page, down),
-                 "file_upload": lambda: self.upload(sdk, page, target, path),
-                 "enter_secret": lambda: self.enter_secret(sdk, page, target, what),
-                 "wait_for": lambda: self.wait_for(sdk, page, text=text, gone=gone, url=url, until=expression,
-                                                   timeout=seconds)}[act]()
-        except sdk.Failed as error:
-            # They may also take over during a multi-step action or an approval.
-            if error.code != "conflict":
-                raise
-            if self._sleep(sdk, page, name):
-                return (f'The person took the tab "{name}" while {act} ran, so part of it may have happened. Your '
-                        "turn pauses here, and you will be woken when they let go. Call no more tools.")
-            if not sdk.browser.wait_for_control(page):
-                raise
-            return (f"The person interrupted {act}. Check what already happened before continuing.\n"
-                    + view.page_text(self.snapshot(sdk, page)))
+        if act == "click" and not str(target or "").strip():
+            if x is None or y is None:
+                raise sdk.Failed("click needs a target, or x and y", "invalid_argument")
+            self.click_at(sdk, page, x, y)
+        elif act == "read":
+            return self.read(sdk, page, target or "body")
+        elif act == "evaluate":
+            return self.evaluate(sdk, page, expression)
+        elif act == "take_screenshot":
+            return {"text": f"What is in view on {self.url(sdk, page)}.", "attachments": [self.screenshot(sdk, page)]}
+        elif act == "close":
+            self.close(sdk, page)
+            return f"Closed the tab {name}."
+        elif act != "snapshot":
+            {"navigate": lambda: self.navigate(sdk, page, url),
+             "navigate_back": lambda: self.back(sdk, page),
+             "navigate_forward": lambda: self.forward(sdk, page),
+             "reload": lambda: self.reload(sdk, page),
+             "click": lambda: self.click(sdk, page, target),
+             "drag": lambda: self.drag(sdk, page, target, to, x, y, to_x, to_y),
+             "type": lambda: self.type(sdk, page, target, text, submit),
+             "press_key": lambda: self.press(sdk, page, key, target),
+             "hover": lambda: self.hover(sdk, page, target),
+             "select_option": lambda: self.select(sdk, page, target, value),
+             "scroll": lambda: self.scroll(sdk, page, down),
+             "file_upload": lambda: self.upload(sdk, page, target, path),
+             "enter_secret": lambda: self.enter_secret(sdk, page, target, what),
+             "wait_for": lambda: self.wait_for(sdk, page, text=text, gone=gone, url=url, until=expression,
+                                               timeout=seconds)}[act]()
         if act in view.ACTING:
             self._settle(sdk, page)
         return view.page_text(self.snapshot(sdk, page))
-
-    def _sleep(self, sdk, page, name):
-        """If the person has control of the tab, hand it to them: the turn ends once its tools have answered, and is
-        woken when they let go (browser.wake_on_release, agent.yield_turn). False, with nothing changed, when they do
-        not have it, or no turn of the agent's runs this call (it then waits in the call, as before)."""
-        if not sdk.browser.wake_on_release(page):
-            return False
-        try:
-            if sdk.agent.yield_turn(f'you have the browser tab "{name}". Release control there and the agent goes on'):
-                return True
-        except sdk.Failed:                             # no agent
-            pass
-        sdk.browser.forget_wait(page)
-        return False
 
     def _show(self, sdk, name, fresh):
         """The chat shown the tab, if it has not been in this conversation or the tab was opened anew (page), and the

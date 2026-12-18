@@ -115,7 +115,7 @@ body { display: flex; flex-direction: column; background: var(--sb-surface); }
   white-space: nowrap;
 }
 .status.problem { color: var(--sb-fg); }
-#release, #notice, #handoff {
+#notice {
   flex: none;
   border: 0;
   padding: 0.4rem 0.7rem;
@@ -124,11 +124,8 @@ body { display: flex; flex-direction: column; background: var(--sb-surface); }
   color: var(--sb-surface);
   cursor: pointer;
 }
-#release { align-self: stretch; white-space: nowrap; padding-block: 0; }
-#release:hover, #release:focus-visible { background: var(--sb-accent); }
-#notice, #handoff { position: fixed; z-index: 2; bottom: 1rem; align-self: center; max-width: 95%; }
-#handoff { text-align: center; pointer-events: none; }
-#notice:not([hidden]) + #handoff, #notice[hidden], #release[hidden], #handoff[hidden] { display: none; }
+#notice { position: fixed; z-index: 2; bottom: 1rem; align-self: center; max-width: 95%; }
+#notice[hidden] { display: none; }
 #notice::after { content: "  \00d7"; }
 #keyboard { font-size: 1.25rem; }
 @media (pointer: fine) { #keyboard { display: none; } }
@@ -136,8 +133,6 @@ body { display: flex; flex-direction: column; background: var(--sb-surface); }
   .bar { flex-wrap: wrap; }
   .at { flex-basis: calc(100% - 12rem); }
   #anew { order: -1; }
-  #release { order: 1; margin-left: auto; }
-  #release:not([hidden]) ~ .status { display: none; }
   .status { max-width: 24vw; padding: 0 0.25rem; }
   #zoom { padding: 0; }
 }

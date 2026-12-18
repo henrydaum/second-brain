@@ -220,12 +220,6 @@ class SubagentReturned(Action):
     required = ("child", "report")
 
 
-class ControlReleased(Action):
-    kind = "ControlReleased"
-    required = ("tab",)
-    # Legal at any time: the person let go of (or closed) a browser tab an agent sleeps on, mid-turn or between.
-
-
 class TurnBegan(Action):
     kind = "TurnBegan"
 
@@ -245,7 +239,7 @@ class TurnEnded(Action):
 
 ACTIONS = {cls.kind: cls for cls in (
     UserSaid, ModelSaid, ToolCalled, ToolAnswered, Shown, CommandRun, FormStep, ApprovalAsked, ApprovalAnswered,
-    Compacted, ContextNoted, Forked, SubagentSpawned, SubagentReturned, ControlReleased, TurnBegan, TurnEnded)}
+    Compacted, ContextNoted, Forked, SubagentSpawned, SubagentReturned, TurnBegan, TurnEnded)}
 
 KINDS = tuple(ACTIONS)
 

@@ -1,7 +1,6 @@
 """What the chat page shows, read from a conversation's nodes: plain functions, no SDK."""
 
-ENDINGS = {"cancelled": "Stopped", "error": "Something went wrong", "blocked": "Stopped: too many steps",
-           "yielded": "Paused"}
+ENDINGS = {"cancelled": "Stopped", "error": "Something went wrong", "blocked": "Stopped: too many steps"}
 STOPS_TASKS = ("end_task", "subagents__end_task")    # the agent's tool that stops a task, by both its names
 # A turn open on disk that nothing runs: Second Brain stopped in it (a crash, a kill). Shown as the agent will end it
 # at the next message (its _end_orphan), not as working with nothing to stop.
@@ -27,8 +26,6 @@ def items(nodes, tools=False, live=True):
         a scheduled run's, for the person, which wakes no one.
     {type: "task_end", id, which, reason, at}: the agent stopped a task ('which' as it named it: a number or title).
     {type: "compacted", id, at}: what came before was summarized for the model (the person still sees it all).
-    {type: "released", id, tab, closed, at}: the person let go of (or closed) a browser tab the agent was paused on,
-        which woke it (ControlReleased).
     """
     out, current, ended, stopping, calls = [], None, set(), {}, {}     # calls: turn -> {call_id: tool}, not answered
     shown = {}                                                          # call_id -> its part's "tool", with tools
@@ -52,9 +49,6 @@ def items(nodes, tools=False, live=True):
                                  "quiet": bool(body.get("quiet")), "at": node["at"]})
         elif kind == "Compacted":
             current = _put(out, {"type": "compacted", "id": node["id"], "at": node["at"]})
-        elif kind == "ControlReleased":
-            current = _put(out, {"type": "released", "id": node["id"], "tab": str(body.get("tab") or ""),
-                                 "closed": body.get("why") == "closed", "at": node["at"]})
         elif kind == "ToolAnswered":
             for waiting in calls.values():
                 waiting.pop(body.get("call_id"), None)
