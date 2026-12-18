@@ -70,6 +70,7 @@ body { display: flex; flex-direction: column; background: var(--sb-surface); }
 }
 .step:hover:not(:disabled), .step:focus-visible { background: var(--sb-bg); }
 .step:disabled { color: var(--sb-muted); opacity: 0.4; cursor: default; }
+.zoom-controls { display: flex; flex: none; align-self: stretch; }
 .level {
   flex: none;
   align-self: stretch;
@@ -101,7 +102,10 @@ body { display: flex; flex-direction: column; background: var(--sb-surface); }
 .at:hover { color: var(--sb-fg); }
 /* How the picture is: "Live", or why it is not. A problem in the foreground colour, so it is seen. */
 .status {
-  flex: 0 1 auto;                     /* shrinks before anything else, so Reconnect stays on the bar */
+  /* A status change between press and release must not move the zoom buttons. */
+  box-sizing: border-box;
+  flex: 0 1 calc(14ch + 1rem);
+  text-align: center;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

@@ -449,6 +449,10 @@ function sayNow() {
 window.addEventListener("blur", sayNow);
 window.addEventListener("focus", sayNow);
 document.addEventListener("focusin", sayNow);
+// Keep typing in the page when a mouse operates the toolbar. Tab still focuses buttons.
+document.getElementById("bar").addEventListener("mousedown", (e) => {
+  if (e.button === 0 && e.target.closest("button")) e.preventDefault();
+});
 document.addEventListener("click", (e) => {
   if (fine && active() && e.target !== at && !menu.contains(e.target)) keys.focus({ preventScroll: true });
 });
