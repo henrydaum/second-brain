@@ -115,6 +115,18 @@ body { display: flex; flex-direction: column; background: var(--sb-surface); }
   white-space: nowrap;
 }
 .status.problem { color: var(--sb-fg); }
+#shared {
+  padding: 0 0.5rem;
+  font: 600 var(--sb-text-xs) / 1.5 var(--sb-font);
+  color: var(--sb-fg);
+  background: color-mix(in srgb, orange 20%, var(--sb-surface));
+  border-radius: 0.25rem;
+  white-space: nowrap;
+}
+@media (max-width: 52rem) {
+  #shared { width: 15ch; padding: 0 0.2rem; text-align: center; white-space: normal; font-size: 11px; line-height: 1.2; }
+  #shared span { display: none; }
+}
 #notice {
   flex: none;
   border: 0;
@@ -133,7 +145,8 @@ body { display: flex; flex-direction: column; background: var(--sb-surface); }
   .bar { flex-wrap: wrap; }
   .at { flex-basis: calc(100% - 12rem); }
   #anew { order: -1; }
-  .status { max-width: 24vw; padding: 0 0.25rem; }
+  #shared { order: 1; margin-left: auto; }
+  .status { flex: 1; max-width: 24vw; padding: 0 0.25rem; }
   #zoom { padding: 0; }
 }
 @media (max-width: 24rem) {

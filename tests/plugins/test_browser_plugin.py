@@ -185,8 +185,7 @@ def test_only_the_person_uses_a_tab_unjudged_and_a_sign_in_tab_is_private(tmp_pa
         say("a view", {"t": "fit", "seq": 1, "w": 388, "h": 680, "dpr": 2})
         say("another", {"t": "fit", "w": 900, "h": 600})
         life.dispatcher.dispatch(page, "stream.close", [other], {})
-        with pytest.raises(Exception, match="control"):
-            call(user, "press", tab, "body", "Tab")
+        call(user, "press", tab, "", "Tab")
         for _ in range(12):
             item = life.dispatcher.dispatch(page, "stream.next", [stream], {})["items"][0]
             if isinstance(item, dict) and item.get("t") == "frame":
@@ -207,15 +206,10 @@ def test_only_the_person_uses_a_tab_unjudged_and_a_sign_in_tab_is_private(tmp_pa
         with pytest.raises(Exception, match="own hands"):     # the agent's browser does not pose as them
             from_page(agents_browser, "watch_said", key=key, socket="a view", message=typed)
 
-        say("a view", {"t": "release"})
-        # Just watching must leave the agent free to work. The first deliberate
-        # input protects the person's work until the viewer closes.
-        say("a view", {"t": "take", "automatic": True})
-        say("a view", {"t": "input", "events": [{"t": "move", "x": 0.5, "y": 0.5}]})
-        call(user, "evaluate", tab, "() => document.body.focus()")
-        say("a view", typed)
-        with pytest.raises(Exception, match="control"):
-            call(user, "reload", tab)
+        # Using the viewer leaves the SDK free to act in the very same tab.
+        call(user, "evaluate", tab, "() => document.title = 'shared'")
+        assert call(user, "title", tab) == "shared"
+        call(user, "reload", tab)
         life.dispatcher.dispatch(page, "stream.close", [stream], {})
         call(user, "reload", tab)
 

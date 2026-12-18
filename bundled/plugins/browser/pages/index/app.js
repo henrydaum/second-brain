@@ -1,5 +1,5 @@
-// The first viewer can interact. Watching leaves the agent free to work until the
-// person acts. Never replay a click or a password after a reconnect.
+// The first viewer and the agent can both interact. Never replay input after a reconnect.
+const shared = document.getElementById("shared");
 const keyboard = document.getElementById("keyboard");
 const notice = document.getElementById("notice");
 const screen = document.getElementById("screen");
@@ -146,7 +146,7 @@ function request(t, data = {}) {
 function claim() {
   if (!sock?.open || !onScreen || inControl || changing || busy || document.hidden) return;
   changing = true;
-  request("take", { automatic: true });
+  request("take");
   controls();
 }
 
@@ -234,6 +234,7 @@ function connect(mine) {
       }
       return;
     }
+    if (m.t === "ready" || m.t === "control") shared.hidden = !m.agent;
     if (m.t === "ready") {
       busy = m.busy;
       if (document.hidden) s.send({ t: "visibility", hidden: true });
@@ -295,6 +296,7 @@ setInterval(() => {
 }, 1000);
 
 function closeView() {
+  shared.hidden = true;
   if (sock) {
     const s = sock;
     sock = null;
@@ -562,7 +564,7 @@ function drawTabs() {
     shut.innerHTML = CROSS;
     shut.addEventListener("click", () => {
       if (inControl && t.key === tab?.key) request("close");
-      else sb.call("close_tab", { key: t.key }).catch(() => warn("Could not close this tab. Check who has control."));
+      else sb.call("close_tab", { key: t.key }).catch(() => warn("Could not close this tab."));
       if (fine) keys.focus({ preventScroll: true });     // the keys go back to the tab, not a button soon gone
     });
     item.append(pick, shut);
