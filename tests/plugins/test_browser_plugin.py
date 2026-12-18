@@ -184,7 +184,6 @@ def test_only_the_person_uses_a_tab_unjudged_and_a_sign_in_tab_is_private(tmp_pa
         say("a view", {"t": "hello", "w": 388, "h": 680, "dpr": 2})
         say("a view", {"t": "fit", "seq": 1, "w": 388, "h": 680, "dpr": 2})
         say("another", {"t": "fit", "w": 900, "h": 600})
-        life.dispatcher.dispatch(page, "stream.close", [other], {})
         call(user, "press", tab, "", "Tab")
         for _ in range(12):
             item = life.dispatcher.dispatch(page, "stream.next", [stream], {})["items"][0]
@@ -198,13 +197,19 @@ def test_only_the_person_uses_a_tab_unjudged_and_a_sign_in_tab_is_private(tmp_pa
             {"t": t, "x": 175 / 388, "y": 235 / 680, "button": "left", "b": int(t == "down")}
             for t in ("down", "up")]})
         say("a view", typed)
-        end = time.monotonic() + 3
-        while call(user, "title", tab) != "x" and time.monotonic() < end:
-            time.sleep(0.05)
-        assert call(user, "title", tab) == "x"
         assert any("own hands" in n for n in call(user, "snapshot", tab)["notes"])    # the agent is told, once
         with pytest.raises(Exception, match="own hands"):     # the agent's browser does not pose as them
             from_page(agents_browser, "watch_said", key=key, socket="a view", message=typed)
+
+        # Only a deliberate switch can displace the first viewer. Late input from it is ignored.
+        say("another", {"t": "take", "transfer": True})
+        say("a view", typed)
+        say("another", {"t": "input", "events": [{"t": "text", "text": "y"}]})
+        end = time.monotonic() + 3
+        while call(user, "title", tab) != "xy" and time.monotonic() < end:
+            time.sleep(0.05)
+        assert call(user, "title", tab) == "xy"
+        life.dispatcher.dispatch(page, "stream.close", [other], {})
 
         # Using the viewer leaves the SDK free to act in the very same tab.
         call(user, "evaluate", tab, "() => document.title = 'shared'")

@@ -1,4 +1,4 @@
-// The first viewer and the agent can both interact. Never replay input after a reconnect.
+// One viewer and the agent can both interact. Never replay input after a reconnect.
 const shared = document.getElementById("shared");
 const notice = document.getElementById("notice");
 const screen = document.getElementById("screen");
@@ -148,10 +148,10 @@ function request(t, data = {}) {
   return id;
 }
 
-function claim() {
-  if (!sock?.open || !onScreen || inControl || changing || busy || document.hidden) return;
+function claim(transfer = false) {
+  if (!sock?.open || !onScreen || inControl || changing || (busy && !transfer) || document.hidden) return;
   changing = true;
-  request("take");
+  request("take", { transfer });
   controls();
 }
 
@@ -165,11 +165,8 @@ function ownership(m) {
     resizing = 0;
     if (inControl) fitNow();
     else {
-      touch = null;
-      pressed = false;
-      cancelAnimationFrame(glide);
-      glide = 0;
-      closeMenu();
+      video = false;
+      resetInput();
     }
   }
   controls();
@@ -189,6 +186,11 @@ function receipt(m) {
     const current = sock;
     setTimeout(() => { if (sock === current) claim(); }, 350);
     controls();
+    return;
+  }
+  // An input or resize already in flight can arrive after another viewer took over.
+  if (!inControl && busy) {
+    if (job?.t === "input") warn("View switched. Check the page before trying again.");
     return;
   }
   retry(run);
@@ -250,7 +252,7 @@ function connect(mine) {
       canBack = m.back;
       canForward = m.forward;
       controls();
-    } else if (m.t === "state") took(m);
+    } else if (m.t === "state" && inControl) took(m);
     else if (m.t === "loading") loads(m.on);
     else if (m.t === "closed") {
       listed = listed.filter((t) => t.key !== tab.key);
@@ -307,27 +309,34 @@ function closeView() {
   }
   if ([...waiting.values()].some((job) => job.t === "input")) warn("Input unconfirmed. Check the page before trying again.");
   waiting.clear();
-  inControl = changing = busy = canBack = canForward = editable = pressed = false;
-  touch = asked = null;
-  selection = lastFit = "";
+  inControl = changing = busy = canBack = canForward = false;
+  resetInput();
+  lastFit = "";
   video = resuming = delayed = false;
   lastInput = "";
   resume = 0;
   failedPicture = false;
   failures = resizing = 0;
   head = onScreen = null;
-  cancelAnimationFrame(flushing);
-  flushing = 0;
-  queue = [];
   controls();
-  cancelAnimationFrame(glide);           // a swipe's glide never carries on into another view
-  glide = 0;
   drawing = Promise.resolve();           // a drawing stuck in the old view holds up none of the new one's
   cancelAnimationFrame(showing);         // the old view's pictures not yet drawn are let go
   showing = 0;
   for (const old of ready) old.picture.close();
   ready = [];
   quickest = Infinity;
+}
+
+function resetInput() {
+  touch = asked = switchTap = null;
+  pressed = editable = false;
+  fields = [];
+  selection = live.style.cursor = "";
+  clearTimeout(resting);
+  cancelAnimationFrame(flushing);
+  cancelAnimationFrame(glide);
+  flushing = glide = 0;
+  queue = [];
   closeMenu();
 }
 
@@ -443,7 +452,8 @@ function sayNow() {
   if (down) say("Connecting", "Reconnecting to the same tab.");
   else if (failedPicture) say("Picture failed", "Trying to recover the picture.", true);
   else if (!onScreen) say(tab ? "Connecting" : "");
-  else if (busy && !inControl) say("Read-only", "Another viewer is using this tab.", true);
+  else if (busy && !inControl && !changing)
+    say(fine ? "Click page" : "Tap page", "Switch input to this view. The first tap only switches views.", true);
   else if (!active()) say("Connecting", "Waiting for the current picture before accepting input.");
   else if (delayed) say("Sending", "Waiting for Chrome to confirm input.", true);
   else if (fine && document.hasFocus() && document.activeElement !== keys && document.activeElement !== at)
@@ -728,14 +738,19 @@ function mods(e) {
 // --- the mouse ---------------------------------------------------------------------------------------
 
 const BUTTONS = ["left", "middle", "right"];
+let switchTap = null;                    // never replay a tap after fitting a different screen
 let pressed = false;                     // a button's press was sent, so its release is too
 
 
 live.addEventListener("pointerdown", (e) => {
   e.preventDefault();
+  switchTap = null;
+  if (!inControl && busy) {
+    if (e.isPrimary && e.button === 0) switchTap = e;
+    return;
+  }
   if (!active()) {
-    warn(inControl ? "Waiting for the picture. Click again when live." :
-      busy ? "Another view is using this tab." : "Connecting. Click again when live.");
+    warn("Waiting for the picture. Click again when live.");
     return;
   }
   if (e.pointerType === "touch") return touchDown(e);
@@ -760,6 +775,12 @@ live.addEventListener("pointermove", (e) => {
 });
 
 live.addEventListener("pointerup", (e) => {
+  if (switchTap?.pointerId === e.pointerId) {
+    const start = switchTap;
+    switchTap = null;
+    if (Math.hypot(e.clientX - start.clientX, e.clientY - start.clientY) < 8) claim(true);
+    return;
+  }
   if (e.pointerType === "touch") return touchUp(e);
   if (e.button === 3 || e.button === 4 || !pressed) return;
   pressed = e.buttons !== 0;

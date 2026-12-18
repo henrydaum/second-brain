@@ -836,7 +836,7 @@ class Browser(Plugin):
                                             fit that many of the screen's own pixels (sent again when either changes)
             {t: "visibility", hidden}       stop filming a background tab and resume on the same socket
             {t: "drawn", n}                 it drew picture n: the next may go
-            {t: "take"}                    attach the interactive viewer
+            {t: "take", transfer?}         attach if free, or switch viewers on a deliberate tap
             {t: "close"}                   close the controlled tab from its own view
             {t: "fit", w, h, video}         the controller alone can change the layout and request video
             {t: "media", layout, ...}       answer, confirm playback or return to pictures for that layout
@@ -894,7 +894,10 @@ class Browser(Plugin):
             try:
                 if view.gone or tab.closed:
                     return
-                if kind == "take" and tab.controller is None:
+                if kind == "take" and (tab.controller is None or said.get("transfer") is True):
+                    previous = tab.controller
+                    if previous and previous is not view:
+                        self._end_video(sdk, previous)  # resume pictures for the viewer that just lost input
                     tab.controller = view
                     self._control(tab)
                 elif tab.controller is not view:
