@@ -2,13 +2,15 @@
 
 ---
 
-Second Brain is an AI assistant that runs on your own computer. You talk to it from a web app on your laptop or your phone, and it does real work for you: it browses the web, keeps track of things, runs jobs on a schedule, and teaches itself new skills.
+Second Brain is a self-hosted AI agent built like an operating system. This GitHub repository comes with two parts: the kernel and a set of bundled plugins. The kernel is like the operating system, while the plugins are like the apps that run on the operating system. For example, Second Brain comes with a Chat page, a File Explorer, and a Browser like any other operating system — and all of these are built using plugins. Plugins can communicate with each other and build on top of one another, but the kernel handles all of the security. The plugin system is highly modular, but there are no compromises because the kernel's security policy is equally modular.
 
-Most AI agents are one big program. Second Brain is built like an operating system instead. A small core, the *kernel*, runs everything, and every capability is a plugin that can be added, swapped or removed while it runs. That includes the agent itself. The plugin system is completely modular, and safety keeps up with it, because the security policy is modular too: every plugin brings its own rules, and the kernel checks every single action against them.
+This repository comes with a set of bundled plugins that are an example of what can be built with Second Brain. The AI agent is a set of plugins, but everybody will have different preferences for what an AI agent should look like. By editing or deleting the bundled plugins outright, it's possible to make a brand new AI agent according to preference. The kernel is so versatile that the bundled plugins do not even technically need to resemble an AI agent. The kernel is like a general-purpose operating system, and what good would an operating system be, if all it had was Microsoft Word?
 
-## See it work
+Second Brain works cross-platform for Mac, Linux, and Windows. The web app supports mobile.
 
-https://github.com/user-attachments/assets/c8e59f61-70ae-4095-9a65-fcbb20de1c72
+## What it looks like
+
+<img width="2560" height="1326" alt="Captura de pantalla 2026-12-18 161632" src="https://github.com/user-attachments/assets/40dc28f2-8c4e-4012-bf8e-be70e89e9749" />
 
 ## What it does
 
