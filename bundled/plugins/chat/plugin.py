@@ -70,6 +70,7 @@ class Chat(Plugin):
         sdk.db.define(DRAFTS)                    # here, not on_install: an install from before drafts were kept has it too
         self._lock = Lock()
         self._uploads = {}                       # token -> {"temp", "name", "at"}: attachments still arriving
+        self._folders = {}                       # group -> {"path", "at"}: the folder an attached folder's files land in
         self._heard = Condition()
         self._count = 0                          # changes heard so far; a watcher waits for this to move
         self._closing = False
@@ -339,10 +340,16 @@ class Chat(Plugin):
         return {"id": node["id"]}
 
     @capability("chat", kind="page")
-    def attach(self, sdk, name: str, data: str, token: str = "", last: bool = True) -> dict:
+    def attach(self, sdk, name: str, data: str, token: str = "", last: bool = True, folder: str = "",
+               under: str = "", group: str = "") -> dict:
         """One part of a file the person attaches, as base64 (2 MiB of the file at most), saved in the workspace's
         uploads folder under its own name (a number added when that is taken). The first part has no token and is
-        answered {token} unless it is also the last; the last is answered {path}, which goes with send."""
+        answered {token} unless it is also the last; the last is answered {path}, which goes with send.
+
+        A file of an attached folder also says the folder's name (folder), where in it the file was (under,
+        "src/util", slashes either way) and which attaching it belongs to (group, the page's own id for it). The
+        group's first file picks the folder's name in uploads (a number added when it is taken); every file of
+        the group lands inside it, and its last part is answered {path, folder}: the folder goes with send."""
         try:
             chunk = base64.b64decode(data, validate=True)
         except ValueError:
@@ -370,7 +377,14 @@ class Chat(Plugin):
         with self._lock:                                          # the name chosen and taken as one step: two
             self._uploads.pop(token, None)                        # "image.png" at once get two names
             try:
-                path = _free(sdk, UPLOADS, up["name"])
+                inside = self._folder(sdk, folder, group) if group else None
+                if inside:
+                    for part in [p for p in str(under).replace("\\", "/").split("/") if p] + [up["name"]]:
+                        if part.strip() in (".", ".."):
+                            raise sdk.Failed(f"{under!r} leaves the folder; a file's folders are plain names",
+                                             "invalid_argument")
+                        inside = f"{inside}/{_clean(part)}"       # each a plain name, so it stays inside
+                path = inside or _free(sdk, UPLOADS, up["name"])
                 sdk.fs.write(path, "")                            # makes the folder
                 sdk.fs.move(up["temp"], path)
             except (sdk.Failed, sdk.Denied):
@@ -379,7 +393,20 @@ class Chat(Plugin):
                 except (sdk.Failed, sdk.Denied):
                     pass
                 raise
+        if group:
+            return {"path": sdk.fs.stat(path)["path"], "folder": sdk.fs.stat(self._folders[group]["path"])["path"]}
         return {"path": sdk.fs.stat(path)["path"]}
+
+    def _folder(self, sdk, name, group):
+        """The folder in uploads an attached folder's files land in, picked by its first file (under self._lock)."""
+        now = time.time()
+        for old, f in list(self._folders.items()):
+            if now - f["at"] > UPLOAD_LIFE:
+                del self._folders[old]
+        if group not in self._folders:
+            self._folders[group] = {"path": _free(sdk, UPLOADS, _clean(name or "folder"))}
+        self._folders[group]["at"] = now
+        return self._folders[group]["path"]
 
     @capability("chat", kind="page")
     def halt(self, sdk, conversation: str = "") -> bool:

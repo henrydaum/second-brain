@@ -26,6 +26,7 @@ const SETTLED = 150;                     // ms without scrolling before older it
 const LINGER = 1200;                     // ms a tool stays named after it starts, so a quick one is seen too
 const ELAPSED = 3;                       // seconds before the activity line says how long it has been
 const KEEP_AFTER = 700;                  // ms after the last key a draft is kept on the server
+const FOLDER_MOST = 2000;                // files an attached folder may hold; a bigger one goes in with the explorer
 
 // --- small helpers --------------------------------------------------------------------------------------
 
@@ -904,6 +905,8 @@ function Report({ item, onTask, link }) {
 // no turn has them yet (no compacting meanwhile either); compacting: the chat's older part is being summarized, so
 // nothing is sent until it is done, and Send shows it turning. A file attached shows as a
 // chip: its name opens it in the viewer (once it is up), x takes it off the message (the copy in uploads stays).
+// A folder (picked, or dropped) is one chip: its files go one at a time into one folder in uploads, under the
+// folders they were in, and the message carries the folder; its name opens it in the explorer.
 // What is written stays when the person leaves, on every device: kept on the server (the chat's keep_draft) soon after
 // the last key, and on this device at once ({text, seen: the server's time of what it has, dirty: not on the server
 // yet}). Opening the chat, or coming back to the app, takes the server's if it is newer, unless this box is mid-edit.
@@ -915,10 +918,10 @@ export function Composer({ conversation, running, waiting, compacting, small, on
   const unkept = useRef(null);                                   // text not yet on the server, or null
   const timer = useRef(0);
   const drafts = useRef(null);                                   // {push: keep it now, soon: keep it after KEEP_AFTER}
-  const [files, setFiles] = useState([]);                        // [{name, path, busy, error}]
+  const [files, setFiles] = useState([]);                        // [{name, path, busy, error, folder, done, of}]
   const [problem, setProblem] = useState("");
   const [stopping, setStopping] = useState(false);
-  const area = useRef(null), picker = useRef(null);
+  const area = useRef(null), picker = useRef(null), folderPicker = useRef(null);
   useEffect(() => { if (!running) setStopping(false); }, [running]);
 
   useEffect(() => {
@@ -1021,7 +1024,50 @@ export function Composer({ conversation, running, waiting, compacting, small, on
       }
     }
   };
-  const drop = (e) => { if (e.dataTransfer && e.dataTransfer.files.length) { e.preventDefault(); attach([...e.dataTransfer.files]); } };
+  // items: [{file, under}], under the folder's own folders ("src/util"), each sent with the group's id.
+  const attachFolder = async (name, items) => {
+    if (!items.length) return;
+    if (items.length > FOLDER_MOST) {
+      setProblem(`${name} holds ${items.length} files; a folder of at most ${FOLDER_MOST} can be attached. `
+        + "Put it in the workspace with the explorer, and tell the agent where it is.");
+      return;
+    }
+    const entry = { id: Math.random(), name, path: "", busy: true, error: "", folder: true, done: 0, of: items.length };
+    setFiles((f) => [...f, entry]);
+    const done = (patch) => setFiles((f) => f.map((x) => (x.id === entry.id ? { ...x, ...patch } : x)));
+    const group = `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
+    let path = "", failed = 0, last = "";
+    for (const [i, { file, under }] of items.entries()) {
+      try {
+        const got = await sendFile(file, (part) => sb.call("attach", { name: file.name, folder: name, under, group, ...part }));
+        path = got.folder;
+      } catch (e) {
+        failed += 1;
+        last = `${under ? `${under}/` : ""}${file.name}: ${e.message}`;
+      }
+      done({ done: i + 1 });
+    }
+    done({ busy: false, path, error: failed ? `${failed} of ${items.length} files could not be attached (${last})` : "" });
+  };
+  const pickedFolder = (list) => {                               // a picker's files carry "name/src/util/a.js"
+    const items = [...list].map((file) => {
+      const parts = (file.webkitRelativePath || file.name).split("/");
+      return { top: parts[0], file, under: parts.slice(1, -1).join("/") };
+    });
+    if (items.length) attachFolder(items[0].top, items);
+  };
+  const drop = (e) => {
+    if (!e.dataTransfer || !e.dataTransfer.files.length) return;
+    e.preventDefault();
+    const entries = [...e.dataTransfer.items].map((i) => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
+    if (!entries.some((en) => en.isDirectory)) { attach([...e.dataTransfer.files]); return; }   // read now: the drop's items go after it
+    const loose = entries.filter((en) => en.isFile);
+    Promise.all(loose.map((en) => new Promise((ok, no) => en.file(ok, no)))).then(attach, (err) => setProblem(err.message));
+    for (const dir of entries.filter((en) => en.isDirectory)) {
+      walk(dir, "").then((all) => attachFolder(dir.name, all.map(({ file, under }) => ({ file, under: under.split("/").slice(1).join("/") }))),
+        (err) => setProblem(`Could not read ${dir.name}: ${err.message}`));
+    }
+  };
   const paste = (e) => { const f = [...(e.clipboardData ? e.clipboardData.files : [])]; if (f.length) { e.preventDefault(); attach(f); } };
 
   const action = running && empty
@@ -1035,9 +1081,10 @@ export function Composer({ conversation, running, waiting, compacting, small, on
 
   return html`<div class=${`composer${small ? " small" : ""}`} onDragOver=${(e) => e.preventDefault()} onDrop=${drop}>
     ${files.length ? html`<div class="attached">${files.map((f) => html`<span key=${f.id} class=${`chip file-chip${f.error ? " bad" : ""}`}>
-      <button type="button" class="chip-name" disabled=${!f.path} onClick=${() => viewFile(f.path)}
+      <button type="button" class="chip-name" disabled=${!f.path} onClick=${() => (f.folder ? openFolder(f.path) : viewFile(f.path))}
         title=${f.error ? `${f.name}: ${f.error}` : f.path ? `${f.name} (open it)` : `${f.name} (on its way)`}>
-        ${f.busy ? html`<span class="sb-spinner" aria-hidden="true"></span>` : null}<span class="chip-text">${f.name}</span></button>
+        ${f.busy ? html`<span class="sb-spinner" aria-hidden="true"></span>` : f.folder ? html`<${Icon} name="folder" />` : null}<span class="chip-text">${f.folder
+          ? `${f.name}/ ${f.busy ? `${f.done} of ${f.of}` : `${f.of} ${f.of === 1 ? "file" : "files"}`}` : f.name}</span></button>
       <button type="button" class="chip-x" aria-label=${`Remove ${f.name}`} title="Take it off"
         onClick=${() => setFiles((all) => all.filter((x) => x.id !== f.id))}>x</button>
     </span>`)}</div>` : null}
@@ -1047,6 +1094,8 @@ export function Composer({ conversation, running, waiting, compacting, small, on
     <div class="tools">
       <button type="button" class="tool" aria-label="Attach files" title="Attach files" onClick=${() => picker.current.click()}><${Icon} name="plus" /></button>
       <input ref=${picker} type="file" multiple hidden onChange=${(e) => { attach([...e.currentTarget.files]); e.currentTarget.value = ""; }} />
+      <button type="button" class="tool" aria-label="Attach a folder" title="Attach a folder" onClick=${() => folderPicker.current.click()}><${Icon} name="folder" /></button>
+      <input ref=${folderPicker} type="file" webkitdirectory hidden onChange=${(e) => { pickedFolder(e.currentTarget.files); e.currentTarget.value = ""; }} />
       ${small ? null : html`
         <button type="button" class="tool" aria-label="Voice note (not yet)" title="Voice notes: not yet" disabled><${Icon} name="mic" /></button>
         <${ModePicker} onProblem=${setProblem} />`}
@@ -1174,4 +1223,17 @@ function ModelPicker({ conversation, running, compacting: summarizing, onProblem
       </div>`,
     ]}
   <//>`;
+}
+
+// A dropped file or folder (a FileSystemEntry) as [{file, under}], under being the folders it was in ("name/src").
+async function walk(entry, under) {
+  if (entry.isFile) return [{ file: await new Promise((ok, no) => entry.file(ok, no)), under }];
+  const inside = under ? `${under}/${entry.name}` : entry.name;
+  const reader = entry.createReader();
+  const out = [];
+  for (;;) {                                       // a folder is read a batch at a time, until a batch is empty
+    const batch = await new Promise((ok, no) => reader.readEntries(ok, no));
+    if (!batch.length) return out;
+    for (const child of batch) out.push(...await walk(child, inside));
+  }
 }
