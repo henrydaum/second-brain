@@ -400,8 +400,10 @@ def main(sdk, url):
 The request is sent when the first item is asked for. An error status streams
 too: a 404's body comes as lines. Breaking out of the loop closes the
 connection. `parse=` and `to_file=` cannot be combined with `stream=True`
-(`invalid_argument`). A line over 1 MB, or a body over 10 MB, ends the stream
-with `Failed`, code `too_large`.
+(`invalid_argument`). A line over 1 MB ends the stream with `Failed`, code
+`too_large`. The body as a whole has no limit, so a long model reply or a feed
+left open runs as long as it lasts; pass `max_bytes` to end it with
+`too_large` past that many bytes.
 
 ### Live connections — `sdk.net.websocket`
 

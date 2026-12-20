@@ -29,7 +29,7 @@ from kernel.sdk import Failed, when_closed
 
 TIMEOUT = 30.0                      # seconds, for connecting and for each read, unless the call says timeout=
 MAX_TIMEOUT = 600.0                 # the most a call may ask for
-MAX_BODY = 10 * 1024 * 1024         # text bodies are cut here ('truncated'); bigger things go to_file; a stream ends
+MAX_BODY = 10 * 1024 * 1024         # text bodies are cut here ('truncated'); bigger things go to_file
 MAX_LINE = 1024 * 1024              # one line of a streamed reply
 CHUNK = 256 * 1024
 MAX_HOPS = 5                        # same-host redirects a download follows
@@ -140,7 +140,7 @@ class Net:
                                          data=body.encode("utf-8") if isinstance(body, str) else body)
 
         if stream:
-            return _stream(request, timeout, min(MAX_BODY, max_bytes or MAX_BODY))
+            return _stream(request, timeout, max_bytes)      # no total cap of its own: a long reply is not an error
         if dest is not None:
             return _download(request, host, scheme, shown, dest, _ceiling(max_bytes), timeout)
         try:
@@ -319,6 +319,7 @@ class _Inflater:
         self.z = zlib.decompressobj(47)          # gzip or zlib header, detected
 
     def feed(self, chunk: bytes, limit: int) -> bytes:
+        chunk = self.z.unconsumed_tail + chunk   # what the last limit left unread comes first
         try:
             try:
                 out = self.z.decompress(chunk, max(1, limit))
@@ -353,6 +354,8 @@ def _chunks(response, inflater: _Inflater | None, room, timeout: float = TIMEOUT
                 yield inflater.flush(room())
             return
         yield inflater.feed(chunk, room()) if inflater else chunk
+        while inflater and inflater.z.unconsumed_tail and room() > 0:   # a chunk that inflates past one room
+            yield inflater.feed(b"", room())
 
 
 def _answer(response, cap: int, timeout: float = TIMEOUT) -> dict:
@@ -381,11 +384,12 @@ def _parsed(answer: dict) -> Any:
 
 # --- streams -------------------------------------------------------------------------------
 
-def _stream(request, timeout: float, cap: int):
+def _stream(request, timeout: float, cap: int | None):
     """The reply as a stream: {status, headers} first, then the body line by
     line (each with its newline; the last may lack one) as it arrives. The
     request is sent when the first item is asked for; closing the stream
-    closes the connection."""
+    closes the connection. Only cap (the caller's max_bytes) bounds the whole
+    body; MAX_LINE bounds what is held at once."""
     try:
         response = _open(request, timeout)
     except urllib.error.HTTPError as e:
@@ -403,9 +407,9 @@ def _stream(request, timeout: float, cap: int):
         except LookupError:
             charset = "utf-8"
         total, pending = 0, bytearray()
-        for chunk in _chunks(response, inflater, lambda: cap + 1 - total, timeout, some=True):
+        for chunk in _chunks(response, inflater, lambda: cap + 1 - total if cap else CHUNK, timeout, some=True):
             total += len(chunk)
-            if total > cap:
+            if cap and total > cap:
                 raise Failed(f"the reply ran past the {cap}-byte limit for a body", "too_large")
             pending += chunk
             while (cut := pending.find(b"\n")) >= 0:

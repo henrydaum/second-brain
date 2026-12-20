@@ -3,6 +3,7 @@
 Tenet 5 (generators become streams, an overrun fails the call) as the network sees it: lines
 arrive as they are sent, a stall times out, limits hold, and letting go closes the connection.
 """
+import gzip
 import threading
 import time
 import urllib.parse
@@ -25,9 +26,11 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def drip(self, lines, pause, content_type="text/event-stream"):
+    def drip(self, lines, pause, content_type="text/event-stream", encoding=None):
         self.send_response(200)
         self.send_header("Content-Type", content_type)
+        if encoding:
+            self.send_header("Content-Encoding", encoding)
         self.send_header("X-Drip", "yes")
         self.end_headers()
         stamps = SENT.setdefault(urllib.parse.urlsplit(self.path).path, [])
@@ -54,6 +57,8 @@ class Handler(BaseHTTPRequestHandler):
             self.drip(["caf\u00e9\n".encode("latin-1"), b"fin"], 0, "text/plain; charset=latin-1")
         elif path == "/long":
             self.drip([b"x" * 5000, b"\n", b"tail\n"], 0, "text/plain")
+        elif path == "/gzlines":                    # inflates to far more than one read's worth
+            self.drip([gzip.compress(b"".join(b"%07d\n" % i for i in range(200_000)))], 0, "text/plain", "gzip")
         elif path == "/longline":
             self.drip([b"x" * 5000 + b"\n", b"tail\n"], 0, "text/plain")    # the whole line in one read
         elif path == "/missing":
@@ -128,9 +133,12 @@ def test_lines_and_bodies_have_limits(sdk, server, monkeypatch):
         assert e.value.code == "too_large" and "line" in str(e.value)
     monkeypatch.setattr(net, "MAX_LINE", 1024 * 1024)
     monkeypatch.setattr(net, "MAX_BODY", 100)
+    assert "".join(list(sdk.net.http(f"{server}/long", stream=True))[1:]) == "x" * 5000 + "\ntail\n"   # no total cap
+    lines = list(sdk.net.http(f"{server}/gzlines", stream=True))[1:]
+    assert lines == ["%07d\n" % i for i in range(200_000)]                      # and nothing inflated is lost
     got = []
     with pytest.raises(Failed) as e:
-        for item in sdk.net.http(f"{server}/long", stream=True):
+        for item in sdk.net.http(f"{server}/long", stream=True, max_bytes=100):
             got.append(item)
     assert e.value.code == "too_large" and got[1:] == []
     assert sdk.net.http(f"{server}/long", max_bytes=10)["body"] == "x" * 10   # the plain path is as before

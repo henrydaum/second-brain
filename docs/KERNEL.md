@@ -860,7 +860,7 @@ what a person is likely to change; the list is at the end.)
 | limit | value | where |
 |---|---|---|
 | connecting, and each read | 30 s, unless the call says `timeout=` (at most 600 s) | `TIMEOUT`, `MAX_TIMEOUT`, kernel/syscalls/net.py |
-| a text body | 10 MB, then cut; a streamed body (`stream=True`) ends with `too_large` there | `MAX_BODY`, kernel/syscalls/net.py |
+| a text body | 10 MB, then cut; a streamed body (`stream=True`) has none, only its caller's `max_bytes` | `MAX_BODY`, kernel/syscalls/net.py |
 | one line of a streamed reply | 1 MB | `MAX_LINE`, kernel/syscalls/net.py |
 | redirects a download follows (same host) | 5 | `MAX_HOPS`, kernel/syscalls/net.py |
 | a download (`to_file`) | 200 MB — the one limit that is a setting, `kernel.max_download_mb` | kernel/syscalls/config.py |

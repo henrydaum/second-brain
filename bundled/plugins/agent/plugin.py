@@ -88,7 +88,7 @@ class Agent(Plugin):
     description = "Runs a conversation's turns: model call, tool calls, hooks, until the model answers in text."
     requires = ["conversations", "llm", "prompt"]
     settings = {
-        "max_steps": {"type": "integer", "minimum": 0, "default": 150,
+        "max_steps": {"type": "integer", "minimum": 0, "default": 500,
                       "description": "Model calls a turn may make before it ends as 'blocked', so a loop that keeps "
                                      "failing does not run up a bill; 0 for no limit."},
     }
