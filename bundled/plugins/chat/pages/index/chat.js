@@ -907,6 +907,7 @@ function Report({ item, onTask, link }) {
 // chip: its name opens it in the viewer (once it is up), x takes it off the message (the copy in uploads stays).
 // A folder (picked, or dropped) is one chip: its files go one at a time into one folder in uploads, under the
 // folders they were in, and the message carries the folder; its name opens it in the explorer.
+// Phones and tablets (no fine pointer) have no folder button: their browsers can't pick a folder.
 // What is written stays when the person leaves, on every device: kept on the server (the chat's keep_draft) soon after
 // the last key, and on this device at once ({text, seen: the server's time of what it has, dirty: not on the server
 // yet}). Opening the chat, or coming back to the app, takes the server's if it is newer, unless this box is mid-edit.
@@ -1094,8 +1095,9 @@ export function Composer({ conversation, running, waiting, compacting, small, on
     <div class="tools">
       <button type="button" class="tool" aria-label="Attach files" title="Attach files" onClick=${() => picker.current.click()}><${Icon} name="plus" /></button>
       <input ref=${picker} type="file" multiple hidden onChange=${(e) => { attach([...e.currentTarget.files]); e.currentTarget.value = ""; }} />
-      <button type="button" class="tool" aria-label="Attach a folder" title="Attach a folder" onClick=${() => folderPicker.current.click()}><${Icon} name="folder" /></button>
-      <input ref=${folderPicker} type="file" webkitdirectory hidden onChange=${(e) => { pickedFolder(e.currentTarget.files); e.currentTarget.value = ""; }} />
+      ${matchMedia("(pointer: fine)").matches ? html`<button type="button" class="tool" aria-label="Attach a folder" title="Attach a folder"
+        onClick=${() => folderPicker.current.click()}><${Icon} name="folder" /></button>
+      <input ref=${folderPicker} type="file" webkitdirectory hidden onChange=${(e) => { pickedFolder(e.currentTarget.files); e.currentTarget.value = ""; }} />` : null}
       ${small ? null : html`
         <button type="button" class="tool" aria-label="Voice note (not yet)" title="Voice notes: not yet" disabled><${Icon} name="mic" /></button>
         <${ModePicker} onProblem=${setProblem} />`}
