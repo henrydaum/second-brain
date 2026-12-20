@@ -354,7 +354,7 @@ def _chunks(response, inflater: _Inflater | None, room, timeout: float = TIMEOUT
                 yield inflater.flush(room())
             return
         yield inflater.feed(chunk, room()) if inflater else chunk
-        while inflater and inflater.z.unconsumed_tail and room() > 0:   # a chunk that inflates past one room
+        while inflater and inflater.z.unconsumed_tail and not inflater.z.eof and room() > 0:   # inflates past one room
             yield inflater.feed(b"", room())
 
 

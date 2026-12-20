@@ -58,7 +58,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/long":
             self.drip([b"x" * 5000, b"\n", b"tail\n"], 0, "text/plain")
         elif path == "/gzlines":                    # inflates to far more than one read's worth
-            self.drip([gzip.compress(b"".join(b"%07d\n" % i for i in range(200_000)))], 0, "text/plain", "gzip")
+            body = gzip.compress(b"".join(b"%07d\n" % i for i in range(200_000))) + b"junk" * 1000   # past its end
+            self.drip([body], 0, "text/plain", "gzip")
         elif path == "/longline":
             self.drip([b"x" * 5000 + b"\n", b"tail\n"], 0, "text/plain")    # the whole line in one read
         elif path == "/missing":
