@@ -213,8 +213,8 @@ function Folder({ here, open, read, places }) {
       label: p.name, icon: p.folder ? "folder" : "hard-drive", onClick: () => open(i ? p.path : "") }))} />` : null}
     <${IconButton} icon="folder-plus" label="New folder" onClick=${() => setNaming("new")} />
     <${Menu} label="Upload" icon="upload" items=${[
-      { label: "Files", icon: "file", onClick: () => picker.current.click() },
-      { label: "A folder", icon: "folder", onClick: () => folderPicker.current.click() }]} />
+      { label: "File", icon: "file", onClick: () => picker.current.click() },
+      { label: "Folder", icon: "folder", onClick: () => folderPicker.current.click() }]} />
     <input type="file" multiple hidden ref=${picker} onChange=${(e) => { upload(e.currentTarget.files); e.currentTarget.value = ""; }} />
     <input type="file" webkitdirectory hidden ref=${folderPicker} onChange=${(e) => { upload(e.currentTarget.files); e.currentTarget.value = ""; }} />
   <//>`;

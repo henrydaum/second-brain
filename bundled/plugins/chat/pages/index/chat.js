@@ -907,7 +907,7 @@ function Report({ item, onTask, link }) {
 // chip: its name opens it in the viewer (once it is up), x takes it off the message (the copy in uploads stays).
 // A folder (picked, or dropped) is one chip: its files go one at a time into one folder in uploads, under the
 // folders they were in, and the message carries the folder; its name opens it in the explorer.
-// The + asks "Files" or "A folder". Phones and tablets (no fine pointer) can't pick a folder, so there it picks files at once.
+// The + asks "File" or "Folder". Phones and tablets (no fine pointer) can't pick a folder, so there it picks files at once.
 // What is written stays when the person leaves, on every device: kept on the server (the chat's keep_draft) soon after
 // the last key, and on this device at once ({text, seen: the server's time of what it has, dirty: not on the server
 // yet}). Opening the chat, or coming back to the app, takes the server's if it is newer, unless this box is mid-edit.
@@ -1096,8 +1096,8 @@ export function Composer({ conversation, running, waiting, compacting, small, on
       ${matchMedia("(pointer: fine)").matches
         ? html`<${Popover} class="attach" trigger="tool" title="Attach files or a folder" label=${html`<${Icon} name="plus" />`}>
             ${(close) => html`
-              <button type="button" role="menuitem" onClick=${() => { close(); picker.current.click(); }}><${Icon} name="file" /><span>Files</span></button>
-              <button type="button" role="menuitem" onClick=${() => { close(); folderPicker.current.click(); }}><${Icon} name="folder" /><span>A folder</span></button>`}
+              <button type="button" role="menuitem" onClick=${() => { close(); picker.current.click(); }}><${Icon} name="file" /><span>File</span></button>
+              <button type="button" role="menuitem" onClick=${() => { close(); folderPicker.current.click(); }}><${Icon} name="folder" /><span>Folder</span></button>`}
           <//>
           <input ref=${folderPicker} type="file" webkitdirectory hidden onChange=${(e) => { pickedFolder(e.currentTarget.files); e.currentTarget.value = ""; }} />`
         : html`<button type="button" class="tool" aria-label="Attach files" title="Attach files" onClick=${() => picker.current.click()}><${Icon} name="plus" /></button>`}
