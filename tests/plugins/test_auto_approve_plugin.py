@@ -73,7 +73,8 @@ def test_a_plugin_judges_its_own_requests_and_auto_passes_the_answer_on(tmp_path
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "notes.py").write_text(textwrap.dedent(NOTES))
     (folder / "meddler.py").write_text(textwrap.dedent(MEDDLER))
-    store.write("settings", {"kernel.approval_mode": "auto", "kernel.approval_mode_from": "auto_approve"})
+    store.write("settings", {"kernel.approval_mode": "auto", "kernel.approval_mode_from": "auto_approve",
+                             "http.port": 0})            # http listens nowhere: its one question would count here
     life = Lifecycle(Dispatcher(answerer=person))
     life.start()
 

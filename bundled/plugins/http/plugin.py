@@ -190,6 +190,7 @@ PERSON_ONLY = {"config.write", "approvals.set_mode", "plugins.enable", "plugins.
                "app.shutdown", "http.change_setting", "http.take_back"}   # the person's controls, besides answering
 BEAT = 15                        # seconds between keep-alives, which is also how soon a closed tab is noticed
 WEB_CHECK = 2                    # seconds between looks at the shell's own files (an editor's edit is not heard)
+STAND_CHECK = 60                 # seconds between tries to have listening allowed for good, while nobody is there
 RING = 2000                      # events kept for a device that reconnects
 MAX_FILE = 2 * 1024 * 1024       # bytes of one served file
 SEGMENT = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9._-]*$")      # one part of a file's path: no "..", nothing hidden
@@ -273,6 +274,8 @@ class Http(Plugin):
         self._seq = 0
         self._ring = deque(maxlen=RING)      # (n, frame) of the last events
         self._ports = set()                  # the ports listened on since loading (a listener stays until the plugin unloads)
+        self._standing = {}                  # port -> the timer asking for listening there to be allowed for good
+        self._asking = set()                 # the ports whose question is open now: a tick meanwhile asks nothing
         self._folders = {}                   # plugin name -> its folder, lower case with "/": whose pages a path is in
         self._owners = {}                    # capability -> the plugin that provides it
         self._paged = set()                  # the plugins with a pages/ folder: the only ones whose use is told
@@ -323,6 +326,38 @@ class Http(Plugin):
             sdk.timers.every(BEAT, "_beat")
             sdk.timers.every(WEB_CHECK, "_check_web")
         self._ports.add(port)
+        with self._lock:
+            if port not in self._standing:
+                self._standing[port] = sdk.timers.every(STAND_CHECK, "_stand", {"port": port})
+        sdk.threading.start("_stand", {"port": port})          # off the loading thread: a question may wait
+
+    def _stand(self, sdk, port):
+        """Have listening on this port allowed for good, by the person, once. An approval mode (auto, yolo) may let
+        it through today, but a stricter one chosen later (one click on the mode picker) would leave the web page
+        shut at the next start nobody watches, with no page left to choose the mode again: it happened. So ask the
+        person, as for any standing answer. Once it stands this is free. Nobody there (the timer's first ticks at startup):
+        the next tick tries again. Any other answer, the person's no among them, ends the asking."""
+        with self._lock:
+            if port in self._asking or port not in self._standing:
+                return
+            self._asking.add(port)
+        try:
+            sdk.approvals.pre_approve({"net.listen": [f"http:{port}"]},
+                                      asked_for="the web page, so it opens after a restart whatever the approval mode")
+        except sdk.Denied as exc:
+            if exc.code == "unattended":
+                with self._lock:
+                    self._asking.discard(port)
+                return
+            sdk.log.info(f"http: listening on port {port} is not allowed for good ({exc}); a stricter approval mode "
+                         f"would keep the web page shut at the next unattended start")
+        except sdk.Failed as exc:
+            sdk.log.warning(f"http: could not ask to allow listening on port {port} for good: {exc}")
+        with self._lock:
+            self._asking.discard(port)
+            timer = self._standing.pop(port, None)
+        if timer:
+            sdk.timers.cancel(timer)
         sdk.log.info(f"the HTTP front end listens on http://127.0.0.1:{port}")
 
     def on_unload(self, sdk):
