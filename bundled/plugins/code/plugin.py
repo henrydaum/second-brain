@@ -39,14 +39,18 @@ class Code(Plugin):
 
         The code runs as a script in its own process. `sdk` is in scope (for example
         sdk.fs.read("notes.md"), sdk.kinds.call("tool", "tools.search_files", {"pattern": "TODO"})).
+        Files, folders and commands are reached through sdk only: sdk.fs.read(path) for text,
+        sdk.fs.read_bytes(path), sdk.fs.write(path, text), sdk.proc.run([...]). open(), os, pathlib and
+        subprocess are refused; for ordinary Python that needs them, run python3 with run_command.
         `print` output comes back as it is. The value of the last line, if it is an expression, comes
-        back after it as "[result: ...]". A dict called `state` holds JSON values from one run to the next in this
-        conversation. Imports outside the standard library ask the person first. A saved script
+        back after it as "[result: ...]". Each run starts afresh: variables, functions and classes are gone, and only
+        a dict called `state` holds JSON values from one run to the next in this conversation. Imports outside the standard library ask the person first. A saved script
         in the workspace's scripts folder runs with sdk.scripts.run("count.py", path="notes.md").
 
         Args:
             code: The Python to run. Top-level statements; no need to define a function.
-            timeout: Seconds it may take; 0 uses the plugin's setting.
+            timeout: Seconds it may take; 0 uses the plugin's setting. A run stopped for taking longer loses
+                what it printed, so try slow work on a small part first.
         """
         conversation = sdk.context.get("conversation", "")
         state = self._state(sdk, conversation)

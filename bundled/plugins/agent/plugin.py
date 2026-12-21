@@ -57,6 +57,7 @@ from . import compose
 
 SEND_BACKS = 3                                 # how often turn_ending may send the model back in one turn
 CUT_OFFS = 3                                   # how often a reply cut off at its length may be carried on in one turn
+BLANKS = 2                                     # how often in a row a reply with nothing in it is sent back
 COMPACT_AT = 0.8                               # compact when the transcript fills this share of what the model reads
 COMPACT_TO = 0.4                               # ...folding the oldest part, until about this share is left
 ROOM = 200_000                                 # tokens a conversation may grow to before it is compacted, unless
@@ -66,6 +67,8 @@ PUBLISH_EVERY = 0.04                           # seconds a reply's text is gathe
                                                # event per token would cost every device a push and a draw per token
 CUT_OFF = ("[Your reply was cut off: it reached the most it may write at once. Its tool calls were not run. "
            "Carry on from where it stopped, in shorter pieces.]")
+BLANK = ("[Your reply was empty: it had no text and no tool call. If you meant to call a tool, call it now; one written "
+         "in your thinking does not run. If work is left, go on with it. If all is done, say so in a sentence.]")
 # The summary request: the last message of a request whose messages are the chat's own (all of them, so the
 # provider's cache reads them again; or, when that would not fit, the older part alone). {part} says what to cover.
 SUMMARY = ("[From Second Brain, not the person.] Stop here: call no tool, and answer in text only. This conversation "
@@ -359,7 +362,7 @@ class Agent(Plugin):
     def _loop(self, sdk, conversation, run):
         """Steps 2-5 until the model answers in text, the step budget (if there is one) runs out, or stop() is seen."""
         max_steps = self.settings["max_steps"]
-        send_backs = cut_offs = step = 0
+        send_backs = cut_offs = blanks = step = 0
         if self._turn_starting(sdk, conversation, run):
             return "completed", "a turn_starting hook answered: no model call"
         while not max_steps or step < max_steps:
@@ -379,6 +382,8 @@ class Agent(Plugin):
                 sdk.conversations.act(conversation, "UserSaid", {"text": CUT_OFF, "hook": True})
                 continue
             calls = said["body"]["tool_calls"]
+            if calls or said["body"]["text"].strip():
+                blanks = 0
             if calls:
                 self._tools(sdk, conversation, calls, names, run)
                 if run["stop"]:
@@ -386,6 +391,10 @@ class Agent(Plugin):
                 continue
             if self._new_input(sdk, conversation, seen):
                 continue                                 # the person spoke while the model answered: answer that too
+            if not said["body"]["text"].strip() and blanks < BLANKS:     # it only thought, often a call gone wrong
+                blanks += 1
+                sdk.conversations.act(conversation, "UserSaid", {"text": BLANK, "hook": True})
+                continue
             note = self._turn_ending(sdk, conversation, said)
             if note is not None and send_backs < SEND_BACKS:
                 send_backs += 1

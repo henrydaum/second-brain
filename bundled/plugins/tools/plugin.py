@@ -13,6 +13,7 @@ conversation (a script, the person at the console) are not held to it.
 """
 
 import json
+import re
 from threading import Lock
 
 from kernel import Plugin, capability
@@ -307,7 +308,7 @@ class Tools(Plugin):
             topic: "search", "sdk", "docs", "plugins", "kinds", "tools", "methods", "pages" or
                 "permissions"; "" for the list of topics.
             name: For search, the words to find ("api key"). Else one entry of the topic: a section
-                number or title (sdk), a file (docs), a plugin (plugins, pages), a kind, a tool, or a
+                number or title, or a method (sdk), a file (docs), a plugin (plugins, pages), a kind, a tool, or a
                 method ("fs.read") or capability ("fs").
             section: For topic "docs": a section of the file given as name, by number or title.
         """
@@ -315,6 +316,9 @@ class Tools(Plugin):
         name = (name or "").strip()
         if not topic:
             return topics.menu()
+        method = name.removeprefix("sdk.")
+        if topic == "SDK" and re.fullmatch(r"[a-z_]+\.[a-z_]+", method):    # "fs.write": a method, not a section
+            topic, name = "METHODS", method
         if topic == "SDK":
             path = topics.docs_folder(sdk) + "/SDK.md"
             answer = topics.markdown(sdk, path, "SDK.md", name or section, 'info(topic="sdk", name=...)', INFO_CAP)

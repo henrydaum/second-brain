@@ -280,6 +280,7 @@ def test_info_menu_and_the_sdk_guide_by_section(life):
     assert all(t in menu for t in ("sdk", "docs", "plugins", "kinds", "tools", "methods"))
     toc = call(life, "tools.info", "sdk")
     assert toc.startswith("SDK.md: ") and "Files" in toc and "sdk.fs.read" not in toc
+    assert call(life, "tools.info", "sdk", "sdk.fs.write") == call(life, "tools.info", "methods", "fs.write")
     files = call(life, "tools.info", "sdk", "files")
     assert files.startswith("### Files") and "sdk.fs.read(path)" in files and "### The network" not in files
     number = next(ln.split(".")[0].strip() for ln in toc.splitlines() if "Files" in ln)

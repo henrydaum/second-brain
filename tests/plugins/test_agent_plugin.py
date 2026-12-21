@@ -7,7 +7,7 @@ task and close it; the back and forth stops after ROUNDS reports; a scheduled ta
 with one notice marked to push, and the run stops once it has reported; a silent one reports nowhere; a stopped turn goes on at the next message; tasks run unattended when set. The loop: a transcript too long for the model is summarized, never lost; turn_starting
 hooks add a note before the model is called, or end the turn without it; after_tool
 hooks change what the model reads of a tool's answer; a reply cut off at its length limit runs no tool
-call and goes on, but not for ever (tenet 8: the backend and the hook are members of kinds).
+call and goes on, but not for ever, and so does an empty one (tenet 8: the backend and the hook are members of kinds).
 """
 import textwrap
 import time
@@ -75,6 +75,11 @@ SCRIPTED = '''
                 text, stop = "more", "max_tokens"
             elif said.startswith("[Your reply was cut off"):
                 text = "carried on"
+            elif said.startswith("BLANK") or (said.startswith("[Your reply was empty") and any(
+                    str(m.get("content") or "").startswith("BLANK always") for m in request["messages"])):
+                text = ""
+            elif said.startswith("[Your reply was empty"):
+                text = "went on"
             elif said.startswith("CUT"):
                 text, calls, stop = "half a", [{"id": "c9", "name": "todo", "args": {}}], "max_tokens"
             elif said.startswith("LONG"):
@@ -376,6 +381,14 @@ def test_a_reply_cut_off_again_and_again_ends_the_turn(life):
     nodes = call(life, "conversations.read", c)
     assert [n["body"]["reason"] for n in nodes if n["kind"] == "TurnEnded"] == ["blocked"]
     assert sum(n["kind"] == "ModelSaid" for n in nodes) == 4          # the first, and three times carried on
+
+
+def test_an_empty_reply_is_sent_back_but_not_for_ever(life):
+    for words, replies in (("BLANK once", ["", "went on"]), ("BLANK always", ["", "", ""])):
+        c = call(life, "conversations.create", "chat")
+        call(life, "agent.say", c, words)
+        settle(life, lambda: any(n["kind"] == "TurnEnded" for n in call(life, "conversations.read", c)))
+        assert [n["body"]["text"] for n in call(life, "conversations.read", c) if n["kind"] == "ModelSaid"] == replies
 
 
 def test_words_said_after_a_stop_still_want_an_answer():
