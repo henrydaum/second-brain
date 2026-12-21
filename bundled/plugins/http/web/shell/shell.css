@@ -210,9 +210,18 @@ main {
 /* The recorder (sb.record): the picker's surface, small, low on the screen, so the page it records for shows above */
 .picker.recorder {
   inset: auto calc(1rem + env(safe-area-inset-right)) calc(1.5rem + env(safe-area-inset-bottom)) calc(1rem + env(safe-area-inset-left));
-  max-width: 24rem;
+  max-width: 28rem;
 }
-.recorder .time { margin: 0.5rem 0 0; font-variant-numeric: tabular-nums; }
+.recorder .head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+.recorder h2 { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recorder .clock { display: flex; align-items: center; gap: 0.5rem; flex: none; margin: 0; color: var(--bar-muted); font-variant-numeric: tabular-nums; }
+.recorder .rec { display: none; width: 0.5rem; height: 0.5rem; background: var(--bar-fg); }
+.recorder.on .clock { color: var(--bar-fg); }
+.recorder.on .rec { display: block; animation: rec-blink 1s steps(1) infinite; }   /* on and off, never fading */
+@keyframes rec-blink { 50% { visibility: hidden; } }
+.recorder .wave { margin-top: 1rem; padding: 0.75rem 0; border-block: 1px solid var(--sb-divider); }
+.recorder .wave canvas { display: block; width: 100%; height: 3.5rem; color: var(--bar-fg); }
+.recorder .sb-problem { margin: 0.75rem 0 0; }
 .recorder .sb-problem:empty { display: none; }
 .recorder .actions { justify-content: flex-end; }
 
