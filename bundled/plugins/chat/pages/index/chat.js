@@ -27,6 +27,7 @@ const LINGER = 1200;                     // ms a tool stays named after it start
 const ELAPSED = 3;                       // seconds before the activity line says how long it has been
 const KEEP_AFTER = 700;                  // ms after the last key a draft is kept on the server
 const RECORD_MOST = 300;                 // seconds the microphone records at most
+const HOLD_MS = 300;                     // a press on the microphone longer than this is a hold: letting go sends it
 const FOLDER_MOST = 2000;                // files an attached folder may hold; a bigger one goes in with the explorer
 
 // --- small helpers --------------------------------------------------------------------------------------
@@ -986,21 +987,25 @@ export function Composer({ conversation, running, waiting, compacting, small, on
   const empty = !text.trim() && !ready.length;
   const busy = files.some((f) => f.busy);
 
-  const send = async () => {
-    if (empty || busy || compacting) return;
-    const said = text, paths = ready.map((f) => f.path);
-    change("", true);
-    setFiles([]);
-    setProblem("");
+  // A message to the chat; back() puts it where it can be sent again, if it could not be.
+  const post = async (said, paths, back) => {
     const mine = onSend ? onSend(said, paths) : null;
     try {
       const { id } = await sb.call("send", { conversation, text: said, attachments: paths });
       if (mine) mine.sent(id);
     } catch (e) {
       if (mine) mine.failed();
-      change(said);
+      back();
       setProblem(e.message);
     }
+  };
+  const send = async () => {
+    if (empty || busy || compacting) return;
+    const said = text, paths = ready.map((f) => f.path);
+    change("", true);
+    setFiles([]);
+    setProblem("");
+    await post(said, paths, () => change(said));
   };
   const stop = () => {
     setStopping(true);
@@ -1072,29 +1077,65 @@ export function Composer({ conversation, running, waiting, compacting, small, on
     }
   };
   // The microphone: the shell records (a page may not), the recording goes to uploads as an attachment would, and
-  // what was said is written down by the voice model and added to the end of the message, to be read before it is
-  // sent. The recording is deleted once written down; one that could not be stays in uploads.
-  const dictate = async () => {
+  // what was said is written down by the voice model. Tapped (a click, or Enter on the button), the bar's own Stop
+  // ends it and what was said is added to the end of the message, to be read before it is sent. Held (the finger or
+  // the mouse kept down past HOLD_MS, the same for both), the shell's bar covers the buttons and stands for the one
+  // pressed: let go on the bar and it is sent at once as a message of its own, the draft and its attachments left as
+  // they are; let go off it and it is dropped. The shell judges which, by where this page says the pointer is. Recording
+  // starts at the press, before it is known which it is, so the first words are not lost. The recording is deleted
+  // once written down; one that could not be stays in uploads.
+  const press = useRef(null);                                    // the press on the microphone: {id, held, timer}
+  const sending = useRef(false);                                 // it was let go held: what was said is sent
+  const add = (said) => {
+    const now = area.current ? area.current.value : text;
+    change(!now || /\s$/.test(now) ? now + said : `${now} ${said}`);
+  };
+  const dictate = async (held) => {
     if (hearing) return;
+    sending.current = false;
     setProblem("");
     setHearing("recording");
     let path = "";
     try {
-      const file = await sb.record({ most: RECORD_MOST, over: tools.current });         // it covers the buttons while it listens
+      const file = await sb.record({ most: RECORD_MOST, over: tools.current, held });  // it covers the buttons while it listens
       if (!file) return;
+      const sends = sending.current;
       setHearing("writing");
       path = (await sendFile(file, (part) => sb.call("attach", { name: file.name, ...part }))).path;
       const { text: said } = await sb.call("dictate", { path });
-      if (said) {
-        const now = area.current ? area.current.value : text;
-        change(!now || /\s$/.test(now) ? now + said : `${now} ${said}`);
-      }
-      if (area.current) area.current.focus();
+      if (!said) { if (sends) setProblem("Nothing was heard, so nothing was sent."); return; }
+      if (sends) post(said, [], () => add(said));
+      else { add(said); if (area.current) area.current.focus(); }
     } catch (e) {
       setProblem(path ? `${e.message} (the recording is kept: ${path})` : e.message);
     } finally {
+      press.current = null;
       setHearing("");
     }
+  };
+  const steer = (state, e) => sb.recording(state, e && { x: e.clientX, y: e.clientY }).catch(() => {});   // one over has nothing to steer
+  const pressed = (e) => {
+    if (e.button !== 0 || hearing) return;
+    e.preventDefault();                                          // no focus ring, no selection or menu on a long press
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const p = { id: e.pointerId, held: false };
+    p.timer = setTimeout(() => { p.held = true; steer("hold"); }, HOLD_MS);
+    press.current = p;
+    dictate(true);
+    steer("at", e);
+  };
+  const dragged = (e) => {
+    const p = press.current;
+    if (p && p.id === e.pointerId && p.timer) steer("at", e);
+  };
+  const released = (e, cancelled) => {
+    const p = press.current;
+    if (!p || p.id !== e.pointerId || !p.timer) return;
+    clearTimeout(p.timer);
+    p.timer = 0;
+    const state = cancelled ? "cancel" : p.held ? "release" : "tap";
+    if (state === "release") sending.current = true;
+    steer(state);
   };
   const paste = (e) => { const f = [...(e.clipboardData ? e.clipboardData.files : [])]; if (f.length) { e.preventDefault(); attach(f); } };
 
@@ -1130,9 +1171,12 @@ export function Composer({ conversation, running, waiting, compacting, small, on
         : html`<button type="button" class="tool" aria-label="Attach files" title="Attach files" onClick=${() => picker.current.click()}><${Icon} name="plus" /></button>`}
       <input ref=${picker} type="file" multiple hidden onChange=${(e) => { attach([...e.currentTarget.files]); e.currentTarget.value = ""; }} />
       ${small ? null : html`
-        <button type="button" class="tool" disabled=${Boolean(hearing)} onClick=${dictate}
-          aria-label=${hearing === "writing" ? "Writing down what you said" : "Speak into the message"}
-          title=${hearing === "writing" ? "Writing down what you said" : "Speak: what you say is written into the message"}>
+        <button type="button" class="tool mic" disabled=${hearing === "writing"}
+          onPointerDown=${pressed} onPointerMove=${dragged} onPointerUp=${(e) => released(e, false)}
+          onPointerCancel=${(e) => released(e, true)} onLostPointerCapture=${(e) => released(e, true)}
+          onContextMenu=${(e) => e.preventDefault()} onClick=${(e) => { if (e.detail === 0) dictate(false); }}
+          aria-label=${hearing === "writing" ? "Writing down what you said" : "Speak: tap to write it into the message, hold to send it"}
+          title=${hearing === "writing" ? "Writing down what you said" : "Tap: speak into the message. Hold: speak, and it is sent when you let go (let go off the bar to cancel)"}>
           ${hearing === "writing" ? html`<span class="sb-spinner" aria-hidden="true"></span>` : html`<${Icon} name="mic" />`}</button>
         <${ModePicker} onProblem=${setProblem} />`}
       <span class="gap"></span>

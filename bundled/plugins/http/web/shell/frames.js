@@ -28,7 +28,7 @@ import * as keep from "./keep.js";
 import * as pages from "./pages.js";
 import { note, toast } from "./notices.js";
 import { pick } from "./picker.js";
-import { record } from "./recorder.js";
+import { record, steer } from "./recorder.js";
 import { go, mark } from "./router.js";
 import { toggle } from "./commands.js";
 import * as scheme from "./scheme.js";
@@ -884,11 +884,19 @@ async function handle(b, method, params) {
     case "sb/record": {
       // The shell records for the page (its frame may not): a File, or null when the person cancelled. over: a box
       // of the page's for the recorder to cover, in the frame's own coordinates; moved here into the window's.
+      // held: the page saw a press, and steers the recording with sb/recording until it is released.
       const most = Number.isInteger(params.most) ? Math.min(Math.max(params.most, 1), MAX_RECORD) : DEFAULT_RECORD;
       const o = params.over, f = b.frame && b.frame.getBoundingClientRect();
       const over = f && o && ["x", "y", "width", "height"].every((k) => Number.isFinite(o[k]))
         ? { left: f.left + o.x, top: f.top + o.y, width: o.width, height: o.height } : null;
-      return once(b, () => record(b.title, most, over));
+      return once(b, () => record(b.title, most, over, params.held === true, b));
+    }
+    case "sb/recording": {
+      // at: where the page's pointer is, in the frame's coordinates; moved here into the window's, as over was.
+      const p = params.at, f = b.frame && b.frame.getBoundingClientRect();
+      const at = f && p && Number.isFinite(p.x) && Number.isFinite(p.y) ? { x: f.left + p.x, y: f.top + p.y } : null;
+      if (!steer(b, String(params.state), at)) throw new CallError("this page is not recording", "not_found", 0);
+      return null;
     }
     case "sb/keep": {
       const key = prefix + String(params.key);

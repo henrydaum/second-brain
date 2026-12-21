@@ -239,6 +239,17 @@ main {
 .recorder .rec-time { flex: none; min-width: 2.5rem; padding-right: 0.25rem; text-align: right; color: var(--sb-muted); font-variant-numeric: tabular-nums; }
 .recorder .rec-time:empty { display: none; }
 .recorder .rec-time.warn { color: var(--sb-fg); }
+/* Held (sb.record held): no buttons, the finger is on the page's; what letting go does, at the end. Away, it cancels:
+   said in red, and the waveform fades. */
+.recorder:not([data-mode="tap"]) { pointer-events: none; }   /* the press goes on reaching the page's button, under it */
+.recorder:not([data-mode="tap"]) .rec-btn { display: none; }
+.recorder:not([data-mode="tap"]) { padding-left: 1rem; }
+.recorder .rec-label { flex: none; padding: 0 0.75rem 0 0.25rem; color: var(--sb-muted); font-size: var(--sb-text-sm); white-space: nowrap; }
+.recorder .rec-label:empty, .recorder[data-mode="tap"] .rec-label { display: none; }
+.recorder[data-mode="hold"] .rec-label { color: var(--sb-fg); font-weight: 500; }
+.recorder[data-mode="away"] { border-color: color-mix(in srgb, #e5484d 60%, transparent); }
+.recorder[data-mode="away"] .rec-label { color: #e5484d; font-weight: 500; }
+.recorder[data-mode="away"] .rec-wave { opacity: 0.35; }
 
 /* The token form */
 .token { display: flex; flex-direction: column; gap: 0.75rem; max-width: 24rem; }

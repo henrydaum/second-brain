@@ -433,6 +433,7 @@ button.line:hover, button.line:focus-visible { color: var(--sb-fg); }
 .tool .chev { width: 0.875rem; height: 0.875rem; }
 .tool:hover:not(:disabled), .tool[aria-expanded="true"] { color: var(--sb-fg); background: var(--sb-surface); }
 .tool:disabled { opacity: 0.45; cursor: default; }
+.tool.mic { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }   /* held: no scroll, selection or callout */
 .tool.pick { font-size: var(--sb-text); }
 .models .tool.pick > span { max-width: 12rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .send {

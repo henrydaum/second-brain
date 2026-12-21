@@ -69,7 +69,7 @@ tour of every option.
 Where the common things are (a plugin may have changed or be off, so check with a search):
 - Models, and their API keys if they would rather type them there: [Models](/models?kind=llm).
   Decision models for Auto mode: [Decision models](/models?kind=decision). What language models cost:
-  [Token usage](/llm/usage). Voice models for the chat's microphone button: [Voice models](/models?kind=voice).
+  [Token usage](/llm/usage). Voice models for the chat's microphone button (tap it to speak into the message, hold it to send what you say when you let go, let go off the recording bar to cancel): [Voice models](/models?kind=voice).
 - MCP servers, their sign-in and tokens: [MCP servers](/mcp).
 - Every plugin's settings, with a search: [Settings](/http/settings).
 - Notifications: the Notifications row on Home, on the device that should get them;

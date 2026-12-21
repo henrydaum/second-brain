@@ -7,8 +7,19 @@
 // The page may name a box of its own for the bar to cover (the composer's row of buttons, so it reads as the composer
 // listening); otherwise the bar sits low in the middle of the window. What the microphone hears is drawn as a row of
 // bars, newest on the right, so the person sees it is working.
-// record(title, most, over) -> a File (webm, m4a or ogg: what this browser records), or null when cancelled.
-// over: {left, top, width, height} in the shell's window, or null.
+// A recording may start held: the page saw a press on its button and steers it from there (steer), since only the
+// page sees the finger or the mouse. Held, the bar has no buttons, and once up it stands for the button it covers:
+// let go on it and what was said is kept (sent), let go anywhere off it and it is dropped. "at" says where the
+// pointer is now; the bar says "Release to send" or "Release to cancel" by it, once "hold" says the press is long
+// enough. Before that it shows neither ("pending"); "tap" says it was a click after all, and the bar's own Cancel
+// and Stop end it, as a recording never held. "release" ends a hold (kept on the bar, dropped off it), "cancel"
+// drops it. A bar not over the page's box (none was given, or the window was resized) has no place to judge by, so
+// there the pointer is off once it is AWAY px from where it was pressed. Held, the bar lets the pointer through to
+// the page's button under it, which goes on seeing the press; one let go over the shell instead (off the page) is
+// dropped. Recording starts at the press either way, so the first words are not lost while it is decided.
+// record(title, most, over, held, owner) -> a File (webm, m4a or ogg: what this browser records), or null when
+// cancelled. over: {left, top, width, height} in the shell's window, or null. owner: who may steer it.
+// steer(owner, state, at) -> whether there was a held recording of that owner's to steer. at: {x, y} in the window.
 
 import { h } from "./dom.js";
 import { icons } from "/kit/v1/icons.js";
@@ -16,6 +27,7 @@ import { icons } from "/kit/v1/icons.js";
 const TYPES = [["audio/webm;codecs=opus", "webm"], ["audio/mp4", "m4a"], ["audio/ogg;codecs=opus", "ogg"], ["audio/webm", "webm"]];
 const BAR = 3, GAP = 2, EVERY = 50;                 // a bar's width and the gap after it (css px); a new bar each 50 ms
 const WARN = 30;                                    // in the last 30 seconds, the time says how long is left
+const AWAY = 56;                                    // px from the press, for a bar not over the page's box
 const NARROWEST = 224;                              // a box to cover narrower than this (px) is not used
 // Asked for, not required: a browser leaves out what it cannot do. Echo cancellation and noise suppression are on
 // by default anyway; voice isolation is a platform's own voice filter, where the browser has one.
@@ -47,28 +59,66 @@ function place(bar, over) {
   bar.classList.add("placed");
 }
 
-export function record(title, most, over) {
+let live = null;                                    // the recording now: {owner, steer}
+
+export function steer(owner, state, at) {
+  if (!live || live.owner !== owner) return false;
+  live.steer(state, at);
+  return true;
+}
+
+const LABELS = { pending: "", hold: "Release to send", away: "Release to cancel" };
+
+export function record(title, most, over, held = false, owner = null) {
   return new Promise((resolve) => {
-    let stream = null, recorder = null, timer = 0, frame = 0, audio = null, keep = false;
+    let stream = null, recorder = null, timer = 0, frame = 0, audio = null, keep = false, mode = held ? "pending" : "tap";
     const levels = [];
     const wave = h("canvas", { "aria-hidden": "true" });
     const note = h("span", { class: "rec-note", role: "status" }, "Waiting for the microphone");
     const time = h("span", { class: "rec-time" });
     const done = h("button", { type: "button", class: "rec-btn rec-done", disabled: true, "aria-label": "Stop and use it",
       title: "Stop and use it", onclick: () => end(true) }, icon("check"));
+    const label = h("span", { class: "rec-label", "aria-live": "polite" });
     const bar = h("div", { class: "recorder", "data-look": "round", role: "dialog", "aria-label": `Recording for ${title}`,
       title: `Recording for ${title}` },
       h("button", { type: "button", class: "rec-btn", "aria-label": "Cancel", title: "Cancel (Escape)", onclick: () => end(false) }, icon("x")),
       h("span", { class: "rec-dot", "aria-hidden": "true" }),
-      h("div", { class: "rec-wave" }, wave, note), time, done);
+      h("div", { class: "rec-wave" }, wave, note), time, label, done);
+    const show = (to) => {
+      mode = to;
+      bar.dataset.mode = to;
+      label.textContent = LABELS[to] || "";
+      if (to === "tap" && recorder) { done.disabled = false; done.focus(); }
+    };
+    show(mode);
+    let start = null, off = false;                                  // where it was pressed; whether the pointer is off the bar
+    const judge = (at) => {
+      if (!start) start = at;
+      if (!bar.classList.contains("placed")) return Math.hypot(at.x - start.x, at.y - start.y) > AWAY;
+      const r = bar.getBoundingClientRect();
+      return at.x < r.left || at.x > r.right || at.y < r.top || at.y > r.bottom;
+    };
+    const me = { owner, steer: (state, at) => {
+      if (state === "at" && at) {
+        off = judge(at);
+        if (mode === "hold" || mode === "away") show(off ? "away" : "hold");
+      } else if (state === "hold") show(off ? "away" : "hold");
+      else if (state === "tap") { if (off) end(false); else show("tap"); }
+      else if (state === "release") end(!off);
+      else if (state === "cancel") end(false);
+    } };
+    live = me;
     const say = (text) => { note.textContent = text; bar.classList.toggle("noted", Boolean(text)); };
     const esc = (e) => { if (e.key === "Escape") { e.preventDefault(); end(false); } };
+    const lost = () => { if (mode !== "tap") end(false); };        // held, and let go over the shell, off the page: dropped
     const moved = () => { bar.removeAttribute("style"); bar.classList.remove("placed"); };   // the box may be elsewhere now
     const finish = (value) => {
       clearInterval(timer);
       cancelAnimationFrame(frame);
       document.removeEventListener("keydown", esc, true);
+      document.removeEventListener("pointerup", lost, true);
       removeEventListener("resize", moved);
+      if (live === me) live = null;
       if (stream) stream.getTracks().forEach((t) => t.stop());
       if (audio) audio.close().catch(() => {});
       bar.remove();
@@ -117,6 +167,7 @@ export function record(title, most, over) {
     };
 
     document.addEventListener("keydown", esc, true);
+    if (held) document.addEventListener("pointerup", lost, true);
     addEventListener("resize", moved);
     place(bar, over);
     document.body.append(bar);
@@ -152,8 +203,7 @@ export function record(title, most, over) {
       const began = Date.now();
       say("");
       bar.classList.add("on");
-      done.disabled = false;
-      done.focus();
+      if (mode === "tap") { done.disabled = false; done.focus(); }
       const tick = () => {
         const s = Math.min(Math.floor((Date.now() - began) / 1000), most);
         time.textContent = most - s <= WARN ? `${clock(most - s)} left` : clock(s);

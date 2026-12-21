@@ -48,7 +48,12 @@
 //                                says so, until the person stops it or most seconds pass (300 unless said, 600 at
 //                                most): a File (webm, m4a or ogg, as the browser records), or null if they cancelled.
 //                                over: an element of the page for the bar to cover (a row of buttons), or it sits
-//                                low in the middle of the window
+//                                low in the middle of the window. held: the page saw a press on its button and
+//                                steers the recording with sb.recording until the press ends (below)
+//   sb.recording(state, at)      steer a held sb.record, as the press goes: "at" with {x, y} (the pointer is here
+//                                now: let go on the bar sends, off it cancels), "hold" (held long enough: the bar
+//                                says which), "tap" (it was a click: the bar's own Stop ends it), then "release"
+//                                (kept on the bar, dropped off it) or "cancel"
 //   sb.keep(key, value)          keep a value for this page on this device (a draft, a choice); sb.keep(key) reads
 //                                it back, once sb.ready() has resolved. sb.keep(key, undefined) forgets it.
 //   sb.on("changed", fn)         fn({reason}) when what this page shows may have changed: read it again.
@@ -385,8 +390,10 @@
     pick: function (kind, start) { return request("sb/pick", { kind: String(kind), start: start ? String(start) : "" }); },
     record: function (options) {
       const o = options || {}, r = o.over && o.over.getBoundingClientRect ? o.over.getBoundingClientRect() : null;
-      return request("sb/record", { most: o.most, over: r && { x: r.left, y: r.top, width: r.width, height: r.height } });
+      return request("sb/record", { most: o.most, held: o.held === true,
+        over: r && { x: r.left, y: r.top, width: r.width, height: r.height } });
     },
+    recording: function (state, at) { return request("sb/recording", { state: state, at: at ? { x: at.x, y: at.y } : null }); },
     keep: function (key, value) {
       key = String(key);
       if (arguments.length < 2) return kept[key];
