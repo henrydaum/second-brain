@@ -882,9 +882,13 @@ async function handle(b, method, params) {
       return once(b, () => pick(params.kind, String(params.start || "")));
     }
     case "sb/record": {
-      // The shell records for the page (its frame may not): a File, or null when the person cancelled.
+      // The shell records for the page (its frame may not): a File, or null when the person cancelled. over: a box
+      // of the page's for the recorder to cover, in the frame's own coordinates; moved here into the window's.
       const most = Number.isInteger(params.most) ? Math.min(Math.max(params.most, 1), MAX_RECORD) : DEFAULT_RECORD;
-      return once(b, () => record(b.title, most));
+      const o = params.over, f = b.frame && b.frame.getBoundingClientRect();
+      const over = f && o && ["x", "y", "width", "height"].every((k) => Number.isFinite(o[k]))
+        ? { left: f.left + o.x, top: f.top + o.y, width: o.width, height: o.height } : null;
+      return once(b, () => record(b.title, most, over));
     }
     case "sb/keep": {
       const key = prefix + String(params.key);

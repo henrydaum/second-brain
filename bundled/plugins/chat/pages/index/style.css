@@ -1,8 +1,8 @@
 /* The chat page. The page is Blocky (the kit's default: mono, square, hard lines); the centre's scroll area and a
    task's transcript are data-look="round", so the person's bubbles and the composer are rounded and the agent's
-   words are in the sans face. Everything that isn't a message (task lines, reports, menus, panels) is drawn Blocky
+   words are in the sans face. Everything that isn't a message (task lines, reports, panels) is drawn Blocky
    on purpose, in mono, with text and ASCII marks rather than icons. The rule of thumb: what looks like more than
-   Python made it (the chat columns: bubbles, the composer, smooth scrolling) is Rounded; the rest is Blocky, and
+   Python made it (the chat columns: bubbles, the composer and its menus, smooth scrolling) is Rounded; the rest is Blocky, and
    moves at once (the panels come and go with no sliding). */
 
 html, body { height: 100%; }
@@ -452,34 +452,41 @@ button.line:hover, button.line:focus-visible { color: var(--sb-fg); }
 .composer.small .send { width: 2rem; height: 2rem; }
 @media (pointer: coarse) { .composer.small textarea, .chat-row.editing input { font-size: 16px; } }   /* under 16px, iOS zooms in */
 
-/* the pickers' menus: Blocky, above their button */
+/* the composer's menus (attach, approval mode, model): Round, as the composer is. A raised card above its button,
+   in the sans face, its rows rounded inside it; the chosen one carries a check at its end. */
 .pop { position: relative; min-width: 0; }
 .pop-menu {
   position: absolute; z-index: 4; bottom: calc(100% + 0.5rem); left: 0;
-  display: flex; flex-direction: column; min-width: 17rem; max-width: min(24rem, 80vw); max-height: 50vh; overflow-y: auto;
-  padding: 0.25rem 0; border: 1px solid var(--sb-line); border-radius: 0; background: var(--sb-bg);
-  font-family: var(--mono); font-size: var(--sb-text-sm);
+  display: flex; flex-direction: column; gap: 0.125rem; min-width: 17rem; max-width: min(24rem, 80vw); max-height: 50vh; overflow-y: auto;
+  padding: 0.375rem; border: 1px solid color-mix(in srgb, var(--sb-fg) 14%, transparent); border-radius: 1rem;
+  background: var(--sb-card); box-shadow: var(--sb-shadow);
+  font-size: var(--sb-text);
 }
 .models .pop-menu { left: auto; right: 0; }
-/* the + menu: Files or A folder, each an icon and a word on one line */
-.attach .pop-menu { min-width: 10rem; }
-.attach .pop-menu > button { flex-direction: row; align-items: center; gap: 1ch; }
+/* the + menu: File or Folder, each an icon and a word on one line */
+.attach .pop-menu { min-width: 0; width: max-content; }
+.attach .pop-menu > button { gap: 0.5rem; padding-right: 1rem; }
+.attach .pop-menu > button .sb-icon { width: 1rem; height: 1rem; color: var(--sb-muted); }
 .pop-menu > * { flex: none; }      /* past max-height the menu scrolls; its items keep their height, never overlap */
 .pop-menu > button {
-  display: flex; flex-direction: column; align-items: stretch; gap: 0.125rem; padding: 0.375rem 0.75rem;
-  border: 0; background: none; cursor: pointer; text-align: left;
+  display: flex; flex-direction: row; align-items: center; gap: 0.75rem; padding: 0.4375rem 0.625rem;
+  border: 0; border-radius: 0.625rem; background: none; cursor: pointer; text-align: left;
 }
 .pop-menu > button:hover, .pop-menu > button:focus-visible { background: var(--sb-surface); }
-.pick-name { white-space: pre; }
-.pick-detail { padding-left: 2ch; color: var(--sb-muted); font-size: var(--sb-text-xs); line-height: 1.5; }
+.pick-text { display: flex; flex-direction: column; gap: 0.0625rem; flex: 1; min-width: 0; }
+.pick-name { font-weight: 500; overflow-wrap: anywhere; }
+.pick-detail { color: var(--sb-muted); font-size: var(--sb-text-xs); line-height: 1.4; }
+.pick-on { flex: none; width: 1rem; height: 1rem; }
 /* the model menu: above its profiles, how full the chat is, with "compact"; below them, the Models and Token usage links */
-.pick-usage { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 1ch; padding: 0.25rem 0.75rem 0.5rem; border-bottom: 1px solid var(--sb-divider); }
-.pick-fill { flex: 1; min-width: 0; }
+.pick-usage { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 1ch; margin: 0 0 0.25rem; padding: 0.375rem 0.625rem 0.625rem;
+  border-bottom: 1px solid var(--sb-divider); font-size: var(--sb-text-sm); }
+.pick-fill { flex: 1; min-width: 0; font-variant-numeric: tabular-nums; }
 .pick-act, .pick-foot > button { border: 0; background: none; padding: 0; cursor: pointer; color: var(--sb-muted); font: inherit; }
-.pick-act { text-decoration: underline; text-underline-offset: 0.2em; }
+.pick-act { padding: 0.125rem 0.5rem; border-radius: 999px; background: var(--sb-surface); }
 .pick-act:hover, .pick-act:focus-visible, .pick-foot > button:hover, .pick-foot > button:focus-visible { color: var(--sb-fg); }
-.pick-act:disabled { opacity: 0.5; cursor: default; text-decoration: none; }
-.pick-foot { display: flex; justify-content: space-between; gap: 1ch; padding: 0.5rem 0.75rem 0.25rem; border-top: 1px solid var(--sb-divider); }
+.pick-act:disabled { opacity: 0.5; cursor: default; }
+.pick-foot { display: flex; justify-content: space-between; gap: 1ch; margin-top: 0.25rem; padding: 0.625rem 0.625rem 0.25rem;
+  border-top: 1px solid var(--sb-divider); font-size: var(--sb-text-sm); }
 
 @media (max-width: 47.99rem) {
   .scroll { padding: 2.75rem 0.75rem 0; }

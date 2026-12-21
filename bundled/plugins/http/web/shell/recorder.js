@@ -1,39 +1,77 @@
 // The shell's recorder, for sb.record: a page's frame has no origin of its own, so the browser never gives it the
 // microphone ("Invalid security origin", measured 2026-12-21 in Chrome, whatever the frame's allow attribute says).
-// The shell records instead, in a sheet of its own that says which page is listening, until Stop, Cancel (or
-// Escape), or the most seconds the page asked for. The browser asks the person once for the site's microphone.
-// The sheet draws what the microphone hears as a row of bars, newest on the right, so the person sees it is working.
-// record(title, most) -> a File (webm, m4a or ogg: what this browser records), or null when cancelled.
+// The shell records instead, in a small rounded bar of its own (Round: a live waveform is more than Python made),
+// until the person stops it, cancels it (or presses Escape), or the most seconds the page asked for pass. The bar
+// says which page is listening when pointed at, and the browser shows its own microphone mark; the browser asks the
+// person once for the site's microphone.
+// The page may name a box of its own for the bar to cover (the composer's row of buttons, so it reads as the composer
+// listening); otherwise the bar sits low in the middle of the window. What the microphone hears is drawn as a row of
+// bars, newest on the right, so the person sees it is working.
+// record(title, most, over) -> a File (webm, m4a or ogg: what this browser records), or null when cancelled.
+// over: {left, top, width, height} in the shell's window, or null.
 
 import { h } from "./dom.js";
+import { icons } from "/kit/v1/icons.js";
 
 const TYPES = [["audio/webm;codecs=opus", "webm"], ["audio/mp4", "m4a"], ["audio/ogg;codecs=opus", "ogg"], ["audio/webm", "webm"]];
 const BAR = 3, GAP = 2, EVERY = 50;                 // a bar's width and the gap after it (css px); a new bar each 50 ms
+const WARN = 30;                                    // in the last 30 seconds, the time says how long is left
+const NARROWEST = 224;                              // a box to cover narrower than this (px) is not used
+// Asked for, not required: a browser leaves out what it cannot do. Echo cancellation and noise suppression are on
+// by default anyway; voice isolation is a platform's own voice filter, where the browser has one.
+const VOICE = { echoCancellation: true, noiseSuppression: true, autoGainControl: true, voiceIsolation: true };
 
 const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 
-export function record(title, most) {
+function icon(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  for (const [k, v] of Object.entries({ viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2,
+    "stroke-linecap": "round", "stroke-linejoin": "round", class: "sb-icon", "aria-hidden": "true" })) svg.setAttribute(k, v);
+  for (const part of icons[name]) {
+    const el = document.createElementNS("http://www.w3.org/2000/svg", Array.isArray(part) ? "circle" : "path");
+    if (Array.isArray(part)) { el.setAttribute("cx", part[1]); el.setAttribute("cy", part[2]); el.setAttribute("r", part[3]); }
+    else el.setAttribute("d", part);
+    svg.append(el);
+  }
+  return svg;
+}
+
+// Where the bar goes: over the page's box, a little larger, kept inside the window; else (and once the window is
+// resized, when the box may have moved) low in the middle.
+function place(bar, over) {
+  if (!over || over.width < NARROWEST) return;
+  const pad = 4, w = Math.min(over.width + 2 * pad, innerWidth - 16);
+  const left = Math.min(Math.max(8, over.left - pad), innerWidth - 8 - w);
+  const bottom = Math.min(Math.max(8, innerHeight - (over.top + over.height) - pad), innerHeight - 64);
+  Object.assign(bar.style, { left: `${left}px`, bottom: `${bottom}px`, width: `${w}px`, translate: "none" });
+  bar.classList.add("placed");
+}
+
+export function record(title, most, over) {
   return new Promise((resolve) => {
     let stream = null, recorder = null, timer = 0, frame = 0, audio = null, keep = false;
     const levels = [];
-    const time = h("span", { class: "time" }, "Waiting for the microphone");
-    const head = h("div", { class: "head" }, h("h2", {}, `Recording for ${title}`),
-      h("p", { class: "clock" }, h("span", { class: "rec", "aria-hidden": "true" }), time));
     const wave = h("canvas", { "aria-hidden": "true" });
-    const problem = h("p", { class: "sb-problem", role: "alert" });
-    const stop = h("button", { type: "button", disabled: true, onclick: () => end(true) }, "Stop");
-    const sheet = h("div", { class: "picker recorder", role: "dialog", "aria-label": `Recording for ${title}` },
-      head, h("div", { class: "wave" }, wave), problem,
-      h("div", { class: "actions" },
-        h("button", { type: "button", class: "sb-secondary", onclick: () => end(false) }, "Cancel"), stop));
+    const note = h("span", { class: "rec-note", role: "status" }, "Waiting for the microphone");
+    const time = h("span", { class: "rec-time" });
+    const done = h("button", { type: "button", class: "rec-btn rec-done", disabled: true, "aria-label": "Stop and use it",
+      title: "Stop and use it", onclick: () => end(true) }, icon("check"));
+    const bar = h("div", { class: "recorder", "data-look": "round", role: "dialog", "aria-label": `Recording for ${title}`,
+      title: `Recording for ${title}` },
+      h("button", { type: "button", class: "rec-btn", "aria-label": "Cancel", title: "Cancel (Escape)", onclick: () => end(false) }, icon("x")),
+      h("span", { class: "rec-dot", "aria-hidden": "true" }),
+      h("div", { class: "rec-wave" }, wave, note), time, done);
+    const say = (text) => { note.textContent = text; bar.classList.toggle("noted", Boolean(text)); };
     const esc = (e) => { if (e.key === "Escape") { e.preventDefault(); end(false); } };
+    const moved = () => { bar.removeAttribute("style"); bar.classList.remove("placed"); };   // the box may be elsewhere now
     const finish = (value) => {
       clearInterval(timer);
       cancelAnimationFrame(frame);
       document.removeEventListener("keydown", esc, true);
+      removeEventListener("resize", moved);
       if (stream) stream.getTracks().forEach((t) => t.stop());
       if (audio) audio.close().catch(() => {});
-      sheet.remove();
+      bar.remove();
       resolve(value);
     };
     const end = (kept) => {
@@ -43,11 +81,12 @@ export function record(title, most) {
     };
 
     // The bars: one per EVERY ms, its height the loudest sample since the last, on a square-root scale so speech
-    // fills the row and silence keeps a line. Slots not yet heard are drawn faint, so the row is never empty.
+    // fills the row and silence keeps a dot. Slots not yet heard are faint dots, so the row is never empty.
     let analyser = null, samples = null, last = 0;
     const draw = (now) => {
       frame = requestAnimationFrame(draw);
       const ratio = window.devicePixelRatio || 1, w = wave.clientWidth, ht = wave.clientHeight;
+      if (!w || !ht) return;
       if (wave.width !== Math.round(w * ratio) || wave.height !== Math.round(ht * ratio)) {
         wave.width = Math.round(w * ratio);
         wave.height = Math.round(ht * ratio);
@@ -68,24 +107,29 @@ export function record(title, most) {
       const left = w - slots * (BAR + GAP) + GAP;                            // the row ends flush on the right
       for (let i = 0; i < slots; i++) {
         const at = levels.length - slots + i, heard = at >= 0;
-        const tall = heard ? Math.max(2, Math.round(levels[at] * ht)) : 2;
-        g.globalAlpha = heard ? 1 : 0.25;
-        g.fillRect(left + i * (BAR + GAP), Math.round((ht - tall) / 2), BAR, tall);
+        const tall = heard ? Math.max(BAR, Math.round(levels[at] * ht)) : BAR;
+        g.globalAlpha = heard ? 1 : 0.22;
+        g.beginPath();
+        if (g.roundRect) g.roundRect(left + i * (BAR + GAP), Math.round((ht - tall) / 2), BAR, tall, BAR / 2);
+        else g.rect(left + i * (BAR + GAP), Math.round((ht - tall) / 2), BAR, tall);
+        g.fill();
       }
     };
 
     document.addEventListener("keydown", esc, true);
-    document.body.append(sheet);
+    addEventListener("resize", moved);
+    place(bar, over);
+    document.body.append(bar);
+    bar.classList.add("noted");
     frame = requestAnimationFrame(draw);
     if (!navigator.mediaDevices || !window.MediaRecorder) {
-      problem.textContent = window.isSecureContext ? "This browser cannot record."
-        : "The microphone needs a secure address: https, or this computer's own (localhost).";
-      time.textContent = "";
+      say(window.isSecureContext ? "This browser cannot record."
+        : "The microphone needs a secure address: https, or this computer's own (localhost).");
       return;
     }
-    navigator.mediaDevices.getUserMedia({ audio: true }).then((got) => {
+    navigator.mediaDevices.getUserMedia({ audio: VOICE }).then((got) => {
       stream = got;
-      if (!sheet.isConnected) { finish(null); return; }                     // cancelled while the browser asked
+      if (!bar.isConnected) { finish(null); return; }                       // cancelled while the browser asked
       const [type, ext] = TYPES.find(([t]) => MediaRecorder.isTypeSupported(t)) || ["", "webm"];
       recorder = new MediaRecorder(stream, type ? { mimeType: type } : {});
       const parts = [];
@@ -106,21 +150,22 @@ export function record(title, most) {
         audio.resume().catch(() => {});
       } catch { analyser = null; }
       const began = Date.now();
-      sheet.classList.add("on");
-      stop.disabled = false;
-      stop.focus();
+      say("");
+      bar.classList.add("on");
+      done.disabled = false;
+      done.focus();
       const tick = () => {
-        const s = Math.floor((Date.now() - began) / 1000);
-        time.textContent = `${clock(Math.min(s, most))} of ${clock(most)}`;
+        const s = Math.min(Math.floor((Date.now() - began) / 1000), most);
+        time.textContent = most - s <= WARN ? `${clock(most - s)} left` : clock(s);
+        time.classList.toggle("warn", most - s <= WARN);
         if (s >= most) end(true);
       };
       tick();
       timer = setInterval(tick, 250);
     }, (error) => {
-      problem.textContent = error.name === "NotAllowedError"
+      say(error.name === "NotAllowedError"
         ? "The browser was not let use the microphone. Allow it in this site's settings, then try again."
-        : `No microphone to record from: ${error.message}`;
-      time.textContent = "";
+        : `No microphone to record from: ${error.message}`);
     });
   });
 }

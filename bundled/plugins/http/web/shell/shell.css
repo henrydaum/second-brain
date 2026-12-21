@@ -207,23 +207,39 @@ main {
 .entry { width: 100%; justify-content: flex-start; text-align: left; border-radius: 0; overflow-wrap: anywhere; }
 .entries .sb-muted { padding: 0.6rem 0.9rem; }
 
-/* The recorder (sb.record): the picker's surface, small, low on the screen, so the page it records for shows above */
-.picker.recorder {
-  inset: auto calc(1rem + env(safe-area-inset-right)) calc(1.5rem + env(safe-area-inset-bottom)) calc(1rem + env(safe-area-inset-left));
-  max-width: 28rem;
+/* The recorder (sb.record): Round, as the composer it covers (a live waveform is more than Python made): a pill
+   with Cancel, the waveform, the time and a filled Stop, low in the middle of the window, or over the box the page
+   named (.placed: recorder.js sets where). Its text wraps when it says what went wrong. */
+.recorder {
+  position: fixed; z-index: 40;
+  left: 50%; bottom: calc(1.5rem + env(safe-area-inset-bottom)); translate: -50% 0;
+  width: min(26rem, calc(100% - 2rem)); min-height: 2.75rem; box-sizing: border-box;
+  display: flex; align-items: center; gap: 0.5rem; padding: 0.25rem;
+  border: 1px solid color-mix(in srgb, var(--sb-fg) 18%, transparent); border-radius: 1.375rem;
+  background: color-mix(in srgb, var(--sb-surface) 55%, var(--sb-bg)); color: var(--sb-fg);
+  box-shadow: var(--sb-shadow);
 }
-.recorder .head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
-.recorder h2 { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.recorder .clock { display: flex; align-items: center; gap: 0.5rem; flex: none; margin: 0; color: var(--bar-muted); font-variant-numeric: tabular-nums; }
-.recorder .rec { display: none; width: 0.5rem; height: 0.5rem; background: var(--bar-fg); }
-.recorder.on .clock { color: var(--bar-fg); }
-.recorder.on .rec { display: block; animation: rec-blink 1s steps(1) infinite; }   /* on and off, never fading */
-@keyframes rec-blink { 50% { visibility: hidden; } }
-.recorder .wave { margin-top: 1rem; padding: 0.75rem 0; border-block: 1px solid var(--sb-divider); }
-.recorder .wave canvas { display: block; width: 100%; height: 3.5rem; color: var(--bar-fg); }
-.recorder .sb-problem { margin: 0.75rem 0 0; }
-.recorder .sb-problem:empty { display: none; }
-.recorder .actions { justify-content: flex-end; }
+.recorder .rec-btn {
+  flex: none; display: grid; place-items: center; width: 2.25rem; height: 2.25rem; min-height: 0; padding: 0;
+  border: 0; border-radius: 50%; background: none; color: var(--sb-muted);
+}
+.recorder .rec-btn:hover:not(:disabled) { background: var(--sb-surface); color: var(--sb-fg); }
+.recorder .rec-btn:focus-visible { outline: 2px solid var(--sb-focus-line); outline-offset: 2px; }
+.recorder .rec-btn .sb-icon { width: 1.125rem; height: 1.125rem; }
+.recorder .rec-done { background: var(--sb-fg); color: var(--sb-bg); }
+.recorder .rec-done:hover:not(:disabled) { background: color-mix(in srgb, var(--sb-fg) 85%, var(--sb-bg)); color: var(--sb-bg); }
+.recorder .rec-done:disabled { opacity: 0.3; }
+.recorder .rec-dot { flex: none; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--sb-bad); visibility: hidden; }
+.recorder.on .rec-dot { visibility: visible; animation: rec-pulse 1.6s ease-in-out infinite; }
+@keyframes rec-pulse { 50% { opacity: 0.35; } }
+.recorder .rec-wave { flex: 1; min-width: 0; display: flex; align-items: center; }
+.recorder .rec-wave canvas { display: block; width: 100%; height: 1.5rem; color: var(--sb-fg); }
+.recorder .rec-note { display: none; padding: 0.25rem 0; color: var(--sb-muted); line-height: 1.4; }
+.recorder.noted .rec-wave canvas { display: none; }
+.recorder.noted .rec-note { display: block; }
+.recorder .rec-time { flex: none; min-width: 2.5rem; padding-right: 0.25rem; text-align: right; color: var(--sb-muted); font-variant-numeric: tabular-nums; }
+.recorder .rec-time:empty { display: none; }
+.recorder .rec-time.warn { color: var(--sb-fg); }
 
 /* The token form */
 .token { display: flex; flex-direction: column; gap: 0.75rem; max-width: 24rem; }

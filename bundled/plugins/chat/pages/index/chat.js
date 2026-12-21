@@ -924,7 +924,7 @@ export function Composer({ conversation, running, waiting, compacting, small, on
   const [problem, setProblem] = useState("");
   const [stopping, setStopping] = useState(false);
   const [hearing, setHearing] = useState("");                    // the microphone: "", "recording", or "writing" it down
-  const area = useRef(null), picker = useRef(null), folderPicker = useRef(null);
+  const area = useRef(null), picker = useRef(null), folderPicker = useRef(null), tools = useRef(null);
   useEffect(() => { if (!running) setStopping(false); }, [running]);
 
   useEffect(() => {
@@ -1080,7 +1080,7 @@ export function Composer({ conversation, running, waiting, compacting, small, on
     setHearing("recording");
     let path = "";
     try {
-      const file = await sb.record({ most: RECORD_MOST });
+      const file = await sb.record({ most: RECORD_MOST, over: tools.current });         // it covers the buttons while it listens
       if (!file) return;
       setHearing("writing");
       path = (await sendFile(file, (part) => sb.call("attach", { name: file.name, ...part }))).path;
@@ -1119,7 +1119,7 @@ export function Composer({ conversation, running, waiting, compacting, small, on
     <textarea ref=${area} rows="1" value=${text} placeholder=${small ? "Message this task" : "Message Second Brain"}
       onInput=${(e) => change(e.currentTarget.value)} onKeyDown=${key_} onPaste=${paste}></textarea>
     ${problem ? html`<p class="problem" role="alert">${problem}</p>` : null}
-    <div class="tools">
+    <div class="tools" ref=${tools}>
       ${matchMedia("(pointer: fine)").matches
         ? html`<${Popover} class="attach" trigger="tool" title="Attach files or a folder" label=${html`<${Icon} name="plus" />`}>
             ${(close) => html`
@@ -1142,7 +1142,7 @@ export function Composer({ conversation, running, waiting, compacting, small, on
   </div>`;
 }
 
-// A button that opens a menu (square, mono; above it, or with class "below" under it), closed by a choice, Escape or
+// A button that opens a menu (rounded, as the composer it belongs to; above it, or with class "below" under it), closed by a choice, Escape or
 // a click elsewhere. trigger: the button's class.
 export function Popover({ label, title, children, class: c, onOpen, trigger = "tool pick" }) {
   const [open, setOpen] = useState(false);
@@ -1183,8 +1183,9 @@ function ModePicker({ onProblem }) {
     label=${html`<${Icon} name="shield" /><span>${current ? capital(current.name) : "Mode"}</span><${Icon} name="chevron-down" class="chev" />`}>
     ${(close) => modes.map((m) => html`<button type="button" role="menuitemradio" aria-checked=${m.current}
       onClick=${() => { close(); choose(m.name); }}>
-      <span class="pick-name">${m.current ? "* " : "  "}${capital(m.name)}${m.provider && m.provider !== "kernel" ? html` <span class="muted">(${m.provider})</span>` : null}</span>
-      ${m.description ? html`<span class="pick-detail">${m.description}</span>` : null}
+      <span class="pick-text"><span class="pick-name">${capital(m.name)}${m.provider && m.provider !== "kernel" ? html` <span class="muted">(${m.provider})</span>` : null}</span>
+      ${m.description ? html`<span class="pick-detail">${m.description}</span>` : null}</span>
+      ${m.current ? html`<${Icon} name="check" class="pick-on" />` : null}
     </button>`)}
   <//>`;
 }
@@ -1249,8 +1250,9 @@ function ModelPicker({ conversation, running, compacting: summarizing, onProblem
         const on = got.chosen ? got.chosen === p.name : p.default;
         return html`<button type="button" role="menuitemradio" aria-checked=${on}
           onClick=${() => { close(); choose(p.default ? "" : p.name); }}>
-          <span class="pick-name">${on ? "* " : "  "}${p.name}${p.default ? html` <span class="muted">(default)</span>` : null}</span>
-          <span class="pick-detail">${p.model}</span>
+          <span class="pick-text"><span class="pick-name">${p.name}${p.default ? html` <span class="muted">(default)</span>` : null}</span>
+          <span class="pick-detail">${p.model}</span></span>
+          ${on ? html`<${Icon} name="check" class="pick-on" />` : null}
         </button>`;
       }),
       html`<div class="pick-foot">
