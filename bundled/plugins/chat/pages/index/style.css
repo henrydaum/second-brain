@@ -452,6 +452,17 @@ button.line:hover, button.line:focus-visible { color: var(--sb-fg); }
 .composer.small .send { width: 2rem; height: 2rem; }
 @media (pointer: coarse) { .composer.small textarea, .chat-row.editing input { font-size: 16px; } }   /* under 16px, iOS zooms in */
 
+/* The composer's spinners (sending, stopping, compacting, writing down what was said, a file on its way, the model
+   menu's "compacting...") are the kit's Round ring: the kit picks a spinner by the page's look, and this page is
+   Blocky, so its line spinner is undone here. The column's task lines keep the line, Blocky on purpose. */
+:where(.composer) .sb-spinner {                    /* :where: a button's own size for it (.send) still wins */
+  width: 1em; height: 1em; overflow: visible; vertical-align: middle;
+  border: 2px solid color-mix(in srgb, currentColor 25%, transparent); border-top-color: currentColor; border-radius: 50%;
+  animation: sb-late 300ms step-end, sb-spin 700ms linear infinite;
+}
+:where(.composer) .sb-spinner::before { content: none; }
+@media (prefers-reduced-motion: reduce) { :where(.composer) .sb-spinner { animation-duration: 300ms, 2s; } }
+
 /* the composer's menus (attach, approval mode, model): Round, as the composer is. A raised card above its button,
    in the sans face, its rows rounded inside it; the chosen one carries a check at its end. */
 .pop { position: relative; min-width: 0; }

@@ -229,9 +229,8 @@ main {
 .recorder .rec-done { background: var(--sb-fg); color: var(--sb-bg); }
 .recorder .rec-done:hover:not(:disabled) { background: color-mix(in srgb, var(--sb-fg) 85%, var(--sb-bg)); color: var(--sb-bg); }
 .recorder .rec-done:disabled { opacity: 0.3; }
-.recorder .rec-dot { flex: none; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--sb-bad); visibility: hidden; }
-.recorder.on .rec-dot { visibility: visible; animation: rec-pulse 1.6s ease-in-out infinite; }
-@keyframes rec-pulse { 50% { opacity: 0.35; } }
+.recorder .rec-dot { flex: none; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: #e5484d; visibility: hidden; }   /* recording red, in light and dark */
+.recorder.on .rec-dot { visibility: visible; }
 .recorder .rec-wave { flex: 1; min-width: 0; display: flex; align-items: center; }
 .recorder .rec-wave canvas { display: block; width: 100%; height: 1.5rem; color: var(--sb-fg); }
 .recorder .rec-note { display: none; padding: 0.25rem 0; color: var(--sb-muted); line-height: 1.4; }
