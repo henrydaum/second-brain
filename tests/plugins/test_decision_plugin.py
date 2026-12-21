@@ -63,11 +63,11 @@ def life(tmp_path, logfile, monkeypatch, server):
     store.write("settings", {
         "kernel.standing": {"net.http": {"allow": ["127.0.0.1"], "deny": []}},     # the model's server: always allowed
         "typesafe_compat.secret_typesafe_key": "ts-key-123456",
-        "decision.profiles": {"jev": {"backend": "typesafe_compat", "provider": "typesafe", "model": "jev-latest",
+        "models.profiles": {"decision": {"jev": {"backend": "typesafe_compat", "provider": "typesafe", "model": "jev-latest",
                                         "base_url": server},
                                 "wrong": {"backend": "typesafe_compat", "provider": "typesafe", "model": "refused-key",
-                                          "base_url": server}},
-        "decision.default_profile": "jev",
+                                          "base_url": server}}},
+        "models.defaults": {"decision": "jev"},
     })
     life = Lifecycle(Dispatcher())
     life.start()
@@ -89,4 +89,4 @@ def test_a_profile_s_questions_reach_its_server_and_come_back_answered(life, ser
     with pytest.raises(Failed) as refused:
         call(life, "decision.answer", "x", {"q": {"type": "noul", "instructions": "?"}}, "wrong")
     assert refused.value.code == "auth" and "invalid API key" in str(refused.value)
-    assert {"id": "jev-latest", "label": "TypeSafe"} in call(life, "decision.catalog", "typesafe_compat", "typesafe")
+    assert {"id": "jev-latest", "label": "TypeSafe"} in call(life, "models.catalog", "decision", "typesafe_compat", "typesafe")

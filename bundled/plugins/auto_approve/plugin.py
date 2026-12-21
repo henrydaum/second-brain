@@ -148,7 +148,7 @@ class AutoApprove(Plugin):
     @capability("auto_approve", kind="approval_mode")
     def auto(self, sdk, question):
         """Plugins judge their own requests in your place, the browser's actions among them, and what none
-        judges asks you. Set up a decision model first (/decision/models): the judges use one."""
+        judges asks you. Set up a decision model first (/models?kind=decision): the judges use one."""
         call, caution = str(question.get("call") or ""), str(sdk.config.read("caution") or "normal")
         situation = self._situation(sdk, question)
         got, judge = None, self._policy_for(sdk, question)

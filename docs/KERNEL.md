@@ -398,9 +398,10 @@ Live objects never cross; data and references do.
   in chunks.
 
 So a model backend is an ordinary plugin: a member of the kind `llm_backend`
-whose `chat` yields a stream of chunks, whose `models` lists what it
-offers, and whose `providers` and `set_key` (both optional) list the
-providers it reaches and store their keys, for the llm plugin's Models page.
+whose `chat` yields a stream of chunks, and of the models plugin's kind
+`model_backend` (with `model_kind="llm"`), whose `providers` lists the
+providers it reaches, `models` what they offer and `set_key` stores their
+keys, for the Models page (/models).
 The usage on its last chunk (input, cached, output, cache-write tokens) is
 counted by the llm plugin, a row a call in its own tables; `llm.usage` and
 `llm.usage_report` read them, and so does its Token usage page (`/llm/usage`).
@@ -781,8 +782,10 @@ one's design is in the docstring at the top of its `plugin.py`.
 |---|---|
 | conversations | each conversation is an append-only log of typed actions, a DAG with a head; every change goes through `act`, which checks the action is legal now. Each has a small JSON meta (`info`, `set`): its kind (main, side or task), a task's parent, its model. `tail` reads the last nodes of a long path. Defines the kinds `hook` and `frontend`. |
 | agent | the loop; it keeps nothing in memory but the current step. `say`/`wake` drive turns on a thread of its own until nothing is left unanswered; `main()` is the main chat (meta kind "main"); a conversation's meta `profile` is its model. Defines the kind `tool`. |
-| llm | the router: profiles and the kind `llm_backend`, whose members are openai_compat, anthropic and codex (a ChatGPT plan, signed in to with a code typed on OpenAI's page: the Models page's Sign in, or `/codex sign-in`) |
-| decision, typesafe_compat | Decision models (a JSON state and typed questions in, probabilities out), set up as LLMs are: decision is the router, with profiles, the kind `decision_backend` and its page (/decision/models); typesafe_compat speaks TypeSafe's System One API, to TypeSafe's Jev or to Kev on a server of your own. browse requires decision, and auto_approve's judges ask it; the agent and chat run without them |
+| models | the profiles of every kind of model, by kind, and their page (/models; one kind at /models?kind=llm). Defines the kinds `model_kind`, whose members are the routers below (llm, decision, voice: each one's Try it, parameter checks and how the page shows it), and `model_backend`, what every backend offers whatever it serves (its providers, models, keys and sign-in) |
+| llm | the router: the kind `llm_backend`, whose members are openai_compat, anthropic and codex (a ChatGPT plan, signed in to with a code typed on OpenAI's page: the Models page's Sign in, or `/codex sign-in`); its profiles are the models plugin's kind llm |
+| voice, whisper_compat | Voice models (a recording in, what was said out), set up as LLMs are: voice is the router, with the kind `voice_backend`, and its profiles are the models plugin's kind voice (/models?kind=voice); whisper_compat speaks OpenAI's transcription API, to Groq, OpenAI or a whisper.cpp server of your own. The chat's microphone button records through the shell (`sb.record`: a page's frame may not use the microphone) and writes what was said into the message |
+| decision, typesafe_compat | Decision models (a JSON state and typed questions in, probabilities out), set up as LLMs are: decision is the router, with the kind `decision_backend`, and its profiles are the models plugin's kind decision (/models?kind=decision); typesafe_compat speaks TypeSafe's System One API, to TypeSafe's Jev or to Kev on a server of your own. browse requires decision, and auto_approve's judges ask it; the agent and chat run without them |
 | auto_approve | the approval mode `auto`, which judges nothing itself: it defines the closed kind `auto_policy`, a plugin's own judge of what its policies ask about its own methods, and passes each request to the one that covers it, whose allow, ask or deny it passes on; its own sections (sections.py) judge the kernel's built-ins, running code the kernel cannot see inside, and pip installs; what none covers goes to the blanket, which weighs a plugin's own question with what the plugin says of itself. Every judge gets the situation (the person's words, the agent's tool call), and `weigh` asks a decision model questions with the lines every judge shares. Since the judges reach their decision model as the kernel's own work, where nothing can ask, a timer of its own makes sure the model's site is always allowed: at load, when auto is chosen, and when a judge is refused for want of it, the kernel then asks the person. Its settings: `caution` (relaxed, normal or careful, given to every judge) and `when_a_policy_fails`. Nothing depends on it |
 | prompt | the system prompt |
 | tools, code, web, memory, skills | the model's tools (`code` runs Python against the SDK) |

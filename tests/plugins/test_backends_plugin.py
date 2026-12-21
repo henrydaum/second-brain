@@ -42,11 +42,11 @@ CLIENT = '''
 
         @capability("client")
         def models(self, sdk):
-            return sdk.llm.models()
+            return sdk.models.models("llm")
 
         @capability("client")
         def use(self, sdk, profile):
-            return sdk.llm.use(profile)
+            return sdk.models.use("llm", profile)
 '''
 
 TOOLS = [{"name": "tools__read_file", "description": "Read a file.",
@@ -269,7 +269,7 @@ def life(tmp_path, logfile, monkeypatch, server):
         "anthropic.secret_api_key": "sk-ant-456",
         "anthropic.base_url": server,
         "codex.secret_signin": {"access_token": CODEX_TOKEN},       # no refresh token: nothing reaches auth.openai.com
-        "llm.profiles": {
+        "models.profiles": {"llm": {
             "default": {"backend": "mock", "model": "mock-small", "params": {}},
             "oa": {"backend": "openai_compat", "provider": "custom", "model": "big-model",
                    "params": {"temperature": 0.2, "max_output_tokens": 500, "extra": {"seed": 7}}},
@@ -282,7 +282,7 @@ def life(tmp_path, logfile, monkeypatch, server):
                       "params": {}},
             "cx": {"backend": "codex", "base_url": f"{server}/codex", "model": "gpt-test",
                    "params": {"reasoning_effort": "low", "temperature": 0.3}},
-        },
+        }},
     })
     yield life
     life.stop()

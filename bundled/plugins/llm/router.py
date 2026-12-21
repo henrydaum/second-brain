@@ -158,37 +158,6 @@ def check_tools(tools):
     return out
 
 
-def pick_profile(profiles, name, default_name):
-    """Find the profile to use.
-
-    Args:
-        profiles: The profiles setting, name -> {"backend", "provider"?, "model", "base_url"?, "params"}.
-        name: The profile asked for, or "" for the default.
-        default_name: The default profile's name ("" when there is none).
-
-    Returns:
-        (name, profile) with backend, provider, model, base_url and params filled in
-        (provider and base_url "" when the profile gives none).
-
-    Raises:
-        BadRequest: when no such profile exists or it names no backend.
-    """
-    name = name or default_name
-    if not name and not profiles:
-        raise BadRequest("no model is set up yet: add one on the Models page (/llm/models), or with /config llm.profiles")
-    if not isinstance(profiles, dict) or name not in profiles:
-        known = ", ".join(sorted(profiles)) if isinstance(profiles, dict) and profiles else "none"
-        raise BadRequest(f"no profile {name!r}; the profiles are: {known}")
-    p = profiles[name]
-    if not isinstance(p, dict) or not isinstance(p.get("backend"), str) or not p["backend"]:
-        raise BadRequest(f"profile {name!r} names no backend")
-    params = p.get("params") or {}
-    if not isinstance(params, dict):
-        raise BadRequest(f"profile {name!r}: params must be a dict")
-    return name, {"backend": p["backend"], "provider": str(p.get("provider") or ""), "model": str(p.get("model", "")),
-                  "base_url": str(p.get("base_url") or ""), "params": params}
-
-
 def add_usage(total, usage):
     """Add one usage dict's numbers into a running total (non-numbers are kept from the latest).
 

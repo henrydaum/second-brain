@@ -96,9 +96,9 @@ def test_actions_are_judged_before_they_happen_and_a_secret_is_typed_by_the_pers
     store.write("settings", {"browser.browser_path": BROWSER, "typesafe_compat.secret_typesafe_key": "ts-key-123456",
                              "kernel.approval_mode": "auto", "kernel.approval_mode_from": "auto_approve",
                              "kernel.standing": {"net.http": {"allow": ["127.0.0.1"], "deny": []}},  # the model's server
-                             "decision.profiles": {"jev": {"backend": "typesafe_compat", "provider": "typesafe",
+                             "models.profiles": {"decision": {"jev": {"backend": "typesafe_compat", "provider": "typesafe",
                                                            "model": "jev-latest",
-                                                           "base_url": f"http://127.0.0.1:{servers[1].server_address[1]}"}}})
+                                                           "base_url": f"http://127.0.0.1:{servers[1].server_address[1]}"}}}})
     life = Lifecycle(Dispatcher(answerer=person))
     life.start()
     chain = Chain("user", tags=MappingProxyType({"conversation": "c1", "call": "n1"}))   # as in a tool call of the agent's

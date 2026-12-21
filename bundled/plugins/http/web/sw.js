@@ -11,7 +11,7 @@ const FIRST = "sb-shell-26";          // the copy made when this worker is insta
 const SHELL = [
   "/", "/manifest.webmanifest", "/favicon.ico", "/icon.png", "/kit/v1/fonts/jetbrains-mono-400.woff2",
   "/kit/v1/fonts/jetbrains-mono-600.woff2", "/shell/shell.css", "/shell/main.js", "/shell/bar.js", "/shell/dom.js", "/shell/api.js", "/shell/events.js", "/shell/router.js", "/shell/keep.js",
-  "/shell/dialogs.js", "/shell/picker.js", "/shell/notices.js", "/shell/home.js", "/shell/scheme.js", "/shell/scheme-first.js", "/shell/commands.js",
+  "/shell/dialogs.js", "/shell/picker.js", "/shell/recorder.js", "/shell/notices.js", "/shell/home.js", "/shell/scheme.js", "/shell/scheme-first.js", "/shell/commands.js",
   "/kit/v1/dom.js", "/kit/v1/form.js", "/kit/v1/form.css", "/kit/v1/base.css", "/kit/v1/tokens.css",
   "/kit/v1/ui.css", "/kit/v1/ui.js", "/kit/v1/icons.js", "/kit/v1/preact.js", "/kit/v1/code.js", "/kit/v1/markdown.js",
   "/shell/frames.js", "/shell/pages.js", "/shell/sb.js", "/shell/streams.js", "/shell/push.js",

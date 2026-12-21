@@ -1,18 +1,16 @@
 """The bundled llm plugin: one door to every language model.
 
-The router owns the *profiles* (a name -> which backend, which model, which
-parameters) and the kind `llm_backend`; a backend plugin (the bundled
-openai_compat, anthropic or codex) is a member of that kind and talks to one
-provider. Callers write `sdk.llm.chat(messages, tools)` and read a stream of
-events; which provider answers is the person's settings, not the caller's code.
+The router owns the kind `llm_backend`; a backend plugin (the bundled openai_compat, anthropic or codex) is a member
+of it and talks to one provider. Callers write `sdk.llm.chat(messages, tools)` and read a stream of events; which
+provider answers is the person's settings, not the caller's code. The profiles (a name -> which backend, which
+model, which parameters) are the models plugin's, as every kind of model's are: llm is its kind "llm" (a member of
+model_kind: its Try it, its parameters' checks, how the Models page shows it, at /models?kind=llm), and a backend's
+providers, models, keys and sign-in are members of models' kind model_backend.
 
 Every call that ends is counted in the database (ledger.py): llm.usage(conversation)
 gives a conversation's tokens, llm.usage_report(days) every model's, and the Token
 usage page (pages/usage, at /llm/usage) shows them. A call the provider refuses as
 too long teaches how much its model reads (llm.context), kept there too.
-
-The decision plugin's profiles and Models page are a twin of these (overview, catalog, save, drop, choose,
-key): a change to one belongs in the other. sign_in has no twin there yet: no decision backend signs in.
 """
 
 import re
@@ -21,7 +19,7 @@ import time
 from kernel import Plugin, capability
 
 from . import ledger
-from .router import BadRequest, Relay, check_messages, check_tools, inline, pick_profile, wait_for
+from .router import BadRequest, Relay, check_messages, check_tools, inline, wait_for
 
 RETRIES = 2                                    # tries again after a retryable failure, this many times
 LIMIT_SAID = (r"maximum context length is (\d+)", r">\s*(\d+)\s*maximum",           # how providers say their limit
@@ -70,21 +68,7 @@ def _put_param(params, name, value):
 class Llm(Plugin):
     name = "llm"
     description = "Routes chat requests to the language-model backend a profile names, and counts their tokens."
-    requires = ["db"]
-    settings = {
-        "profiles": {"type": "object", 
-            "default": {},
-            "description": ("Profiles by name: {backend: the backend plugin's capability (openai_compat, anthropic, codex), "
-                            "provider: a preset of that backend (openai, deepseek, ollama...; optional), model: its model id, "
-                            "base_url: a different server address (optional), params: {temperature, max_output_tokens, "
-                            "reasoning_effort, top_p, stop, context (the most tokens the model reads: set it when the "
-                            "model's own figure is unknown or too much), extra}}."),
-        },
-        "default_profile": {"type": "string",
-            "default": "",
-            "description": "The profile llm.chat uses when the caller names none; while it names no profile, the first one.",
-        },
-    }
+    requires = ["db", "models"]
     kinds = {
         "llm_backend": {
             "description": (
@@ -96,16 +80,11 @@ class Llm(Plugin):
                 "included) and cache_write_tokens, and llm counts them (a done with none is guessed at). A message may carry "
                 "attachments: [{name, media_type, data (base64)}], files to show the model (images, PDFs, audio): put "
                 "each where the provider takes it, or say in the text that it is not shown. Errors are sdk.Failed with code "
-                "auth, rate_limited, context_limit, bad_request, unreachable, timeout or unavailable. "
-                "models(servers) lists [{id, context, provider?}]; servers is [{provider, base_url}], the profiles' "
-                "of this backend, so a local server is asked only when one uses it. providers() lists the providers it reaches "
-                "[{provider, label, base_url, needs_key, takes_key?, signs_in?, key}] (takes_key: it can use a key it does "
-                "not need; signs_in: it is reached by signing in to an account instead, and key says whether someone is; "
-                "key: whether one is stored, never the key); set_key(provider, key) stores one, and sign_in(provider) "
-                "signs in, asking the person what it needs, and answers who is signed in."
+                "auth, rate_limited, context_limit, bad_request, unreachable, timeout or unavailable. Its providers, "
+                "models, keys and sign-in are members of the kind model_backend (the models plugin's), with "
+                "model_kind=\"llm\"."
             ),
-            "methods": {"chat": ["request"], "models": ["servers"], "providers": [], "set_key": ["provider", "key"],
-                        "sign_in": ["provider"]},
+            "methods": {"chat": ["request"]},
             "required": ["chat"],
             "meta": {"display_name": ""},
         },
@@ -141,7 +120,7 @@ class Llm(Plugin):
                 gets a note in the text saying so. A model that refuses a request with files is sent
                 the request again without them, and gets none from then on, until a restart.
             tools: Tools the model may call, [{"name", "description", "parameters": JSON schema}].
-            profile: Which profile to use; "" means the default one (_default).
+            profile: Which profile to use; "" means the default one.
 
         Returns:
             A stream of event dicts, ending with the "done" event.
@@ -149,9 +128,10 @@ class Llm(Plugin):
         try:
             messages = check_messages(messages)
             tools = check_tools(tools)
-            name, prof = pick_profile(sdk.config.read("profiles"), profile, self._default(sdk))
         except BadRequest as exc:
             raise sdk.Failed(str(exc), "invalid_argument") from None
+        prof = sdk.models.pick("llm", profile)
+        name = prof["name"]
         backend, member = prof["backend"], f"{prof['backend']}.chat"
         if member not in {m["name"] for m in sdk.kinds.list("llm_backend")}:
             raise sdk.Failed(f"profile {name!r} needs the backend {backend!r}, and no running plugin offers "
@@ -302,35 +282,6 @@ class Llm(Plugin):
                 return None
         return inline(messages, size_of, read, shown)
 
-    @capability("llm", label="list the models on offer")
-    def models(self, sdk) -> list:
-        """Every model every running backend can reach.
-
-        Returns:
-            A list of {"backend", "provider", "id", "context", ...}: each backend's own entries
-            (a label too, when it gives one), tagged with the backend's name; provider is the
-            backend's preset, or the backend's name when it has none. A backend whose listing
-            fails is logged and skipped.
-        """
-        out, profiles = [], sdk.config.read("profiles")
-        profiles = profiles if isinstance(profiles, dict) else {}
-        for member in sdk.kinds.list("llm_backend"):
-            if member["method"] != "models":
-                continue
-            servers = [{"provider": str(p.get("provider") or ""), "base_url": str(p.get("base_url") or "")}
-                       for p in profiles.values() if isinstance(p, dict) and p.get("backend") == member["capability"]]
-            try:
-                rows = sdk.kinds.call("llm_backend", member["name"], {"servers": servers})
-            except sdk.Failed as exc:
-                sdk.log.warning(f"llm: {member['name']} failed: {exc}")
-                continue
-            for row in rows or []:
-                if isinstance(row, dict):
-                    out.append(dict(row, backend=member["capability"],
-                                    provider=str(row.get("provider") or member["capability"]),
-                                    id=str(row.get("id", "")), context=row.get("context") or 0))
-        return out
-
     @capability("llm", label="find how much a model reads")
     def context(self, sdk, profile: str = "") -> dict:
         """The most tokens a profile's model reads at once: the profile's own "context" parameter when the
@@ -344,16 +295,13 @@ class Llm(Plugin):
             {"profile": its name, "model": its model, "context": the tokens, 0 when not known, "source": "profile",
             "model", "learned" or ""}.
         """
-        try:
-            name, prof = pick_profile(sdk.config.read("profiles"), profile, self._default(sdk))
-        except BadRequest as exc:
-            raise sdk.Failed(str(exc), "invalid_argument") from None
-        want = prof["provider"] or prof["backend"]
+        prof = sdk.models.pick("llm", profile)
+        name, want = prof["name"], prof["provider"] or prof["backend"]
         found = {"profile": name, "model": prof["model"], "context": 0, "source": ""}
         if isinstance(prof["params"].get("context"), int) and prof["params"]["context"] > 0:
             found.update(context=prof["params"]["context"], source="profile")
         else:
-            rows = [r for r in self.models(sdk) if r["backend"] == prof["backend"] and r["id"] == prof["model"]]
+            rows = [r for r in sdk.models.models("llm") if r["backend"] == prof["backend"] and r["id"] == prof["model"]]
             for r in sorted(rows, key=lambda r: r["provider"] != want):     # the profile's own provider first
                 try:
                     if int(r.get("context") or 0) > 0:
@@ -369,257 +317,51 @@ class Llm(Plugin):
             found.update(context=taught, source="learned")
         return found
 
-    @capability("llm", label="list the model profiles")
-    def profiles(self, sdk) -> dict:
-        """The profiles the person has set up, and which one is the default.
+    # --- the kind of model "llm", on the Models page (the models plugin's, at /models?kind=llm) ---------------
 
-        Returns:
-            {name: {"backend", "provider", "model", "base_url", "params", "default": bool}} — provider
-            and base_url are "" when the profile gives none; "default" is True on the profile llm.chat
-            uses when none is named.
-        """
-        chosen = self._default(sdk)
-        out = {}
-        for name, p in (sdk.config.read("profiles") or {}).items():
-            if isinstance(p, dict):
-                out[name] = {"backend": p.get("backend", ""), "provider": str(p.get("provider") or ""),
-                             "model": p.get("model", ""), "base_url": str(p.get("base_url") or ""),
-                             "params": dict(p.get("params") or {}), "default": name == chosen}
-        return out
+    @capability("llm", kind="model_kind", label="try a language model", title="Language models",
+                about="The models the agent can use, and the keys that reach them. Each chat picks one; new chats start on the default.",
+                empty="Add one to start chatting.", order=10,
+                params=[{"name": "temperature", "label": "Temperature", "type": "number", "min": 0, "max": 2, "step": 0.1,
+                         "hint": "0 to 2; empty for the model's own"},
+                        {"name": "reasoning_effort", "label": "Reasoning effort", "type": "choice",
+                         "options": [{"value": "low", "label": "Low"}, {"value": "medium", "label": "Medium"},
+                                     {"value": "high", "label": "High"}]},
+                        {"name": "context", "label": "Maximum context size", "type": "integer", "min": 1000, "step": 1000,
+                         "hint": ("In tokens. Empty: the model's own, up to 200,000. Chats are summarized as they near "
+                                  "it, so less costs less.")}])
+    def sample(self, sdk, profile: str) -> dict:
+        """Ask a profile's model to say hello, for the page's Try it: {model, said}."""
+        for event in self.chat(sdk, [{"role": "user", "content": "Say hello in five words or fewer."}], [], profile):
+            if event["type"] == "done":
+                return {"model": event.get("model") or "", "said": f"\"{(event.get('text') or '').strip()}\""}
+        raise sdk.Failed("the model's reply ended without its last event", "failed")
 
-    @staticmethod
-    def _default(sdk) -> str:
-        """The default profile's name: the one the default_profile setting names, or while it names none (nothing
-        is set up yet, or that one was removed elsewhere) the first profile; "" when there is none."""
-        profiles = sdk.config.read("profiles") or {}
-        if not isinstance(profiles, dict):
-            return ""
-        chosen = sdk.config.read("default_profile") or ""
-        return chosen if chosen in profiles else next(iter(profiles), "")
-
-    @capability("llm", label="choose the default model profile")
-    def use(self, sdk, profile: str) -> dict:
-        """Make a profile the default one llm.chat uses.
-
-        Args:
-            profile: The name of a profile in the profiles setting.
-
-        Returns:
-            The profiles, as profiles() gives them, with this one marked default.
-        """
-        profiles = sdk.config.read("profiles") or {}
-        if not isinstance(profile, str) or profile not in profiles:
-            known = ", ".join(sorted(profiles)) or "none"
-            raise sdk.Failed(f"no profile {profile!r}; the profiles are: {known}", "invalid_argument")
-        sdk.config.write("default_profile", profile)
-        return self.profiles(sdk)
-
-
-    # --- changing the profiles (the llm plugin's own settings: free) ----------------------------
-
-    @capability("llm", label="add a model profile")
-    def add_profile(self, sdk, name: str, backend: str, provider: str = "", model: str = "", base_url: str = "",
-                    params: dict = None, replace: bool = False) -> dict:
-        """Add a profile (or replace one, when replace is True).
-
-        Args:
-            name: The profile's name: up to 64 printable characters.
-            backend: The backend plugin's capability: openai_compat, anthropic...
-            provider: A preset of that backend (openai, deepseek, ollama...); "" when it has none.
-            model: The model id the provider knows it by.
-            base_url: A different server address; "" for the provider's own.
-            params: {temperature, max_output_tokens, reasoning_effort, top_p, stop, context, extra}; None for none.
-            replace: Overwrite a profile of the same name instead of failing.
-
-        Returns:
-            The profiles, as profiles() gives them.
-        """
-        name = name.strip() if isinstance(name, str) else name
-        if not isinstance(name, str) or not name or len(name) > 64 or not name.isprintable():
-            raise sdk.Failed("a profile name is 1 to 64 printable characters", "invalid_argument")
-        for field, value in (("backend", backend), ("model", model)):
-            if not isinstance(value, str) or not value.strip():
-                raise sdk.Failed(f"the profile needs a {field}", "invalid_argument")
-        for field, value in (("provider", provider), ("base_url", base_url)):
-            if not isinstance(value, str):
-                raise sdk.Failed(f"{field} must be text", "invalid_argument")
-        if base_url and not base_url.startswith(("http://", "https://")):
-            raise sdk.Failed("base_url must start with http:// or https://", "invalid_argument")
-        if params is not None and not isinstance(params, dict):
-            raise sdk.Failed("params must be a dict", "invalid_argument")
+    @capability("llm", kind="model_kind")
+    def check(self, sdk, params: dict) -> dict:
+        """A profile's parameters as they are kept: temperature, top_p, max_output_tokens, reasoning_effort, stop and
+        context checked in params, any other name (or one in extra) in params.extra; a value None removes it."""
         clean = {}
-        for key, value in (params or {}).items():
+        for key, value in params.items():
             if key == "extra":
                 if not isinstance(value, dict):
                     raise sdk.Failed("params.extra must be a dict", "invalid_argument")
                 for k, v in value.items():
-                    _put_param(clean, *_check_param(sdk, k, v))
-            else:
+                    if v is not None:
+                        _put_param(clean, *_check_param(sdk, k, v))
+            elif value is not None:
                 _put_param(clean, *_check_param(sdk, key, value))
-        profiles = dict(sdk.config.read("profiles") or {})
-        if name in profiles and not replace:
-            raise sdk.Failed(f"there is already a profile called {name!r}", "invalid_argument")
-        entry = {"backend": backend.strip(), "model": model.strip(), "params": clean}
-        if provider.strip():
-            entry["provider"] = provider.strip()
-        if base_url.strip():
-            entry["base_url"] = base_url.strip().rstrip("/")
-        profiles[name] = entry
-        sdk.config.write("profiles", profiles)
-        return self.profiles(sdk)
+        for key, value in params.items():                 # then the ones set to None go
+            if value is None:
+                clean.pop(key, None)
+                clean.get("extra", {}).pop(key, None)
+        if clean.get("extra") == {}:
+            del clean["extra"]
+        return clean
 
-    @capability("llm", label="remove a model profile")
-    def remove_profile(self, sdk, name: str) -> dict:
-        """Remove a profile. The default one can't be removed: choose another default first.
-
-        Args:
-            name: The profile's name.
-
-        Returns:
-            The profiles left, as profiles() gives them.
-        """
-        profiles = dict(sdk.config.read("profiles") or {})
-        if not isinstance(name, str) or name not in profiles:
-            known = ", ".join(profiles) or "none"
-            raise sdk.Failed(f"no profile {name!r}; the profiles are: {known}", "not_found")
-        if name == self._default(sdk):
-            raise sdk.Failed(f"{name!r} is the default profile; make another one the default first", "illegal")
-        del profiles[name]
-        sdk.config.write("profiles", profiles)
-        return self.profiles(sdk)
-
-    @capability("llm", label="change a model profile's parameter")
-    def set_param(self, sdk, profile: str, name: str, value=None) -> dict:
-        """Set one parameter of a profile, or remove it.
-
-        temperature, top_p, max_output_tokens, reasoning_effort, stop and context are checked and kept
-        in params; any other name goes to params.extra, which is sent to the provider as is. context
-        is never sent: it is the most tokens the model reads, for whoever must keep under it.
-
-        Args:
-            profile: The profile's name; "" for the default profile.
-            name: The parameter: temperature, top_p, max_output_tokens, reasoning_effort, stop, context, or
-                another name the provider takes.
-            value: Its value; None removes the parameter.
-
-        Returns:
-            The profile after the change: {"backend", "provider", "model", "base_url", "params", "default"}.
-        """
-        profiles = dict(sdk.config.read("profiles") or {})
-        profile = profile or self._default(sdk)
-        if not isinstance(profile, str) or not isinstance(profiles.get(profile), dict):
-            known = ", ".join(profiles) or "none"
-            raise sdk.Failed(f"no profile {profile!r}; the profiles are: {known}", "not_found")
-        entry = dict(profiles[profile])
-        params = dict(entry.get("params") or {})
-        params["extra"] = dict(params.get("extra") or {})
-        if value is None:
-            if not isinstance(name, str) or not name:
-                raise sdk.Failed("say which parameter", "invalid_argument")
-            if name in PARAMS:
-                params.pop(name, None)
-            else:
-                params["extra"].pop(name, None)
-        else:
-            _put_param(params, *_check_param(sdk, name, value))
-        if not params["extra"]:
-            del params["extra"]
-        entry["params"] = params
-        profiles[profile] = entry
-        sdk.config.write("profiles", profiles)
-        return self.profiles(sdk)[profile]
-
-    # --- the Models page (pages/models, at /llm/models) ------------------------------------------
-
-    @capability("llm", kind="page")
-    def overview(self, sdk) -> dict:
-        """What the Models page shows: {profiles: [{name, backend, provider, label, model, base_url, params, default}],
-        providers: [{backend, provider, label, base_url, needs_key, takes_key, signs_in, key}]}: label is the provider's
-        name as people read it; takes_key says a key can be stored (always, when one is needed); signs_in that the
-        provider is signed in to instead; key says whether a key is stored, or someone signed in (never the key)."""
-        providers = []
-        for member in sdk.kinds.list("llm_backend"):
-            if member["method"] != "providers":
-                continue
-            try:
-                rows = sdk.kinds.call("llm_backend", member["name"]) or []
-            except sdk.Failed as exc:
-                sdk.log.warning(f"llm: {member['name']} failed: {exc}")
-                continue
-            providers += [{"backend": member["capability"], "provider": str(r.get("provider") or ""),
-                           "label": str(r.get("label") or r.get("provider") or ""), "base_url": str(r.get("base_url") or ""),
-                           "needs_key": bool(r.get("needs_key")),
-                           "takes_key": bool(r.get("needs_key") or r.get("takes_key")), "signs_in": bool(r.get("signs_in")),
-                           "key": bool(r.get("key"))}
-                          for r in rows if isinstance(r, dict)]
-        labels = {(p["backend"], p["provider"]): p["label"] for p in providers}
-        profiles = [{"name": name, **p, "label": labels.get((p["backend"], p["provider"] or p["backend"]))
-                     or labels.get((p["backend"], p["provider"])) or p["provider"] or p["backend"]}
-                    for name, p in self.profiles(sdk).items()]
-        return {"profiles": profiles, "providers": providers}
-
-    @capability("llm", kind="page")
-    def catalog(self, sdk, backend: str, provider: str = "") -> list:
-        """The models one provider offers, for the page's model field: [{id, label}]; [] when it cannot say."""
-        try:
-            rows = self.models(sdk)
-        except sdk.Failed:
-            return []
-        want = provider or backend
-        return [{"id": r["id"], "label": str(r.get("label") or "")} for r in rows
-                if r["backend"] == backend and r["provider"] == want]
-
-    @capability("llm", kind="page")
-    def save(self, sdk, name: str, backend: str, provider: str, model: str, base_url: str = "",
-             params: dict | None = None, was: str = "", default: bool = False) -> dict:
-        """Add a profile, or change one (was: its name before; a new name renames it); default makes it the
-        default. The overview after."""
-        name = name.strip() if isinstance(name, str) else name
-        renamed = bool(was) and was != name
-        if renamed and name in self.profiles(sdk):
-            raise sdk.Failed(f"there is already a profile called {name!r}", "invalid_argument")
-        was_default = bool(was) and self._default(sdk) == was
-        self.add_profile(sdk, name, backend, provider, model, base_url, params, replace=bool(was) and not renamed)
-        if default or (renamed and was_default):
-            self.use(sdk, name)
-        if renamed:
-            self.remove_profile(sdk, was)
-        return self.overview(sdk)
-
-    @capability("llm", kind="page")
-    def drop(self, sdk, name: str) -> dict:
-        """Remove a profile (not the default one). The overview after."""
-        self.remove_profile(sdk, name)
-        return self.overview(sdk)
-
-    @capability("llm", kind="page")
-    def choose(self, sdk, name: str) -> dict:
-        """Make a profile the default. The overview after."""
-        self.use(sdk, name)
-        return self.overview(sdk)
+    # --- the Token usage page (pages/usage, at /llm/usage) ---------------------------------------
 
     @capability("llm", kind="page")
     def tokens(self, sdk, days: int = 30) -> dict:
         """What the Token usage page (pages/usage, at /llm/usage) shows: llm.usage_report."""
         return self.usage_report(sdk, days)
-
-    @capability("llm", kind="page")
-    def key(self, sdk, backend: str, provider: str, key: str) -> dict:
-        """Store a provider's API key through its backend. The person typed it on this page, so the backends'
-        set_key policy, seeing the chain person, http, llm, lets it through unasked. The overview after."""
-        member = f"{backend}.set_key"
-        if member not in {m["name"] for m in sdk.kinds.list("llm_backend")}:
-            raise sdk.Failed(f"the backend {backend!r} takes no keys", "not_found")
-        sdk.kinds.call("llm_backend", member, {"provider": provider, "key": key})
-        return self.overview(sdk)
-
-    @capability("llm", kind="page")
-    def sign_in(self, sdk, backend: str, provider: str) -> dict:
-        """Sign in to a provider that is signed in to instead of keyed (providers' signs_in), through its backend:
-        it asks the person what it needs (a code to type, say) and waits for them. The overview after, with
-        "said": the backend's words about who is signed in."""
-        member = f"{backend}.sign_in"
-        if member not in {m["name"] for m in sdk.kinds.list("llm_backend")}:
-            raise sdk.Failed(f"the backend {backend!r} has no sign-in", "not_found")
-        said = sdk.kinds.call("llm_backend", member, {"provider": provider})
-        return {**self.overview(sdk), "said": str(said or "")}

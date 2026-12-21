@@ -44,6 +44,9 @@
 //   sb.close()                   in a popup: close it
 //   await sb.pick(kind, start)   the person chooses a "file" or "folder" on this computer in the shell's picker;
 //                                its path, or null. /kit/v1/form.js uses it for a path field.
+//   await sb.record({most})      the shell records the microphone for this page (a frame may not), in a sheet that
+//                                says so, until the person stops it or most seconds pass (300 unless said, 600 at
+//                                most): a File (webm, m4a or ogg, as the browser records), or null if they cancelled
 //   sb.keep(key, value)          keep a value for this page on this device (a draft, a choice); sb.keep(key) reads
 //                                it back, once sb.ready() has resolved. sb.keep(key, undefined) forgets it.
 //   sb.on("changed", fn)         fn({reason}) when what this page shows may have changed: read it again.
@@ -378,6 +381,7 @@
       };
     },
     pick: function (kind, start) { return request("sb/pick", { kind: String(kind), start: start ? String(start) : "" }); },
+    record: function (options) { return request("sb/record", { most: options && options.most }); },
     keep: function (key, value) {
       key = String(key);
       if (arguments.length < 2) return kept[key];

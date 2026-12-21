@@ -1,6 +1,7 @@
 """The bundled openai_compat backend: every provider that speaks OpenAI's chat format.
 
-A member of the kind `llm_backend`. Which provider a request goes to is its
+A member of the kind `llm_backend` (its chat), and of `model_backend` for language models (its providers,
+models and keys, which the Models page lists). Which provider a request goes to is its
 "provider" (a preset name from presets.py: openai, deepseek, groq, openrouter,
 mistral, xai, together, gemini, ollama, lmstudio, custom) and, when given, its
 "base_url". The API key is a secret setting per provider (secret_openai_key,
@@ -144,7 +145,7 @@ class OpenaiCompat(Plugin):
         except StreamError as exc:
             raise sdk.Failed(f"{preset['label']}: {exc.args[0]['message']}", "unavailable", retryable=True) from None
 
-    @capability("openai_compat", kind="llm_backend", label="list OpenAI-compatible models")
+    @capability("openai_compat", kind="model_backend", model_kind="llm", label="list OpenAI-compatible models")
     def models(self, sdk, servers) -> list:
         """The models of every provider that has a key set, and of the local ones a profile uses.
 
@@ -190,7 +191,7 @@ class OpenaiCompat(Plugin):
 
     # --- the keys (this plugin's own secret settings) ----------------------------------------------
 
-    @capability("openai_compat", kind="llm_backend", label="list the OpenAI-compatible providers")
+    @capability("openai_compat", kind="model_backend", model_kind="llm", label="list the OpenAI-compatible providers")
     def providers(self, sdk) -> list:
         """The provider presets this backend knows, and whether each one's key is set.
 
@@ -204,7 +205,7 @@ class OpenaiCompat(Plugin):
                  "key": self._has_key(sdk, p)}
                 for name, p in PRESETS.items()]
 
-    @capability("openai_compat", kind="llm_backend", label="change an API key")
+    @capability("openai_compat", kind="model_backend", model_kind="llm", label="change an API key")
     def set_key(self, sdk, provider: str, key: str) -> bool:
         """Store the API key for a provider (its secret_<provider>_key setting).
 
@@ -230,10 +231,10 @@ class OpenaiCompat(Plugin):
 
     @policy("openai_compat.set_key")
     def set_key_policy(self, sdk, request):
-        """Free when the person types it on the Models page (llm.key, from a page of http's); anything else asks,
+        """Free when the person types it on the Models page (models.key, from a page of http's); anything else asks,
         so nothing swaps keys unseen. Judged by the chain, which no caller can set, not by tags, which any can."""
         caller = request.get("caller") or {}
-        if caller.get("tree") == "bundled" and caller.get("chain") == "user → http → llm" \
+        if caller.get("tree") == "bundled" and caller.get("chain") == "user → http → models" \
                 and not (request.get("context") or {}).get("agent_browser"):
             return None
         provider = str((request.get("args") or {}).get("provider") or "")

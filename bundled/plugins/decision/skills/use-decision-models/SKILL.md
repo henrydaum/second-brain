@@ -30,7 +30,7 @@ text = sdk.llm.ask("Write a two-line summary of: ...", system="Be brief.")      
 ```
 
 All of them fail with `sdk.Failed` when no decision model is set up (the person adds one at
-/decision/models). Code that must work anyway catches it and falls back (ask the language model, or ask
+/models?kind=decision). Code that must work anyway catches it and falls back (ask the language model, or ask
 the person with `sdk.dialog.ask`).
 
 ## The state

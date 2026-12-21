@@ -38,11 +38,11 @@ CLIENT = '''
 
         @capability("client")
         def models(self, sdk):
-            return sdk.llm.models()
+            return sdk.models.models("llm")
 
         @capability("client")
         def profiles(self, sdk):
-            return sdk.llm.profiles()
+            return sdk.models.profiles("llm")
 '''
 
 # A backend that fails twice with a retryable error, then answers.
@@ -103,10 +103,10 @@ def life(tmp_path, logfile, monkeypatch):
     monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
     store.write("settings", {
         "kernel.approval_mode": "yolo",
-        "llm.profiles": {"default": {"backend": "mock", "model": "mock-1", "params": {}},
+        "models.profiles": {"llm": {"default": {"backend": "mock", "model": "mock-1", "params": {}},
                          "shaky": {"backend": "flaky", "model": "flaky-9", "params": {"temperature": 0}},
                          "gone": {"backend": "nobody", "model": "x", "params": {}},
-                         "picky": {"backend": "picky", "model": "text-only", "params": {}}},
+                         "picky": {"backend": "picky", "model": "text-only", "params": {}}}},
     })
     put("client", CLIENT)
     put("flaky", FLAKY)

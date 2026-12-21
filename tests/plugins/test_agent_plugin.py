@@ -160,7 +160,7 @@ def boot(tmp_path, monkeypatch, **settings):
     paths.ensure_layout()
     monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
     store.write("settings", {"kernel.approval_mode": "yolo",
-                             "llm.profiles": {"default": {"backend": "scripted", "model": "scripted-1", "params": {}}},
+                             "models.profiles": {"llm": {"default": {"backend": "scripted", "model": "scripted-1", "params": {}}}},
                              **settings})
     folder = paths.WORKSPACE.path / "plugins"
     folder.mkdir(parents=True, exist_ok=True)

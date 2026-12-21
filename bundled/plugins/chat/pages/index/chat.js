@@ -26,6 +26,7 @@ const SETTLED = 150;                     // ms without scrolling before older it
 const LINGER = 1200;                     // ms a tool stays named after it starts, so a quick one is seen too
 const ELAPSED = 3;                       // seconds before the activity line says how long it has been
 const KEEP_AFTER = 700;                  // ms after the last key a draft is kept on the server
+const RECORD_MOST = 300;                 // seconds the microphone records at most
 const FOLDER_MOST = 2000;                // files an attached folder may hold; a bigger one goes in with the explorer
 
 // --- small helpers --------------------------------------------------------------------------------------
@@ -898,7 +899,7 @@ function Report({ item, onTask, link }) {
 
 // --- the composer ------------------------------------------------------------------------------------------
 
-// The rounded box the person writes in: text above; attach, voice, approval mode, model and send below.
+// The rounded box the person writes in: text above; attach, the microphone, approval mode, model and send below.
 // small: a task's (text, attach and send). onSend(text, attachments): told the moment the person sends, before the
 // server has it, and given back how it went ({sent(id), failed()}: useConversation's say). Stop says "stopping" at
 // once, until the turn has stopped. running: Send is Stop while the box is empty; waiting: words were sent and
@@ -922,6 +923,7 @@ export function Composer({ conversation, running, waiting, compacting, small, on
   const [files, setFiles] = useState([]);                        // [{name, path, busy, error, folder, done, of}]
   const [problem, setProblem] = useState("");
   const [stopping, setStopping] = useState(false);
+  const [hearing, setHearing] = useState("");                    // the microphone: "", "recording", or "writing" it down
   const area = useRef(null), picker = useRef(null), folderPicker = useRef(null);
   useEffect(() => { if (!running) setStopping(false); }, [running]);
 
@@ -1069,6 +1071,31 @@ export function Composer({ conversation, running, waiting, compacting, small, on
         (err) => setProblem(`Could not read ${dir.name}: ${err.message}`));
     }
   };
+  // The microphone: the shell records (a page may not), the recording goes to uploads as an attachment would, and
+  // what was said is written down by the voice model and added to the end of the message, to be read before it is
+  // sent. The recording is deleted once written down; one that could not be stays in uploads.
+  const dictate = async () => {
+    if (hearing) return;
+    setProblem("");
+    setHearing("recording");
+    let path = "";
+    try {
+      const file = await sb.record({ most: RECORD_MOST });
+      if (!file) return;
+      setHearing("writing");
+      path = (await sendFile(file, (part) => sb.call("attach", { name: file.name, ...part }))).path;
+      const { text: said } = await sb.call("dictate", { path });
+      if (said) {
+        const now = area.current ? area.current.value : text;
+        change(!now || /\s$/.test(now) ? now + said : `${now} ${said}`);
+      }
+      if (area.current) area.current.focus();
+    } catch (e) {
+      setProblem(path ? `${e.message} (the recording is kept: ${path})` : e.message);
+    } finally {
+      setHearing("");
+    }
+  };
   const paste = (e) => { const f = [...(e.clipboardData ? e.clipboardData.files : [])]; if (f.length) { e.preventDefault(); attach(f); } };
 
   const action = running && empty
@@ -1103,7 +1130,10 @@ export function Composer({ conversation, running, waiting, compacting, small, on
         : html`<button type="button" class="tool" aria-label="Attach files" title="Attach files" onClick=${() => picker.current.click()}><${Icon} name="plus" /></button>`}
       <input ref=${picker} type="file" multiple hidden onChange=${(e) => { attach([...e.currentTarget.files]); e.currentTarget.value = ""; }} />
       ${small ? null : html`
-        <button type="button" class="tool" aria-label="Voice note (not yet)" title="Voice notes: not yet" disabled><${Icon} name="mic" /></button>
+        <button type="button" class="tool" disabled=${Boolean(hearing)} onClick=${dictate}
+          aria-label=${hearing === "writing" ? "Writing down what you said" : "Speak into the message"}
+          title=${hearing === "writing" ? "Writing down what you said" : "Speak: what you say is written into the message"}>
+          ${hearing === "writing" ? html`<span class="sb-spinner" aria-hidden="true"></span>` : html`<${Icon} name="mic" />`}</button>
         <${ModePicker} onProblem=${setProblem} />`}
       <span class="gap"></span>
       ${small ? null : html`<${ModelPicker} conversation=${conversation} running=${running || waiting} compacting=${compacting} onProblem=${setProblem} />`}
@@ -1178,7 +1208,7 @@ function ModelPicker({ conversation, running, compacting: summarizing, onProblem
   const load = () => sb.call("models", { conversation }).then(setGot, () => {});
   const count = () => sb.call("tokens", { conversation }).then(setTok, () => setTok(null));
   useEffect(() => { load(); setTok(null); setSaid(""); }, [conversation]);
-  const manage = async () => { await sb.panel("/llm/models"); load(); count(); };
+  const manage = async () => { await sb.panel("/models?kind=llm"); load(); count(); };
   if (!got) return null;
   if (!got.profiles.length) return html`<button type="button" class="tool pick" onClick=${manage}>Add a model</button>`;
   const fallback = got.profiles.find((p) => p.default) || got.profiles[0];

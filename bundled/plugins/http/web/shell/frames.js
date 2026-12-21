@@ -28,6 +28,7 @@ import * as keep from "./keep.js";
 import * as pages from "./pages.js";
 import { note, toast } from "./notices.js";
 import { pick } from "./picker.js";
+import { record } from "./recorder.js";
 import { go, mark } from "./router.js";
 import { toggle } from "./commands.js";
 import * as scheme from "./scheme.js";
@@ -43,6 +44,8 @@ const CHANGE_GAP = 1000;              // ms between two "changed" told to one pa
 const MAX_ADDRESS = 2000;             // characters in a page's query string (sb.go)
 const MAX_KEEP = 256 * 1024;          // characters one page may keep on this device (sb.keep), keys and values
 const MAX_CRUMBS = 8;                 // a page's own breadcrumbs (sb.crumbs), after its title
+const DEFAULT_RECORD = 300;           // seconds sb.record records at most, unless the page says
+const MAX_RECORD = 600;               // ...and at most what it may say: ten minutes of speech is about 5 MB
 const MAX_ERRORS = 5;                 // a page's errors written to the log; the rest are dropped
 const NAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/;      // a plugin's or a page's name, as the server checks it
 const START_WAIT = 10000;             // ms a page has to start (its sb.js to say hello) before it is covered
@@ -877,6 +880,11 @@ async function handle(b, method, params) {
     case "sb/pick": {
       if (params.kind !== "file" && params.kind !== "folder") throw new CallError('pick a "file" or a "folder"', "invalid_argument", 0);
       return once(b, () => pick(params.kind, String(params.start || "")));
+    }
+    case "sb/record": {
+      // The shell records for the page (its frame may not): a File, or null when the person cancelled.
+      const most = Number.isInteger(params.most) ? Math.min(Math.max(params.most, 1), MAX_RECORD) : DEFAULT_RECORD;
+      return once(b, () => record(b.title, most));
     }
     case "sb/keep": {
       const key = prefix + String(params.key);

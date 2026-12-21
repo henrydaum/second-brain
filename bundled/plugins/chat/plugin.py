@@ -257,7 +257,7 @@ class Chat(Plugin):
         """The model profiles to choose from, and the chat's: {profiles: [{name, model, default}], chosen}: chosen is
         "" for the default."""
         conversation = conversation or sdk.agent.main()
-        found = sdk.llm.profiles()
+        found = sdk.models.profiles("llm")
         chosen = str(sdk.conversations.info(conversation)["meta"].get("profile") or "")
         return {"profiles": [{"name": n, "model": p.get("model") or "", "default": bool(p.get("default"))}
                              for n, p in found.items()], "chosen": chosen if chosen in found else ""}
@@ -397,6 +397,21 @@ class Chat(Plugin):
             return {"path": sdk.fs.stat(path)["path"], "folder": sdk.fs.stat(self._folders[group]["path"])["path"]}
         return {"path": sdk.fs.stat(path)["path"]}
 
+    @capability("chat", kind="page")
+    def dictate(self, sdk, path: str) -> dict:
+        """What the person said in a recording the page attached (the microphone button: sb.record, then attach),
+        through the default voice model (voice.transcribe): {text}. The recording is deleted once it is written
+        down, if it is in uploads; one that could not be is kept there, so nothing said is lost."""
+        got = sdk.voice.transcribe(path)
+        uploads = sdk.fs.stat(UPLOADS)["path"].rstrip("/\\")
+        where = sdk.fs.stat(path)["path"]
+        if where[:len(uploads)].casefold() == uploads.casefold() and where[len(uploads):len(uploads) + 1] in ("/", "\\"):
+            try:
+                sdk.fs.delete(where)
+            except (sdk.Failed, sdk.Denied) as exc:
+                sdk.log.info(f"chat: kept the recording {where} ({exc})")
+        return {"text": got["text"]}
+
     def _folder(self, sdk, name, group):
         """The folder in uploads an attached folder's files land in, picked by its first file (under self._lock)."""
         now = time.time()
@@ -452,7 +467,7 @@ class Chat(Plugin):
     def choose_model(self, sdk, conversation: str, profile: str = "") -> None:
         """The model profile a chat's turns use from now on; "" for the default."""
         conversation = conversation or sdk.agent.main()
-        if profile and profile not in sdk.llm.profiles():
+        if profile and profile not in sdk.models.profiles("llm"):
             raise sdk.Failed(f"no model profile {profile!r}", "not_found")
         sdk.conversations.set(conversation, "profile", profile or None)
 

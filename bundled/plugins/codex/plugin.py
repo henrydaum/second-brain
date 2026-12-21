@@ -1,7 +1,8 @@
 """The bundled codex backend: OpenAI's Codex models, paid for by a ChatGPT plan instead of an API key.
 
-A member of the kind `llm_backend`. The person signs in once, with a code they type on OpenAI's page from any
-device (signin.py has the steps): the Sign in button on the Models page (/llm/models), or /codex sign-in on
+A member of the kind `llm_backend` (its chat), and of `model_backend` for language models (its provider,
+models and sign-in). The person signs in once, with a code they type on OpenAI's page from any
+device (signin.py has the steps): the Sign in button on the Models page (/models?kind=llm), or /codex sign-in on
 the terminal. The tokens are kept in the secret setting secret_signin and renewed by themselves before they
 run out. Requests go to ChatGPT's private Codex endpoint, which speaks the Responses API (wire.py), so a
 model's reasoning is shown as it streams and sent back across tool calls. The conversation is the prompt
@@ -26,7 +27,7 @@ STREAM_WAIT = 300                 # seconds to wait for a reply to start, and be
 CACHE_SECONDS = 3600              # how long a models() listing is kept
 SIGN_IN_WAIT = 270                # seconds the person has to type the code: under the 300 a call into the llm plugin may take
 QUICK = 30                        # seconds for a sign-in step or a listing
-NOT_SIGNED_IN = "not signed in to ChatGPT: sign in on the Models page (/llm/models), or with /codex sign-in"
+NOT_SIGNED_IN = "not signed in to ChatGPT: sign in on the Models page (/models?kind=llm), or with /codex sign-in"
 
 
 class Codex(Plugin):
@@ -100,7 +101,7 @@ class Codex(Plugin):
             code, retry, msg = exc.args
             raise sdk.Failed(f"Codex: {msg}", code, retryable=retry) from None
 
-    @capability("codex", kind="llm_backend", label="list the Codex models")
+    @capability("codex", kind="model_backend", model_kind="llm", label="list the Codex models")
     def models(self, sdk, servers) -> list:
         """The models the signed-in ChatGPT account may use, from the endpoint's listing, kept for an hour.
 
@@ -128,7 +129,7 @@ class Codex(Plugin):
             self.cache = {"at": time.time(), "rows": rows}
         return [dict(r) for r in rows]
 
-    @capability("codex", kind="llm_backend", label="list the Codex provider")
+    @capability("codex", kind="model_backend", model_kind="llm", label="list the Codex provider")
     def providers(self, sdk) -> list:
         """The one provider this backend reaches: signed in to, not keyed.
 
@@ -139,7 +140,7 @@ class Codex(Plugin):
         return [{"provider": "codex", "label": "ChatGPT plan (Codex)", "base_url": BASE, "needs_key": False,
                  "signs_in": True, "key": bool(self._state().get("access_token"))}]
 
-    @capability("codex", kind="llm_backend", label="sign in to ChatGPT for Codex")
+    @capability("codex", kind="model_backend", model_kind="llm", label="sign in to ChatGPT for Codex")
     def sign_in(self, sdk, provider: str) -> str:
         """Sign in to ChatGPT: a question shows a code to type on OpenAI's page, from any device, and closes by
         itself once the person has. The first time, the person is asked to always allow the two sites
@@ -238,7 +239,7 @@ class Codex(Plugin):
         code you type on OpenAI's page), 'sign-out' forgets the sign-in and keeps the profiles."""
         word = args.strip().lower()
         if word in ("sign-in", "signin", "login"):
-            return self.sign_in(sdk, "codex") + " Its Codex models are on the Models page (/llm/models)."
+            return self.sign_in(sdk, "codex") + " Its Codex models are on the Models page (/models?kind=llm)."
         if word in ("sign-out", "signout", "logout"):
             with self.lock:
                 sdk.config.write("secret_signin", {})
@@ -247,7 +248,7 @@ class Codex(Plugin):
         if word:
             return "/codex takes sign-in, sign-out, or nothing (whether you are signed in, and your plan's limits)."
         if not self._state().get("access_token"):
-            return "Not signed in to ChatGPT. /codex sign-in signs in, as does Sign in on the Models page (/llm/models)."
+            return "Not signed in to ChatGPT. /codex sign-in signs in, as does Sign in on the Models page (/models?kind=llm)."
         try:
             state = self._signed_in(sdk)
         except sdk.Failed as exc:
@@ -282,7 +283,7 @@ class Codex(Plugin):
             if not renew and not signin.expiring(state, time.time()):
                 return state
             if not state.get("refresh_token"):
-                raise sdk.Failed("the ChatGPT sign-in has run out: sign in again on the Models page (/llm/models), "
+                raise sdk.Failed("the ChatGPT sign-in has run out: sign in again on the Models page (/models?kind=llm), "
                                  "or with /codex sign-in", "auth")
             answer = sdk.net.http(signin.TOKEN, method="POST", parse="json", timeout=QUICK,
                                   headers={"Content-Type": "application/x-www-form-urlencoded",
@@ -299,7 +300,7 @@ class Codex(Plugin):
                 raise sdk.Failed(f"OpenAI could not renew the ChatGPT sign-in now (HTTP {status})", "unavailable",
                                  retryable=True)
             raise sdk.Failed(f"the ChatGPT sign-in has lapsed (HTTP {status}): sign in again on the Models page "
-                             "(/llm/models), or with /codex sign-in", "auth")
+                             "(/models?kind=llm), or with /codex sign-in", "auth")
 
     @staticmethod
     def _headers(state, accept="application/json"):

@@ -306,10 +306,10 @@ def test_info_menu_and_the_sdk_guide_by_section(life):
     assert "fs.read" in call(life, "tools.info", "methods")
     assert call(life, "tools.info", "methods", "fs.stat").startswith("fs.stat(")
     pages = call(life, "tools.info", "pages")                          # where things are, and what each is for
-    assert "/llm/models - Models: " in pages and "API key" in pages
-    assert "page /llm/models (Models): " in call(life, "tools.info", "plugins", "llm")
+    assert "/models - Models: " in pages and "API key" in pages
+    assert "page /models (Models): " in call(life, "tools.info", "plugins", "models")
     found = call(life, "tools.info", "search", "API keys")             # one search reaches every topic
-    assert "[page] /llm/models Models" in found and "[setting] openai_compat.secret_openai_key" in found
+    assert "[page] /models Models" in found and "[setting] openai_compat.secret_openai_key" in found
     assert "[doc] SDK.md section" in call(life, "tools.info", "search", "writeOnly credential")
 
 

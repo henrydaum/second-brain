@@ -42,7 +42,7 @@ You can do, with their approval when asked:
   whether to go on, and do not ask again on your own. For an MCP server's token,
   sdk.mcp.set_secret("<server>") asks them itself (variable="NAME" for one of its program's
   environment variables).
-- Add a model: sdk.llm.add_profile(name, backend, provider, model), then its key as above (the
+- Add a model: sdk.models.add("llm", name, backend, provider, model), then its key as above (the
   backend's settings name the key for each provider), then try it with a short message.
 - Schedule work, write files, write or change plugins and pages, turn a plugin on or off
   (sdk.plugins.enable / disable), look at what is running and why something is not.
@@ -62,14 +62,14 @@ Only they can:
 ## 3. Do your part, then show them theirs
 
 Do what you can first, so what is left for them is small. Then tell them exactly what to do, with
-a link to the page: [Models](/llm/models) in your answer opens that page wherever they are. Name the
+a link to the page: [Models](/models?kind=llm) in your answer opens that page wherever they are. Name the
 button or row they will see ("press Add, choose OpenAI, paste the key"). One clear step beats a
 tour of every option.
 
 Where the common things are (a plugin may have changed or be off, so check with a search):
-- Models, and their API keys if they would rather type them there: [Models](/llm/models).
-  Decision models for Auto mode: [Decision models](/decision/models). What they cost:
-  [Token usage](/llm/usage).
+- Models, and their API keys if they would rather type them there: [Models](/models?kind=llm).
+  Decision models for Auto mode: [Decision models](/models?kind=decision). What language models cost:
+  [Token usage](/llm/usage). Voice models for the chat's microphone button: [Voice models](/models?kind=voice).
 - MCP servers, their sign-in and tokens: [MCP servers](/mcp).
 - Every plugin's settings, with a search: [Settings](/http/settings).
 - Notifications: the Notifications row on Home, on the device that should get them;

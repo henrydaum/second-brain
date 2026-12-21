@@ -1,6 +1,7 @@
 """The bundled typesafe_compat backend: every server that speaks TypeSafe's System One API.
 
-A member of the kind `decision_backend` (the decision plugin defines it). A decision model reads a
+A member of the kind `decision_backend` (the decision plugin defines it; its answer), and of `model_backend`
+for decision models (its servers, models and keys, the models plugin's kind). A decision model reads a
 state (a JSON object, or text) and answers typed questions about it with probabilities; TypeSafe's Jev
 answers at api.typesafe.ai, and Kev (github.com/jaredpalmer/kev) serves the same API from a computer of
 your own with `python -m kev.serve`. Which server a request goes to is its "provider", a preset below,
@@ -98,7 +99,7 @@ class TypesafeCompat(Plugin):
         name, preset = self._preset(sdk, request.get("provider") or "")
         if preset["needs_key"] and not self._has_key(sdk, preset):
             raise sdk.Failed(f"no API key for {preset['label']}: set it on the Decision models page "
-                             "(/decision/models)", "auth")
+                             "(/models?kind=decision)", "auth")
         url = self._base_url(sdk, preset, request.get("base_url") or "") + "/v1/systemone"
         body = {"model": str(request.get("model") or ""), "state": request.get("state"), "questions": request["questions"]}
         for attempt in (1, 2):
@@ -122,7 +123,7 @@ class TypesafeCompat(Plugin):
             status, "bad_request" if status in (400, 404, 413, 415, 422) else "unavailable")
         raise sdk.Failed(f"{preset['label']} answered {status}: {said}", code, retryable=code in ("rate_limited", "unavailable"))
 
-    @capability("typesafe_compat", kind="decision_backend", label="list decision models")
+    @capability("typesafe_compat", kind="model_backend", model_kind="decision", label="list decision models")
     def models(self, sdk, servers) -> list:
         """The models of TypeSafe (when its key is set) and of the local servers a profile uses, from each one's
         GET /v1/models, asked when called and kept for an hour; a server that fails is skipped with a note.
@@ -159,18 +160,18 @@ class TypesafeCompat(Plugin):
 
     # --- the keys (this plugin's own secret settings) ----------------------------------------------
 
-    @capability("typesafe_compat", kind="decision_backend", label="list the decision model servers")
+    @capability("typesafe_compat", kind="model_backend", model_kind="decision", label="list the decision model servers")
     def providers(self, sdk) -> list:
         """The server presets this backend knows, and whether each one's key is set.
 
         Returns:
-            [{"provider", "label", "base_url", "needs_key": bool, "key": bool}]; "key" says whether a key is
-            stored, never what it is.
+            [{"provider", "label", "base_url", "needs_key": bool, "takes_key": True, "key": bool}]: each takes a key
+            (Kev's and a custom server's are optional); "key" says whether one is stored, never what it is.
         """
         return [{"provider": name, "label": p["label"], "base_url": p["base_url"], "needs_key": p["needs_key"],
-                 "key": self._has_key(sdk, p)} for name, p in PRESETS.items()]
+                 "takes_key": True, "key": self._has_key(sdk, p)} for name, p in PRESETS.items()]
 
-    @capability("typesafe_compat", kind="decision_backend", label="change a decision model API key")
+    @capability("typesafe_compat", kind="model_backend", model_kind="decision", label="change a decision model API key")
     def set_key(self, sdk, provider: str, key: str) -> bool:
         """Store the key for a server preset (its secret setting).
 
@@ -195,10 +196,10 @@ class TypesafeCompat(Plugin):
 
     @policy("typesafe_compat.set_key")
     def set_key_policy(self, sdk, request):
-        """Free when the person types it on the Models page (decision.key, from a page of http's); anything else asks,
+        """Free when the person types it on the Models page (models.key, from a page of http's); anything else asks,
         so nothing swaps keys unseen. Judged by the chain, which no caller can set, not by tags, which any can."""
         caller = request.get("caller") or {}
-        if caller.get("tree") == "bundled" and caller.get("chain") == "user → http → decision" \
+        if caller.get("tree") == "bundled" and caller.get("chain") == "user → http → models" \
                 and not (request.get("context") or {}).get("agent_browser"):
             return None
         provider = str((request.get("args") or {}).get("provider") or "")

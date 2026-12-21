@@ -17,7 +17,7 @@ TOPICS = {
     "KINDS": "the kinds of member (tool, llm_backend, ...); name = one kind and its members",
     "TOOLS": "the tools you can call and their parameters; name = one tool in detail",
     "METHODS": "every method callable now (SDK and plugins); name = one method, or a capability like \"fs\"",
-    "PAGES": "the web app's pages: where each thing is, by its address (/llm/models), and what it is for; "
+    "PAGES": "the web app's pages: where each thing is, by its address (/models), and what it is for; "
              "name = one plugin's",
     "PERMISSIONS": "the approval mode, and what the person always allowed or always denied",
     "SEARCH": "search all of the above for words; name = the words (\"api key\", \"notifications on my phone\")",
@@ -306,7 +306,7 @@ def pages(sdk, name: str) -> str:
         if not listed:
             raise sdk.Failed(f"the plugin '{name}' has no pages", "not_found")
     lines = [f"{len(listed)} pages (address - title: what it is for). A link to an address in your answer, "
-             "[Models](/llm/models), opens that page for the person:"]
+             "[Models](/models), opens that page for the person:"]
     for p in listed:
         notes = (["for developers, kept off Home"] if p.get("hidden") else []) + \
                 ([f"its plugin is {p['state']}"] if not p.get("running") else [])

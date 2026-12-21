@@ -1,6 +1,7 @@
 """The bundled anthropic backend: Claude models through the Messages API.
 
-A member of the kind `llm_backend`. The API key is the secret setting
+A member of the kind `llm_backend` (its chat), and of `model_backend` for language models (its provider,
+models and key). The API key is the secret setting
 secret_api_key, sent in the x-api-key header. The system prompt
 and the end of the conversation are marked for prompt caching, so a
 conversation that grows step by step is mostly read from the cache.
@@ -92,7 +93,7 @@ class Anthropic(Plugin):
             code, retry, msg = exc.args
             raise sdk.Failed(f"Anthropic: {msg}", code, retryable=retry) from None
 
-    @capability("anthropic", kind="llm_backend", label="list Claude models")
+    @capability("anthropic", kind="model_backend", model_kind="llm", label="list Claude models")
     def models(self, sdk, servers) -> list:
         """The Claude models the key can use, from GET /v1/models (every page), kept for an hour. servers (the
         profiles' [{provider, base_url}]) is not needed: there is one server.
@@ -132,7 +133,7 @@ class Anthropic(Plugin):
 
     # --- the key (this plugin's own secret setting) ------------------------------------------------
 
-    @capability("anthropic", kind="llm_backend", label="list the Anthropic provider")
+    @capability("anthropic", kind="model_backend", model_kind="llm", label="list the Anthropic provider")
     def providers(self, sdk) -> list:
         """The one provider this backend reaches, and whether its key is set.
 
@@ -142,7 +143,7 @@ class Anthropic(Plugin):
         return [{"provider": "anthropic", "label": "Anthropic", "base_url": self._base(sdk), "needs_key": True,
                  "key": bool(sdk.config.read("secret_api_key"))}]
 
-    @capability("anthropic", kind="llm_backend", label="change the Anthropic API key")
+    @capability("anthropic", kind="model_backend", model_kind="llm", label="change the Anthropic API key")
     def set_key(self, sdk, provider: str, key: str) -> bool:
         """Store the Anthropic API key (the secret_api_key setting).
 
@@ -165,10 +166,10 @@ class Anthropic(Plugin):
 
     @policy("anthropic.set_key")
     def set_key_policy(self, sdk, request):
-        """Free when the person types it on the Models page (llm.key, from a page of http's); anything else asks,
+        """Free when the person types it on the Models page (models.key, from a page of http's); anything else asks,
         so nothing swaps keys unseen. Judged by the chain, which no caller can set, not by tags, which any can."""
         caller = request.get("caller") or {}
-        if caller.get("tree") == "bundled" and caller.get("chain") == "user → http → llm" \
+        if caller.get("tree") == "bundled" and caller.get("chain") == "user → http → models" \
                 and not (request.get("context") or {}).get("agent_browser"):
             return None
         return sdk.ask("Change the API key for Anthropic", "a new key replaces the one stored", always=False)

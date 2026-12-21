@@ -643,7 +643,7 @@ class Http(Plugin):
     @capability("http", label="list the web app's pages")
     def pages(self, sdk) -> list:
         """Every plugin's pages, running or not, and where they open: [{plugin, page, path (the address in the web
-        app, "/llm/models": a link to it in the chat opens it), title, description (what it is for, from its
+        app, "/models": a link to it in the chat opens it), title, description (what it is for, from its
         <meta name="description">), hidden (kept off Home: for developers), favorite (its place among the person's
         favorites, 1 to 4, or 0), running, state, error}]."""
         return self._pages(sdk)
