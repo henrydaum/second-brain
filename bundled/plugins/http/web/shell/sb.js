@@ -31,7 +31,7 @@
 //                                is a link to this page at that address, as sb.go. sb.crumbs([]) for none
 //   await sb.url(name, args)     an address for the bytes a method of this page's plugin (kind="page") returns, for
 //                                <img>, <video>, <audio>, <iframe> or a download link: the method is called when the
-//                                browser reads it. It returns bytes, or {data: bytes, type: "image/png", size}; one
+//                                browser reads it. It returns bytes, or {data: bytes, type: "image/png", size, save_as}; one
 //                                that also takes offset and length is asked for a window at a time (video seeking, a
 //                                big file). The same name and args give the same address while it lasts (an hour
 //                                since it was last read); a file changed since is read again when the page asks again

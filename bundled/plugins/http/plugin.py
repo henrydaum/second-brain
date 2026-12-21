@@ -51,7 +51,7 @@ The API, JSON in and JSON out:
                                                 found by their imports)}; 409 if its plugin is not running
     POST /api/urls    {plugin, page, method, args}   an address for the bytes a method of the plugin's marked
                                                 kind="page" returns (sb.url): {url}. The member returns bytes, or
-                                                {data: bytes, type, size}; one that also takes offset and length is
+                                                {data: bytes, type, size, save_as (a download of that name)}; one that also takes offset and length is
                                                 asked for a window at a time. One that yields is a reply left open:
                                                 its first item {type} says what it is, and each later one (bytes)
                                                 is written as it comes, until it ends or the reader goes (a live
@@ -178,7 +178,7 @@ import time
 from collections import deque
 from contextlib import nullcontext
 from threading import Event, Lock
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from kernel import Plugin, capability, observe, policy
 
@@ -997,7 +997,7 @@ class Http(Plugin):
             else:
                 start = int(match.group(1)) if match else 0
             end = int(match.group(2)) if match and match.group(1) and match.group(2) else None
-            data, kind, size = take(offset=start, length=WINDOW if end is None else max(1, min(end - start + 1, WINDOW)))
+            data, kind, size, save_as = take(offset=start, length=WINDOW if end is None else max(1, min(end - start + 1, WINDOW)))
             if not match:                                     # all of it, window by window
                 if size is not None and size > MAX_WHOLE:
                     raise Refused(413, f"{size} bytes is too many for one request; ask for a range", "too_many")
@@ -1008,7 +1008,7 @@ class Http(Plugin):
                     at += len(data)
                 data = b"".join(chunks)
         else:
-            data, kind, _ = take()
+            data, kind, _, save_as = take()
             size = len(data)
             if match:
                 if match.group(1):
@@ -1019,6 +1019,8 @@ class Http(Plugin):
                 data = data[start:end + 1]
         headers = {"Content-Type": kind, "Accept-Ranges": "bytes", "Cache-Control": "private, max-age=60",
                    "X-Content-Type-Options": "nosniff", "Access-Control-Allow-Origin": "*"}
+        if save_as:                                           # a page's link can't say "download" across origins
+            headers["Content-Disposition"] = f"attachment; filename*=UTF-8''{quote(save_as, safe='')}"
         if kind.split(";")[0].strip().lower() in SCRIPTED:    # opened on its own, it would run as the shell's origin
             headers["Content-Security-Policy"] = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
         if not match:
@@ -1669,11 +1671,12 @@ def _has_secret(schema):
 
 
 def _bytes_of(name, got, args):
-    """(bytes, content type, total size or None) from what a member gave sb.url: bytes, text, or {data, type, size}.
-    With no type, one is guessed from an argument "name" or "path"."""
-    kind, size = "", None
+    """(bytes, content type, total size or None, name to save as or "") from what a member gave sb.url: bytes, text,
+    or {data, type, size, save_as}. With no type, one is guessed from an argument "name" or "path". save_as makes it
+    a download of that name rather than something the browser shows."""
+    kind, size, save_as = "", None, ""
     if isinstance(got, dict):
-        kind, size, got = str(got.get("type") or ""), got.get("size"), got.get("data")
+        kind, size, save_as, got = str(got.get("type") or ""), got.get("size"), str(got.get("save_as") or ""), got.get("data")
     if isinstance(got, str):
         got, kind = got.encode("utf-8"), kind or "text/plain; charset=utf-8"
     if not isinstance(got, (bytes, bytearray)):
@@ -1683,7 +1686,7 @@ def _bytes_of(name, got, args):
     kind = kind or mimetypes.guess_type(named)[0] or "application/octet-stream"
     if not isinstance(size, int) or isinstance(size, bool) or size < 0:
         size = None
-    return bytes(got), kind, size
+    return bytes(got), kind, size, save_as
 
 
 STANDING_WORDS = {"code": "run code that uses", "pip": "install Python packages"}   # keys that are not methods

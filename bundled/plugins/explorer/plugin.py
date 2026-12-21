@@ -231,7 +231,7 @@ class Explorer(Plugin):
     def download(self, sdk, path: str, offset: int = 0, length: int = 0) -> dict:
         """A file's bytes, a window at a time, for sb.url: a download link."""
         return {"size": sdk.fs.stat(path)["size"], "data": sdk.fs.read_bytes(path, offset, length),
-                "type": mimetypes.guess_type(_base(path))[0] or "application/octet-stream"}
+                "type": mimetypes.guess_type(_base(path))[0] or "application/octet-stream", "save_as": _base(path)}
 
     @capability("explorer", kind="page")
     def download_folder(self, sdk, path: str) -> dict:
@@ -247,7 +247,7 @@ class Explorer(Plugin):
             for e in files:
                 inside = e["path"][len(root):].lstrip("\\/").replace("\\", "/")
                 z.writestr(f"{top}/{inside}", sdk.fs.read_bytes(e["path"]))
-        return {"data": out.getvalue(), "type": "application/zip"}
+        return {"data": out.getvalue(), "type": "application/zip", "save_as": f"{top}.zip"}
 
     def _move_one(self, sdk, path, folder, copy):
         new = _join(folder, _base(path))
