@@ -115,6 +115,16 @@ class Registry:
         changes.removed = [name for name in self.records if name not in fresh]
         return changes
 
+    def replaces(self, name: str, path: Path) -> list[str]:
+        """A note for each plugin in a less specific tree that the one at 'path' runs instead of, for having its name."""
+        order = [t.name for t in paths.TREES]
+        mine = order.index(_tree(path)) if _tree(path) in order else -1        # a draft elsewhere: once it is moved in
+        others = {m.path for m, _ in self.found.shadowed if m.name == name} if self.found else set()
+        if name in self.records:                       # the one running before a file just written is found
+            others.add(self.records[name].path)
+        return [f"runs instead of the {_tree(p)} plugin '{name}', because it has the same name (rename it if that is not meant)"
+                for p in sorted(others - {path}) if _tree(p) in order[mine + 1:]]
+
     # --- the questions that order everything ----------------------------------------------
     def provider(self, capability: str) -> Record | None:
         """The ACTIVE plugin providing a capability, if any."""
@@ -204,11 +214,11 @@ class Registry:
                 "requires": list(record.requires), "running": record.state is State.ACTIVE,
                 "kinds": list(m.kinds) if m else [],                             # the kinds it defines
                 "members": {x.full_name: x.kind for x in m.methods if x.kind} if m else {},   # its methods that have a kind
-                "notes": kinds.notes(m, self.definitions()) if m else [],
+                "notes": kinds.notes(m, self.definitions()) + self.replaces(record.name, record.path) if m else [],
                 "policies": [p.method for p in m.policies] if m else [],       # the methods it has its own rules for
                 "enabled": record.name not in (installs.disabled() if off is None else off),
                 "where": box.where if box else None,
-                "installed": record.name in (installed if installed is not None else store.read("installed")),
+                "installed": bool((installed if installed is not None else installs.entries()).get(record.name, {}).get("installed")),
                 "error": self.waiting(record) if record.state is State.PENDING else
                          f"still running the last good copy; {record.broken}" if record.broken and record.state is State.ACTIVE
                          else record.error}

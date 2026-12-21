@@ -623,7 +623,8 @@ The states, after Cordis:
 - **UNLOADING** — withdrawn; calls in flight finish; `on_unload` runs; the
   box stops. Then PENDING again.
 - **FAILED** — not a loadable plugin, its load threw, or its box died. Left
-  alone until its file changes or someone asks to load it. A box that dies
+  alone until its file changes, a plugin it requires loads, or someone asks
+  to load it. A box that dies
   while ACTIVE (a crash, or a call killed for running over) is first put back
   to PENDING and loaded again, `RESTARTS` (3) times; the count lives on the
   record, so an edit, which makes a new record, starts it afresh, as does
@@ -650,7 +651,8 @@ ACTIVE plugin.
    loaded against it stop.
 2. Any PENDING plugin whose requirements are all met loads. Providers load
    before the plugins that need them, because the others are not ready until
-   they are ACTIVE.
+   they are ACTIVE. When a plugin loads, a FAILED one that requires it is
+   tried again once, since it may have failed because the provider was broken.
 3. Repeat until nothing moves.
 
 An edit is an unload and a load of one plugin. Its dependents follow, since
@@ -678,7 +680,8 @@ loads, the second is FAILED and says who has it.
 
 The first time the lifecycle loads a plugin it installs it (`kernel/installs.py`):
 its pip packages, its storage folder if it declares
-one, its `on_install`, and a record in `installed.json`. When a plugin's files are deleted it is uninstalled, and
+one, its `on_install`, and a record in `installed.json`
+(written once pip is done, and marked installed once `on_install` has run, so a failed install is taken up where it stopped). When a plugin's files are deleted it is uninstalled, and
 once after startup the lifecycle does the same for plugins deleted while the
 app was closed. The rules are in SDK.md, "Installing and uninstalling".
 

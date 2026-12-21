@@ -123,6 +123,20 @@ def test_a_broken_plugin_fails_its_dependents_wait_and_fixing_the_file_brings_th
     assert states(life)["shaky"] == "failed" and states(life)["user"] == "pending"
 
 
+def test_a_plugin_that_failed_on_its_provider_is_tried_again_when_the_provider_is_back(life):
+    write("db", source("db", ["db"], body="1 / 0"))
+    write("notes", source("notes", ["notes"], ["db"], extra='''
+        def on_load(self, sdk):
+            sdk.db.get()
+        '''))
+    write("report", source("report", ["report"], ["notes"]))
+    life.start()
+    assert states(life) == {"db": "active", "notes": "failed", "report": "pending"}
+    write("db", source("db", ["db"]))
+    life.sync()
+    assert states(life) == {"db": "active", "notes": "active", "report": "active"}
+
+
 def test_a_crashed_plugin_fails_and_its_dependents_wait(life):
     write("db", "from platform import os\n" + source("db", ["db"], extra='''
         @capability("db")
@@ -186,7 +200,7 @@ def test_deletion_and_shutdown_unload_dependents_first(life, logfile):
     assert life.dispatcher.boxes == {} and all(r.state is State.PENDING for r in life.registry.records.values())
 
 
-def test_the_workspace_shadows_bundled_even_when_broken(life):
+def test_the_workspace_shadows_bundled_even_when_broken(life, logfile):
     write("db", source("db", ["db"], body="'bundled'"), tree="bundled")
     write("other", "def (:\n", tree="bundled")                             # a broken bundled copy hides nothing
     write("other", source("other", ["other"], body="'draft'"))
@@ -202,6 +216,9 @@ def test_the_workspace_shadows_bundled_even_when_broken(life):
     draft.write_text(source("db", ["db"], body="'draft'"))
     life.sync()
     assert call(life, "db.get") == "draft" and life.get("db").tree == "workspace"
+    said = {p["name"]: p for p in life.list()}["db"]["notes"] + call(life, "plugins.validate", str(draft))["warnings"]
+    assert sum("instead of the bundled" in note for note in said) == 2     # never without a word
+    assert any("instead of the bundled plugin 'db'" in line for line in log_lines(logfile))
     draft.unlink()                                                          # deleting the draft reveals the bundled one
     life.sync()
     assert call(life, "db.get") == "bundled" and life.get("db").tree == "bundled"

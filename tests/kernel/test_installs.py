@@ -160,7 +160,7 @@ def test_first_load_installs_and_a_second_does_nothing(life, pip, asker):
     assert installs.entry("tool") == e
 
 
-def test_a_failed_install_fails_the_load_and_records_nothing(life, pip):
+def test_a_failed_install_fails_the_load_and_does_not_count_as_installed(life, pip):
     pip.fail = "ERROR: No matching distribution found for nosuch"
     write("bad", source("bad", pip=["nosuch"], hooks=False))
     write("oops", source("oops", hooks=False, extra='''
@@ -172,7 +172,31 @@ def test_a_failed_install_fails_the_load_and_records_nothing(life, pip):
     p = state(life, "bad")
     assert p["state"] == "failed" and "No matching distribution" in p["error"]     # pip's own last lines
     assert state(life, "oops")["state"] == "failed"
-    assert installs.entry("bad") is None and installs.entry("oops") is None
+    assert not p["installed"] and not state(life, "oops")["installed"]
+
+
+def test_an_install_that_fails_half_way_goes_on_from_there_and_leaves_nothing_behind(life, pip):
+    store.write("settings", {"kernel.approval_mode": "yolo"})
+    bad = "\ndef on_load(self, sdk):\n    raise RuntimeError('not yet')\n"
+    write("late", source("late", pip=["one"], extra=bad))                     # installed; its on_load fails
+    half = write("half", source("half", pip=["two"], extra=bad.replace("on_load", "on_install")))
+    life.start()
+    assert state(life, "late")["state"] == state(life, "half")["state"] == "failed"
+    assert state(life, "late")["installed"] and not state(life, "half")["installed"]
+    write("late", source("late", pip=["one"]))
+    life.sync()
+    assert state(life, "late")["state"] == "active" and settings()["late.trace"] == "il"    # on_install ran once
+    write("half", source("half", pip=["two"]))
+    life.sync()
+    assert state(life, "half")["installed"] and settings()["half.trace"] == "il"            # it had not finished: run again
+    assert sorted(pip.runs) == [["install", "one"], ["install", "two"]]
+    write("half", source("half", pip=["two"], extra=bad))
+    gone = write("gone", source("gone", pip=["three"], extra=bad.replace("on_load", "on_install")))
+    life.sync()
+    gone.unlink(), half.unlink()                                               # never got to run, yet cleaned up after
+    life.sync()
+    assert ["uninstall", "-y", "three"] in pip.runs and ["uninstall", "-y", "two"] in pip.runs
+    assert installs.entry("gone") is None and "half.trace" not in settings()
 
 
 def test_edits_follow_pip_and_settings(life, pip, asker):

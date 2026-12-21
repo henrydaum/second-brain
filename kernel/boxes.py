@@ -24,7 +24,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from kernel import paths, security, validator
 from kernel.syscalls import config
@@ -527,8 +527,9 @@ def _where(name: str, root: Path, files: dict[str, str]) -> tuple[str, str, vali
 
 
 def open_plugin(manifest: Manifest, dispatcher: Dispatcher, where: str | None = None,
-                settings: dict | None = None, chain: Chain | None = None, install: bool = False) -> Box:
-    """Start a plugin's box, run on_install (if 'install'), then on_load, and make its capabilities callable.
+                settings: dict | None = None, chain: Chain | None = None, installed: Callable[[], None] | None = None) -> Box:
+    """Start a plugin's box, run on_install (if 'installed' is given, which is then called), then on_load, and make
+    its capabilities callable.
     Code runs inline only if it ships with the app (the bundled tree is trusted
     as it is); 'where' may force a process, never the other way round."""
     tree, needed, report = _where(manifest.name, manifest.root, manifest.files)
@@ -560,8 +561,10 @@ def open_plugin(manifest: Manifest, dispatcher: Dispatcher, where: str | None = 
     try:
         limit = max(LOAD_TIMEOUT, min(box.timeout or 0, LOAD_TIMEOUT_MAX))
         box.loading = True
-        if install and "on_install" in manifest.hooks:
-            box.call("on_install", chain=chain, timeout=limit)
+        if installed:
+            if "on_install" in manifest.hooks:
+                box.call("on_install", chain=chain, timeout=limit)
+            installed()                              # before on_load: if that fails, on_install does not run again
         box.call("on_load", chain=chain, timeout=limit)
         box.loading = False
         dispatcher.provide(box)

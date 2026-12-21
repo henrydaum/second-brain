@@ -219,6 +219,8 @@ class Lifecycle:
         for name in changes.added + changes.changed:
             if fresh[name].state is State.FAILED and self.registry.records.get(name) is fresh[name]:   # not a copy kept running
                 logger.warning("%s: %s", name, fresh[name].error)
+            for note in self.registry.replaces(name, fresh[name].path):
+                logger.warning("%s: %s", name, note)
         self._settle()
         return changes
 
@@ -264,7 +266,7 @@ class Lifecycle:
             self._unload(record)                     # running from before the record knew it: load it again
             self._on_request(name, "load", chain)
         entry = installs.entry(name)
-        if entry is None:
+        if record.state is State.FAILED or not (entry and entry["installed"]):
             raise Failed(f"'{name}' is not installed: {self.registry.describe(record)['error']}", "not_installed")
         return entry
 
@@ -345,15 +347,13 @@ class Lifecycle:
         record.against = {cap: p.name for cap in record.requires if (p := self.registry.provider(cap))}
         self._hook = record.name
         try:
-            pip = installs.prepare(record.manifest, self.dispatcher, chain)    # None: installed already
-            record.box = open_plugin(record.manifest, self.dispatcher, chain=chain, install=pip is not None)
-            if pip is not None:
-                try:
-                    installs.record(record.manifest, pip)
-                except BaseException:
-                    record.box.stop()
-                    raise
+            m = record.manifest
+            fresh = installs.prepare(m, self.dispatcher, chain)
+            record.box = open_plugin(m, self.dispatcher, chain=chain, installed=(lambda: installs.finish(m)) if fresh else None)
             record.state = State.ACTIVE
+            for r in self.registry.records.values():     # one that failed may have failed for want of what this provides
+                if r.state is State.FAILED and set(r.requires) & set(record.provides):
+                    r.state = State.PENDING
         except Denied as e:
             record.against = {}
             if e.code in ASKABLE:

@@ -5,6 +5,8 @@ its pip packages and run its on_install. (Its settings are not written: settings
 holds only values other than the default.) The record is installed.json in the data
 folder, one entry per plugin name: {"tree", "path", "pip": {spec: True if this install
 put it there}, "settings": [its setting names], "uninstall_hook": bool, "installed": iso time}.
+The entry is written once pip is done, with "installed" empty until on_install has run too: a load
+that fails half-way is taken up where it stopped, and what it left goes when the plugin does.
 
 The lifecycle installs a plugin at its first load, reconciles it with its
 manifest at every later one, and uninstalls when its files are gone. Nothing
@@ -105,26 +107,27 @@ def kernel_needs() -> set[str]:
 
 
 # --- installing -------------------------------------------------------------------------
-def prepare(m: Manifest, dispatcher, chain: Chain | None) -> dict[str, bool] | None:
-    """Before a plugin's box starts: install it (pip) and answer its
-    pip map for record(), or, if it is installed already, reconcile it and answer None.
-    Raises Denied if pip needs a yes nobody gave, Failed if pip fails."""
+def prepare(m: Manifest, dispatcher, chain: Chain | None) -> bool:
+    """Before a plugin's box starts: install its packages, or bring the entry it has in line.
+    Answers whether on_install is still to run (finish() then). Raises Denied if pip needs a
+    yes nobody gave, Failed if pip fails."""
     old = entry(m.name) or _renamed_from(m)
     if m.storage:                                    # made at install, or when an edit first declares it
         (paths.STORAGE / m.name).mkdir(parents=True, exist_ok=True)
     if old is not None:
         reconcile(m, old, dispatcher, chain)
-        return None
-    return add_pip(m, list(m.pip), dispatcher, chain)
-
-
-def record(m: Manifest, pip: dict[str, bool]) -> dict:
-    """After on_install ran: keep the uninstall copy and write the entry."""
-    e = {"tree": _tree(m), "path": str(m.path), "pip": pip, "settings": list(m.settings),
-         "uninstall_hook": keep_copy(m), "installed": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+        return not old.get("installed")
+    e = {"tree": _tree(m), "path": str(m.path), "pip": add_pip(m, list(m.pip), dispatcher, chain),
+         "settings": list(m.settings), "uninstall_hook": False, "installed": ""}
     store.update(RECORD, lambda d: d.__setitem__(m.name, e))
+    return True
+
+
+def finish(m: Manifest) -> None:
+    """on_install has run: the plugin is installed. Its uninstall copy is kept only now, when its code was let run."""
+    done = {"uninstall_hook": keep_copy(m), "installed": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    store.update(RECORD, lambda d: d[m.name].update(done))
     logger.info("%s: installed", m.name)
-    return e
 
 
 def _renamed_from(m: Manifest) -> dict | None:
@@ -181,7 +184,8 @@ def reconcile(m: Manifest, old: dict, dispatcher, chain: Chain | None) -> None:
     new = [s for s in m.pip if s not in pip]                  # new, or gone missing since
     if new:
         pip.update({s: v or ours.get(dist(s), False) for s, v in add_pip(m, new, dispatcher, chain).items()})
-    e = {**old, "tree": _tree(m), "path": str(m.path), "pip": pip, "settings": list(m.settings), "uninstall_hook": keep_copy(m)}
+    e = {**old, "tree": _tree(m), "path": str(m.path), "pip": pip, "settings": list(m.settings),
+         "uninstall_hook": bool(old.get("installed")) and keep_copy(m)}
     if e != old:
         store.update(RECORD, lambda d: d.__setitem__(m.name, e))
         logger.info("%s: install record updated", m.name)

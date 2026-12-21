@@ -270,10 +270,10 @@ calls *those* calls make, all the way down:
 from kernel import Plugin, capability
 
 
-class Agent(Plugin):
-    name = "agent"
+class Assistant(Plugin):
+    name = "assistant"
 
-    @capability("agent")
+    @capability("assistant")
     def turn(self, sdk, conversation: str, text: str) -> str:
         """Run one turn of a conversation."""
         with sdk.scope(conversation=conversation):
@@ -1051,8 +1051,8 @@ and a closed kind stays closed while its definer is unloaded.
 from kernel import Plugin, capability
 
 
-class Llm(Plugin):
-    name = "llm"
+class ModelRouter(Plugin):
+    name = "model_router"
     description = "One door to every language model."
     kinds = {
         "llm_backend": {
@@ -1063,7 +1063,7 @@ class Llm(Plugin):
         },
     }
 
-    @capability("llm")
+    @capability("model_router")
     def chat(self, sdk, messages: list, backend: str = "mock.chat") -> dict:
         """One model call; retries live here, not in the backends."""
         text, usage = "", {}
@@ -1753,6 +1753,10 @@ it did (`installed.json` in the data folder):
 3. **`on_install(self, sdk)`**, if the plugin has one — once, before its first
    `on_load`. Use it for what should happen once per install: creating a
    table, a starting file. Use `on_load` for what every start needs.
+
+If an install fails part-way, the next load goes on from there: packages
+already installed are not asked about again, `on_install` runs again only if
+it did not finish, and deleting the plugin cleans up what was done.
 
 When its files are deleted, the kernel **uninstalls** it: it runs
 `on_uninstall(self, sdk)` (from a copy of the files the kernel kept for this),
