@@ -44,11 +44,14 @@ function App() {
   return html`<${Viewer} file=${file} pick=${pick} read=${read} popup=${popup} />`;
 }
 
+const SAVE = { ...ownSource, url: (path) => sb.url("download", { path }) };
+
 // One file, by kind, drawn by the kit (file.js); this page adds its name, folder and controls.
 function Viewer({ file, pick, read, popup }) {
   const [view, setView] = useKept("view", "drawn");         // drawn or source, for Markdown and SVG
   const [wrap, setWrap] = useKept("wrap", false);
   const url = useFileUrl(file);
+  const saveUrl = useFileUrl(file, SAVE);        // the same bytes, as a download: a link's download attribute is ignored here
   const canDraw = drawable(file);
   const asText = file.kind === "text" || (canDraw && view === "source");
   const wide = file.kind !== "markdown" || view === "source";
@@ -57,7 +60,7 @@ function Viewer({ file, pick, read, popup }) {
     ${canDraw ? html`<${Tabs} tabs=${[{ id: "drawn", label: "View" }, { id: "source", label: "Source" }]} value=${view} onChange=${setView} />` : null}
     ${asText ? html`<${IconButton} icon="wrap" label=${wrap ? "Don't wrap lines" : "Wrap lines"} aria-pressed=${wrap} onClick=${() => setWrap(!wrap)} />` : null}
     <${IconButton} icon="refresh" label="Read again" onClick=${read} />
-    ${url ? html`<a class="sb-btn sb-ghost sb-icon-btn" href=${url} download=${file.name} title="Download" aria-label="Download"><${Icon} name="download" /></a>` : null}
+    ${saveUrl ? html`<a class="sb-btn sb-ghost sb-icon-btn" href=${saveUrl} download=${file.name} title="Download" aria-label="Download"><${Icon} name="download" /></a>` : null}
     ${popup
       ? html`<${IconButton} icon="external" label="Show in viewer" onClick=${() => sb.open(`/viewer/view?path=${encodeURIComponent(file.path)}`)} />`
       : html`<${IconButton} icon="folder" label="Open another file" onClick=${pick} />`}`;

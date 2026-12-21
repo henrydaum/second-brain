@@ -103,6 +103,13 @@ class Viewer(Plugin):
         return {"size": sdk.fs.stat(path)["size"], "data": sdk.fs.read_bytes(path, offset, length)}
 
     @capability("viewer", kind="page")
+    def download(self, sdk, path: str, offset: int = 0, length: int = 0) -> dict:
+        """The file's bytes as file() gives them, but saved by the browser under its name rather than shown."""
+        info = sdk.fs.stat(path)
+        return {"size": info["size"], "data": sdk.fs.read_bytes(path, offset, length), "save_as": info["name"],
+                "type": mimetypes.guess_type(info["name"])[0] or "application/octet-stream"}
+
+    @capability("viewer", kind="page")
     def chunk(self, sdk, path: str, offset: int = 0, length: int = 4194304) -> dict:
         """A piece of the file's bytes, in base64, for a page that draws them itself (a PDF: a page has no network to
         fetch them): {size, data}. length is 4 MiB at most; data is "" past the end."""
