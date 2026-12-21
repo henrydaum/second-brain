@@ -20,8 +20,11 @@ asks at most once however big it is.
 """
 
 import base64
+import io
+import mimetypes
 import secrets
 import time
+import zipfile
 from threading import Condition, Event, Lock
 
 from kernel import Denied, Failed, Plugin, capability, observe, when_closed
@@ -32,6 +35,7 @@ HEARD = 256                      # changed paths remembered, for the pages follo
 WAIT = 30                        # seconds a follower waits before it looks whether it was closed
 PART = 2 * 1024 * 1024           # bytes of an upload in one call (as base64 it must fit a request's 4 MiB)
 UPLOAD_LIFE = 3600               # seconds an unfinished upload's scratch file is kept since its last part
+ZIP_MOST = 1024 ** 3             # bytes of files a folder's download holds at most (it is made in memory)
 NOT_IN_NAMES = set('/\\<>:"|?*') # characters a file's name can't hold (on Windows; a slash nowhere)
 
 
@@ -222,6 +226,28 @@ class Explorer(Plugin):
             _quietly(sdk.fs.delete, upload["temp"])
             raise
         return {"path": upload["path"]}
+
+    @capability("explorer", kind="page")
+    def download(self, sdk, path: str, offset: int = 0, length: int = 0) -> dict:
+        """A file's bytes, a window at a time, for sb.url: a download link."""
+        return {"size": sdk.fs.stat(path)["size"], "data": sdk.fs.read_bytes(path, offset, length),
+                "type": mimetypes.guess_type(_base(path))[0] or "application/octet-stream"}
+
+    @capability("explorer", kind="page")
+    def download_folder(self, sdk, path: str) -> dict:
+        """A folder and everything in it as one zip, for sb.url, made in memory. Folders like .git and node_modules
+        are left out, as fs.list leaves them; a folder of more than 1 GiB of files is refused (too_large)."""
+        root = sdk.fs.stat(path)["path"]
+        files = sdk.fs.list(root, recursive=True, files_only=True, details=True, limit=0)["entries"]
+        if sum(e["size"] or 0 for e in files) > ZIP_MOST:
+            raise Failed(f"{_base(root)} holds more than {ZIP_MOST // 1024 ** 3} GiB of files: too much to zip", "too_large")
+        out = io.BytesIO()
+        top = _base(root) or "folder"
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+            for e in files:
+                inside = e["path"][len(root):].lstrip("\\/").replace("\\", "/")
+                z.writestr(f"{top}/{inside}", sdk.fs.read_bytes(e["path"]))
+        return {"data": out.getvalue(), "type": "application/zip"}
 
     def _move_one(self, sdk, path, folder, copy):
         new = _join(folder, _base(path))

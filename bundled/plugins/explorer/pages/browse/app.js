@@ -2,6 +2,7 @@
 // the viewer plugin's page, over the list. It reads the folder again when Second Brain changes something in it (the
 // plugin's follow stream) and when the tab comes back into view.
 //
+// A file or a folder (as a zip) downloads from its menu.
 // It changes them too: a new folder, rename, move and copy (to a folder the shell's picker gives), delete (asked
 // here first), and upload (files or a whole folder, from the Upload menu or dropped on the page), a part at a time
 // with its progress shown. A folder keeps its shape: each file says where in it it was (under).
@@ -107,6 +108,17 @@ function Folder({ here, open, read, places }) {
     act(`${copy ? "Copying" : "Moving"} ${count(paths.length, "item")}...`, `${copy ? "copy" : "move"} ${count(paths.length, "item")}`,
       () => sb.call("move", { paths, folder, copy }), batch(copy ? "Copied" : "Moved"));
   };
+  // A file as itself, a folder as a zip of it: a link the browser saves, made and clicked here.
+  const download = async (e) => {
+    try {
+      const a = document.createElement("a");
+      a.href = await sb.url(e.folder ? "download_folder" : "download", { path: e.path });
+      a.download = e.folder ? `${e.name}.zip` : e.name;
+      a.click();
+    } catch (error) {
+      setStatus({ tone: "bad", title: `Could not download ${e.name}`, lines: [error.message] });
+    }
+  };
   const remove = (paths) => {
     setDoomed(null);
     setChosen(new Set());
@@ -178,6 +190,7 @@ function Folder({ here, open, read, places }) {
   const every = shown.length > 0 && shown.every((e) => chosen.has(e.path));
   const menu = (e) => [
     e.folder ? null : { label: "Open as a page", icon: "external", onClick: () => sb.open(viewer(e.path)) },
+    { label: "Download", icon: "download", onClick: () => download(e) },
     { label: "Rename", icon: "pencil", onClick: () => setNaming(e.path) },
     { label: "Move to...", icon: "folder-input", onClick: () => moveTo([e.path], false) },
     { label: "Copy to...", icon: "copy", onClick: () => moveTo([e.path], true) },
