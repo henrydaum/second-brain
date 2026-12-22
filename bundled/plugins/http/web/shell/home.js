@@ -1,9 +1,9 @@
-// Home: Second Brain's control panel, drawn with the kit (/kit/v1/ui.js) as a page is. The plugins as a map (cells.js),
-// then the command bar (always
-// here: a phone has no Ctrl+K), then every page, by plugin; light or dark, this device's notifications (with the push
-// plugin) and its microphone, the approval mode (the kernel's three
-// and any a plugin offers), and restarting or quitting Second Brain; and the plugins, each turned on or off here. (The sample
-// questions, to try the dialogs with, are on the diagnostic page.) Read again when the server says a plugin or a page changed (the event "pages": refresh).
+// Home: Second Brain's control panel, drawn with the kit (/kit/v1/ui.js) as a page is. The command bar (always here: a
+// phone has no Ctrl+K), then the pages and the plugins as one map (cells.js), the favorites first; light or dark, this
+// device's notifications (with the push plugin) and its microphone, the approval mode (the kernel's three and any a
+// plugin offers), and restarting or quitting Second Brain; and the plugins, each turned on or off here. (The sample
+// questions, to try the dialogs with, are on the diagnostic page.) Read again when the server says a plugin or a page
+// changed (the event "pages": refresh).
 
 import { html, render, useState, useEffect, Header, Section, List, Row, Button, Pill, Tabs, Select, Menu, Callout, Spinner }
   from "/kit/v1/ui.js";
@@ -61,45 +61,18 @@ function Home() {
   const { plugins, error } = state;
   const running = plugins ? plugins.filter((p) => p.state === "active").length : 0;
   const star = (path) => pages.star(path).catch((failure) => toast(failure.message));
-  const favorites = found ? found.filter((p) => p.favorite).sort((a, b) => a.favorite - b.favorite) : [];
-  // The stars show only while editing: Edit by the favorites' heading (by the pages', with none yet), Done to end it.
+  // Pages are starred only while editing: Edit by the heading, Done to end it.
   const [editing, setEditing] = useState(false);
   const edit = found ? html`<${Button} variant="ghost" size="sm" aria-pressed=${editing ? "true" : "false"}
     onClick=${() => setEditing(!editing)}>${editing ? "Done" : "Edit"}<//>` : null;
-  const starring = editing ? star : null;
   return html`
     <${Header} title="Second Brain" subtitle=${plugins ? `${running} of ${plugins.length} plugins running` : "Reading what is running"} />
-    ${plugins ? html`<${Cells} plugins=${plugins} />` : null}
     <${HomeBar} />
     ${error ? html`<${Callout} tone="bad" title="Could not read the plugins">${error.message}<//>` : null}
-    ${favorites.length || editing ? html`<${Section} title="Favorites" actions=${edit}>${favorites.length
-      ? html`<${PageGrid} pages=${favorites} star=${starring} full=${true} />`
-      : html`<p class="sb-muted">Star up to ${pages.FAVORITES} pages: they come first here, and stay loaded.</p>`}<//>` : null}
-    <${Section} title="Pages" actions=${favorites.length || editing ? null : edit}>${found
-      ? html`<${PageGrid} pages=${found.filter((p) => !p.favorite)} star=${starring} full=${favorites.length >= pages.FAVORITES} />`
-      : html`<${Spinner} />`}<//>
+    <${Section} title="Pages" actions=${edit}>${found && (plugins || error)
+      ? html`<${Cells} plugins=${plugins || []} pages=${found} star=${editing ? star : null} />` : html`<${Spinner} />`}<//>
     <${Section} title="Controls"><${Controls} /><//>
     <${Section} title="Plugins">${plugins ? html`<${Plugins} plugins=${plugins} reread=${() => reread && reread()} />` : html`<${Spinner} />`}<//>`;
-}
-
-// Pages, as tiles: its title, and its plugin under it, and, while editing (star given), a star that makes it a
-// favorite (kept loaded, and first here) or takes that back. A stopped plugin's page is shown, dimmed, not linked; a
-// hidden one (a page only other pages or a sign-in lead to) is left out, unless it was starred. full: the favorites
-// are all taken.
-function PageGrid({ pages: all, star, full }) {
-  const list = all.filter((p) => !p.hidden || p.favorite);
-  if (!list.length) return html`<p class="sb-muted">No plugin has a page yet.</p>`;
-  return html`<div class=${star ? "home-pages editing" : "home-pages"}>
-    ${list.map((p) => html`<div class="home-tile" key=${p.path}>
-      ${p.running
-        ? html`<a class="home-page sb-card" href=${p.path}><span>${p.title}</span><span class="home-page-plugin">${p.plugin}</span></a>`
-        : html`<div class="home-page sb-card off" title="Its plugin is not running"><span>${p.title}</span><span class="home-page-plugin">${p.plugin}, stopped</span></div>`}
-      ${star && html`<button type="button" class="sb-ghost home-star" aria-pressed=${p.favorite ? "true" : "false"}
-        disabled=${!p.favorite && full} onClick=${() => star(p.path)}
-        aria-label=${p.favorite ? `Take ${p.title} out of the favorites` : `Make ${p.title} a favorite`}
-        title=${p.favorite ? "Take it out of the favorites" : full ? `Up to ${pages.FAVORITES} favorites` : "Favorite: first here, and kept loaded"}>${p.favorite ? "★" : "☆"}</button>`}
-    </div>`)}
-  </div>`;
 }
 
 function Controls() {

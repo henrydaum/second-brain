@@ -1,5 +1,5 @@
 // Every plugin's pages (GET /api/pages: [{plugin, page, path, title, hidden, favorite, running, state, error}]),
-// read once for the whole shell: frames.js (the favorites, kept loaded; a page whose plugin stopped), Home's tiles
+// read once for the whole shell: frames.js (the favorites, kept loaded; a page whose plugin stopped), Home's map
 // and the command bar follow this one list. It is read at start, and again when the server says a page or a plugin
 // changed ("pages"), after a reconnect (a snapshot: what was missed), and when Home is seen again (again()).
 // Reads asked for while one is on its way make one more, after it.
