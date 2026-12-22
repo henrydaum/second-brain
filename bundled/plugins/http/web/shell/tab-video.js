@@ -33,6 +33,7 @@ export function receive(offer, send, draw) {
     } catch { fail(); }
   }
   pc.ontrack = (e) => {
+    e.receiver.jitterBufferTarget = 0;   // the least the connection needs: a click's result shows sooner
     video.srcObject = new MediaStream([e.track]);
     e.track.onended = fail;
     video.requestVideoFrameCallback(frame);

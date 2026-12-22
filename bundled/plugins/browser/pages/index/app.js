@@ -656,13 +656,10 @@ plus.addEventListener("click", async () => {
 });
 
 // The zoom: how large the tab's pages look here, as a browser's zoom does. It never changes the window onto the tab,
-// only how many of the tab's pixels it holds: at 100% the tab is the window's own size, and on a dense screen the
-// picture is stretched (sharp type made blurry); lower, the tab is larger and its picture sharper, but its type
-// smaller. A computer starts near the square root of its density, half way between; a phone at 100%, since its type
-// would be too small. Kept on this device, as the person's own choice for this screen.
+// only how much of the page it holds: at 100% the tab is the window's own size, lower, it is larger and its type
+// smaller. Kept on this device, as the person's own choice for this screen.
 const ZOOMS = [50, 67, 75, 80, 90, 100, 110, 125, 150];
-const half = 100 / Math.sqrt(window.devicePixelRatio || 1);
-const usual = fine ? ZOOMS.reduce((a, b) => (Math.abs(b - half) < Math.abs(a - half) ? b : a)) : 100;
+const usual = 100;
 let zoom = ZOOMS.includes(sb.keep("zoom")) ? sb.keep("zoom") : usual;
 
 function zoomTo(z) {

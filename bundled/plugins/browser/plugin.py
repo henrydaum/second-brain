@@ -68,14 +68,17 @@ FLAGS = ["--headless=new", "--no-first-run", "--no-default-browser-check",
          "--disable-background-timer-throttling",
          "--disable-features=WebUIOmniboxPopup"]  # each tab's window would hold an address bar's popup: 20 MB each
 MIDDLE = (640, 450)                       # of the window above
-# Keep Chrome at one device pixel per CSS pixel. Doubling the scale quadruples the
-# work even before a viewer downsizes the picture. Quality only changes the stream.
-# Each view keeps its fps cap, JPEG quality and video limits (width, height, bits per second).
+# Chrome draws two pixels to each CSS pixel (one in low memory mode), or a dense screen, a phone's most of all, shows
+# a stretched picture. A viewer is never sent more pixels than its own screen has.
+SCALE = 2
+# Each view keeps its fps cap, JPEG quality, and what direct video may take: pixels a frame (so a tall phone gets as
+# many as a wide window) and bits per second.
 QUALITY = {
-    "Low": (30, 55, 960, 600, 2_500_000),
-    "Medium": (60, 70, 1440, 900, 6_500_000),
-    "High": (60, 85, 1920, 1200, 10_000_000),
+    "Low": (30, 55, 1_000_000, 3_000_000),
+    "Medium": (60, 70, 2_300_000, 12_000_000),
+    "High": (60, 85, 5_200_000, 25_000_000),
 }
+PICTURE = 1_500_000     # pixels a JPEG may have beyond one to each CSS pixel: each crosses Python, so it costs far more
 # The low_memory setting's flags. Measured on Windows 11 with Chrome, 2026-12-11 (private memory, 10 s after the
 # load): a blank page 350 MB to 195, a Wikipedia article 490 to 325, BBC News 1,270 MB in 39 processes to 475 in 10.
 # Most comes from one renderer for every site (no site isolation) and no GPU process.
@@ -201,13 +204,21 @@ class View:
     def bounds(self):
         if self.hidden or self.direct or not self.screen:
             return ()
-        # Chrome cannot film more pixels than it draws, even if the viewer has a dense screen.
         w, h = self.screen
-        if self.detail and self.tab.size:
+        if self.tab.size:
             width, height = self.tab.size
-            factor = min(w / width, h / height, 1) * (0.78, 0.60, 0.46)[self.detail - 1]
+            most = max(1, min(SCALE, math.sqrt(PICTURE / (width * height))))
+            factor = min(w / width, h / height, most) * (1, 0.78, 0.60, 0.46)[self.detail]
             w, h = round(width * factor), round(height * factor)
         return max(100, w), max(100, h)
+
+    def film_size(self, width, height, scale):
+        """The pixels direct video has, for a tab of width by height CSS pixels: as many as Chrome draws, the viewer's
+        screen shows and the quality allows. Even, as H.264 needs."""
+        most, _ = self.video_limits
+        w, h = self.screen or (width, height)
+        factor = min(scale, max(w / width, h / height), math.sqrt(most / (width * height)))
+        return [max(2, round(n * factor / 2) * 2) for n in (width, height)]
 
     def received(self, n):
         """A few full JPEGs can queue a second of data ahead of the result of a click. Measure the
@@ -241,8 +252,8 @@ class Browser(Plugin):
                                         "first one found in the usual places."},
         "stream_quality": {"type": "string", "title": "Stream quality", "enum": ["Low", "Medium", "High"],
                            "default": "Medium",
-                           "description": "Medium balances smooth motion and detail. Choose Low for a slow connection "
-                                          "or High for sharper text on a fast one. The stream still adapts. "
+                           "description": "Medium keeps motion smoothest. Choose High for the sharpest text on a large or "
+                                          "dense screen, or Low for a slow connection. The stream still adapts. "
                                           "Reopen the viewer to apply a change."},
         "low_memory": {"type": "boolean", "title": "Low memory mode", "default": False,
                        "description": "Only for a computer or container short on memory. Disables direct video, "
@@ -507,7 +518,7 @@ class Browser(Plugin):
         with tab.lock, tab.viewer_lock:
             if width:
                 self._cmd(sdk, "Emulation.setDeviceMetricsOverride", tab.session, width=width, height=height,
-                          deviceScaleFactor=1, mobile=mobile)
+                          deviceScaleFactor=0, mobile=mobile)     # 0: Chrome's own (_fit says why)
             else:
                 self._cmd(sdk, "Emulation.clearDeviceMetricsOverride", tab.session)
             self._cmd(sdk, "Emulation.setTouchEmulationEnabled", tab.session, enabled=mobile, maxTouchPoints=5)
@@ -991,7 +1002,7 @@ class Browser(Plugin):
                 if not doc or not fitted or view.gone or view.layout != layout or tab.controller is not view:
                     return
                 self._cmd(sdk, "Extensions.triggerAction", id=self.extension, targetId=target)
-                args = [socket, layout, window, *fitted, view.fps, *view.video_limits]
+                args = [socket, layout, window, *view.film_size(*fitted, self.scale), view.fps, view.video_limits[1]]
                 result = self._cmd(sdk, "Runtime.evaluate", doc, awaitPromise=True, returnByValue=True, timeout=6,
                                    expression=f"offer(...{json.dumps(args)})")
                 offer = result.get("result", {}).get("value")
@@ -1003,6 +1014,7 @@ class Browser(Plugin):
                         view.video = (layout, doc)
                         doc = ""
                         view.out.append({"t": "media", "layout": layout, "offer": offer})
+                        view.refresh = True      # a still page may give the capture no frame until it is drawn again
                         self.cond.notify_all()
                 return
             except (sdk.Failed, KeyError) as e:
@@ -1273,7 +1285,8 @@ class Browser(Plugin):
             # else has it, the browser listens on [::1] instead, and says so: its own word is what is used.
             port = 40000 + int(hashlib.sha256(profile.encode()).hexdigest()[:8], 16) % 9000
             self.low_memory = bool(self.settings["low_memory"])
-            flags = FLAGS + (LOW_MEMORY if self.low_memory else []) + ["--force-device-scale-factor=1"]
+            self.scale = 1 if self.low_memory else SCALE
+            flags = FLAGS + (LOW_MEMORY if self.low_memory else []) + [f"--force-device-scale-factor={self.scale}"]
             started = sdk.proc.start([program, *flags, f"--remote-debugging-port={port}", f"--user-data-dir={profile}",
                                       "about:blank"], label="the headless browser")
             self.proc = started["id"]
