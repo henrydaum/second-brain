@@ -9,7 +9,7 @@ import { Code } from "/kit/v1/code.js";
 import { Markdown } from "/kit/v1/markdown.js";
 
 const LOOKS = [{ id: "blocky", label: "Blocky" }, { id: "round", label: "Round" }];
-const COLOURS = ["bg", "card", "surface", "fg", "muted", "line", "accent", "accent-fg", "bad", "caution", "notice"];
+const COLOURS = ["bg", "card", "surface", "fg", "muted", "line", "accent", "accent-fg", "bad", "caution", "notice", "live", "you"];
 const KNOBS = [
   { token: "--sb-round", label: "Corners", min: 0, max: 2, step: 0.1, unit: "", initial: 1 },
   { token: "--sb-text", label: "Text size", min: 12, max: 18, step: 0.5, unit: "px", initial: 14 },
@@ -152,7 +152,7 @@ function Status() {
   return html`<${Section} title="Status">
     <${Stack}>
       <${Cluster}><${Pill}>quiet<//><${Pill} tone="notice">notice<//><${Pill} tone="caution">caution<//><${Pill} tone="bad">bad<//><//>
-      <${Cluster} gap="1.25rem"><${Spinner} /><span style="font-size: 1.5rem"><${Spinner} /></span><//>
+      <${Cluster} gap="1.25rem"><${Spinner} /><span style="font-size: 1.5rem"><${Spinner} /></span><span class="sb-working" title="sb-working: an agent at work"></span><//>
       <${Callout} title="Something to know">A note in the page, not a toast.<//>
       <${Callout} tone="caution" title="Careful">This one warns.<//>
       <${Callout} tone="bad" title="That failed">The kernel's words for what went wrong go here.<//>

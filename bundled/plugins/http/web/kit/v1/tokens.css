@@ -2,7 +2,9 @@
    writes a raw value, so changing a token here (or in a page) changes everything drawn with it.
 
    The values are the old Second Brain UI's (V3, frame_ui/src/theme.js), copied rather than re-chosen: oklch with no
-   chroma, so every colour is a lightness, and only three hues, each with a meaning (bad, caution, notice).
+   chroma, so every colour is a lightness, and only three hues, each with a meaning (bad, caution, notice). Over them,
+   the poster's two: teal for what Second Brain is and does, green for what is the person's. Colour always says one of
+   these five things; what says none of them is drawn in black and white.
 
    The kit's styles are in three cascade layers, declared here in order. Whatever a page writes outside a layer comes
    after all three, so a page's own CSS always wins over the kit's, with no !important and no specificity contest:
@@ -15,11 +17,17 @@
 @font-face { font-family: "JetBrains Mono"; src: url("fonts/jetbrains-mono-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
 @font-face { font-family: "JetBrains Mono"; src: url("fonts/jetbrains-mono-600.woff2") format("woff2"); font-weight: 600; font-display: swap; }
 
+/* Second Brain Display, for a page's title: the logo's lettering as a font. Its neighbouring letters fuse as the logo's
+   do (the feature calt), which reads well from about 60px; base.css turns that off for a title of the usual size.
+   Waited for, rather than swapped in: it is on this computer, and a title that changes face is worse than a late one. */
+@font-face { font-family: "Second Brain Display"; src: url("fonts/second-brain-display.woff2") format("woff2"); font-display: block; }
+
 @layer sb.tokens {
   :root {
     color-scheme: light dark;
 
-    /* Type. --sb-font-display is for headings: give it a font with character and the page has a voice. */
+    /* Type. --sb-font-display, set by a page, is every heading's font: give it one with character and the page has a
+       voice. Unset, the title (h1) is in Second Brain Display and the other headings are in the page's own font. */
     --sb-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     --sb-text-sm: 0.8125rem;
     --sb-text-xs: 0.75rem;
@@ -57,6 +65,12 @@
     /* The highlighter: selected text and <mark>, in both looks. Black on it in either scheme, as on paper. */
     --sb-highlight: light-dark(#fff04d, #f2d600);
     --sb-highlight-fg: #000000;
+    /* Second Brain itself (the send button, the map on Home, its marks as it works), and what is the person's (their
+       words in a chat, what they picked). Text on them: white, and black. */
+    --sb-live: light-dark(#115e67, #1a7480);
+    --sb-live-fg: #ffffff;
+    --sb-you: #c3d99b;
+    --sb-you-fg: #000000;
     --sb-tint: light-dark(oklch(0.59 0 0), oklch(0.76 0 0));
     --sb-focus-halo: light-dark(color-mix(in srgb, var(--sb-tint) 12%, transparent), color-mix(in srgb, var(--sb-tint) 5%, transparent));
     --sb-divider: color-mix(in srgb, var(--sb-fg) 10%, transparent);   /* a hairline is a fraction of the text */
@@ -106,7 +120,6 @@
     --sb-heading-weight: 400;
   }
   :root, [data-look="round"] {
-    --sb-font-display: var(--sb-font);
     --sb-radius-control: calc(0.625rem * var(--sb-round));
     --sb-radius-row: calc(0.75rem * var(--sb-round));
     --sb-radius-surface: calc(0.875rem * var(--sb-round));

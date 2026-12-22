@@ -33,13 +33,22 @@
 
   h1, h2, h3, h4 {
     margin: 0 0 0.5rem;
-    font-family: var(--sb-font-display);
+    font-family: var(--sb-font-display, var(--sb-font));
     font-weight: var(--sb-heading-weight);
     letter-spacing: var(--sb-heading-tracking);
     text-transform: var(--sb-heading-case);
     line-height: 1.3;
   }
-  h1 { font-size: 1.375rem; }
+  /* The page's title. The font has one weight and is never thickened; its letters join only where they are large. */
+  h1 {
+    font-family: var(--sb-font-display, "Second Brain Display", var(--sb-font));
+    font-size: 2.125rem;
+    font-synthesis-weight: none;
+    font-feature-settings: "calt" 0;
+    letter-spacing: 0;
+    line-height: 1.2;
+    text-transform: none;
+  }
   h2 { font-size: 1.0625rem; }
   h3 { font-size: 0.9375rem; }
   h4 { font-size: var(--sb-text); color: var(--sb-muted); }

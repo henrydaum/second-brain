@@ -118,6 +118,8 @@ Read on in [docs/KERNEL.md](docs/KERNEL.md) (the map), [docs/SDK.md](docs/SDK.md
 
 Second Brain was rebuilt from the ground up as this kernel in November 2026.
 
+The art direction is from my sister, Charlotte Daum.
+
 ### Terminal-Bench 2.1
 
 89 tasks in a Linux terminal. Here is Second Brain among a selection of other results:

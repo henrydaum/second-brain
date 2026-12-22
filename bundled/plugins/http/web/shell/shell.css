@@ -330,6 +330,28 @@ body.arriving { cursor: progress; }
 .frame-cover p { color: var(--sb-muted); }
 .frame-cover-actions { display: flex; gap: 0.5rem; }
 
+/* Home's title is large enough for its letters to join, as the logo's do. */
+.home .sb-header { margin-bottom: 1.25rem; }
+.home .sb-header h1 { font-size: clamp(2.75rem, 12vw, 5rem); font-feature-settings: normal; line-height: 1.1; }
+
+/* The map of the plugins (cells.js): the walls are the ground, showing between the cells. */
+.cells { margin: 0 0 1.5rem; }
+.cells svg { display: block; background: var(--sb-live); }
+.cell { cursor: pointer; }
+.cell path { fill: var(--sb-bg); }
+.cell text { font: 400 0.6875rem var(--sb-font-mono); fill: var(--sb-fg); text-anchor: middle; user-select: none; }
+.cell.off path { fill: color-mix(in srgb, var(--sb-live) 82%, var(--sb-bg)); }
+.cell.off text { fill: var(--sb-live-fg); }
+.cell.failed path { fill: var(--sb-bad); }
+.cell.failed text { fill: var(--sb-bg); }
+.cell.near path { fill: color-mix(in srgb, var(--sb-you) 38%, var(--sb-bg)); }
+.cell.near text { fill: var(--sb-fg); }
+.cell.picked path { fill: var(--sb-you); }
+.cell.picked text { fill: var(--sb-you-fg); }
+@media (hover: hover) { .cell:not(.picked, .near, .off, .failed):hover path { fill: var(--sb-surface); } }
+.cells-said { margin: 0.5rem 0 0; color: var(--sb-muted); font-size: var(--sb-text-xs); line-height: 1.5; }
+.cells-said strong { font-weight: 400; color: var(--sb-fg); }
+
 /* Home: the pages as tiles, then the controls and the plugins (the kit's rows). */
 .home-pages { display: grid; grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr)); gap: 0.5rem; }
 .home-page {

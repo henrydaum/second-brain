@@ -621,7 +621,7 @@ function Activity({ calling, tasks, conv }) {
   const seconds = Math.max(0, Math.floor((now - since.current.at) / 1000));
   const said = phase === "waiting" ? `waiting ${what}` : what ? `${phase} / ${what}` : phase;
   return html`<div class=${`activity ${phase}`} role="status" aria-label=${said}>
-    <span class="sb-spinner" aria-hidden="true"></span>
+    <span class="sb-working" aria-hidden="true"></span>
     <span class="doing" aria-hidden="true">${said}</span>
     ${phase !== "writing" && seconds >= ELAPSED ? html`<span class="lasted" aria-hidden="true">${lasted(seconds)}</span>` : null}
   </div>`;

@@ -254,7 +254,7 @@ button.row:hover, button.row:focus-visible, .rows > li.open > .row { background:
 .msg.user { display: flex; flex-direction: column; align-items: flex-end; gap: 0.375rem; padding-left: 15%; }
 .msg.user.sending .bubble { opacity: 0.6; }                  /* drawn as it is sent, until the server has it */
 .bubble {
-  padding: 0.625rem 1rem; border-radius: 1.25rem; background: var(--sb-surface);
+  padding: 0.625rem 1rem; border-radius: 1.25rem; background: var(--sb-you); color: var(--sb-you-fg);
   white-space: pre-wrap; overflow-wrap: anywhere; line-height: var(--sb-leading);
   animation: rise var(--sb-motion-enter) var(--sb-ease);
 }
@@ -316,6 +316,8 @@ button.row:hover, button.row:focus-visible, .rows > li.open > .row { background:
   display: flex; align-items: center; gap: 0.5rem; min-height: 1.75rem; margin-top: 0.25rem;
   font-family: var(--mono); font-size: var(--sb-text-xs); color: var(--sb-muted);
 }
+.activity .sb-working { width: 1.25rem; height: 1.25rem; }
+.activity.waiting .sb-working { --sb-turn: 14s; }        /* others are at work */
 .activity .doing { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .activity .lasted { flex: none; opacity: 0.7; font-variant-numeric: tabular-nums; }
 .msg.agent > .activity:first-child { margin-top: 0; }
@@ -439,7 +441,7 @@ button.line:hover, button.line:focus-visible { color: var(--sb-fg); }
 .send {
   flex: none; display: grid; place-items: center; padding: 0; justify-content: center; width: 2.25rem; height: 2.25rem; margin-left: 0.25rem;
   border: 0; border-radius: 50%; cursor: pointer;
-  background: var(--sb-fg); color: var(--sb-bg);
+  background: var(--sb-live); color: var(--sb-live-fg);
   transition: opacity var(--sb-motion-control) var(--sb-ease);
 }
 .send .sb-icon { width: 1.125rem; height: 1.125rem; }

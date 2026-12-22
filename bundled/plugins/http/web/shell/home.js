@@ -1,4 +1,5 @@
-// Home: Second Brain's control panel, drawn with the kit (/kit/v1/ui.js) as a page is. The command bar first (always
+// Home: Second Brain's control panel, drawn with the kit (/kit/v1/ui.js) as a page is. The plugins as a map (cells.js),
+// then the command bar (always
 // here: a phone has no Ctrl+K), then every page, by plugin; light or dark, this device's notifications (with the push
 // plugin) and its microphone, the approval mode (the kernel's three
 // and any a plugin offers), and restarting or quitting Second Brain; and the plugins, each turned on or off here. (The sample
@@ -15,6 +16,7 @@ import { HomeBar } from "./commands.js";
 import * as push from "./push.js";
 import * as mic from "./recorder.js";
 import * as scheme from "./scheme.js";
+import { Cells } from "./cells.js";
 
 const SCHEMES = [{ id: "system", label: "System" }, { id: "light", label: "Light" }, { id: "dark", label: "Dark" }];
 
@@ -67,6 +69,7 @@ function Home() {
   const starring = editing ? star : null;
   return html`
     <${Header} title="Second Brain" subtitle=${plugins ? `${running} of ${plugins.length} plugins running` : "Reading what is running"} />
+    ${plugins ? html`<${Cells} plugins=${plugins} />` : null}
     <${HomeBar} />
     ${error ? html`<${Callout} tone="bad" title="Could not read the plugins">${error.message}<//>` : null}
     ${favorites.length || editing ? html`<${Section} title="Favorites" actions=${edit}>${favorites.length
@@ -259,7 +262,7 @@ const firstLine = (text) => String(text || "").trim().split(/\r?\n/)[0];
 
 function Plugins({ plugins, reread }) {
   return html`<${List}>
-    ${plugins.map((p) => html`<${Row} key=${p.name} title=${p.name}
+    ${plugins.map((p) => html`<${Row} key=${p.name} id=${`plugin-${p.name}`} title=${p.name}
       detail=${p.error ? html`<span class="sb-problem">${p.error}</span>` : p.description}
       meta=${html`<${Pill} tone=${p.state === "failed" ? "bad" : null}>${p.enabled === false ? "off" : p.state}<//>`}
       actions=${html`<${Toggle} plugin=${p} reread=${reread} />`} />`)}

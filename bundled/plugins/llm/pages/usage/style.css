@@ -1,4 +1,4 @@
-/* The Token usage page: four figures, then two tables. Blocky: square, no colour of its own. */
+/* The Token usage page: four figures, then two tables. Blocky: square, the bars in teal: what Second Brain did. */
 
 .tok-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.75rem; margin: 0 0 2rem; }
 @media (max-width: 40rem) { .tok-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
@@ -11,7 +11,7 @@
 .tok-table .tok-provider { display: block; color: var(--sb-muted); font-size: var(--sb-text-xs); }
 .tok-wrap { overflow-x: auto; }
 .tok-bar-cell { width: 30%; }
-.tok-bar { height: 0.625rem; background: var(--sb-fg); min-width: 1px; }
+.tok-bar { height: 0.625rem; background: var(--sb-live); min-width: 1px; }
 .tok-note { color: var(--sb-muted); font-size: var(--sb-text-sm); margin: 0 0 1.5rem; }
 .tok-period { margin: 0 0 1rem; }
 .tok-model { white-space: nowrap; }

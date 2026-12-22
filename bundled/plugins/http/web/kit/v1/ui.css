@@ -269,6 +269,20 @@ button.sb-row-main:active:not(:disabled) { scale: none; }
 @keyframes sb-line { to { translate: 0 -4em; } }
 @media (prefers-reduced-motion: reduce) { :root:not([data-look="round"]) .sb-spinner::before { animation-duration: 1.6s; } }
 
+/* The working mark: the icon's curl, turning, for an agent at work (a spinner is for anything else that is waited for).
+   Teal, and as large as the text; a page may set its size, and --sb-turn, how long it takes to go round. */
+.sb-working {
+  display: inline-block;
+  width: 1.5em;
+  height: 1.5em;
+  flex: none;
+  background: light-dark(var(--sb-live), color-mix(in oklch, var(--sb-live) 70%, white));      /* so small a thing needs more light in the dark */
+  -webkit-mask: url("mark.svg") center / contain no-repeat;
+  mask: url("mark.svg") center / contain no-repeat;
+  animation: sb-spin var(--sb-turn, 5s) linear infinite;
+}
+@media (prefers-reduced-motion: reduce) { .sb-working { animation: none; } }
+
 /* Code (code.js): numbers in a gutter drawn by CSS (so copying takes none), which stays put as a long line scrolls. */
 .sb-code { tab-size: 4; }
 .sb-code.sb-wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -303,6 +317,8 @@ button.sb-row-main:active:not(:disabled) { scale: none; }
 /* Markdown (markdown.js): the base sheet draws the elements; this is only what Markdown adds. */
 .sb-markdown > :first-child { margin-top: 0; }
 .sb-markdown > :last-child { margin-bottom: 0; }
+/* A heading in what a model or a file wrote is not the page's title: in the text's own font. */
+.sb-markdown h1 { font-family: var(--sb-font); font-size: 1.375rem; line-height: 1.3; }
 .sb-markdown h1, .sb-markdown h2, .sb-markdown h3, .sb-markdown h4 { margin: 1.5em 0 0.5em; scroll-margin-top: 1rem; }
 .sb-markdown h5, .sb-markdown h6 { margin: 1.25em 0 0.5em; font-size: var(--sb-text); }
 .sb-markdown li > ul, .sb-markdown li > ol { margin-bottom: 0; }

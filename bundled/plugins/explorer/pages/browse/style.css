@@ -1,7 +1,7 @@
 /* The file explorer's own look, on the kit's. */
 
-/* A folder's name keeps its case, even in Blocky's capital headings. */
-.sb-header h1 { text-transform: none; overflow-wrap: anywhere; }
+/* A name on the disk is written in mono, like every other path here, and not in the titles' font. */
+.sb-header h1 { font: 400 1.375rem/1.3 var(--sb-font-mono); overflow-wrap: anywhere; }
 .sb-subtitle .where { overflow-wrap: anywhere; }
 /* The buttons go under the title when there is no room beside it (a phone), rather than squeezing it. */
 .sb-header { flex-wrap: wrap; }
