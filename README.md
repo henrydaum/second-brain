@@ -114,8 +114,29 @@ Read on in [docs/KERNEL.md](docs/KERNEL.md) (the map), [docs/SDK.md](docs/SDK.md
 - Formerly sponsored by [Atlas Cloud](https://www.atlascloud.ai/).
 - An earlier version outscored OpenClaw and Hermes on [harness-bench](https://www.harness-bench.ai/), 106 offline agent tasks. The [evaluation framework](https://github.com/henrydaum/second-brain-evals) and [full results](https://github.com/henrydaum/second-brain-eval-results) are public.
 - That version also ran DOOM in a page the agent wrote.
+- The current version solved 78 of 89 tasks (87.6%) on Terminal-Bench 2.1, for about $3 of model calls. The table is below, and [every transcript](https://github.com/henrydaum/second-brain-terminal-bench) is public.
 
 Second Brain was rebuilt from the ground up as this kernel in November 2026.
+
+### Terminal-Bench 2.1
+
+89 tasks in a Linux terminal. Here is Second Brain among a selection of other results:
+
+| Model                              | Harness                | Score                  | Cost of one run |
+| ---------------------------------- | ---------------------- | ---------------------- | --------------- |
+| **DeepSeek V4.1 Flash 1214** | **Second Brain** | **87.6% ± 3.5** | **$3**    |
+| GPT-6 Astra                        | Codex                  | 87.4% ± 1.8           | $155            |
+| DeepSeek V4.1 Flash (October)      | AgenC Core ¹          | 84.5%                  | $5              |
+| Fable 5                            | Claude Code            | 83.8% ± 2.3           | $111            |
+| GPT-5.5                            | Codex                  | 83.2% ± 2.2           | $412            |
+| Fable 5                            | Terminus 2             | 80.5% ± 2.3           | $88             |
+| Grok 4.5                           | Cursor CLI             | 79.3% ± 2.9           | $27             |
+| Opus 4.8                           | Claude Code            | 78.9% ± 2.6           | $57             |
+| DeepSeek V4.1 Flash (before 1214)  | Terminus 2 ²          | 74.5%                  | $9              |
+
+**Disclaimer:** Each row is a model and a harness together, so it does not show how much either one adds. Second Brain's result is our own, from one attempt per task on December 21, 2026, and is not an official entry. Official entries make five attempts, and their costs are divided by five here. Second Brain ran in Auto mode at the model's default reasoning effort, and its cost includes the judge model's calls ($0.08). The other entries mostly used high or extra-high reasoning. Auto mode rejected 0.2% of tool calls.
+
+Other rows are from the [official leaderboard](https://hub.harborframework.com/datasets/terminal-bench/terminal-bench-2-1/latest) as of December 12, 2026, except ¹ [AgenC&#39;s own run](https://get.agenc.ag/terminal-bench/) and ² [Vals AI](https://www.vals.ai/benchmarks/terminal-bench-2-1).
 
 ## License
 
