@@ -104,8 +104,8 @@ class Chat(Plugin):
 
     @capability("chat", kind="page", shared=True)
     def watch(self, sdk):
-        """Yields {"type": "changed"} when any conversation or scheduled job changes (at most every half second),
-        until the page goes: the page reads its lists of chats, tasks and jobs again."""
+        """Yields {"type": "changed"} as it starts to listen, then when any conversation or scheduled job changes (at
+        most every half second), until the page goes: the page reads its lists of chats, tasks and jobs again."""
         gone = Event()
 
         def close():
@@ -116,6 +116,7 @@ class Chat(Plugin):
         when_closed(close)
         with self._heard:
             seen = self._count
+        yield {"type": "changed"}                # what changed before this began to listen was not heard
         while not gone.is_set():
             with self._heard:
                 self._heard.wait_for(lambda: self._count != seen or gone.is_set() or self._closing, WAIT)

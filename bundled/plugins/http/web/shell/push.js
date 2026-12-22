@@ -17,10 +17,13 @@ export function supported() {
   return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window && isSecureContext;
 }
 
+export function ios() {
+  return /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+
 // An iPhone or iPad in Safari, not the Home Screen app: push needs the app.
 export function needsHomeScreen() {
-  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-  return ios && !(matchMedia("(display-mode: standalone)").matches || navigator.standalone === true);
+  return ios() && !(matchMedia("(display-mode: standalone)").matches || navigator.standalone === true);
 }
 
 // This device, as the person would name it in a list.

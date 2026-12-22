@@ -19,6 +19,8 @@
 // dropped. Recording starts at the press either way, so the first words are not lost while it is decided.
 // record(title, most, over, held, owner) -> a File (webm, m4a or ogg: what this browser records), or null when
 // cancelled. over: {left, top, width, height} in the shell's window, or null. owner: who may steer it.
+// permission() and allow(): the browser's permission itself, for Home's Microphone row, so it can be given
+// ahead of the first recording, and given again after a no.
 // steer(owner, state, at) -> whether there was a held recording of that owner's to steer. at: {x, y} in the window.
 
 import { h } from "./dom.js";
@@ -32,6 +34,34 @@ const NARROWEST = 224;                              // a box to cover narrower t
 // Asked for, not required: a browser leaves out what it cannot do. Echo cancellation and noise suppression are on
 // by default anyway; voice isolation is a platform's own voice filter, where the browser has one.
 const VOICE = { echoCancellation: true, noiseSuppression: true, autoGainControl: true, voiceIsolation: true };
+
+// The browser's permission for the microphone: {state, watch}. state is "granted", "denied", "prompt" (it will ask; also
+// for a browser that does not say), "insecure" (no https), or "none" (it cannot record). watch(fn) hears it change, and
+// gives a function that stops.
+export async function permission() {
+  const still = () => () => {};
+  if (!navigator.mediaDevices || !window.MediaRecorder) return { state: window.isSecureContext ? "none" : "insecure", watch: still };
+  try {
+    const status = await navigator.permissions.query({ name: "microphone" });
+    return { state: status.state, watch: (fn) => {
+      status.addEventListener("change", fn);
+      return () => status.removeEventListener("change", fn);
+    } };
+  } catch {
+    return { state: "prompt", watch: still };
+  }
+}
+
+const letGo = (stream) => stream.getTracks().forEach((t) => t.stop());
+
+// Ask the person for the microphone, and let go of it at once. Rejects with the browser's error. Once it was denied,
+// Safari (iOS too) asks again when this comes straight from a tap (asksAgain); the others refuse without asking, until
+// the person changes the site's setting. (Chrome's own button for this, <usermedia>, wants the camera as well, whatever
+// its constraints: tried in Chrome 159.)
+export const asksAgain = "GestureEvent" in window;          // Safari's engine only
+export async function allow() {
+  letGo(await navigator.mediaDevices.getUserMedia({ audio: VOICE }));
+}
 
 const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 
@@ -214,7 +244,7 @@ export function record(title, most, over, held = false, owner = null) {
       timer = setInterval(tick, 250);
     }, (error) => {
       say(error.name === "NotAllowedError"
-        ? "The browser was not let use the microphone. Allow it in this site's settings, then try again."
+        ? "The microphone is not allowed on this device. Allow it in the Microphone row on Home, then try again."
         : `No microphone to record from: ${error.message}`);
     });
   });

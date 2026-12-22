@@ -74,6 +74,7 @@ Where the common things are (a plugin may have changed or be off, so check with 
 - Every plugin's settings, with a search: [Settings](/http/settings).
 - Notifications: the Notifications row on Home, on the device that should get them;
   [Push notifications](/push) lists the devices, with Test.
+- The microphone: the Microphone row on Home, on the device that records (allow it, or allow it again after a no).
 - What they always allowed or denied: [Permissions](/http/permissions).
 - Backups of the workspace: [Backups](/backups). The files: [File explorer](/explorer/browse).
 - Your tools, as your model sees them: [Tools](/agent/tools). Your skills: [Skills](/skills).

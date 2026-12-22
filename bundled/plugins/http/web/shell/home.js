@@ -1,6 +1,6 @@
 // Home: Second Brain's control panel, drawn with the kit (/kit/v1/ui.js) as a page is. The command bar first (always
 // here: a phone has no Ctrl+K), then every page, by plugin; light or dark, this device's notifications (with the push
-// plugin), the approval mode (the kernel's three
+// plugin) and its microphone, the approval mode (the kernel's three
 // and any a plugin offers), and restarting or quitting Second Brain; and the plugins, each turned on or off here. (The sample
 // questions, to try the dialogs with, are on the diagnostic page.) Read again when the server says a plugin or a page changed (the event "pages": refresh).
 
@@ -13,6 +13,7 @@ import { h } from "./dom.js";
 import { toast } from "./notices.js";
 import { HomeBar } from "./commands.js";
 import * as push from "./push.js";
+import * as mic from "./recorder.js";
 import * as scheme from "./scheme.js";
 
 const SCHEMES = [{ id: "system", label: "System" }, { id: "light", label: "Light" }, { id: "dark", label: "Dark" }];
@@ -105,6 +106,7 @@ function Controls() {
     <${Row} title="Appearance" detail="Light or dark, on this device. Every page follows it."
       actions=${html`<${Tabs} tabs=${SCHEMES} value=${choice} onChange=${scheme.choose} aria-label="Appearance" />`} />
     <${DeviceNotifications} />
+    <${DeviceMicrophone} />
     <${ApprovalMode} />
     <${Power} />
   <//>`;
@@ -168,6 +170,52 @@ function DeviceNotifications() {
   return html`<${Row} title="Notifications"
     detail=${html`${words}${said ? html` <span class="home-said">${said}</span>` : ""}`}
     actions=${buttons} />`;
+}
+
+// This device's microphone, for the pages that record (sb.record: the chat's microphone button). The permission is the
+// browser's to keep, and only the browser can take it back: here it is asked for ahead, and, where the
+// browser will, again after a no. No row in a browser that cannot record. An iPhone or iPad keeps it for the Home
+// Screen app only until the app is closed (WebKit bug 327237, open in December 2026), so there the row says which of
+// its settings lasts.
+const MIC = {
+  granted: "Second Brain may use the microphone on this device.",
+  prompt: "Not allowed yet on this device.",
+  denied: "The microphone is blocked for Second Brain on this device.",
+  insecure: "The microphone needs a secure address: https, or this computer's own (localhost).",
+};
+
+// Where it is allowed for good, or "".
+function micLasting(state) {
+  if (state === "insecure") return "";
+  if (state === "denied" && !mic.asksAgain) return "To allow it: the icon beside the address (or the browser's settings for this site), Microphone.";
+  if (push.needsHomeScreen()) return "To be asked only once: the page menu in Safari's address bar, Website Settings, Microphone, Allow.";
+  if (push.ios()) return "iOS forgets this each time Second Brain is closed. To be asked no more: the Settings app, Apps, Safari, Microphone, Allow (it is for every website).";
+  return state === "prompt" ? "If the browser offers to allow it only this time, choose the lasting answer, or it asks again." : "";
+}
+
+function DeviceMicrophone() {
+  const [state, setState] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState("");
+  const read = () => mic.permission().then((p) => { setState(p.state); return p; });
+  const failed = (error) => setSaid(!error ? "" : error.name === "NotAllowedError"
+    ? "It was not allowed." : `Could not: ${error.message || error.name}`);
+  useEffect(() => {
+    let live = true, stop = null;
+    read().then((p) => { if (live) stop = p.watch(() => { setSaid(""); read(); }); });
+    return () => { live = false; if (stop) stop(); };
+  }, []);
+  if (!MIC[state]) return null;
+  const allow = async () => {
+    setBusy(true);
+    setSaid("");
+    await mic.allow().then(() => setState("granted"), (error) => { failed(error); return read(); });
+    setBusy(false);
+  };
+  return html`<${Row} title="Microphone"
+    detail=${html`${[MIC[state], micLasting(state)].filter(Boolean).join(" ")}${said ? html` <span class="home-said">${said}</span>` : ""}`}
+    actions=${state === "prompt" || (state === "denied" && mic.asksAgain) ? html`<${Button} size="sm" disabled=${busy} onClick=${allow}>${state === "denied" ? "Ask again" : "Allow"}<//>`
+      : null} />`;
 }
 
 // The approval mode: what happens when a plugin or the agent does something that needs approval. Tightening is

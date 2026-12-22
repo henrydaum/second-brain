@@ -32,6 +32,17 @@ function useMedia(query) {
   return on;
 }
 
+// Takes answers in the order they were asked for: a read that was overtaken by a later one is dropped, so a slow old
+// answer never replaces a newer one. take(promise, set, fail).
+function useInOrder() {
+  const at = useRef({ asked: 0, shown: 0 });
+  return (promise, set, fail) => {
+    const mine = ++at.current.asked;
+    const ours = (fn) => (value) => { if (mine > at.current.shown) { at.current.shown = mine; fn(value); } };
+    promise.then(ours(set), fail ? ours(fail) : () => {});
+  };
+}
+
 function App() {
   const [params, go] = useAddress();
   const chosen = params.get("c") || "";                   // "" is the main chat
@@ -53,18 +64,24 @@ function App() {
   const [doneCount, setDoneCount] = useState(DONE);        // how many of its done tasks to read
   const [files, setFiles] = useState([]);                  // the files of its turns on screen, from its transcript
 
-  useEffect(() => {                                        // one stream for every change to the chats and jobs
+  const takeChats = useInOrder(), takeTasks = useInOrder();
+
+  // One stream for every change to the chats, tasks and jobs. Changes made while it was cut are not sent again, so the
+  // lists are read afresh when it is opened again, and when the page is seen again or the shell had lost touch.
+  useEffect(() => {
     let alive = true, stop = null;
-    const open = () => { stop = listen("watch", {}, () => setTick((t) => t + 1), () => { if (alive) setTimeout(open, 2000); }); };
+    const again = () => setTick((t) => t + 1);
+    const open = () => { stop = listen("watch", {}, again, () => setTimeout(() => { if (alive) { open(); again(); } }, 2000)); };
     open();
-    return () => { alive = false; if (stop) stop(); };
+    const off = sb.on("changed", (e) => { if (e.reason !== "used") again(); });
+    return () => { alive = false; if (stop) stop(); off(); };
   }, []);
-  useEffect(() => { sb.call("chats").then(setChats, () => {}); }, [tick]);
+  useEffect(() => { takeChats(sb.call("chats"), setChats); }, [tick]);
 
   const mainId = chats && chats.main ? chats.main.conversation : "";
   const id = chosen;                                       // "" is the main chat to every method: nothing to wait for
   useEffect(() => {
-    sb.call("tasks", { conversation: id, done: doneCount }).then(setTaskList, () => setTaskList({ tasks: [], done: 0 }));
+    takeTasks(sb.call("tasks", { conversation: id, done: doneCount }), setTaskList, () => setTaskList({ tasks: [], done: 0 }));
   }, [id, tick, doneCount]);
   useEffect(() => { setFiles([]); setDoneCount(DONE); }, [id]);
   const tasks = taskList.tasks;
