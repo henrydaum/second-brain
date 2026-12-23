@@ -334,39 +334,80 @@ body.arriving { cursor: progress; }
 .home .sb-header { margin-bottom: 1.25rem; }
 .home .sb-header h1 { font-size: clamp(2.75rem, 12vw, 5rem); font-feature-settings: normal; line-height: 1.1; }
 
-/* The map of the pages and the plugins (cells.js): the walls are the ground, showing between the cells. */
-.cells svg { display: block; background: var(--sb-live); }
-.cell { cursor: pointer; outline: none; }
-.cell path { fill: var(--sb-bg); }
-.cell text { font-family: "Second Brain Display", monospace; font-feature-settings: "calt" 0; fill: var(--sb-fg); text-anchor: middle; user-select: none; }
-.cell .cell-star { font-family: var(--sb-font-mono); font-size: 0.9375rem; }
-.cell.favorite path { fill: var(--sb-you); }
-.cell.favorite text { fill: var(--sb-you-fg); }
-.cell.small path { fill: color-mix(in srgb, var(--sb-live) 68%, var(--sb-bg)); }
-.cell.off path { fill: color-mix(in srgb, var(--sb-live) 86%, var(--sb-bg)); }
-.cell.off text { fill: var(--sb-live-fg); }
-.cell.failed path { fill: var(--sb-bad); }
-.cell.failed text { fill: var(--sb-bg); }
-.cell.near path { stroke: var(--sb-fg); stroke-width: 3px; }         /* it needs the one pointed at, or is needed by it */
-.cell.small.picked path { fill: var(--sb-bg); }
-.cell[aria-disabled="true"], .cells.editing .cell.small { cursor: default; }
-@media (hover: hover) {
-  .cell:not(.favorite, .small, .off, .failed):hover path { fill: var(--sb-surface); }
-  .cell.favorite:not(.off, .failed):hover path { fill: color-mix(in srgb, var(--sb-you) 86%, var(--sb-you-fg)); }
-  .cell.small:not(.off, .failed):hover path { fill: var(--sb-bg); }
+/* The map of the plugins and their pages (cells.js): the walls are the ground, showing between the cells. Its shapes are
+   drawn by the script, its looks are here. A cell's colours follow --wait, so a stop is seen to go down the chain. */
+.cells-map { position: relative; overflow: hidden; background: var(--sb-live); -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; }
+.cells-map svg { display: block; }
+.cell {
+  --cell: light-dark(#c4dadc, #123b41);                                   /* a plugin: teal, thinned */
+  --cell-off: color-mix(in srgb, var(--sb-live) 84%, var(--sb-bg));
+  --cell-off-page: color-mix(in srgb, var(--sb-live) 70%, var(--sb-bg));
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
 }
-/* With the focus, or pressed and on its way (router.js marks it): drawn inverted, until its page replaces Home. Pressed
-   only with a mouse: a finger is down on a cell at the start of a scroll too, and a tap is marked at once. */
-.cell:focus-visible path, a.cell[data-opening] path { fill: var(--sb-fg); }
-.cell:focus-visible text, a.cell[data-opening] text { fill: var(--sb-bg); }
+.cell * { outline: none; }
+.cell path, .cell text, .cell-dot { transition: fill 180ms linear var(--wait, 0ms); }
+.cell-body { fill: var(--cell); }
+.cell-page path { fill: var(--sb-bg); }
+.cell-page.favorite path { fill: var(--sb-you); }
+.cell text { font: 20px "Second Brain Display", monospace; font-feature-settings: "calt" 0; fill: var(--sb-fg); text-anchor: middle; pointer-events: none; }
+.cell .cell-name { font-family: var(--sb-font-mono); }
+.cell-page.favorite text { fill: var(--sb-you-fg); }
+.cell-dot { fill: light-dark(var(--sb-live), #7fb4ba); stroke: transparent; stroke-width: 1.5px; pointer-events: none; }
+.cell-hit { fill: transparent; }
+.cell.off .cell-body, .cell.stops .cell-body { fill: var(--cell-off); }
+.cell.off .cell-page path, .cell.stops .cell-page path { fill: var(--cell-off-page); }
+.cell.off text, .cell.stops text { fill: var(--sb-live-fg); }
+.cell.off .cell-dot, .cell.stops .cell-dot { fill: transparent; stroke: var(--sb-live-fg); }
+.cell.failed .cell-body { fill: var(--sb-bad); }
+.cell.failed .cell-name { fill: var(--sb-bg); }
+.cell.failed .cell-dot { fill: var(--sb-bg); }
+.cell.near .cell-body { stroke: var(--sb-fg); stroke-width: 2.5px; }      /* the open one needs it, or is needed by it */
+.cell.near.off .cell-body { stroke: var(--sb-live-fg); }
+.cell.stops .cell-body { stroke: var(--sb-live-fg); stroke-width: 2.5px; stroke-dasharray: 6 5; }
+/* Open: its panel is over it. The dot is the knob of the switch, and its pages are buttons beside their stars. */
+.cell.open { cursor: default; }
+.cell.open .cell-body { fill: var(--sb-bg); }
+.cell.open .cell-hit { display: none; }
+.cell.open .cell-page { cursor: pointer; }
+.cell.open .cell-page:not(.favorite) path { fill: var(--cell); }
+.cell.open .cell-page:not(.favorite) text { fill: var(--sb-fg); }
+.cell.open .cell-page.favorite path { fill: var(--sb-you); }
+.cell.open .cell-page.favorite text { fill: var(--sb-you-fg); }
+.cell.open.off .cell-page, .cell.open.failed .cell-page { opacity: 0.45; }
+.cell.open .cell-dot { fill: var(--sb-live); stroke: none; }
+.cell.open.off .cell-dot, .cell.open.failed .cell-dot { fill: var(--sb-muted); }
 @media (hover: hover) {
-  a.cell:active path { fill: var(--sb-fg); }
-  a.cell:active text { fill: var(--sb-bg); }
+  .cell-page:hover path, .cell:not(.open) .cell-body:hover { filter: brightness(0.95); }
 }
-.cells-said { min-height: 3em; margin: 0.5rem 0 0; color: var(--sb-muted); font-size: var(--sb-text-xs); line-height: 1.5; }   /* two lines: what is under it stays put */
-.cells-said strong { font-weight: 400; color: var(--sb-fg); }
+/* With the focus: a thick edge. A page pressed, and on its way (router.js marks it): inverted, until it replaces Home. */
+.cell-body:focus-visible, .cell-page:focus-visible path { stroke: var(--sb-fg); stroke-width: 4px; }
+.cell .cell-page[data-opening] path { fill: var(--sb-fg); transition: none; }
+.cell .cell-page[data-opening] text { fill: var(--sb-bg); transition: none; }
 
-/* Home: the controls and the plugins (the kit's rows). */
+.cell-panel { position: absolute; left: 0; top: 0; box-sizing: border-box; pointer-events: none; will-change: transform; }
+.cell-panel.going { transition: opacity 90ms linear; }
+.cell-panel button { pointer-events: auto; }
+.cell-panel p { display: -webkit-box; margin: 0.5rem 0 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 6; font-size: var(--sb-text-sm); line-height: 1.5; overflow-wrap: anywhere; }
+.cell-head { display: flex; align-items: center; gap: 0.375rem; min-height: 2.25rem; }
+.cell-head strong { flex: 1; min-width: 0; font-size: 1.125rem; font-weight: 600; line-height: 1.2; overflow-wrap: anywhere; }
+.cell-switch, .cell-close, .cell-star, .cell-link { all: unset; box-sizing: border-box; cursor: pointer; }
+.cell-switch { position: relative; flex: none; width: 48px; height: 26px; border: 1.5px solid var(--sb-fg); border-radius: 13px; }
+.cell-switch::after { content: ""; position: absolute; inset: -9px; }                /* a finger's height */
+.cell-close { flex: none; width: 2.25rem; height: 2.25rem; margin-right: -0.5rem; text-align: center; font-size: 1.25rem; line-height: 2.25rem; color: var(--sb-muted); }
+.cell-row { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.375rem; }
+.cell-head ~ p + .cell-row { margin-top: 0.75rem; }
+.cell-slot { height: 46px; }                                                     /* where the page's own shape comes to rest */
+.cell-star { flex: none; width: 44px; height: 44px; text-align: center; font-size: 1.375rem; line-height: 44px; }
+.cell-switch:focus-visible, .cell-close:focus-visible, .cell-star:focus-visible, .cell-link:focus-visible { outline: 2px solid var(--sb-fg); outline-offset: 2px; }
+.cells-said { min-height: 3em; margin: 0.5rem 0 0; color: var(--sb-muted); font-size: var(--sb-text-xs); line-height: 1.5; overflow-wrap: anywhere; }   /* two lines: what is under it stays put */
+.cells-said strong { font-weight: 400; color: var(--sb-fg); }
+.cell-link { text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 2px; }
+.cells-touch { display: none; }
+@media (pointer: coarse) { .cells-touch { display: inline; } }
+
+/* Home: the controls (the kit's rows). */
 .home-controls .sb-row-main { cursor: default; }
 .home-controls .sb-row + .sb-row { margin-top: 0; border-top: var(--sb-hairline) solid var(--sb-divider); border-radius: 0; }   /* which buttons are whose */
 .home-more { display: block; width: fit-content; margin-top: 0.25rem; }   /* a link on a line of its own, under a row's words */

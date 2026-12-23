@@ -6,10 +6,10 @@
 // (/help lists them). "/" lists them as you type; the rest of the best match shows as ghost text, and Tab (or the
 // right arrow) takes it; once a command's name is whole, its usage shows the same way. Enter runs it on the server,
 // as the person's own work, and its answer is shown under the bar. What it asks is asked as every question is, in
-// the shell's dialogs. Without the "/", the same box finds pages, settings (opened at the setting), appearances and
-// approval modes (and commands by name; a line that finds nothing and starts with a command's name runs it, as
-// "config http" does on the terminal). The arrow keys go through what is listed, or, when nothing is, through the
-// commands run before on this device.
+// the shell's dialogs. Without the "/", the same box finds pages, plugins (looked into on Home's map), settings (opened
+// at the setting), appearances and approval modes (and commands by name; a line that finds nothing and starts with a
+// command's name runs it, as "config http" does on the terminal). The arrow keys go through what is listed, or, when
+// nothing is, through the commands run before on this device.
 
 import { html, render, useState, useEffect, useRef, Spinner } from "/kit/v1/ui.js";
 import { call, pageCall } from "./api.js";
@@ -19,6 +19,7 @@ import * as scheme from "./scheme.js";
 import { h } from "./dom.js";
 import { toast } from "./notices.js";
 import { modeLabel } from "./home.js";
+import { lookInto } from "./cells.js";
 
 const HISTORY = "sb.commands";                   // the command lines run on this device, newest last
 const MOST = 50;
@@ -47,7 +48,7 @@ export function start() {
 // The shortcut, pressed here or in a page: Home's bar takes the focus; elsewhere the bar opens over the page, or shuts.
 export function toggle() {
   if (!document.getElementById("dialog-layer").hidden || document.querySelector(".picker")) return;   // a question first
-  if (inline && inline.isConnected()) return inline.focus();
+  if (inline && inline.onScreen()) return inline.focus();
   if (layer) return close();
   before = document.activeElement;
   layer = h("div", { class: "cmd-layer", onmousedown: (event) => { if (event.target === layer) close(); } });
@@ -88,10 +89,10 @@ async function readCommands() {
 
 const firstLine = (doc) => String(doc || "").split(/(?<=\.)\s|\n/)[0].trim();
 
-// What plain words find: pages, the appearances, the approval modes, the commands by name, and every plugin's
+// What plain words find: pages, plugins, the appearances, the approval modes, the commands by name, and every plugin's
 // settings (by its plugin, name, title and description; last, so a page comes before a setting it names). Each
 // {id, label, detail, words, run}.
-function things(commands, found, modes, settings) {
+function things({ commands, pages: found, plugins, modes, settings }) {
   const looks = ["Light", "Dark", "System"].map((label) => ({
     id: `look:${label}`, label: `${label} appearance`, detail: "Home > Controls", words: `${label} appearance theme scheme`,
     run: () => scheme.choose(label.toLowerCase()),
@@ -101,6 +102,10 @@ function things(commands, found, modes, settings) {
     ...found.filter((p) => !p.hidden).map((p) => ({
       id: `page:${p.path}`, label: p.title, detail: p.running ? `${p.plugin}, page` : `${p.plugin}, stopped`,
       words: `${p.title} ${p.plugin} ${p.page}`, run: () => go(p.path),
+    })),
+    ...plugins.map((p) => ({
+      id: `plugin:${p.name}`, label: p.name, detail: p.state === "failed" ? "plugin, failed" : p.running ? "plugin" : "plugin, off",
+      words: `${p.name} plugin`, run: () => { go("/"); lookInto(p.name); },
     })),
     ...looks,
     ...modes.map((m) => ({
@@ -144,7 +149,7 @@ function listFor(text, data) {
   const typed = text.trim().toLowerCase();
   if (!typed) return [];
   const words = typed.split(/\s+/);
-  return things(data.commands, data.pages, data.modes, data.settings)
+  return things(data)
     .filter((t) => words.every((w) => t.words.toLowerCase().includes(w) || t.label.toLowerCase().includes(w)))
     .sort((a, b) => !a.label.toLowerCase().startsWith(typed) - !b.label.toLowerCase().startsWith(typed))
     .slice(0, SHOWN);
@@ -188,13 +193,18 @@ function Bar({ over }) {
   const [text, setText] = useState("");
   const [picked, setPicked] = useState(0);
   const [focused, setFocused] = useState(Boolean(over));
-  const [data, setData] = useState({ commands: [], pages: [], modes: [], settings: [] });
+  const [data, setData] = useState({ commands: [], pages: [], plugins: [], modes: [], settings: [] });
   const [result, setResult] = useState(null);          // {line, busy, output, error}: the last command run
   const back = useRef(-1);                             // where the arrows are in the history; -1: not in it
 
-  const read = () => Promise.all([readCommands(), call("approvals", "modes").catch(() => []),
-    pageCall("http", "all_settings", {}).catch(() => [])])
-    .then(([commands, modes, settings]) => setData((d) => ({ ...d, commands, modes, settings })), () => {});
+  // Each is listed as soon as it is read: the settings take a second or two, and nothing waits for them.
+  const read = () => {
+    const into = (name, reading) => reading.then((found) => setData((d) => ({ ...d, [name]: found })), () => {});
+    into("commands", readCommands());
+    into("plugins", call("plugins", "list"));
+    into("modes", call("approvals", "modes"));
+    into("settings", pageCall("http", "all_settings", {}));
+  };
   useEffect(() => pages.follow((found) => setData((d) => ({ ...d, pages: found }))), []);
   useEffect(() => {
     read();
@@ -202,7 +212,9 @@ function Bar({ over }) {
       input.current.focus();
       return undefined;
     }
-    const mine = { focus: () => input.current && input.current.focus(), isConnected: () => Boolean(input.current && input.current.isConnected) };
+    // Home stays drawn under a page (home.js): its bar is there, and out of sight.
+    const mine = { focus: () => input.current && input.current.focus(),
+      onScreen: () => Boolean(input.current && input.current.isConnected) && !document.body.classList.contains("paged") };
     inline = mine;
     return () => { if (inline === mine) inline = null; };
   }, []);
@@ -290,7 +302,7 @@ function Bar({ over }) {
       <input ref=${input} value=${text} role="combobox" aria-label="Command bar" aria-autocomplete="list"
         aria-expanded=${String(list.length > 0)} aria-controls=${`${id}-list`}
         aria-activedescendant=${list.length ? `${id}-${shown}` : undefined}
-        placeholder="Type a page, or / for a command" autocomplete="off" autocapitalize="off" spellcheck="false"
+        placeholder="Type a page or a plugin, or / for a command" autocomplete="off" autocapitalize="off" spellcheck="false"
         enterkeyhint="go" onInput=${(event) => type(event.currentTarget.value)} onKeyDown=${keys}
         onFocus=${() => { setFocused(true); read(); }} onBlur=${() => setFocused(false)} />
       ${ghost ? html`<div class="cmd-ghost" aria-hidden="true"><span>${text}</span>${ghost.rest}</div>` : null}

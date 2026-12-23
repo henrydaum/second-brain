@@ -1,11 +1,11 @@
 // Home: Second Brain's control panel, drawn with the kit (/kit/v1/ui.js) as a page is. The command bar (always here: a
-// phone has no Ctrl+K), then the pages and the plugins as one map (cells.js), the favorites first; light or dark, this
-// device's notifications (with the push plugin) and its microphone, the approval mode (the kernel's three and any a
-// plugin offers), and restarting or quitting Second Brain; and the plugins, each turned on or off here. (The sample
+// phone has no Ctrl+K), then the plugins and their pages as one map (cells.js), the favorites first, each plugin turned
+// on or off in its cell; light or dark, this device's notifications (with the push plugin) and its microphone, the
+// approval mode (the kernel's three and any a plugin offers), and restarting or quitting Second Brain. (The sample
 // questions, to try the dialogs with, are on the diagnostic page.) Read again when the server says a plugin or a page
 // changed (the event "pages": refresh).
 
-import { html, render, useState, useEffect, Header, Section, List, Row, Button, Pill, Tabs, Select, Menu, Callout, Spinner }
+import { html, render, useState, useEffect, Header, Section, List, Row, Button, Tabs, Select, Menu, Callout, Spinner }
   from "/kit/v1/ui.js";
 import { call } from "./api.js";
 import * as pages from "./pages.js";
@@ -18,6 +18,7 @@ import * as mic from "./recorder.js";
 import * as scheme from "./scheme.js";
 import { Cells } from "./cells.js";
 
+const NONE = [];
 const SCHEMES = [{ id: "system", label: "System" }, { id: "light", label: "Light" }, { id: "dark", label: "Dark" }];
 
 let root = null;                      // Home's element, while Home is drawn
@@ -61,18 +62,13 @@ function Home() {
   const { plugins, error } = state;
   const running = plugins ? plugins.filter((p) => p.state === "active").length : 0;
   const star = (path) => pages.star(path).catch((failure) => toast(failure.message));
-  // Pages are starred only while editing: Edit by the heading, Done to end it.
-  const [editing, setEditing] = useState(false);
-  const edit = found ? html`<${Button} variant="ghost" size="sm" aria-pressed=${editing ? "true" : "false"}
-    onClick=${() => setEditing(!editing)}>${editing ? "Done" : "Edit"}<//>` : null;
   return html`
     <${Header} title="Second Brain" subtitle=${plugins ? `${running} of ${plugins.length} plugins running` : "Reading what is running"} />
     <${HomeBar} />
     ${error ? html`<${Callout} tone="bad" title="Could not read the plugins">${error.message}<//>` : null}
-    <${Section} title="Pages" actions=${edit}>${found && (plugins || error)
-      ? html`<${Cells} plugins=${plugins || []} pages=${found} star=${editing ? star : null} />` : html`<${Spinner} />`}<//>
-    <${Section} title="Controls"><${Controls} /><//>
-    <${Section} title="Plugins">${plugins ? html`<${Plugins} plugins=${plugins} reread=${() => reread && reread()} />` : html`<${Spinner} />`}<//>`;
+    <${Section} aria-label="Plugins and pages">${found && (plugins || error)
+      ? html`<${Cells} plugins=${plugins || NONE} pages=${found} star=${star} flip=${flip} />` : html`<${Spinner} />`}<//>
+    <${Section} title="Controls"><${Controls} /><//>`;
 }
 
 function Controls() {
@@ -233,32 +229,17 @@ export function modeLabel(mode) {
 
 const firstLine = (text) => String(text || "").trim().split(/\r?\n/)[0];
 
-function Plugins({ plugins, reread }) {
-  return html`<${List}>
-    ${plugins.map((p) => html`<${Row} key=${p.name} id=${`plugin-${p.name}`} title=${p.name}
-      detail=${p.error ? html`<span class="sb-problem">${p.error}</span>` : p.description}
-      meta=${html`<${Pill} tone=${p.state === "failed" ? "bad" : null}>${p.enabled === false ? "off" : p.state}<//>`}
-      actions=${html`<${Toggle} plugin=${p} reread=${reread} />`} />`)}
-  <//>`;
-}
-
 // Turn a plugin off (it stays off through restarts and edits) or on again. Turning another plugin off asks the
-// person first, through the kernel; turning this one (http) off takes the site away, so the shell asks too.
-function Toggle({ plugin: p, reread }) {
-  const on = p.enabled !== false;
-  const [busy, setBusy] = useState(false);
-  const flip = async () => {
-    if (on && p.name === "http" && !confirm("This turns off the web front end, this page included. Turn it on again from the terminal: /plugins enable http")) return;
-    setBusy(true);
-    try {
-      await call("plugins", on ? "disable" : "enable", { name: p.name });
-    } catch (error) {
-      toast(error.message);
-    }
-    setBusy(false);
-    reread();
-  };
-  return html`<${Button} variant=${on ? "ghost" : "secondary"} size="sm" busy=${busy} onClick=${flip}>${on ? "Disable" : "Enable"}<//>`;
+// person first, through the kernel; turning this one (http) off takes the site away, so the shell asks too. Done once
+// the plugins have been read again.
+async function flip({ name, on }) {
+  if (on && name === "http" && !confirm("This turns off the web front end, this page included. Turn it on again from the terminal: /plugins enable http")) return;
+  try {
+    await call("plugins", on ? "disable" : "enable", { name });
+  } catch (error) {
+    if (error.code !== "refused") toast(error.message);        // the person said no: nothing to say
+  }
+  if (reread) await reread();
 }
 
 export function notFound(app, path) {

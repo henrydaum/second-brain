@@ -70,8 +70,8 @@ function followed(event) {
 
 function link(target) {
   const a = target && target.closest && target.closest("a[href]");
-  if (!a || a.target || a.hasAttribute("download")) return null;
-  const url = new URL(a.getAttribute("href"), location.href);      // not a.href: on an SVG link (Home's map), an object
+  if (!a || a.getAttribute("target") || a.hasAttribute("download")) return null;
+  const url = new URL(a.getAttribute("href"), location.href);      // not a.href or a.target: on an SVG link (Home's map), objects
   if (url.origin !== location.origin || inside(url.href) === null) return null;
   return { link: a, path: url.pathname + url.search + url.hash };
 }
