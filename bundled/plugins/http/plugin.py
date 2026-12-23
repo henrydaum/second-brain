@@ -113,7 +113,9 @@ The event stream. Every event is one "id:" line and one "data:" line of JSON wit
                   (kernel/values.py), with an X
     dialog_closed {"type": "dialog_closed", "id"}: answered or closed, on this device or another
     notice        {"type": "notice", ...}: something for the person's attention, kept in Notifications (a new page:
-                  "New page: [its title](/plugin/page)"); the count says it came, with no toast
+                  "New page: [its title](/plugin/page)"); the count says it came, with no toast. One about a plugin or
+                  a page also has "plugin", "change" ("new", "edited" or "removed"), and "page" (its address) and
+                  "title" for a page: the shell shows those in a card, or on Home's map
     pages         {"type": "pages"}: a plugin or a page came, went or changed state: read GET /api/pages again
     page_changed  {"type": "page_changed", "plugin", "page"}: a file of that page changed (page "": any of the
                   plugin's pages); heard from fs.write, write_bytes, delete, move and proc.run's 'changed'
@@ -126,6 +128,10 @@ Live events have no id and "live": true; they are not kept, so a reconnect never
     hello        {"type": "hello", "connection", "web"}: the first on every connection; streams are opened and claimed for it
     stream        {"type": "stream", "id", "n", "items"}: a stream's next items, n being the first one's number; only
                   to the connections reading it
+    work          {"type": "work", "plugins": {name: busy}}: the plugins at work in the last half second, told while there
+                  are any (Home's map shows them); busy: another plugin was working for it, so it is in the middle of
+                  something
+    stopping      {"type": "stopping", "restart": bool}: Second Brain is about to stop, or to start again
     stream_end    {"type": "stream_end", "id", "error"?, "code"?}: it ended (with an error, if it failed). A device
                   that lost its connection for over 30 seconds stops reading its streams, and they are closed
 A line starting with ":" is a keep-alive. Ids are "<series>.<n>": a client that reconnects with the last one it saw
@@ -208,6 +214,8 @@ FRAME_CSP = ("sandbox allow-scripts allow-forms allow-downloads; default-src 'no
              "frame-ancestors 'self'")
 KEY_LIFE = 3600                  # seconds a frame key lasts since it was last used
 USED_GAP = 0.2                   # seconds "used" events are collected for, so a burst of writes is one per plugin
+WORK_GAP = 0.5                   # seconds between two "work" events
+QUIET = 120                      # seconds a turn may wait on a silent stream (a model thinking) and still count as at work
 ONCE = 1000                      # Idempotency-Keys remembered (a device's call ids), the oldest forgotten first
 ONCE_LIFE = 600                  # seconds one is remembered
 ONCE_WAIT = 330                  # seconds a repeat waits for the first, still running (a call may run 300), before
@@ -281,6 +289,8 @@ class Http(Plugin):
         self._paged = set()                  # the plugins with a pages/ folder: the only ones whose use is told
         self._found = None                   # the pages on disk as last read (_pages), None: read them again
         self._due, self._flushing = set(), False     # plugins used and not yet told; whether _flush is on its way
+        self._work, self._telling = {}, False        # plugins at work and not yet told -> whether another worked for it
+        self._waits = {}                     # (turn, chain) -> (its plugins, until): work in a turn that waits on a stream it opened
         self._done = {}                      # "path key" -> {"at", "done", "reply"}: POSTs with an Idempotency-Key
         self._flows = {}                     # stream id -> {"key", "name", "shared", "stream", "n", "members", "ring",
                                              # "state", "end"}: pages' streams being read; members: {member: {"conn",
@@ -675,7 +685,7 @@ class Http(Plugin):
             name = str(change.get("name") or "")
             if change.get("state") == "disposed" or name not in listed:
                 if self._files.pop(name, None) is not None:
-                    self._emit(sdk, {"type": "notice", "text": f"Plugin removed: {name}"})
+                    self._emit(sdk, {"type": "notice", "text": f"Plugin deleted: {name}", "plugin": name, "change": "removed"})
                 continue
             p = listed[name]
             stamp, before = self._plugin_stamp(sdk, p.get("path")), self._files.get(name)
@@ -685,13 +695,25 @@ class Http(Plugin):
             text = f"New plugin: {name}" if before is None else f"Plugin edited: {name}"
             if p["state"] != "active":
                 text += f"; it is not running ({p.get('error') or p['state']})"
-            self._emit(sdk, {"type": "notice", "text": text})
+            self._emit(sdk, {"type": "notice", "text": text, "plugin": name, "change": "new" if before is None else "edited"})
 
     @observe("approvals.set_mode")
     def _mode_changed(self, sdk, event):
         """The approval mode changed: every device's Home shows the new one."""
         if event.get("ok"):
             self._emit(sdk, {"type": "mode", "mode": event.get("result")})
+
+    @observe("app.shutdown", "app.restart")
+    def _stopping(self, sdk, event):
+        """The person said yes to shutting down or restarting: every device's Home shows it, whoever asked. A last word:
+        it may not get out before this plugin is unloaded too."""
+        if event.get("ok"):
+            frame = f"data: {json.dumps({'type': 'stopping', 'restart': event['observed'] == 'app.restart', 'live': True})}\n\n"
+            with self._streams:
+                conns = list(self._subs)
+                for conn in conns:
+                    self._queue(conn, frame)
+            self._drain(sdk, conns)
 
     @observe("fs.write", "fs.write_bytes", "fs.delete", "fs.move", "fs.mkdir", "proc.run", "config.write", "kinds.call")
     def _heard(self, sdk, event):
@@ -736,6 +758,65 @@ class Http(Plugin):
             self._emit(sdk, {"type": "pages"})
             self._new_pages(sdk)
 
+    @observe("kinds.call", "net.http", "proc.run", "threading.join")
+    def _at_work(self, sdk, event):
+        """A call ended: the plugins it passed through are at work, and so is the one that answered it. A call is only
+        heard once it is over, but a long one makes others, and each of those says who waits for it.
+
+        These few of the kernel's calls name everyone in a turn: its tools, hooks and models are kinds.call, and the
+        agent looks at a long tool once a second (threading.join). Hearing every call ("*") would say little more, and
+        made each call of every plugin slower, all day.
+
+        Only what one plugin does for another: a page asking its own plugin for news, and a plugin's timer looking at
+        the clock, go on all day and say nothing. A turn that opened a stream (a model's reply) is at work until it
+        goes on elsewhere, though it hears nothing from a model that thinks. Not this plugin, which every page's call
+        passes through. Told to the devices twice a second at most, and only while there are any."""
+        if not self._subs:
+            return
+        path = str((event.get("caller") or {}).get("chain") or "")
+        root, *chain = path.split(" \u2192 ")
+        member = str((event.get("args") or {}).get("name") or "") if event["observed"] == "kinds.call" else ""
+        owner = self._owners.get(member.partition(".")[0])                     # the plugin that answered, if one did
+        line = [n for n in [*chain, owner] if n in self._folders and n != self.name]
+        if len(set(line)) < 2 or (root == "plugin" and len(chain) < 2):
+            return
+        with self._lock:
+            turn = str((event.get("context") or {}).get("turn") or "")
+            if turn:
+                for waiting in [w for w in self._waits if w[0] == turn and not path.startswith(w[1])]:   # it goes on
+                    del self._waits[waiting]
+                if event.get("result") == "(a stream)":
+                    self._waits[turn, path] = (set(line), time.monotonic() + QUIET)
+            for i, name in enumerate(line):
+                self._work[name] = self._work.get(name, False) or any(n != name for n in line[i + 1:])
+            if self._telling:
+                return
+            self._telling = True
+        try:
+            sdk.threading.start("_tell_work")
+        except sdk.Failed:                            # too many threads at once: the next call tries again
+            with self._lock:
+                self._telling = False
+
+    def _tell_work(self, sdk):
+        """Tell the devices who is at work until nobody is. One still being sent to goes without: it is news of the moment."""
+        while True:
+            with self._lock:
+                work, self._work, now = self._work, {}, time.monotonic()
+                self._waits = {key: wait for key, wait in self._waits.items() if wait[1] > now}
+                for names, _ in self._waits.values():
+                    work.update(dict.fromkeys(names, True))
+                if not work:
+                    self._telling = False
+                    return
+            frame = f"data: {json.dumps({'type': 'work', 'plugins': work, 'live': True})}\n\n"
+            with self._streams:
+                conns = [conn for conn, out in self._subs.items() if not out["busy"]]
+                for conn in conns:
+                    self._queue(conn, frame)
+            self._drain(sdk, conns)
+            time.sleep(WORK_GAP)
+
     def _new_pages(self, sdk):
         """A page that was not there before (an agent wrote one, a plugin with pages came) is a notice to every device,
         linking to it."""
@@ -744,7 +825,8 @@ class Http(Plugin):
             new, self._known = [found[k] for k in found if k not in self._known], set(found)
         for p in (p for p in new if not p["hidden"]):
             title = p["title"].replace("[", "(").replace("]", ")")
-            self._emit(sdk, {"type": "notice", "text": f"New page: [{title}]({p['path']})"})
+            self._emit(sdk, {"type": "notice", "text": f"New page: [{title}]({p['path']})", "plugin": p["plugin"], "change": "new",
+                             "page": p["path"], "title": p["title"]})
 
     def _used(self, sdk, names):
         """Tell every device these plugins were used, so their open pages read again (sb.on("changed")); collected

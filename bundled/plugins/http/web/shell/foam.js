@@ -100,21 +100,22 @@ export const corners = (w, h) => [[-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0
 
 // --- settling ------------------------------------------------------------------------------------------------------
 
-// A layout: {h, points, way: [points...], cells, areas}. open: {at, points (what its cell must hold), was, need (its
+// A layout: {h, points, way: [points...], cells, from: the points these cells are of, areas}. open: {at, points (what its cell must hold), was, need (its
 // size before and after), shift (how far each point is moved to make room)}.
-function settle(w, h, points, sizes, rounds, open) {
+export function settle(w, h, points, sizes, rounds, open) {
   const way = [];
   const level = (list) => {                                  // only the differences between weights count
     const mean = sum(list.map((p) => p.weight)) / list.length;
     return list.map((p) => ({ ...p, weight: p.weight - mean }));
   };
-  let cells;
+  let cells, from;
   for (let r = 0; ; r++) {
     if (open && r < SOFT) {                                  // it swells: at once, it would swallow the small ones
       sizes[open.at] = open.was + ((open.need - open.was) * (r + 1)) / SOFT;
       points = points.map((p, i) => ({ ...p, x: p.x + open.shift[i][0] / SOFT, y: p.y + open.shift[i][1] / SOFT }));
     }
     cells = foam(points, w, h);
+    from = points;
     if (r % 4 === 0) way.push(level(points));
     const unit = ((w + 2 * WALL) * (h + 2 * WALL)) / sum(sizes);
     if (r >= rounds && (r > rounds + 200 || cells.every(({ m }, i) => m && m.area > unit * sizes[i] * 0.6))) break;
@@ -133,7 +134,7 @@ function settle(w, h, points, sizes, rounds, open) {
   }
   points = level(points);
   way.push(points);
-  return { h, points, way, cells, areas: cells.map((c) => (c.m ? c.m.area : 0)) };
+  return { h, points, way, cells, from, areas: cells.map((c) => (c.m ? c.m.area : 0)) };
 }
 
 // --- the map -------------------------------------------------------------------------------------------------------

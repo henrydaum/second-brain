@@ -8,6 +8,7 @@ import * as dialogs from "./dialogs.js";
 import * as events from "./events.js";
 import * as frames from "./frames.js";
 import * as notices from "./notices.js";
+import * as power from "./power.js";
 import * as push from "./push.js";
 import * as router from "./router.js";
 import * as streams from "./streams.js";
@@ -35,9 +36,9 @@ if ("serviceWorker" in navigator) {
   });
 }
 
-// In Notifications, with a Reload button, and no toast: the count on "Notifications" says it came.
+// In Notifications and a card (cards.js), with a Reload button.
 function offerReload() {
-  notices.note("Second Brain's web app was updated.", { reload: true });
+  notices.note("Second Brain's web app was updated.", { reload: {} });
 }
 
 // The server says what the shell's files are now (in every "hello") and when they change ("web_changed"); this tab
@@ -140,10 +141,13 @@ function askToken(message) {
 }
 
 api.whenUnauthorized(() => askToken(api.token() ? "That token was not accepted." : ""));
-events.onState((state) => {
+function connection() {
+  const state = power.state() === "off" ? "off" : events.state();
   badge.textContent = state;
   badge.dataset.state = state;
-});
+}
+events.onState(connection);
+power.follow(connection);
 dialogs.start();
 commands.start();
 notices.start();

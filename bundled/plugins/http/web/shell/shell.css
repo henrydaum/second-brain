@@ -107,6 +107,18 @@
 .notice-clear { height: auto; margin-top: 0.5rem; color: var(--bar-muted); }
 .notice-act { flex: none; height: auto; margin-left: auto; text-decoration: underline; }   /* "Reload", after its notice */
 
+/* A card (cards.js): what became of a plugin or a page, low at the right; on a phone under the bar, off what is typed. */
+.card { position: fixed; z-index: 22; right: calc(1rem + env(safe-area-inset-right)); bottom: calc(1rem + env(safe-area-inset-bottom)); box-sizing: border-box; width: min(21rem, calc(100vw - 2rem)); }
+.card-scene { height: 11rem; pointer-events: none; }
+.card-words { padding: 0.875rem 1rem 1rem; line-height: 1.5; overflow-wrap: anywhere; }
+.card-words strong { display: block; font-weight: 600; }
+.card-words p { display: -webkit-box; margin: 0.25rem 0 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 4; color: var(--bar-muted); }
+.card-acts { display: flex; gap: 0.5rem; margin-top: 0.875rem; }
+@media (max-width: 40rem) {
+  .card { top: calc(var(--bar) + 0.5rem); right: calc(0.5rem + env(safe-area-inset-right)); bottom: auto; width: calc(100vw - 1rem - env(safe-area-inset-left) - env(safe-area-inset-right)); }
+  .card-scene { height: 8.5rem; }
+}
+
 /* What is under the bar scrolls by itself, not the document: its scrollbar starts under the bar, which keeps the
    whole width. The reading column is kept in the middle by the padding. */
 html, body { height: 100%; overflow: hidden; }
@@ -125,7 +137,7 @@ main {
    white (white on black in the dark), in JetBrains Mono, so what the shell asks never looks like part of a page. The
    kit's tokens are set again on them, so the buttons and fields inside (the kit's) follow; the derived ones (radii,
    the focus line, the divider) too, since those are worked out once, on the page's root. */
-.dialog, .picker, .popup, .cmd-panel {
+.dialog, .picker, .popup, .cmd-panel, .card {
   --sb-font: var(--sb-font-mono);
   --sb-font-display: var(--sb-font-mono);
   --sb-heading-case: none;                            /* as the bar: not the look of the page under them */
@@ -340,6 +352,8 @@ body.arriving { cursor: progress; }
 .cells-map svg { display: block; }
 .cell {
   --cell: light-dark(#c4dadc, #123b41);                                   /* a plugin: teal, thinned */
+  --cell-warm: light-dark(#aad3d6, #1d535b);                              /* at work, one of many; and lit */
+  --cell-lit: light-dark(#74c5cb, #3f98a1);
   --cell-off: color-mix(in srgb, var(--sb-live) 84%, var(--sb-bg));
   --cell-off-page: color-mix(in srgb, var(--sb-live) 70%, var(--sb-bg));
   cursor: pointer;
@@ -349,6 +363,17 @@ body.arriving { cursor: progress; }
 .cell * { outline: none; }
 .cell path, .cell text, .cell-dot { transition: fill 180ms linear var(--wait, 0ms); }
 .cell-body { fill: var(--cell); }
+.cell.cooling:not(.open, .off, .stops) .cell-body { transition-duration: 1100ms; }   /* at work: soon lit, slow to fade */
+.cell.warm:not(.open, .off, .stops, .failed) .cell-body { fill: var(--cell-warm); transition-duration: 500ms; }
+.cell.lit:not(.open, .off, .stops, .failed) .cell-body { fill: var(--cell-lit); transition-duration: 350ms; }
+.cell.passed:not(.open, .off, .stops, .failed) .cell-body { fill: var(--cell-lit); transition-duration: 450ms; }     /* the wave of an update */
+.cell-wires { pointer-events: none; }                                       /* the dendrites, each the color of the cell it grows from */
+.wire-out { fill: var(--sb-bg); }
+.wire-in { fill: light-dark(#c4dadc, #123b41); }
+.cell-renew { fill: var(--sb-bg); pointer-events: none; }                    /* a cell renewed: its new body, until it takes on its color */
+.cell-gone { fill: light-dark(#c4dadc, #123b41); }                          /* what is left of one deleted */
+.cell-gone.off { fill: color-mix(in srgb, var(--sb-live) 84%, var(--sb-bg)); }
+.cell-gone.failed { fill: var(--sb-bad); }
 .cell-page path { fill: var(--sb-bg); }
 .cell-page.favorite path { fill: var(--sb-you); }
 .cell text { font: 20px "Second Brain Display", monospace; font-feature-settings: "calt" 0; fill: var(--sb-fg); text-anchor: middle; pointer-events: none; }
@@ -356,6 +381,9 @@ body.arriving { cursor: progress; }
 .cell-page.favorite text { fill: var(--sb-you-fg); }
 .cell-dot { fill: light-dark(var(--sb-live), #7fb4ba); stroke: transparent; stroke-width: 1.5px; pointer-events: none; }
 .cell-hit { fill: transparent; }
+.cell.dot .cell-dot { fill: light-dark(#c4dadc, #7fb4ba); }                  /* asleep: only the nucleus is left; off: hollow, as a plugin's */
+.cell.bare > :not(.cell-dot) { display: none; }
+.cells-map.dark .cell.dot .cell-dot { fill: transparent; stroke: light-dark(#c4dadc, #7fb4ba); vector-effect: non-scaling-stroke; }
 .cell.off .cell-body, .cell.stops .cell-body { fill: var(--cell-off); }
 .cell.off .cell-page path, .cell.stops .cell-page path { fill: var(--cell-off-page); }
 .cell.off text, .cell.stops text { fill: var(--sb-live-fg); }
@@ -363,9 +391,13 @@ body.arriving { cursor: progress; }
 .cell.failed .cell-body { fill: var(--sb-bad); }
 .cell.failed .cell-name { fill: var(--sb-bg); }
 .cell.failed .cell-dot { fill: var(--sb-bg); }
-.cell.near .cell-body { stroke: var(--sb-fg); stroke-width: 2.5px; }      /* the open one needs it, or is needed by it */
-.cell.near.off .cell-body { stroke: var(--sb-live-fg); }
 .cell.stops .cell-body { stroke: var(--sb-live-fg); stroke-width: 2.5px; stroke-dasharray: 6 5; }
+/* In a card's scene (scenes.js): the one just made, one about to go, and a page that a newer one covers. */
+.cell.newborn .cell-body, .cell.leaving .cell-body { transition-duration: 450ms; }
+.cell.fresh .cell-body { fill: var(--sb-bg); }
+.cell.leaving .cell-body, .cell-gone.leaving { fill: var(--cell-off, color-mix(in srgb, var(--sb-live) 70%, var(--sb-bg))); }
+.cell .cell-name.leaving { fill: var(--sb-live-fg); }
+.cell-page.old path { fill: light-dark(#dfebec, #1d535b); }
 /* Open: its panel is over it. The dot is the knob of the switch, and its pages are buttons beside their stars. */
 .cell.open { cursor: default; }
 .cell.open .cell-body { fill: var(--sb-bg); }
@@ -407,7 +439,8 @@ body.arriving { cursor: progress; }
 .cells-touch { display: none; }
 @media (pointer: coarse) { .cells-touch { display: inline; } }
 
-/* Home: the controls (the kit's rows). */
+/* Home: the controls (the kit's rows). While Second Brain is stopped, what needs it is faded and takes no press. */
+.home-part[inert] { opacity: 0.4; }
 .home-controls .sb-row-main { cursor: default; }
 .home-controls .sb-row + .sb-row { margin-top: 0; border-top: var(--sb-hairline) solid var(--sb-divider); border-radius: 0; }   /* which buttons are whose */
 .home-more { display: block; width: fit-content; margin-top: 0.25rem; }   /* a link on a line of its own, under a row's words */

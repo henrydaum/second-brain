@@ -1,8 +1,9 @@
 // The right end of the bar: "Notifications", which opens the list of notices, and for a moment a toast: beside it on a
 // wide screen, in its place on a narrow one (shell.css).
 // Notices are kept on this device, so a reload keeps them. None comes with a toast: the count on "Notifications" says
-// it came. This device's own (the web app was updated) are added with note(). A toast is only for an urgent error.
+// it came, and cards.js shows what became of a plugin or a page. This device's own (the web app was updated) are added with note(). A toast is only for an urgent error.
 
+import * as cards from "./cards.js";
 import * as events from "./events.js";
 import * as keep from "./keep.js";
 import { h } from "./dom.js";
@@ -69,6 +70,7 @@ export function start() {
     keep.set("notices", [{ id, text, url: notice.url || "", time: Date.now() }, ...kept].slice(0, MAX));
     keep.set("notices.unread", keep.get("notices.unread", 0) + 1);
     list();
+    cards.tell(notice, id);
   });
   // A reload was offered and this tab is the reload, or another tab's: the offer is done with.
   const kept = keep.get("notices", []);
@@ -94,14 +96,16 @@ export function start() {
   list();
 }
 
-// A notice of this device's own: reload: true gives it a Reload button, and it goes once the shell loads again.
-// One with the same text already in the list is left as it is.
-export function note(text, { reload = false } = {}) {
+// A notice of this device's own: reload: {plugin, title} (of the page to load again; {} for the web app itself) gives it
+// a Reload button, here and in a card, and it goes once the shell loads again. One with the same text already in the
+// list is left as it is.
+export function note(text, { reload = null } = {}) {
   const kept = keep.get("notices", []);
   if (kept.some((n) => n.text === text)) return;
-  keep.set("notices", [{ id: "", text, url: "", time: Date.now(), reload, unread: true }, ...kept].slice(0, MAX));
+  keep.set("notices", [{ id: "", text, url: "", time: Date.now(), reload: Boolean(reload), unread: true }, ...kept].slice(0, MAX));
   keep.set("notices.unread", keep.get("notices.unread", 0) + 1);
   list();
+  if (reload) cards.reload(reload.plugin || "", reload.title || "");
 }
 
 function openList(open) {

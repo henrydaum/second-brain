@@ -578,7 +578,7 @@ async function recheck(b) {
   if (!seen(b) && b !== current) return reload(b);   // hidden: simply made afresh when next shown
   // The page's files changed (the agent edited it, say). Reloading on its own could lose what the person is doing
   // in it, so Notifications says so, with Reload; what the page keeps with sb.keep comes back after it.
-  note(`The page "${b.title}" was updated.`, { reload: true });
+  note(`The page "${b.title}" was updated.`, { reload: { plugin: b.plugin, title: b.title } });
 }
 
 // --- keeping pages in step ----------------------------------------------------------------------------

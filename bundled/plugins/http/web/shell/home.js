@@ -15,10 +15,12 @@ import { toast } from "./notices.js";
 import { HomeBar } from "./commands.js";
 import * as push from "./push.js";
 import * as mic from "./recorder.js";
+import * as power from "./power.js";
 import * as scheme from "./scheme.js";
 import { Cells } from "./cells.js";
 
 const NONE = [];
+const ITSELF = { quitting: "Shutting down", restarting: "Restarting", off: "Off" };
 const SCHEMES = [{ id: "system", label: "System" }, { id: "light", label: "Light" }, { id: "dark", label: "Dark" }];
 
 let root = null;                      // Home's element, while Home is drawn
@@ -59,16 +61,19 @@ function Home() {
     const stop = pages.follow(setFound);
     return () => { live = false; stop(); if (reread === read) reread = null; };
   }, []);
-  const { plugins, error } = state;
+  const [itself, setItself] = useState(power.state());           // Second Brain itself: "" while it runs (power.js)
+  useEffect(() => power.follow((now) => { setItself(now); if (!now) refresh(); }), []);
+  const { plugins } = state, stopped = itself === "quitting" || itself === "restarting" || itself === "off";
+  const error = stopped ? null : state.error;                    // of course they cannot be read
   const running = plugins ? plugins.filter((p) => p.state === "active").length : 0;
   const star = (path) => pages.star(path).catch((failure) => toast(failure.message));
   return html`
-    <${Header} title="Second Brain" subtitle=${plugins ? `${running} of ${plugins.length} plugins running` : "Reading what is running"} />
-    <${HomeBar} />
+    <${Header} title="Second Brain" subtitle=${ITSELF[itself] || (plugins ? `${running} of ${plugins.length} plugins running` : "Reading what is running")} />
+    <div class="home-part" inert=${stopped}><${HomeBar} /></div>
     ${error ? html`<${Callout} tone="bad" title="Could not read the plugins">${error.message}<//>` : null}
     <${Section} aria-label="Plugins and pages">${found && (plugins || error)
       ? html`<${Cells} plugins=${plugins || NONE} pages=${found} star=${star} flip=${flip} />` : html`<${Spinner} />`}<//>
-    <${Section} title="Controls"><${Controls} /><//>`;
+    <div class="home-part" inert=${stopped}><${Section} title="Controls"><${Controls} /><//></div>`;
 }
 
 function Controls() {
@@ -87,20 +92,23 @@ function Controls() {
 // Updating, restarting and quitting, behind one button, as a computer's power menu is. Update is the console's /update:
 // the code made exactly what GitHub has, whatever else was in its folder thrown away, asked about each time (and
 // saying what it threw away). Changed plugins reload by themselves; a changed kernel needs a restart.
-// What a choice answers shows in the row until the next one.
+// What an update answers shows in the row until the next choice; the map shows the rest (cells.js).
 function Power() {
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState("");
   const run = async (what) => {
     setBusy(true);
     setSaid("");
+    if (what.startsWith("update")) power.updating(true);
     try {
       const out = what === "restart" || what === "shutdown" ? await call("app", what)     // the kernel asks first
         : await call("commands", "run", { name: "console.update", args: what === "update-restart" ? "restart" : "" });
-      setSaid(String(out || ""));
+      if (what === "restart" || what === "shutdown") power.stopping(what === "restart");       // it said it will
+      else setSaid(String(out || ""));
     } catch (error) {
       if (error.code !== "refused") setSaid(error.message);             // the person said no: nothing to say
     }
+    power.updating(false);
     setBusy(false);
   };
   const items = [
