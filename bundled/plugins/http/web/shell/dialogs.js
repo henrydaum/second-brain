@@ -1,7 +1,8 @@
 // The kernel's dialogs, drawn only here, on top of everything: approvals and questions. They arrive on the event
 // stream; answering on any device closes them on all ("dialog_closed"). What is typed into a question is kept
 // as a draft on this device, so a reload (iOS reloads home-screen apps when it likes) loses nothing. Secrets are
-// never kept.
+// never kept. Over an approval is a drawing of the call and the plugins it came through (signal.js); its answer is sent
+// at once, and then seen in the drawing before the dialog goes.
 
 import * as api from "./api.js";
 import * as events from "./events.js";
@@ -9,11 +10,16 @@ import * as keep from "./keep.js";
 import { h } from "./dom.js";
 import { field, hasSecret, usePicker } from "/kit/v1/form.js";
 import { pick } from "./picker.js";
+import { signal } from "./signal.js";
 
 const layer = document.getElementById("dialog-layer");
 const open = new Map();               // id -> dialog, in the order they came
 let shown = null;                     // the dialog on screen
+let ending = null;                    // the approval just answered, while its drawing ends: {id}
+let drawing = null;                   // the drawing on screen
 let before = null;                    // what had the focus before the first dialog came: it has it back after the last
+
+const LONGEST = 1200;                  // ms an answered approval stays at most
 
 const draftKey = (dialog) => `dialog:${dialog.id}:${dialog.title}`;   // the kernel's ids start again at each restart
 
@@ -40,13 +46,31 @@ function close(id) {
   draw();
 }
 
+// An approval was answered here: its drawing ends, and only then the next dialog comes. The page is the person's again
+// meanwhile.
+async function finish(dialog, answer) {
+  layer.classList.add("answered");
+  giveBack();
+  await Promise.race([drawing.answer(answer), new Promise((resolve) => setTimeout(resolve, LONGEST))]);     // in a tab out of sight nothing is drawn
+  ending = null;
+  layer.classList.remove("answered");
+  close(dialog.id);
+}
+
+function giveBack() {
+  if (before && before.isConnected && before.focus && (layer.contains(document.activeElement) || document.activeElement === document.body)) before.focus({ preventScroll: true });
+}
+
 function draw() {
+  if (ending) return;
   if (shown && open.get(shown.id) && open.get(shown.id).title === shown.title) return;   // still open: leave it be
   shown = open.values().next().value || null;
+  if (drawing) drawing.end();
+  drawing = null;
   if (!shown) {
+    giveBack();
     layer.hidden = true;
     layer.replaceChildren();
-    if (before && before.isConnected && before.focus) before.focus({ preventScroll: true });
     before = null;
     return;
   }
@@ -54,6 +78,7 @@ function draw() {
   const box = build(shown);
   layer.replaceChildren(box);
   layer.hidden = false;
+  if (shown.kind === "approval") drawing = signal(box.querySelector(".sig"), shown.detail);
   const first = box.querySelector("input, select, textarea, .actions button");
   if (first) first.focus({ preventScroll: true });
 }
@@ -72,6 +97,13 @@ function addresses(text) {
   return out;
 }
 
+// An approval's text, with how the call came here ("(started by you, through chat and agent)") in a quieter line.
+function came(text) {
+  const m = /\n\((started by [^\n]*)\)(?=\n|$)/.exec(text);
+  if (!m) return [text];
+  return [text.slice(0, m.index), h("span", { class: "whence" }, `${m[1][0].toUpperCase()}${m[1].slice(1)}.`), text.slice(m.index + m[0].length).trim()];
+}
+
 function build(dialog) {
   const schema = dialog.schema || { type: "string" };
   const problem = h("p", { class: "sb-problem", role: "alert" });
@@ -81,10 +113,13 @@ function build(dialog) {
     busy = true;
     box.classList.add("busy");
     problem.textContent = "";
+    if (dialog.kind === "approval") ending = dialog;   // the word that it is closed may come before the reply
     try {
       await api.answer(dialog.id, body);
-      close(dialog.id);
+      if (ending === dialog) await finish(dialog, body.dismiss ? "no" : body.answer);
+      else close(dialog.id);
     } catch (error) {
+      if (ending === dialog) ending = null;
       if (error.status === 404) {
         close(dialog.id);                              // answered already, elsewhere: nothing left to ask
       } else {
@@ -119,9 +154,10 @@ function build(dialog) {
   }
 
   const box = h("div", { class: "dialog", role: "dialog", "aria-modal": "true", "aria-labelledby": `title-${dialog.id}` },
+    dialog.kind === "approval" ? h("div", { class: "sig" }) : null,
     h("button", { type: "button", class: "sb-ghost x", "aria-label": "Close", title: "Close", onclick: () => send({ dismiss: true }) }, "×"),
-    h("h2", { id: `title-${dialog.id}` }, dialog.title),
-    dialog.body ? h("p", { class: "body" }, dialog.kind === "approval" ? dialog.body : addresses(dialog.body)) : null,
+    h("h2", { id: `title-${dialog.id}`, class: "sb-title" }, dialog.title),
+    dialog.body ? h("p", { class: "body" }, dialog.kind === "approval" ? came(dialog.body) : addresses(dialog.body)) : null,
     content,
     problem);
   return box;

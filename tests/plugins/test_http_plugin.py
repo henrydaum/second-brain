@@ -14,8 +14,7 @@ same id is done once; and devices that drop and reconnect at random all end with
 A page's stream reaches only the connection reading it, item by item, a reader whose connection changed is sent
 what it missed, and a shared one is read once for all its readers and closed when the last leaves. A page's socket
 (sb.socket) is opened only with a ticket for its own plugin's methods, carries messages both ways in order, and closes
-its method when it ends. A plugin that calls another is told to the devices as at work, both by name; a page asking its own
-plugin is not.
+its method when it ends.
 Waits poll (20 s), never fixed sleeps.
 """
 import json
@@ -114,11 +113,6 @@ class Pagey(Plugin):
         \"\"\"Bytes, a window at a time (sb.url).\"\"\"
         data = bytes(range(256)) * 40
         return {"size": len(data), "data": data[offset:offset + length] if length else data[offset:]}
-
-    @capability("pagey", kind="page")
-    def ask_another(self, sdk) -> None:
-        \"\"\"Use another plugin's tool.\"\"\"
-        sdk.kinds.call("tool", "memory.recall", {"query": "bicycle"})
 
     @capability("pagey")
     def hidden(self, sdk) -> str:
@@ -392,16 +386,6 @@ def test_a_write_tells_every_device_a_read_never_echoes_and_a_call_sent_again_is
     assert ask(f"{base}/api/call", bump, {"Idempotency-Key": "a2"})[1] == {"value": 2}
     for device in (phone, desk):
         device.sees(lambda e: e == {"type": "used", "plugin": "pagey"})
-
-
-def test_a_plugin_that_calls_another_is_told_as_at_work_and_a_page_asking_its_own_is_not(base):
-    device = Stream(f"{base}/api/events")
-    device.sees(lambda e: e["type"] == "snapshot")
-    for method in ("bump", "closes", "ask_another"):
-        assert ask(f"{base}/api/call", {"plugin": "pagey", "method": method, "args": {}})[0] == 200
-    device.sees(lambda e: e["type"] == "work" and "memory" in e["plugins"])
-    told = [e["plugins"] for _, e in device.events if e["type"] == "work" and "pagey" in e["plugins"]]
-    assert len(told) == 1 and told[0]["pagey"] is True, told                  # it called; its own page's calls say nothing
 
 
 class Device:

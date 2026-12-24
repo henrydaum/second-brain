@@ -22,6 +22,7 @@ from pathlib import Path
 
 from kernel import paths
 from kernel import rules
+from kernel import store
 from kernel.security import Ask, Verdict
 from kernel.syscalls import Caller, resolve_path
 from kernel import wire
@@ -249,7 +250,7 @@ class Fs:
             if copy:
                 shutil.copytree(s, d, symlinks=True) if s.is_dir() else shutil.copy2(s, d)
             else:
-                os.replace(s, d) if _same_device(s, d.parent) else shutil.move(str(s), str(d))
+                store.replace(s, d) if _same_device(s, d.parent) else shutil.move(str(s), str(d))
         _io(go, "move", src)
         return {"src": str(s), "dst": str(d)}
 

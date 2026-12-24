@@ -106,7 +106,7 @@ export function start() {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") again();
   });
-  heading = h("h2", { class: "popup-title" });
+  heading = h("h2", { class: "popup-title sb-title" });
   body = h("div", { class: "popup-body" });
   sheet = h("div", { class: "popup", role: "dialog", "aria-modal": "true" },
     h("div", { class: "popup-head" }, heading,
@@ -628,7 +628,7 @@ function cover(b, title, text, why) {
     ? h("button", { type: "button", class: "sb-secondary", onclick: () => go("/") }, "Home")
     : h("button", { type: "button", class: "sb-secondary", onclick: closePanel }, "Close"));
   b.cover = h("div", { class: `frame-cover ${b.where}`, role: "alert" },
-    h("h2", {}, title), h("p", {}, text), h("div", { class: "frame-cover-actions" }, actions));
+    h("h2", { class: "sb-title" }, title), h("p", {}, text), h("div", { class: "frame-cover-actions" }, actions));
   b.frame.after(b.cover);
   paint();
   arrived(b);                            // a page that did not start, or stopped: said at once

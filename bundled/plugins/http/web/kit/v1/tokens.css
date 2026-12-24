@@ -17,8 +17,9 @@
 @font-face { font-family: "JetBrains Mono"; src: url("fonts/jetbrains-mono-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
 @font-face { font-family: "JetBrains Mono"; src: url("fonts/jetbrains-mono-600.woff2") format("woff2"); font-weight: 600; font-display: swap; }
 
-/* Second Brain Display, for a page's title: the logo's lettering as a font. Its neighbouring letters fuse as the logo's
-   do (the feature calt), which reads well from about 60px; base.css turns that off for a title of the usual size.
+/* Second Brain Display, for titles: the logo's lettering as a font (its source: bundled/font/ in the repository). Its
+   neighbouring letters fuse as the logo's do (the feature calt), which reads well from about 60px; base.css turns that
+   off for a title of the usual size.
    Waited for, rather than swapped in: it is on this computer, and a title that changes face is worse than a late one. */
 @font-face { font-family: "Second Brain Display"; src: url("fonts/second-brain-display.woff2") format("woff2"); font-display: block; }
 
@@ -27,7 +28,9 @@
     color-scheme: light dark;
 
     /* Type. --sb-font-display, set by a page, is every heading's font: give it one with character and the page has a
-       voice. Unset, the title (h1) is in Second Brain Display and the other headings are in the page's own font. */
+       voice. Unset, titles (h1, and any element with the class sb-title) are in --sb-font-title, and the other
+       headings are in the page's own font. */
+    --sb-font-title: "Second Brain Display", "JetBrains Mono", ui-monospace, monospace;
     --sb-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     --sb-text-sm: 0.8125rem;
     --sb-text-xs: 0.75rem;

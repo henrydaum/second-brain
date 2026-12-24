@@ -111,7 +111,7 @@
 .card { position: fixed; z-index: 22; right: calc(1rem + env(safe-area-inset-right)); bottom: calc(1rem + env(safe-area-inset-bottom)); box-sizing: border-box; width: min(21rem, calc(100vw - 2rem)); }
 .card-scene { height: 11rem; pointer-events: none; }
 .card-words { padding: 0.875rem 1rem 1rem; line-height: 1.5; overflow-wrap: anywhere; }
-.card-words strong { display: block; font-weight: 600; }
+.card-words h2 { margin: 0; font-size: 1.25rem; }
 .card-words p { display: -webkit-box; margin: 0.25rem 0 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 4; color: var(--bar-muted); }
 .card-acts { display: flex; gap: 0.5rem; margin-top: 0.875rem; }
 @media (max-width: 40rem) {
@@ -134,12 +134,11 @@ main {
 }
 
 /* The shell's own surfaces (a dialog, the path picker, a popup's frame) are drawn as the bar is: square, black on
-   white (white on black in the dark), in JetBrains Mono, so what the shell asks never looks like part of a page. The
+   white (white on black in the dark), in JetBrains Mono under its title, so what the shell asks never looks like part of a page. The
    kit's tokens are set again on them, so the buttons and fields inside (the kit's) follow; the derived ones (radii,
    the focus line, the divider) too, since those are worked out once, on the page's root. */
 .dialog, .picker, .popup, .cmd-panel, .card {
   --sb-font: var(--sb-font-mono);
-  --sb-font-display: var(--sb-font-mono);
   --sb-heading-case: none;                            /* as the bar: not the look of the page under them */
   --sb-heading-tracking: 0;
   --sb-heading-weight: 600;
@@ -176,7 +175,7 @@ main {
   font-family: var(--sb-font-mono);
   font-size: 0.8125rem;
 }
-.dialog h2, .picker h2 { font-size: 0.9375rem; font-weight: 600; }
+.dialog h2, .picker h2 { font-size: 1.375rem; }
 
 /* Dialogs: drawn only by the shell, over everything */
 .layer {
@@ -199,6 +198,35 @@ main {
 .dialog h2 { padding-right: 2.5rem; }
 .dialog .body { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 1rem; }
 .dialog .x { position: absolute; top: 0.5rem; right: 0.5rem; width: var(--sb-touch); padding: 0; font-size: 1.25rem; color: var(--bar-fg); }
+.dialog .whence { display: block; margin-top: 0.375rem; color: var(--bar-muted); }
+.layer.answered { background: transparent; pointer-events: none; }
+
+/* The drawing over an approval (signal.js): across the top of the dialog, on the ground of the map on Home. */
+.sig {
+  --cell: light-dark(#c4dadc, #123b41);
+  height: 9.5rem;
+  margin: -1.25rem -1.25rem 1.125rem;
+  background: var(--sb-live);
+}
+.sig ~ .x { top: 10rem; }
+.sig svg { display: block; width: 100%; height: 100%; }
+.sig-around { fill: light-dark(color-mix(in srgb, var(--sb-live) 88%, #fff), color-mix(in srgb, var(--sb-live) 82%, #000)); }
+.sig-you { fill: var(--sb-you); }
+.sig-cell { fill: var(--cell); }
+.sig-hollow { fill: var(--sb-live); }
+.sig-wanted { fill: color-mix(in srgb, var(--sb-live) 80%, var(--sb-bg)); }           /* always denied: dark, as a plugin turned off is */
+.sig-page { fill: var(--sb-bg); }
+.sig-lit { fill: light-dark(#5bb9c1, #4aa7b1); }
+.sig-dot { fill: light-dark(#115e67, #7fb4ba); }
+.sig-word { fill: var(--sb-fg); font: 20px var(--sb-font-mono); text-anchor: middle; }
+.sig-word.you, .sig-word.wanted { font-family: var(--sb-font-title); font-feature-settings: "calt" 0; }
+.sig-word.you { fill: var(--sb-you-fg); }
+.sig-word.foreign { fill: var(--sb-live-fg); }
+.sig-page, .sig-word { transition: fill 180ms linear; }
+.sig .dark .sig-page { fill: color-mix(in srgb, var(--sb-live) 70%, var(--sb-bg)); }
+.sig .dark .sig-word.wanted { fill: color-mix(in srgb, #fff 75%, var(--sb-live)); }
+@media (max-width: 30rem) { .sig { height: 8.25rem; } .sig ~ .x { top: 8.75rem; } }
+@media (max-height: 30rem) { .sig { display: none; } .sig ~ .x { top: 0.5rem; } }       /* a phone on its side: the words come first */
 .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 1rem; }
 
 /* The path picker, over the dialog */
@@ -314,7 +342,7 @@ body.paged #pages::before { content: "Loading..."; position: fixed; top: calc(va
 }
 .popup.large { width: min(96rem, 100%); height: 100%; }      /* <meta name="sb-popup" content="large"> */
 .popup-head { display: flex; align-items: center; gap: 0.5rem; padding: 0 0 0 0.75rem; border-bottom: 1px solid var(--bar-edge); }
-.popup-title { flex: 1; margin: 0; font-size: 0.8125rem; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.popup-title { flex: 1; margin: 0; font-size: 1.125rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .popup-x { width: var(--sb-touch); padding: 0; font-size: 1.25rem; color: var(--bar-fg); }
 .popup-body { position: relative; flex: 1; }
 .popup-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: var(--sb-bg); opacity: 0; pointer-events: none; visibility: hidden; }
@@ -338,7 +366,7 @@ body.arriving { cursor: progress; }
 .frame-cover[hidden] { display: none; }
 .frame-cover.page { position: fixed; top: var(--bar); left: 0; right: 0; bottom: 0; }
 .frame-cover.panel { position: absolute; inset: 0; z-index: 2; }
-.frame-cover h2 { margin: 0; }
+.frame-cover h2 { margin: 0; font-size: 1.625rem; }
 .frame-cover p { color: var(--sb-muted); }
 .frame-cover-actions { display: flex; gap: 0.5rem; }
 
@@ -352,7 +380,6 @@ body.arriving { cursor: progress; }
 .cells-map svg { display: block; }
 .cell {
   --cell: light-dark(#c4dadc, #123b41);                                   /* a plugin: teal, thinned */
-  --cell-warm: light-dark(#aad3d6, #1d535b);                              /* at work, one of many; and lit */
   --cell-lit: light-dark(#74c5cb, #3f98a1);
   --cell-off: color-mix(in srgb, var(--sb-live) 84%, var(--sb-bg));
   --cell-off-page: color-mix(in srgb, var(--sb-live) 70%, var(--sb-bg));
@@ -363,10 +390,8 @@ body.arriving { cursor: progress; }
 .cell * { outline: none; }
 .cell path, .cell text, .cell-dot { transition: fill 180ms linear var(--wait, 0ms); }
 .cell-body { fill: var(--cell); }
-.cell.cooling:not(.open, .off, .stops) .cell-body { transition-duration: 1100ms; }   /* at work: soon lit, slow to fade */
-.cell.warm:not(.open, .off, .stops, .failed) .cell-body { fill: var(--cell-warm); transition-duration: 500ms; }
-.cell.lit:not(.open, .off, .stops, .failed) .cell-body { fill: var(--cell-lit); transition-duration: 350ms; }
-.cell.passed:not(.open, .off, .stops, .failed) .cell-body { fill: var(--cell-lit); transition-duration: 450ms; }     /* the wave of an update */
+.cell.cooling:not(.open, .off, .stops) .cell-body { transition-duration: 1100ms; }   /* the wave of an update: soon lit, slow to fade */
+.cell.passed:not(.open, .off, .stops, .failed) .cell-body { fill: var(--cell-lit); transition-duration: 450ms; }
 .cell-wires { pointer-events: none; }                                       /* the dendrites, each the color of the cell it grows from */
 .wire-out { fill: var(--sb-bg); }
 .wire-in { fill: light-dark(#c4dadc, #123b41); }
@@ -436,8 +461,6 @@ body.arriving { cursor: progress; }
 .cells-said { min-height: 3em; margin: 0.5rem 0 0; color: var(--sb-muted); font-size: var(--sb-text-xs); line-height: 1.5; overflow-wrap: anywhere; }   /* two lines: what is under it stays put */
 .cells-said strong { font-weight: 400; color: var(--sb-fg); }
 .cell-link { text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 2px; }
-.cells-touch { display: none; }
-@media (pointer: coarse) { .cells-touch { display: inline; } }
 
 /* Home: the controls (the kit's rows). While Second Brain is stopped, what needs it is faded and takes no press. */
 .home-part[inert] { opacity: 0.4; }

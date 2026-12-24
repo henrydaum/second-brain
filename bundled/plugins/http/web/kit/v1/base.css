@@ -39,16 +39,18 @@
     text-transform: var(--sb-heading-case);
     line-height: 1.3;
   }
-  /* The page's title. The font has one weight and is never thickened; its letters join only where they are large. */
-  h1 {
-    font-family: var(--sb-font-display, "Second Brain Display", var(--sb-font));
-    font-size: 2.125rem;
+  /* The page's title, and any other (a window's, a card's): <h2 class="sb-title">. The font has one weight and is never
+     thickened; its letters join only where they are large. */
+  h1, .sb-title {
+    font-family: var(--sb-font-display, var(--sb-font-title));
+    font-weight: 400;
     font-synthesis-weight: none;
     font-feature-settings: "calt" 0;
     letter-spacing: 0;
     line-height: 1.2;
     text-transform: none;
   }
+  h1 { font-size: 2.125rem; }
   h2 { font-size: 1.0625rem; }
   h3 { font-size: 0.9375rem; }
   h4 { font-size: var(--sb-text); color: var(--sb-muted); }

@@ -648,9 +648,7 @@ class Agent(Plugin):
                         self._cancel(sdk, [ids[i]])
             for i, thread in ids.items():
                 try:
-                    while (done := sdk.threading.join([thread], 1.0)) is None:
-                        pass                         # each look is a call others can hear: the turn is still at work
-                    answers[i] = done[0]
+                    answers[i] = sdk.threading.join([thread])[0]
                 except sdk.Failed as exc:            # the answer could not be carried back: that tool's error, not the turn's
                     answers[i] = {"error": f"failed ({exc.code}): {exc}"}
                 with self._lock:

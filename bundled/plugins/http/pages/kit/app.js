@@ -60,6 +60,7 @@ function App() {
 function Type() {
   return html`<${Section} title="Type">
     <h1>A page's title</h1>
+    <h2 class="sb-title">Another title, with the class sb-title</h2>
     <h2>A heading</h2>
     <h3>A smaller heading</h3>
     <p>Body text reads at <code>--sb-text</code>, with <a href="/settings">a link</a>, <strong>strong</strong> and <em>emphasis</em>. Keys look like <kbd>Ctrl</kbd> <kbd>K</kbd>. <small>Small text is muted.</small></p>

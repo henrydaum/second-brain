@@ -33,7 +33,7 @@ export function pick(kind, start) {
       }
     };
     const sheet = h("div", { class: "picker", role: "dialog", "aria-modal": "true", "aria-label": `Choose a ${kind}` },
-      h("h2", {}, `Choose a ${kind}`),
+      h("h2", { class: "sb-title" }, `Choose a ${kind}`),
       h("form", { class: "where", onsubmit: (e) => { e.preventDefault(); open(where.value); } },
         h("button", { type: "button", class: "sb-secondary", onclick: () => open(parent(here)) }, "Up"),
         where,

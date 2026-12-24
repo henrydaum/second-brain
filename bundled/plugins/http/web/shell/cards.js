@@ -110,7 +110,7 @@ function show({ kind, about, title, text, acts, stays }) {
   const field = h("div", { class: "card-scene cells-map" });
   const button = (label, run, main) => h("button", { type: "button", class: `sb-btn sb-sm ${main ? "sb-primary" : "sb-secondary"}`, onclick: () => { close(); if (run) run(); } }, label);
   const box = h("aside", { class: "card", role: "status", "data-kind": kind }, field,
-    h("div", { class: "card-words" }, h("strong", {}, title), h("p", {}, text),
+    h("div", { class: "card-words" }, h("h2", { class: "sb-title" }, title), h("p", {}, text),
       h("div", { class: "card-acts" }, ...acts.map((a, i) => button(a.label, a.run, i === 0)), button(stays ? "Later" : "Close"))));
   document.body.append(box);
   let left = STAY, tick = 0;

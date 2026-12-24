@@ -1,17 +1,13 @@
 // The map on Home: every plugin is a cell, and its pages are in it, links to them. The favorites are the largest,
 // green, along the top. A plugin that is off is filled in, one that failed is red.
 //
-// The dot in a cell is the plugin itself. Pressed (or a page held with a finger, or anywhere on a cell with no page),
-// the cell swells and is looked into: its switch, what it does, and its pages with a star each. The others make room,
-// and the open cell grows dendrites to the plugins it needs, as those that need it do to it, each in its own cell's
+// The dot in a cell is the plugin itself. Pressed (or anywhere on a cell with no page), the cell swells
+// and is looked into: its switch, what it does, and its pages with a star each. The others make room, and the open cell grows dendrites to the plugins it needs, as those that need it do to it, each in its own cell's
 // color, through the space between the cells (wires.js). While the kernel asks whether to turn one off, what would stop
 // with it is dashed.
 //
-// A plugin at work turns a livelier teal, and fades (the server's "work" events). The few that say most are lit; the
-// others are only tinted, so the map stays calm however much goes on.
-//
-// A plugin's name is in its cell only when it matters: near the pointer (or the finger), when it failed, when it is
-// lit, or beside an open one; the line under the map says the rest.
+// A plugin's name is in its cell only when it matters: near the pointer (or the finger), when it failed, or
+// beside an open one; the line under the map says the rest.
 //
 // It shows what becomes of the plugins, too: a new one grows from a dot and the others make room, one whose files changed
 // renews itself from its nucleus, one that is deleted comes apart and the others close over it. When Second Brain stops
@@ -36,11 +32,8 @@ import { ways, taken, counted, line, thread } from "./wires.js";
 import { TITLE, NAME, PULL, DAMP, STEP, still, pen, fonts, el, writing, put, fitted, outline, at, spring, edge, wobble, stretch, FILLS, renewal, remains } from "./skin.js";
 
 const NAMED = 5;                       // plugins named in a sentence, before "and 7 more"
-const HOLD = 430;                      // ms a finger rests on a page to look into its plugin
 const PANEL = 268;                     // what an open cell holds is this wide, px
 const LINGER = 1600;                   // ms the names stay after the finger has gone
-const LIT = 4;                         // plugins at work that are lit and named; the others are tinted
-const LOOK = 500, KEEP = 1600;         // ms between two looks at which they are, and that one stays lit at least
 
 const TRAVEL = 0.46, SWAP = 0.2;       // seconds from one map to another, and between two with the same cell open
 const FLOW = 1.15;                     // seconds the map takes to make room for a new plugin, or to close over one that is gone
@@ -56,7 +49,6 @@ const SAID = {                         // what the line under the map says of Se
 let onHome = null;                     // the map on Home, once drawn
 let wanted = "";                       // the plugin to look into, when there is a map
 
-events.on("work", ({ plugins }) => onHome && onHome.work(plugins));
 events.on("notice", ({ plugin, change }) => { if (onHome && change === "edited") onHome.renew(plugin); });
 power.follow((now, was) => onHome && onHome.power(now, was));
 
@@ -154,7 +146,6 @@ function draw(box, act) {
   let clock = 0, since = 0;            // seconds of motion, and when the map last changed
   let picture = 0, last = 0, quiet = 0;
   let trees = [], grown = null;        // the dendrites (grow), and the layout they were last made for
-  let looking = 0;                     // the timer that looks at who is at work (rank)
   let gone = [];                       // plugins deleted, while they come apart: {x, y, weight, area, t, rest: skin.js's remains}
   let later = null;                    // [plugins, pages] that came while nobody looked: shown when somebody does
   let renewed = new Set();             // plugins edited meanwhile
@@ -244,9 +235,9 @@ function draw(box, act) {
       const hit = el("circle", { class: "cell-hit", r: pages.length ? 19 : 0, ...pick }, group);     // a finger's width around the dot
       const dot = el("circle", { class: "cell-dot" }, group), name = writing(pages.length ? [plugin.name] : foam.nameLines(plugin.name), NAME, "cell-name");
       group.append(name.text);
-      return { plugin, group, body, pages, hit, dot, name, panel: null, edge: edge(), kicks: [], shown: 0, held: 0, c: null, to: null,
+      return { plugin, group, body, pages, hit, dot, name, panel: null, edge: edge(), kicks: [], shown: 0, c: null, to: null,
         x: at(), y: at(), weight: at(), swell: at(), dotX: at(), dotY: at(), dotR: at(), points: null, rest: 0, area: 0, claim: 0, core: 0,
-        work: 0, lit: 0, since: 0, drift: null, renew: null, awake: at(1), up: 1, turn: 0 };
+        drift: null, renew: null, awake: at(1), up: 1, turn: 0 };
     });
   }
 
@@ -353,7 +344,7 @@ function draw(box, act) {
       Object.assign(cell, { x: at(from.x), y: at(from.y), weight: at(from.weight) });
       cell.drift = { t: 0, by: [from.x - to.x, from.y - to.y, from.weight - to.weight] };
       if (!old) { Object.assign(cell, { awake: at(0), up: 1, turn: clock + 0.3, fresh: clock }); continue; }
-      for (const key of ["c", "swell", "dotX", "dotY", "dotR", "shown", "work", "lit", "since", "awake", "up", "turn"]) cell[key] = old[key];
+      for (const key of ["c", "swell", "dotX", "dotY", "dotR", "shown", "awake", "up", "turn"]) cell[key] = old[key];
       cell.edge = { ...old.edge, kind: "other" };            // its skin goes on from what it was
       for (const page of cell.pages) {
         const same = old.pages.find((q) => q.page.path === page.page.path);
@@ -468,7 +459,7 @@ function draw(box, act) {
         spring(cell.weight, cell.to.weight, PULL, damp, step);
         const under = pointer.to && !pointer.touch && pointer.on === cell.plugin.name && pointer.on !== open;
         cell.passing = wave > 0.01 ? wave * Math.exp(-(((cell.x.x - front) / (width * 0.14)) ** 2)) : 0;
-        spring(cell.swell, Math.max(under ? 1 : 0, cell.held * 2.2, cell.passing * 1.9), PULL * 1.3, DAMP, step);
+        spring(cell.swell, Math.max(under ? 1 : 0, cell.passing * 1.9), PULL * 1.3, DAMP, step);
         const up = clock < cell.turn ? 1 - cell.up : cell.up;                  // it draws into its nucleus, or grows out of it
         spring(cell.awake, up, up ? 9 : 10.5, up ? 0.62 : 0.86, step);
       }
@@ -569,7 +560,7 @@ function draw(box, act) {
 
     const speeds = [cell.awake.v * 60, (cell.awake.x - (clock < cell.turn ? 1 - cell.up : cell.up)) * 60, cell.x.v, cell.y.v, cell.weight.v / 60, cell.swell.v * 8, (want - cell.shown) * 40, cell.dotX.v, cell.dotR.v,
       ...cell.edge.v, ...cell.pages.flatMap((page) => [page.x.v, page.y.v])];
-    return cell.kicks.length > 0 || cell.held > 0 || speeds.some((v) => Math.abs(v) > 0.6);
+    return cell.kicks.length > 0 || speeds.some((v) => Math.abs(v) > 0.6);
   }
 
   // A cell that sleeps is drawn into its nucleus, which stays; the nuclei of a restart breathe, one after another.
@@ -594,7 +585,7 @@ function draw(box, act) {
   function named(cell, focused) {
     if (cell.awake.x < 0.5) return 0;
     if (cell.renew || (cell.fresh !== undefined && clock - cell.fresh < 6)) return 1;
-    if (cell.plugin.failed || focused || cell.beside || cell.lit === 2) return 1;
+    if (cell.plugin.failed || focused || cell.beside) return 1;
     if (cell.pages.length) return pointer.on === cell.plugin.name ? pointer.near : 0;
     if (pointer.near < 0.01) return 0;
     const off = Math.hypot(pointer.x - cell.c.x, pointer.y - cell.c.y) - Math.sqrt(cell.c.area / Math.PI);
@@ -687,7 +678,7 @@ function draw(box, act) {
       const p = cell.plugin;
       cell.beside = beside.has(p);
       cell.group.setAttribute("class", ["cell", p.failed ? "failed" : !p.running && "off", p.name === open && "open",
-        cell.beside && (asked ? "stops" : "near"), ["", "warm", "lit"][cell.lit], cell.scaled && cell.awake.x < 0.5 && "dot", cell.scaled && cell.awake.x < 0.03 && "bare"].filter(Boolean).join(" "));
+        cell.beside && (asked ? "stops" : "near"), cell.scaled && cell.awake.x < 0.5 && "dot", cell.scaled && cell.awake.x < 0.03 && "bare"].filter(Boolean).join(" "));
       cell.group.style.setProperty("--wait", `${(steps.get(p.name) || 0) * 90}ms`);
       cell.body.setAttribute("aria-label", `${p.name}, ${p.failed ? "failed" : p.running ? "running" : p.on ? "not running" : "off"}`);
       cell.body.setAttribute("aria-expanded", String(p.name === open));
@@ -725,13 +716,10 @@ function draw(box, act) {
       for (const q of cut) said.append(" ", q.textContent);  // what did not fit in its cell
     } else if (news) said.replaceChildren(...news.say());
     else if (over) said.replaceChildren(h("strong", {}, over.name), ` ${over.failed ? over.error : over.about}`);
-    else if (cells.some((c) => c.lit === 2)) {
-      const lit = cells.filter((c) => c.lit === 2).sort((a, b) => a.since - b.since);
-      said.replaceChildren(...sentence("Working: ", lit.map((c) => c.plugin)));
-    } else {
+    else {
       const failed = plugins.filter((q) => q.failed);
       said.replaceChildren(...failed.length ? [h("span", { class: "sb-problem" }, ...links(failed), " failed."), " "] : [],
-        "Press a page to open it. Press a dot to look inside its plugin", h("span", { class: "cells-touch" }, ", or hold the page"), ".");
+        "Press a page to open it. Press a dot to look inside its plugin.");
     }
   }
   const sentence = (start, list) => (list.length ? [start, ...links(list), "."] : []);
@@ -776,41 +764,6 @@ function draw(box, act) {
       });
     }
     return trees.some((tree) => tree.t < 1 || tree.of !== open);
-  }
-
-  // --- who is at work
-
-  // The server names the plugins at work twice a second, {name: whether another was working for it}.
-  function work(names) {
-    if (unseen() || asleep()) return;
-    for (const cell of cells) if (cell.plugin.name in names) cell.work = Math.max(cell.work, names[cell.plugin.name] ? 3 : 1.5);
-    if (!looking) looking = setInterval(() => { for (const cell of cells) cell.work *= 0.57; rank(); }, LOOK);
-    rank();
-  }
-
-  // Which are lit, and which tinted. One that is lit stays so a while, and is not lightly passed over for another: nothing
-  // may flicker. What much else rests on (the database) is nearly always at work and says little: it counts for less.
-  function rank() {
-    const now = performance.now(), active = cells.filter((c) => c.work > 0.25);
-    const says = new Map(active.map((c) => [c, (c.work / (1 + 0.15 * usersOf(c.plugin, plugins).length)) * (c.lit === 2 ? 1.7 : 1)
-      + (c.lit === 2 && now - c.since < KEEP ? 1000 : 0)]));
-    active.sort((a, b) => says.get(b) - says.get(a));
-    let changed = false;
-    for (const cell of cells) {
-      const place = active.indexOf(cell), lit = place < 0 ? 0 : place < LIT ? 2 : 1;
-      if (lit === cell.lit) continue;
-      if (lit === 2) cell.since = now;
-      cell.lit = lit;
-      cell.group.classList.toggle("lit", lit === 2);
-      cell.group.classList.toggle("warm", lit === 1);
-      cell.group.classList.toggle("cooling", !lit);
-      changed = true;
-    }
-    if (changed) {
-      if (!open && !said.matches(":hover, :focus-within")) say();                   // not from under the pointer
-      wake();
-    }
-    if (!active.length) looking = clearInterval(looking) || 0;
   }
 
   // --- a plugin renewed, and Second Brain itself
@@ -858,7 +811,7 @@ function draw(box, act) {
       if (open) look(open);
       woken = false;
       const deep = depths(true);
-      for (const cell of cells) Object.assign(cell, { up: 0, turn: clock + deep.get(cell.plugin) * 0.19 + foam.chance(cell.plugin.name) * 0.34, work: 0 });
+      for (const cell of cells) Object.assign(cell, { up: 0, turn: clock + deep.get(cell.plugin) * 0.19 + foam.chance(cell.plugin.name) * 0.34 });
       if (still.matches) for (const cell of cells) Object.assign(cell, { awake: at(0), turn: 0 });
     } else if (slept && !asleep()) {                         // the plugins are read again now (home.js), then they wake
       woken = true;
@@ -945,7 +898,7 @@ function draw(box, act) {
   }
 
   const PRESSED = "[data-pick], [data-star], [data-do]";
-  let down = null;                     // the press under way: {on, x, y, cell, timer}
+  let down = null;                     // the press under way: {on, x, y}
   let acted = false;                   // this press did something: its click does nothing more
   let linger = 0;
 
@@ -958,8 +911,6 @@ function draw(box, act) {
   }
   function release() {
     if (!down) return;
-    clearTimeout(down.timer);
-    if (down.cell) down.cell.held = 0;
     down = null;
     wake();
   }
@@ -972,15 +923,7 @@ function draw(box, act) {
       const map = svg.getBoundingClientRect(), touch = event.pointerType === "touch";
       if (cell) ripple(event.clientX - map.left, event.clientY - map.top);
       if (touch) glance(event.clientX, event.clientY, true);
-      down = { on, x: event.clientX, y: event.clientY, cell };
-      if (touch && cell && event.target.closest("a[href]") && cell.plugin.name !== open) {       // held: it swells under the finger, then opens
-        const mine = down;
-        down.timer = setTimeout(() => {
-          cell.held = 1;
-          wake();
-          mine.timer = setTimeout(() => { release(); acted = true; look(cell.plugin.name); }, HOLD - 130);
-        }, 130);
-      }
+      down = { on, x: event.clientX, y: event.clientY };
     },
     pointerup(event) {                                       // not the click: the cell may have moved from under the pointer since
       if (!down) return;
@@ -1005,7 +948,7 @@ function draw(box, act) {
       if (!open) say();
       wake();
     },
-    click(event) {                                           // from the keyboard, or a screen reader; a held page's is not followed
+    click(event) {                                           // from the keyboard, or a screen reader
       if (acted && event.detail) return event.preventDefault();
       const on = event.target.closest(PRESSED);
       if (on) press(on, event.detail === 0);
@@ -1017,7 +960,7 @@ function draw(box, act) {
       event.preventDefault();
       press(on, true);
     },
-    contextmenu(event) { if (pointer.touch && event.target.closest(".cell-page")) event.preventDefault(); },       // a finger held on it
+    contextmenu(event) { if (pointer.touch && event.target.closest(".cell-page")) event.preventDefault(); },       // a finger resting on a page: no menu
     dragstart(event) { event.preventDefault(); },
     focusin: wake,
     focusout: wake,
@@ -1048,5 +991,5 @@ function draw(box, act) {
   };
 
   follows(power.state());
-  return { update, answer, work, renew, watched, power: follows, end() { document.removeEventListener("visibilitychange", seenAgain); clearInterval(looking); document.removeEventListener("keydown", escape); seen.disconnect(); cancelAnimationFrame(picture); clearTimeout(linger); release(); } };
+  return { update, answer, renew, watched, power: follows, end() { document.removeEventListener("visibilitychange", seenAgain); document.removeEventListener("keydown", escape); seen.disconnect(); cancelAnimationFrame(picture); clearTimeout(linger); release(); } };
 }
