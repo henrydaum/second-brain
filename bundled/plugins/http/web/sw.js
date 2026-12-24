@@ -7,7 +7,7 @@
 // carries the stamp).
 // Push notifications are push-sw.js's (with push.js, the only code that knows how a browser takes a push).
 importScripts("/shell/push-sw.js");
-const FIRST = "sb-shell-34";          // the copy made when this worker is installed; a refresh makes "sb-web-<stamp>"
+const FIRST = "sb-shell-35";          // the copy made when this worker is installed; a refresh makes "sb-web-<stamp>"
 const SHELL = [
   "/", "/manifest.webmanifest", "/favicon.ico", "/icon.png", "/kit/v1/fonts/jetbrains-mono-400.woff2",
   "/kit/v1/fonts/jetbrains-mono-600.woff2", "/kit/v1/fonts/second-brain-display.woff2", "/kit/v1/mark.svg", "/kit/v1/empty.svg", "/shell/shell.css", "/shell/main.js", "/shell/bar.js", "/shell/dom.js", "/shell/api.js", "/shell/events.js", "/shell/router.js", "/shell/keep.js",

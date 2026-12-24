@@ -342,8 +342,9 @@ async function load(plugin, page, search, old) {
     close();
     if (error.status === 401) return;    // the token form takes the screen (main.js)
     if (error.code === "not_running") return notRunning(plugin, page, search, error);
+    if (error.status === 404) return notFound(error.message);
     app.replaceChildren(
-      h("h1", {}, error.status === 404 ? "No page here" : "This page is not available"),
+      h("h1", {}, "This page is not available"),
       h("p", { class: "sb-problem" }, error.message),
       h("p", {}, h("a", { href: "/" }, "Home")));
     return;
@@ -427,6 +428,17 @@ export function close() {
   document.title = "Second Brain";
   evict();
   warm();
+}
+
+// An address with nothing at it, and why: the kit's drawing of an empty place over it.
+export function notFound(why) {
+  document.title = "No page here - Second Brain";
+  crumbs([{ label: "Home", href: "/" }, { label: "No page here" }]);
+  app.replaceChildren(
+    h("div", { class: "sb-nothing off-scene", "aria-hidden": "true" }),
+    h("h1", {}, "No page here"),
+    h("p", {}, `${why.charAt(0).toUpperCase()}${why.slice(1)}.`),
+    h("div", { class: "frame-cover-actions" }, h("button", { type: "button", onclick: () => go("/") }, "Home")));
 }
 
 // A page whose plugin is not running: why, a way to turn it on (the kernel asks the person), and the page itself

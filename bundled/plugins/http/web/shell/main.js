@@ -13,7 +13,7 @@ import * as push from "./push.js";
 import * as router from "./router.js";
 import * as streams from "./streams.js";
 import { h } from "./dom.js";
-import { home, notFound, refresh } from "./home.js";
+import { home, refresh } from "./home.js";
 
 const app = document.getElementById("app");
 const badge = document.getElementById("connection");
@@ -70,8 +70,7 @@ function render(path) {
     crumbs([{ label: "Home" }]);
     home(app);
   } else {
-    crumbs([{ label: "Home", href: "/" }, { label: "Not found" }]);
-    notFound(app, path);
+    frames.notFound(`nothing is at ${path}`);
   }
 }
 

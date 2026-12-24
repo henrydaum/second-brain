@@ -249,12 +249,3 @@ async function flip({ name, on }) {
   }
   if (reread) await reread();
 }
-
-export function notFound(app, path) {
-  if (root) render(null, root);
-  root = null;
-  app.replaceChildren(
-    h("h1", {}, "No page here"),
-    h("p", {}, "Nothing offers ", h("code", {}, path), ". A plugin's page is at /<plugin>/<page>; Home lists them."),
-    h("p", {}, h("a", { href: "/" }, "Home")));
-}
