@@ -63,13 +63,12 @@ function Kind({ kind, back }) {
   }
   const { profiles, providers } = got.data;
   const about = got.data.kind;
-  return html`<${Page} title=${about.title} subtitle=${about.about} mark=${profiles.length ? mark : null}
-      actions=${form ? null : html`<${Button} icon="plus" onClick=${() => setForm({})}>Add a model<//>`}>
+  return html`<${Page} title=${about.title} subtitle=${about.about} mark=${profiles.length ? mark : null}>
     ${problem ? html`<${Callout} tone="bad">${problem.message}<//>` : null}
     ${tried ? html`<${Callout} tone=${tried.tone}>${tried.name}: ${tried.text}<//>` : null}
     ${form ? html`<${ProfileForm} key=${form.name || "new"} kind=${kind} fields=${about.params} profile=${form}
         providers=${providers} first=${!profiles.length} done=${() => { setForm(null); got.reload(); }} signedIn=${got.reload} />` : null}
-    <${Section} title="Profiles">
+    <${Section} title="Profiles" actions=${form ? null : html`<${Button} size="sm" icon="plus" onClick=${() => setForm({})}>Add a model<//>`}>
       ${profiles.length ? html`<${List}>${profiles.map((p) => html`<${Row} key=${p.name}
           title=${html`${p.name}${p.default ? html`<${Pill} tone="notice">default<//>` : null}`}
           detail=${[p.label, p.model, p.base_url, summary(about.params, p.params)].filter(Boolean).join(" · ")}

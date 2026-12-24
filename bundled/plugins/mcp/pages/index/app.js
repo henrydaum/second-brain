@@ -59,10 +59,10 @@ function App() {
       : html`<${Page} title=${chosen}><${Callout} tone="caution">There is no server named ${chosen}.<//><//>`;
   }
   return html`<${Page} title="MCP servers" mark=${list.length ? mark : null}
-      subtitle="Servers that give the agent more tools: on the web, or a program on this computer."
-      actions=${html`<${Button} size="sm" icon="plus" onClick=${() => go("?find=")}>Add a server<//>`}>
-    <${Section} title="Servers" actions=${list.length ? html`<${IconButton} icon="refresh" label="Reconnect them all"
-        disabled=${refreshing.busy} onClick=${() => refresh().then(() => { tried.current.clear(); servers.reload(); })} />` : null}>
+      subtitle="Servers that give the agent more tools: on the web, or a program on this computer.">
+    <${Section} title="Servers" actions=${list.length ? html`<div class="sb-actions"><${IconButton} icon="refresh" label="Reconnect them all"
+        disabled=${refreshing.busy} onClick=${() => refresh().then(() => { tried.current.clear(); servers.reload(); })} />
+        <${Button} size="sm" icon="plus" onClick=${() => go("?find=")}>Add a server<//></div>` : null}>
       ${!list.length ? html`<${Empty} mark=${unfinished} title="No servers yet"
           action=${html`<${Button} size="sm" onClick=${() => go("?find=")}>Find one to add<//>`}>Gmail, Drive, GitHub, Notion and many more.<//>`
         : html`<${List}>${list.map((s) => html`<${Row} key=${s.name}

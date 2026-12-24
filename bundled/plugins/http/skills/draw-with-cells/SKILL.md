@@ -1,4 +1,4 @@
-description: Draw a graphic, diagram or animation in Second Brain's own look: organic cells in teal and green. With code to start from, and a review that keeps out slop.
+description: Draw a graphic, diagram, animation or a page's icon (its mark) in Second Brain's own look: cells and even lines, teal and green. Has code and a slop review.
 
 # Draw with cells
 
@@ -100,18 +100,29 @@ A page may have a mark beside its title: one line that says what the page is for
 comes back to where it was, Skills a knot, MCP servers two loops linked. Keep it in mark.js beside app.js
 as path data, and hand it to the kit, which gives it its size, width and color:
 
-    export const mark = ["M6 37C6 10 61 18 61 37C61 56 6 64 6 37Z", "M39 63C39 44 94 36 94 63C94 90 39 82 39 63Z"];
+    export const mark = ["M50 95C...", ...];              // running mark.py prints a whole one: a sprout
     <${Page} title="Plants" mark=${mark}>
     <${Empty} mark=${unfinished} title="No plants yet">
 
-- One line if it can be, two or three at most, in a box of 100 x 100 and 5 in from its edges. Large smooth
-  curves (C, with the two handles at a joint in one straight line), crossing themselves where they like.
-  No fills, no straight outlines, no small parts: leave 7 clear between lines, or they clog.
-- Draw what the page does, not the thing every app has for it. If it could be in an icon set (a folder, a
-  gear), leave it out: a page without a mark is fine.
-- On an empty page the same line is not finished yet: a loop still open, a knot not tied. The page then has
-  that one, large, and none beside its title.
+1. Say in a few words what the page does, then find the line that does the same. Not the thing every app
+   has for it: if it could be in an icon set (a folder, a gear), leave it out. A page without a mark is fine.
+2. Put 8 to 20 points along it, in a box of 100 x 100, 5 in from the edges, and more of them where it turns.
+   line() in this skill's mark.py makes the smooth curve through them: line([(5, 70), (30, 70), ...]), or
+   line(points, closed=True) for a loop.
+3. Draw it large and look, then at 64 px, its size on a phone. Move the points and look again. Three or four
+   rounds is usual.
+
+- One line if it can be, two or three at most. Large curves that cross themselves where they like. Its ends
+  are cut square. No fills, no straight outlines.
+- The line is 7 thick: a loop is at least 24 across and lines that do not touch are 14 apart, or they clog.
+- Ask what else it looks like. Two curled hooks read as "96", a loop with crossed ends as an awareness
+  ribbon, a fold in a circle as a bitten apple. If you see something else once, so will everyone.
+- On an empty page the same line is not finished yet: a loop still open, a knot not tied, a sprout with
+  one leaf. The page then has that one, large, and none beside its title. It must be a shape too, not only
+  a scrap of the whole.
 - It never moves. It is on the page itself, not in lists, buttons or the map.
+- Its place is the title's right end, so a button goes beside the heading of the list it adds to
+  (`actions` on Section), not beside the title.
 
 A line drawn on the page takes its color from the look, `var(--sb-line-art)`: teal in the light, green in
 the dark. Green still means the person's wherever it fills a cell.
