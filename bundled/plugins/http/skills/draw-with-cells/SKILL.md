@@ -120,7 +120,8 @@ Look at each picture and answer honestly:
    lost, leave it out.
 4. Is any of these in it? Gradients, glows, blurs, shadows, glass, sparkles, stars, robots, brains,
    circuits, dots joined by thin lines, floating particles, purple, emoji, a rounded card round it.
-   They are what a model draws when it has no idea. Go back to step 2.
+   They are what a model draws when it has no idea. Go back to step 2. (The one brain is the line drawing
+   at the foot of Home, which the owner chose. Do not add another.)
 5. Is every word readable on what is behind it, at every moment, in the dark too?
 6. Does it still please at the tenth look, or is it in the way?
 
@@ -138,6 +139,6 @@ what you did not, such as a real phone.
 - Drawing only the usual case. The long name and the empty list are what people see on day one.
 - Loose ends that hang down. Branches cut back looked like dripping slime, and a molecule with two
   legs like wet paint. Threads that join, and balls that fuse, were right.
-- Making it say too much. The activity line on Home had numbers, names and a line for each kind of
-  call. What was wanted was "yes, something is happening": one line and nothing else.
+- Showing that something happens without saying what. A line on Home that swung like an oscilloscope
+  whenever anything ran was handsome, and was taken out the same day: nobody could tell what it meant.
 - Judging from the code. Shapes that are right in numbers are often wrong to the eye.

@@ -1,12 +1,11 @@
 // Home: Second Brain's control panel, drawn with the kit (/kit/v1/ui.js) as a page is. The command bar (always here: a
 // phone has no Ctrl+K), then the plugins and their pages as one map (cells.js), the favorites first, each plugin turned
 // on or off in its cell; light or dark, this device's notifications (with the push plugin) and its microphone, the
-// approval mode (the kernel's three and any a plugin offers), and restarting or quitting Second Brain, and one line that
-// moves whenever anything in it does (activity.js). (The sample
+// approval mode (the kernel's three and any a plugin offers), and restarting or quitting Second Brain. (The sample
 // questions, to try the dialogs with, are on the diagnostic page.) Read again when the server says a plugin or a page
 // changed (the event "pages": refresh).
 
-import { html, render, useState, useEffect, useRef, Header, Section, List, Row, Button, Tabs, Select, Menu, Callout, Spinner }
+import { html, render, useState, useEffect, Header, Section, List, Row, Button, Tabs, Select, Menu, Callout, Spinner }
   from "/kit/v1/ui.js";
 import { call } from "./api.js";
 import * as pages from "./pages.js";
@@ -19,7 +18,6 @@ import * as mic from "./recorder.js";
 import * as power from "./power.js";
 import * as scheme from "./scheme.js";
 import { Cells } from "./cells.js";
-import { activity } from "./activity.js";
 
 const NONE = [];
 const ITSELF = { quitting: "Shutting down", restarting: "Restarting", off: "Off" };
@@ -75,15 +73,7 @@ function Home() {
     ${error ? html`<${Callout} tone="bad" title="Could not read the plugins">${error.message}<//>` : null}
     <${Section} aria-label="Plugins and pages">${found && (plugins || error)
       ? html`<${Cells} plugins=${plugins || NONE} pages=${found} star=${star} flip=${flip} />` : html`<${Spinner} />`}<//>
-    <div class="home-part" inert=${stopped}><${Section} title="Controls"><${Controls} /><//>
-      <${Section} title="Brain activity"><${Activity} /><//></div>`;
-}
-
-// One line that moves when anything in Second Brain does (activity.js).
-function Activity() {
-  const box = useRef(null);
-  useEffect(() => activity(box.current), []);
-  return html`<div class="home-activity" ref=${box}></div>`;
+    <div class="home-part" inert=${stopped}><${Section} title="Controls"><${Controls} /><//><div class="home-brain" aria-hidden="true"></div></div>`;
 }
 
 function Controls() {
