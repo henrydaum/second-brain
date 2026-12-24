@@ -31,7 +31,7 @@ function App() {
   if (!got.data) return page(got.error ? html`<${Callout} tone="bad">${got.error.message}<//>` : html`<${Spinner} />`);
   const { total, models, by_day: byDay } = got.data;
   if (!total.calls) {
-    return page(html`<${Empty} title="Nothing yet">${days ? `No model calls in the last ${days} days.` : "No model calls yet."}<//>`);
+    return page(html`<${Empty} drawing title="Nothing yet">${days ? `No model calls in the last ${days} days.` : "No model calls yet."}<//>`);
   }
   const most = Math.max(...byDay.map((d) => d.input + d.output), 1);
   return page(html`

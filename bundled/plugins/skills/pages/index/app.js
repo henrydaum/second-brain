@@ -18,7 +18,7 @@ function App() {
       subtitle="Procedures the agent follows when a task fits one. Its own are in the workspace's skills folder; plugins ship the rest.">
     ${skills.error ? html`<${Callout} tone="bad">${skills.error.message}<//>` : null}
     ${!skills.data ? html`<${Spinner} />`
-      : !list.length ? html`<${Empty} title="No skills yet">The agent writes one when it works something out that will come up again.<//>`
+      : !list.length ? html`<${Empty} drawing title="No skills yet">The agent writes one when it works something out that will come up again.<//>`
       : html`<${Section} title=${`${list.length} skill${list.length === 1 ? "" : "s"}`}>
           <${List}>${list.map((s) => html`<${Row} key=${s.name} title=${s.name} detail=${s.description}
             meta=${html`${s.files ? html`<${Pill}>${count(s.files, "file")}<//> ` : null}<${Pill}>${s.plugin || "workspace"}<//>${s.shadows ? html` <${Pill} tone="notice">instead of ${s.shadows}'s<//>` : null}`}

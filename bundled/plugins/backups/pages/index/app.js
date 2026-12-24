@@ -45,7 +45,7 @@ function App() {
   return html`<${Page} title=${title} subtitle=${subtitle}>
     <${Now} reload=${list.reload} />
     ${chosen ? html`<${Callout} tone="caution">That backup is gone: only a week of them is kept whole, then one a day.<//>` : null}
-    ${!days.length ? html`<${Empty} title="No backups yet">${auto ? "One is taken after the next turn that changes a file." : "Back up now takes the first."}<//>` : null}
+    ${!days.length ? html`<${Empty} drawing title="No backups yet">${auto ? "One is taken after the next turn that changes a file." : "Back up now takes the first."}<//>` : null}
     ${days.map((d) => html`<${Section} key=${d.day} title=${d.day}>
       <${List}>${d.backups.map((b) => html`<${Row} key=${b.id} title=${b.name || b.label}
         detail=${`${b.name ? `${b.label} - ` : ""}${summary(b)}`} meta=${time(b.at)}

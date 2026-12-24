@@ -15,7 +15,7 @@ function App() {
   if (!devices.data) return html`<${Page} title=${title}><${Spinner} /><//>`;
   if (!devices.data.length) {
     return html`<${Page} title=${title} subtitle=${subtitle}>
-      <${Empty} title="No device gets notifications">On your phone, open Second Brain from the Home Screen, then
+      <${Empty} drawing title="No device gets notifications">On your phone, open Second Brain from the Home Screen, then
         Turn on in Home's Notifications row. On a computer, the same in the browser.<//><//>`;
   }
   const last = (d) => !d.last ? "Nothing sent yet"

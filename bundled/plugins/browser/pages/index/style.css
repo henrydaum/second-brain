@@ -202,7 +202,9 @@ body { display: flex; flex-direction: column; background: var(--sb-surface); }
 .screen canvas.blank { visibility: hidden; }
 /* While the agent works on the tab. An outline takes no room, so the tab is not fitted again as it comes and goes. */
 .screen canvas.agent { outline: 2px solid var(--sb-caution); outline-offset: -1px; }
-.none { margin: 0; padding: 0 1.5rem; text-align: center; color: var(--sb-muted); font-size: var(--sb-text-sm); }
+.none[hidden] { display: none; }
+.none p { margin: 0; }
+.none { padding: 0 1.5rem; text-align: center; color: var(--sb-muted); font-size: var(--sb-text-sm); }
 /* The menu a right click (a long press on a phone) opens where the site shows none of its own. */
 .menu {
   position: fixed;

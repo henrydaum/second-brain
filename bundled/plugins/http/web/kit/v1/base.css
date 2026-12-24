@@ -179,4 +179,15 @@
   .sb-muted { color: var(--sb-muted); }
   .sb-problem { color: var(--sb-bad); }
   .sb-problem:empty { display: none; }
+
+  /* A page, or a place in it, with nothing in it yet: a patch of the map on Home with one cell missing (empty.svg). */
+  .sb-nothing { width: 12rem; height: 7rem; margin: 0 auto 1rem; background: var(--sb-live); border-radius: var(--sb-radius-surface); overflow: hidden; }
+  .sb-nothing::before {
+    content: "";
+    display: block;
+    height: 100%;
+    background: light-dark(#c4dadc, #123b41);
+    -webkit-mask: url("empty.svg") center / cover no-repeat;
+    mask: url("empty.svg") center / cover no-repeat;
+  }
 }

@@ -62,7 +62,7 @@ function App() {
       actions=${html`<${Button} size="sm" icon="plus" onClick=${() => go("?find=")}>Add a server<//>`}>
     <${Section} title="Servers" actions=${list.length ? html`<${IconButton} icon="refresh" label="Reconnect them all"
         disabled=${refreshing.busy} onClick=${() => refresh().then(() => { tried.current.clear(); servers.reload(); })} />` : null}>
-      ${!list.length ? html`<${Empty} title="No servers yet"
+      ${!list.length ? html`<${Empty} drawing title="No servers yet"
           action=${html`<${Button} size="sm" onClick=${() => go("?find=")}>Find one to add<//>`}>Gmail, Drive, GitHub, Notion and many more.<//>`
         : html`<${List}>${list.map((s) => html`<${Row} key=${s.name}
             title=${html`${s.name}<${Pill} tone=${STATES[s.state]}>${stateWord(s)}<//>`} detail=${s.address || s.command}

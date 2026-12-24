@@ -40,7 +40,7 @@ function App() {
     <${Asked} asked=${ahead.data.asked} allow=${allow} busy=${busy} />
     ${part(true).length ? html`<${Section} title="Always allowed">${rows(part(true))}<//>` : null}
     ${part(false).length ? html`<${Section} title="Always denied">${rows(part(false))}<//>` : null}
-    ${held.data.length ? null : html`<${Empty} title="Nothing is always allowed or denied">When a question offers “Always”, your answer shows here.<//>`}
+    ${held.data.length ? null : html`<${Empty} drawing title="Nothing is always allowed or denied">When a question offers “Always”, your answer shows here.<//>`}
   <//>`;
 }
 

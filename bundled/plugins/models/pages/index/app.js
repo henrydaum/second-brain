@@ -78,7 +78,7 @@ function Kind({ kind, back }) {
               { label: "Edit", icon: "pencil", onClick: () => setForm(p) },
               ...(p.default && profiles.length > 1 ? [] : [{ label: "Remove", icon: "trash", danger: true, onClick: () => act("drop", { name: p.name }) }]),
             ]} />`} />`)}<//>`
-        : html`<${Empty} title="Nothing set up yet">${about.empty}<//>`}
+        : html`<${Empty} drawing title="Nothing set up yet">${about.empty}<//>`}
     <//>
     ${providers.some((p) => p.takes_key || p.signs_in) ? html`<${Section} title=${providers.some((p) => p.signs_in) ? "Keys and sign-ins" : "Keys"}>
       <${List}>${providers.filter((p) => p.takes_key || p.signs_in).map((p) => p.signs_in

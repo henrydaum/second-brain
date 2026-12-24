@@ -28,7 +28,7 @@ function App() {
 
   if (!path) {
     return html`<${Page} title="File viewer">
-      <${Empty} title="No file chosen" action=${html`<${Cluster}><${Button} icon="file" onClick=${pick}>Choose a file<//>
+      <${Empty} drawing title="No file chosen" action=${html`<${Cluster}><${Button} icon="file" onClick=${pick}>Choose a file<//>
           <a class="sb-btn sb-secondary" href="/explorer/browse"><${Icon} name="folder" />Browse the workspace</a><//>`}>
         Files open here from a chat or the explorer.
       <//>

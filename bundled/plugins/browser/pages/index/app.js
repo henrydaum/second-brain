@@ -25,7 +25,7 @@ const caution = document.getElementById("caution");
 
 const ctx = await sb.ready();
 const full = ctx.displayMode !== "popup";  // the page itself, with every tab; a popup has the one it opened on
-if (full) none.textContent = "No tab is open. Open one with +, or ask the agent to.";
+if (full) none.lastChild.textContent = "No tab is open. Open one with +, or ask the agent to.";
 const mac = /Mac|iPhone|iPad/.test(navigator.platform);
 const fine = matchMedia("(pointer: fine)").matches;
 

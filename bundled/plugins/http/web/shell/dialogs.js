@@ -79,8 +79,9 @@ function draw() {
   layer.replaceChildren(box);
   layer.hidden = false;
   if (shown.kind === "approval") drawing = signal(box.querySelector(".sig"), shown.detail);
-  const first = box.querySelector("input, select, textarea, .actions button");
-  if (first) first.focus({ preventScroll: true });
+  // The focus goes to what is to be typed in, else to the dialog itself, never to a button: it comes when it likes, and
+  // the Enter or Space of somebody typing must not answer it. Tab leads to the first answer.
+  (box.querySelector("input, select, textarea") || box).focus({ preventScroll: true });
 }
 
 // A question's text with its web addresses made links, opening in a new tab (a sign-in's page, to open rather than
@@ -153,12 +154,12 @@ function build(dialog) {
       h("div", { class: "actions" }, h("button", { type: "submit" }, "Send")));
   }
 
-  const box = h("div", { class: "dialog", role: "dialog", "aria-modal": "true", "aria-labelledby": `title-${dialog.id}` },
+  const box = h("div", { class: "dialog", role: "dialog", tabindex: "-1", "aria-modal": "true", "aria-labelledby": `title-${dialog.id}` },
     dialog.kind === "approval" ? h("div", { class: "sig" }) : null,
-    h("button", { type: "button", class: "sb-ghost x", "aria-label": "Close", title: "Close", onclick: () => send({ dismiss: true }) }, "×"),
     h("h2", { id: `title-${dialog.id}`, class: "sb-title" }, dialog.title),
     dialog.body ? h("p", { class: "body" }, dialog.kind === "approval" ? came(dialog.body) : addresses(dialog.body)) : null,
     content,
-    problem);
+    problem,
+    h("button", { type: "button", class: "sb-ghost x", "aria-label": "Close", title: "Close", onclick: () => send({ dismiss: true }) }, "×"));
   return box;
 }

@@ -215,10 +215,11 @@ export function Callout({ tone, title, class: c, children, ...rest }) {
   </div>`;
 }
 
-// Nothing here yet: what would be, and maybe what to do about it.
-export function Empty({ title, action, class: c, children, ...rest }) {
+// Nothing here yet: what would be, and maybe what to do about it. drawing: with the kit's drawing of an empty place, for a
+// page that has nothing to show yet (not for a search that found nothing).
+export function Empty({ title, action, drawing, class: c, children, ...rest }) {
   return html`<div class=${cls("sb-empty", c)} ...${rest}>
-    ${title ? html`<p class="sb-empty-title">${title}</p>` : null}${children}${action ? html`<div>${action}</div>` : null}
+    ${drawing ? html`<div class="sb-nothing" aria-hidden="true"></div>` : null}${title ? html`<p class="sb-empty-title">${title}</p>` : null}${children}${action ? html`<div>${action}</div>` : null}
   </div>`;
 }
 

@@ -30,6 +30,7 @@ import { note, toast } from "./notices.js";
 import { pick } from "./picker.js";
 import { record, steer } from "./recorder.js";
 import { go, mark } from "./router.js";
+import { scene } from "./scenes.js";
 import { toggle } from "./commands.js";
 import * as scheme from "./scheme.js";
 import * as sockets from "./sockets.js";
@@ -67,6 +68,7 @@ export const SHORT = { "/settings": ["http", "settings"] };    // short addresse
 // from asking to the page's sb.ready, the first time)}.
 const boxes = new Set();              // every box, the pool's and one being replaced
 const pool = new Map();               // key -> box, the least recently used first
+let titles = new Map();               // "plugin/page" -> its title, a page whose plugin is off included (sync())
 let favorites = new Set();            // "plugin/page" of the person's favorites that run: loaded at start, kept
 let current = null;                   // the page's box the address names; null for the shell's own view (Home)
 let onScreen = null;                  // the page's box on screen; null while #app is (Home, a "not found")
@@ -74,7 +76,7 @@ let arriving = null;                  // the page's box coming, drawn unseen unt
 let swapTimer = 0;
 let shown = null;                     // the popup on screen
 let layer, sheet, heading, body;      // the popup's place, made once
-let waiting = null;                   // the page asked for while its plugin is not running: {plugin, page, search}
+let waiting = null;                   // the page asked for while its plugin is not running: {plugin, page, search, heard(entry): it was read again}
 let tried = new Set();                // favorites that would not load since the pages were last read
 let warming = false;                  // a favorite is being loaded (warm())
 const ahead = new Map();              // "plugin/page" -> {at, read}: the page, read ahead (readAhead)
@@ -130,7 +132,7 @@ export function start() {
 
 function box(where, plugin, page, search) {
   const b = { where, key: where === "page" ? `${plugin}/${page}` : `/${plugin}/${page}${search}`, plugin, page, search,
-    frame: null, html: "", title: page, sent: false, pending: 0, stamp: "", started: false, crumbs: [], cover: null,
+    frame: null, html: "", title: titles.get(`${plugin}/${page}`) || page, sent: false, pending: 0, stamp: "", started: false, crumbs: [], cover: null,
     covered: "", reason: "", timer: 0, toldAt: 0, stale: false, errors: 0, filling: null, old: null,
     streams: new Map(),                // the page's name for a stream it reads -> its member here ("" while opening)
     sockets: new Map() };              // the page's name for a socket -> {send, close} here (null while opening)
@@ -428,10 +430,23 @@ export function close() {
 }
 
 // A page whose plugin is not running: why, a way to turn it on (the kernel asks the person), and the page itself
-// as soon as the plugin runs (sync()).
+// as soon as the plugin runs (sync()). It is called by its title, once the pages have been read. Over it is its plugin's
+// cell, as on Home, which fills again when the plugin runs, while the page comes.
 function notRunning(plugin, page, search, error) {
-  waiting = { plugin, page, search };
   const why = error.message.replace(/^the plugin '[^']*' is not running: /, "").replace(/;\s*plugins\.enable turns it on\.?$/, "").replace(/\.$/, "");
+  const heading = h("h1"), field = h("div", { class: "off-scene cells-map" });
+  let drawn = "", end = () => {};
+  const draw = (kind, failed) => {
+    const title = titles.get(`${plugin}/${page}`) || plugin, now = `${kind} ${failed} ${title}`;
+    if (now === drawn) return;
+    drawn = now;
+    heading.textContent = title;
+    document.title = `${title} - Second Brain`;
+    crumbs([{ label: "Home", href: "/" }, { label: title }]);
+    end();
+    end = scene(field, kind, { name: plugin, page: title, failed });
+  };
+  waiting = { plugin, page, search, heard: (entry) => draw(entry.running ? "on" : "off", entry.running ? drawn.startsWith("off true") : entry.state === "failed") };
   const problem = h("p", { class: "sb-problem", role: "alert" });
   const on = h("button", {
     type: "button", onclick: async () => {
@@ -446,10 +461,15 @@ function notRunning(plugin, page, search, error) {
     },
   }, "Turn it on");
   app.replaceChildren(
-    h("h1", {}, `${plugin} is not running`),
-    h("p", {}, `${why.charAt(0).toUpperCase()}${why.slice(1)}. The page opens here when it runs.`),
+    field, heading,
+    h("p", {}, `Not running: ${why.charAt(0).toLowerCase()}${why.slice(1)}. The page opens here when it runs.`),
     h("div", { class: "frame-cover-actions" }, on, h("button", { type: "button", class: "sb-secondary", onclick: () => go("/") }, "Home")),
     problem);
+  draw("off", false);
+  pages.follow((listed) => {                                 // why it is off may have been read already
+    const entry = listed.find((p) => p.plugin === plugin && p.page === page);
+    if (entry && !entry.running) draw("off", entry.state === "failed");
+  })();
 }
 
 // --- the favorites -----------------------------------------------------------------------------------
@@ -479,10 +499,13 @@ async function warm() {
 // The pages as the server lists them (pages.js: at start, and after plugins or pages changed): the favorites, a page whose plugin
 // stopped covered (or let go, if hidden), one that runs again brought back, and the page waited for opened.
 function sync(listed) {
+  titles = new Map(listed.map((p) => [`${p.plugin}/${p.page}`, p.title]));
   favorites = new Set(listed.filter((p) => p.favorite && p.running).map((p) => `${p.plugin}/${p.page}`));
   tried = new Set();
   const w = waiting;
-  if (w && listed.some((p) => p.plugin === w.plugin && p.page === w.page && p.running)) show(w.plugin, w.page, w.search);
+  const back = w && listed.find((p) => p.plugin === w.plugin && p.page === w.page);
+  if (back) w.heard(back);
+  if (back && back.running) show(w.plugin, w.page, w.search);
   for (const b of [...boxes]) {
     if (!boxes.has(b)) continue;
     const entry = listed.find((p) => p.plugin === b.plugin && p.page === b.page);
@@ -491,7 +514,7 @@ function sync(listed) {
     } else if (!seen(b) && b !== current) {
       drop(b);
     } else if (b.covered !== "stopped") {
-      cover(b, entry ? `${b.plugin} is not running` : "This page is gone", entry
+      cover(b, entry ? `${b.title} is not running` : "This page is gone", entry
         ? `${entry.error || `The plugin '${b.plugin}' is ${entry.state}.`} The page comes back here when it runs again.`
         : `The plugin '${b.plugin}' has no page '${b.page}' any more.`, "stopped");
     }

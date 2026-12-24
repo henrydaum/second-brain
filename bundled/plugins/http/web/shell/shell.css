@@ -195,6 +195,7 @@ main {
   width: min(32rem, 100%);
   padding: 1.25rem;
 }
+.dialog:focus { outline: none; }                                                   /* it holds the focus until an answer does (dialogs.js) */
 .dialog h2 { padding-right: 2.5rem; }
 .dialog .body { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 1rem; }
 .dialog .x { position: absolute; top: 0.5rem; right: 0.5rem; width: var(--sb-touch); padding: 0; font-size: 1.25rem; color: var(--bar-fg); }
@@ -222,6 +223,8 @@ main {
 .sig-word.you, .sig-word.wanted { font-family: var(--sb-font-title); font-feature-settings: "calt" 0; }
 .sig-word.you { fill: var(--sb-you-fg); }
 .sig-word.foreign { fill: var(--sb-live-fg); }
+.sig-tag { pointer-events: none; }                                                  /* a bead with its name out: in front of the others */
+.sig-tag path { fill: var(--cell); stroke: var(--sb-live); stroke-width: 3px; }
 .sig-page, .sig-word { transition: fill 180ms linear; }
 .sig .dark .sig-page { fill: color-mix(in srgb, var(--sb-live) 70%, var(--sb-bg)); }
 .sig .dark .sig-word.wanted { fill: color-mix(in srgb, #fff 75%, var(--sb-live)); }
@@ -369,6 +372,7 @@ body.arriving { cursor: progress; }
 .frame-cover h2 { margin: 0; font-size: 1.625rem; }
 .frame-cover p { color: var(--sb-muted); }
 .frame-cover-actions { display: flex; gap: 0.5rem; }
+.off-scene { width: min(20rem, 100%); height: 9rem; margin-bottom: 1.25rem; pointer-events: none; }   /* the cell of a plugin that is not running (scenes.js) */
 
 /* Home's title is large enough for its letters to join, as the logo's do. */
 .home .sb-header { margin-bottom: 1.25rem; }
@@ -422,6 +426,8 @@ body.arriving { cursor: progress; }
 .cell.fresh .cell-body { fill: var(--sb-bg); }
 .cell.leaving .cell-body, .cell-gone.leaving { fill: var(--cell-off, color-mix(in srgb, var(--sb-live) 70%, var(--sb-bg))); }
 .cell .cell-name.leaving { fill: var(--sb-live-fg); }
+.cell-dot.off { fill: transparent; stroke: var(--sb-live-fg); }
+.cell-dot.failed { fill: var(--sb-bg); }
 .cell-page.old path { fill: light-dark(#dfebec, #1d535b); }
 /* Open: its panel is over it. The dot is the knob of the switch, and its pages are buttons beside their stars. */
 .cell.open { cursor: default; }

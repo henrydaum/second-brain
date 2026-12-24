@@ -12,6 +12,8 @@
 // Every cell is a distance: how far a point is from its skin. What is drawn is the line where that is 0, so cells that
 // touch are one, a swelling can travel through them, and two of them can fuse. The signal takes under a second however
 // long the chain, and then nothing is drawn: the person sees this many times a day.
+//
+// The plugins between are beads. The one the pointer is at, or a finger touched, swells into a cell with its name.
 
 import { N, DIR, clamp, smooth, chance, nameLines } from "./foam.js";
 import { TITLE, NAME, STEP, still, fonts, el, writing, put, outline, at, spring } from "./skin.js";
@@ -23,6 +25,7 @@ const THIN = 2.6;                      // half a branch's thickness, px
 const RUN = 0.85;                      // seconds the signal takes, however long the chain
 const OVER = 0.72;                     // seconds an answer is shown for
 const LEAST = 0.55;                    // how small a chain too long for its room is drawn
+const NEAR = 20;                       // px from a bead a finger may touch
 // What a call is after, by its capability; one that is not here (a plugin's) by its own name.
 const WANTS = { net: "Internet", fs: "Files", proc: "Programs", plugins: "Plugins", config: "Settings", scripts: "Scripts", approvals: "Permissions", app: "Second Brain", "": "Code" };
 const wants = (capability) => WANTS[capability] ?? capability.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
@@ -38,6 +41,9 @@ const oval = (dx, dy, a, b, p = 2.7) => {                    // a cell's shape: 
   if (f < 0.05) return -Math.min(a, b);
   return ((f - 1) * f ** (p - 1)) / Math.hypot(u ** (p - 1) / a, v ** (p - 1) / b);
 };
+
+// The edge of one cell by itself, for outline(): the same shape, a little uneven.
+const oneOf = ({ a, b, one }) => DIR.map(([dx, dy], i) => (1 + 0.04 * Math.sin((i / N) * 12.6 + one)) / ((Math.abs(dx) / a) ** 2.7 + (Math.abs(dy) / b) ** 2.7) ** (1 / 2.7));
 
 // Draws it in box. request: the approval's detail (Question.data, kernel/security.py).
 // Returns {answer(which): plays how it ends, and resolves when that is over; end(): stops it}.
@@ -63,9 +69,9 @@ function draw(box, request, scale = 1) {
   // --- who stands where
 
   const mine = chain.root === "user", names = chain.links, asks = names.at(-1);
-  const label = (lines, face, look, most) => {               // at most this large, and no wider than a third of the picture
+  const label = (lines, face, look, most, parent = over) => {          // at most this large, and no wider than a third of the picture
     const made = writing(lines, face, look), size = Math.min(most, (W * 3.2) / Math.max(...made.points.map((p) => p[0])));
-    over.append(made.text);
+    parent.append(made.text);
     return { ...made, size, wide: (Math.max(...made.points.map((p) => p[0])) * size) / 20, tall: (Math.max(...made.points.map((p) => p[1])) * size) / 20 };
   };
   const cell = (name, a, b, more) => ({ name, a, b, x: 0, y: 0, swell: 0, one: chance(name) * 6.3, two: chance(`${name}.`) * 6.3, ...more });
@@ -126,6 +132,31 @@ function draw(box, request, scale = 1) {
     const c = (what) => chance(`${asks}${side}${i}${what}`), a = (small ? 24 : 30) * (0.8 + 0.4 * c("a"));
     return cell(`${side}${i}`, a, a * (0.85 + 0.3 * c("b")), { x: (W * (i + 0.1 + 0.5 * side + 0.3 * c("x"))) / (all.length - 1), y: side ? H + (small ? 10 : 9) + 8 * c("y") : -(small ? 10 : 9) - 8 * c("y") });
   }));
+
+  // --- the beads' names
+
+  const beads = nodes.filter((n) => n.middle);
+  let named = null;                                          // the bead whose name is shown
+  function name(n) {
+    if (n === named || now.ended) return;
+    named = n;
+    if (n && !n.tag) {
+      const group = el("g", { class: "sig-tag" }), skin = el("path", {}, group), words = label(nameLines(n.name), NAME, "sig-word", (small ? 12 : 13) / scale, group);
+      const a = words.wide + 14 / scale, b = words.tall + 13 / scale;
+      n.tag = { group, skin, words, a, b, x: clamp(n.x, a + 4, W - a - 4), grown: at() };
+    }
+    if (n) svg.append(n.tag.group);                          // in front of the others
+    if (still.matches) settle();
+    else if (!picture) picture = requestAnimationFrame(frame);
+  }
+  const under = (event) => {
+    const { left, top, width } = svg.getBoundingClientRect(), x = ((event.clientX - left) * W) / width, y = ((event.clientY - top) * W) / width;
+    const n = beads.reduce((a, b) => (a && Math.abs(a.x - x) < Math.abs(b.x - x) ? a : b), null);
+    return n && Math.abs(n.x - x) < Math.max(n.a + 3, event.pointerType === "mouse" ? 0 : NEAR / scale) && Math.abs(n.y - y) < 30 / scale ? n : null;
+  };
+  svg.addEventListener("pointermove", (event) => { if (event.pointerType === "mouse") name(under(event)); });
+  svg.addEventListener("pointerleave", (event) => { if (event.pointerType === "mouse") name(null); });
+  svg.addEventListener("pointerdown", (event) => { if (event.pointerType !== "mouse") { const n = under(event); name(n === named ? null : n); } });
 
   // --- how it is now
 
@@ -250,6 +281,14 @@ function draw(box, request, scale = 1) {
       if (n.dot) { n.dot.setAttribute("cx", n.x.toFixed(1)); n.dot.setAttribute("cy", n.y.toFixed(1)); }
     }
     put(title, wanted.x + (small ? 1 : 2), wanted.y, title.size);
+    for (const { tag, x, y, a, b, one } of beads) {
+      if (!tag) continue;
+      const s = Math.max(0, tag.grown.x), seen = smooth((s - 0.4) / 0.4), c = { x: mix(x, tag.x, s), y, a: mix(a, tag.a, s), b: mix(b, tag.b, s), one };
+      tag.group.style.display = s > 0.02 ? "" : "none";
+      tag.skin.setAttribute("d", outline(c, oneOf(c)));
+      put(tag.words, c.x, c.y, tag.words.size * Math.max(0.1, s));
+      tag.words.text.style.opacity = seen.toFixed(2);
+    }
     svg.classList.toggle("dark", dark.x > 0.4);
   }
 
@@ -268,10 +307,12 @@ function draw(box, request, scale = 1) {
     spring(now.back, no ? 1 : 0, 17, 0.8, dt);
     spring(now.wide, yes && since > 0.2 ? 1 : 0, 15, 0.55, dt);
     spring(now.dark, e === "never" && since > 0.16 ? 1 : 0, 16, 1, dt);
+    for (const n of beads) if (n.tag) spring(n.tag.grown, n === named ? 1 : 0, 21, 0.62, dt);
   }
-  const moves = () => (!now.ended ? now.t < RUN + 0.2 : now.t - now.since < 0.6) || ["press", "join", "neck", "back", "wide", "dark"].some((key) => Math.abs(now[key].v) > 0.02);
+  const moves = () => (!now.ended ? now.t < RUN + 0.2 : now.t - now.since < 0.6) || ["press", "join", "neck", "back", "wide", "dark"].some((key) => Math.abs(now[key].v) > 0.02)
+    || beads.some((n) => n.tag && (Math.abs(n.tag.grown.v) > 0.02 || Math.abs(n.tag.grown.x - Number(n === named)) > 0.01));
 
-  around.setAttribute("d", beside.map((n) => outline(n, DIR.map(([dx, dy], i) => (1 + 0.04 * Math.sin((i / N) * 12.6 + n.one)) / ((Math.abs(dx) / n.a) ** 2.7 + (Math.abs(dy) / n.b) ** 2.7) ** (1 / 2.7)))).join(""));
+  around.setAttribute("d", beside.map((n) => outline(n, oneOf(n))).join(""));
 
   let picture = 0, last = 0, done = () => {};
   function frame(time) {
@@ -289,6 +330,7 @@ function draw(box, request, scale = 1) {
 
   return {
     answer(which) {
+      name(null);
       Object.assign(now, { s: stop, ended: which, t: RUN + 0.2, since: RUN + 0.2 });      // answered before it arrived: it is there
       if (still.matches) { settle(); return Promise.resolve(); }
       if (!picture) picture = requestAnimationFrame(frame);

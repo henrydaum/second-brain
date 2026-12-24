@@ -157,7 +157,7 @@ function Status() {
       <${Callout} title="Something to know">A note in the page, not a toast.<//>
       <${Callout} tone="caution" title="Careful">This one warns.<//>
       <${Callout} tone="bad" title="That failed">The kernel's words for what went wrong go here.<//>
-      <${Empty} title="Nothing here yet" action=${html`<${Button} icon="plus" variant="secondary">Add one<//>`}>An empty list says what would be in it.<//>
+      <${Empty} drawing title="Nothing here yet" action=${html`<${Button} icon="plus" variant="secondary">Add one<//>`}>An empty list says what would be in it.<//>
     <//>
   <//>`;
 }

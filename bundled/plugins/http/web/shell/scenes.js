@@ -6,6 +6,8 @@
 //   updated  a page's files changed: the new one grows out of the nucleus and covers the old
 //   shell    the web app itself changed: every cell is renewed, from the middle outward
 //   deleted  a plugin is gone: its cell comes apart, and the others close over it
+//   off      a page's plugin is not running: its cell as it is on Home, dark and its dot hollow, or red. Nothing moves
+//   on       the same cell once the plugin runs: it is filled again, from the nucleus
 //
 // A scene is its cells, each on springs, and a script: what they are to do at t seconds. Nothing is drawn once all is
 // still. For a person who asked for less motion there is only the last picture.
@@ -18,7 +20,8 @@ const AROUND = 9;                      // the cells without a name around the on
 const mix = (a, b, t) => a + (b - a) * t;
 const ramp = (t, from, long) => smooth((t - from) / long);
 
-// Plays a scene in box. about: {name: the plugin, page: the page's title, from: the plugin a new one divides from}.
+// Plays a scene in box. about: {name: the plugin, page: the page's title, from: the plugin a new one divides from,
+// failed: it is not running because it failed}.
 // Returns a function that ends it.
 export function scene(box, kind, about) {
   let ended = false, stop = () => {};
@@ -26,7 +29,7 @@ export function scene(box, kind, about) {
   return () => { ended = true; stop(); };
 }
 
-function play(box, kind, { name = "", page = "", from = "" }) {
+function play(box, kind, { name = "", page = "", from = "", failed = false }) {
   const w = box.clientWidth, h = box.clientHeight, svg = el("svg", { width: w, height: h, "aria-hidden": "true" }), under = el("g", {}, svg);
   const over = el("g", { class: "cell" });                   // the nuclei, and the names: over every cell
   box.replaceChildren(svg);
@@ -61,7 +64,7 @@ function play(box, kind, { name = "", page = "", from = "" }) {
     return { x: w / 2 + Math.cos(a) * w * 0.44 * far, y: h / 2 + Math.sin(a) * h * 0.46 * far };
   });
   const small = ring.map((_, i) => 0.55 + 0.5 * chance(`${name}-${i}`));
-  const script = SCRIPTS[kind]({ w, h, add, lay, to, settled, ring, small, cells, gone, under, drop, name, page, from });
+  const script = SCRIPTS[kind]({ w, h, add, lay, to, settled, ring, small, cells, gone, under, drop, name, page, from, failed });
 
   // --- one picture
 
@@ -161,6 +164,18 @@ function pageIn(cell, title, from, old) {
 const push = (cell, by) => { for (let i = 0; i < N; i++) cell.edge.v[i] += by; };
 const once = (fn) => { let done = false; return () => { if (!done) { done = true; fn(); } }; };
 
+// A cell with its page, among the others: large, and still from the start.
+function whole({ w, h, add, lay, to, settled, ring, small, name, page }, look) {
+  const cell = add(name, look);
+  cell.dot.classList.add(look);
+  for (const _ of ring) add("");
+  to(lay([{ x: w / 2, y: h / 2 }, ...ring], [7, ...small])());
+  settled();
+  cell.page = { draw: pageIn(cell, page, 0, true) };
+  cell.pages.firstChild.classList.remove("old");             // no newer one covers it
+  return cell;
+}
+
 // kind -> {long: seconds until nothing more is told, at(t)}
 const SCRIPTS = {
   born({ w, h, add, lay, to, settled, ring, small, name, from }) {
@@ -220,6 +235,15 @@ const SCRIPTS = {
     settled();
     for (const cell of cells) cell.renew = { t: -0.5 - Math.hypot(cell.to.x - w / 2, cell.to.y - h / 2) / 190, over: false };
     return { long: 4, at() {} };
+  },
+  off(all) {
+    whole(all, all.failed ? "failed" : "off");
+    return { long: 0, at() {} };
+  },
+  on(all) {
+    const look = all.failed ? "failed" : "off", cell = whole(all, look), fill = once(() => { for (const part of [cell.group, cell.dot]) part.classList.remove(look); push(cell, 70); });
+    cell.renew = { t: 0, over: false };
+    return { long: 2.4, at(t) { if (t > FILLS * 0.6) fill(); } };
   },
   deleted({ w, h, add, lay, to, settled, ring, small, gone, under, drop, name }) {
     const cell = add(name);
