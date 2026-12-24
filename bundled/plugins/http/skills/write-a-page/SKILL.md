@@ -85,6 +85,8 @@ at its address.
 - A page that shows one of several things puts which in its address: sb.go("?id=5"), and reads it
   back with useAddress().
 - Its own colours, fonts and rules go in its own CSS. They win over the kit's without !important.
+- For a drawing (the data as a picture, a diagram, an animation), read the draw-with-cells skill. A page
+  with nothing in it yet has one already: `<${Empty} drawing title="No plants yet">`.
 
 ## 4. What the box forbids
 

@@ -1,0 +1,17 @@
+/* The looks of the cells (cells.js). The ground and the green are the kit's; a cell is the ground, thinned. */
+.cells { --cell: light-dark(#c4dadc, #123b41); --off: color-mix(in srgb, var(--sb-live) 80%, var(--sb-bg)); height: 11rem; margin-bottom: 1.5rem; overflow: hidden; background: var(--sb-live); }
+.cells svg { display: block; width: 100%; height: 100%; }
+.cells .body { fill: var(--cell); transition: fill 180ms linear; }
+.cells .dot { fill: light-dark(var(--sb-live), #7fb4ba); }
+.cells text { font: 20px var(--sb-font-title); font-feature-settings: "calt" 0; text-anchor: middle; fill: var(--sb-fg); pointer-events: none; }
+.cells .beside .body { fill: light-dark(color-mix(in srgb, var(--sb-live) 88%, #fff), color-mix(in srgb, var(--sb-live) 90%, #000)); }
+.cells .mine .body { fill: var(--sb-you); }
+.cells .mine text { fill: var(--sb-you-fg); }
+.cells .mine .dot { fill: var(--sb-you-fg); }
+.cells .page .body { fill: var(--sb-bg); }
+.cells .off .body { fill: var(--off); }
+.cells .off text { fill: var(--sb-live-fg); }
+.cells .off .dot { fill: transparent; stroke: var(--sb-live-fg); stroke-width: 1.5px; }
+.cells .failed .body { fill: var(--sb-bad); }
+.cells .failed text, .cells .failed .dot { fill: var(--sb-bg); }
+.cells .empty .body { fill: none; stroke: var(--cell); stroke-width: 2px; }

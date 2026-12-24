@@ -4,7 +4,8 @@ description: Make generative art: a seeded piece as a page (flow fields, fractal
 
 Use this when the person asks for generative or algorithmic art, a fractal, a pattern, a visual
 toy, a picture made by code, or ASCII art. A piece is a page that draws from a seed: the seed is in
-the page's address, so every picture has a link, comes back exactly, and is saved with a click.
+the page's address, so every picture has a link, comes back exactly, and is saved with a click. For a
+graphic that belongs to Second Brain's own pages, in its own look, use draw-with-cells.
 
 ## 1. Start from an idea, not from code
 
