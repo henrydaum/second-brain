@@ -7,6 +7,7 @@ import { crumbs } from "./bar.js";
 import * as dialogs from "./dialogs.js";
 import * as events from "./events.js";
 import * as frames from "./frames.js";
+import { receptor } from "./drawings.js";
 import * as notices from "./notices.js";
 import * as power from "./power.js";
 import * as push from "./push.js";
@@ -114,28 +115,39 @@ function askToken(message) {
     asking.problem.textContent = message;
     return;
   }
-  const input = h("input", { type: "password", autocomplete: "current-password", "aria-label": "Token" });
+  const field = h("div", { class: "draw" });
+  const input = h("input", { type: "password", autocomplete: "current-password", "aria-label": "Token", oninput: () => drawn.typed(Boolean(input.value)) });
   const problem = h("p", { class: "sb-problem", role: "alert" }, message);
+  const button = h("button", { type: "submit" }, "Continue");
   asking = { problem };
   frames.close();
   crumbs([{ label: "Home" }]);
   app.replaceChildren(h("form", {
     class: "token", onsubmit: async (event) => {
       event.preventDefault();
+      button.disabled = true;
+      problem.textContent = "";
       api.setToken(input.value.trim());
       try {
         await api.health();
-        begin();
       } catch (error) {
+        if (error.status === 401) drawn.refused();
         problem.textContent = error.status === 401 ? "That token was not accepted." : error.message;
+        button.disabled = false;
+        return;
       }
+      await drawn.taken();                 // once on a device: the cell takes the token in
+      drawn.end();
+      begin();
     },
   },
+  field,
   h("h1", {}, "Second Brain"),
   h("p", {}, "Enter the token (the setting http.secret_token) to use Second Brain on this device."),
   input,
-  h("button", { type: "submit" }, "Continue"),
+  button,
   problem));
+  const drawn = receptor(field);
   input.focus();
 }
 

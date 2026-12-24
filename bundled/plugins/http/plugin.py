@@ -180,10 +180,10 @@ import secrets
 import time
 from collections import deque
 from contextlib import nullcontext
-from threading import Event, Lock
+from threading import Condition, Event, Lock
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from kernel import Plugin, capability, observe, policy
+from kernel import Plugin, capability, observe, policy, when_closed
 
 LOCAL = re.compile(r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$")
 STATUS = {"not_found": 404, "invalid_argument": 400, "illegal": 409, "busy": 409, "unavailable": 503, "too_many": 503}
@@ -218,6 +218,7 @@ ONCE_WAIT = 330                  # seconds a repeat waits for the first, still r
 MAX_FLOWS = 16                   # pages' streams open at once: each is read on a thread of this plugin's (32 at most)
 MAX_SOCKETS = 10                 # pages' sockets open at once: each is written from a thread of this plugin's too
 TICKET_LIFE = 30                 # seconds a socket's ticket waits for its WebSocket (sb.socket)
+ACTIVITY_GAP = 0.1               # seconds between two counts of what happened (activity), at the least
 LOST_GRACE = 30                  # seconds a stream waits for a device that lost its connection to claim it again
 FLOW_RING = 1000                 # a stream's last items kept, for a device whose connection changed to be sent again
 MAX_KEYS = 64                    # frame keys kept at once; the oldest goes first
@@ -292,6 +293,7 @@ class Http(Plugin):
         self._tickets = {}                   # sb.socket ticket -> {"plugin", "name", "receiver", "args", "until"}
         self._live = {}                      # a page's socket open now, by its id -> its ticket's entry, with "agent",
                                              # and "stream" (its member, once the socket opened)
+        self._calls, self._made, self._leaving = Condition(), 0, False     # what http saw happen, counted (_moved, activity)
         self._web = self._web_stamp(sdk)     # what the shell's files are now: devices are told when they change
         self._know_plugins(sdk)
         self._files = {p["name"]: self._plugin_stamp(sdk, p.get("path")) for p in sdk.plugins.list()}   # see _plugin_news
@@ -364,6 +366,9 @@ class Http(Plugin):
         sdk.log.info(f"the HTTP front end listens on http://127.0.0.1:{port}")
 
     def on_unload(self, sdk):
+        with self._calls:
+            self._leaving = True
+            self._calls.notify_all()
         with self._lock:
             waiting, self._dialogs = list(self._dialogs.values()), {}
         for entry in waiting:
@@ -378,6 +383,7 @@ class Http(Plugin):
     # --- one request ------------------------------------------------------------------------------
 
     def _request(self, sdk, request):
+        self._moved()
         if "message" in request or request.get("opened") or request.get("closed"):   # a page's socket: opened, what
                                                                                        # it sent, or its end
             return self._socket_heard(sdk, request)
@@ -720,6 +726,7 @@ class Http(Plugin):
 
         Files in a plugin's pages/ refresh Home's index too, and a device showing that page is told ("page_changed";
         page "" is every page of the plugin). What changes outside Second Brain (an editor) is not heard."""
+        self._moved()
         if not event.get("ok"):
             return
         call, args, caller = event["observed"], event.get("args") or {}, (event.get("caller") or {}).get("name", "")
@@ -867,6 +874,7 @@ class Http(Plugin):
     def _check_web(self, sdk):
         """The shell's files changed (an edit, here or in an editor): tell every device ("web_changed"), whose shell has
         its service worker fetch them and then offers a reload. Looked at every WEB_CHECK seconds."""
+        self._moved()
         stamp = self._web_stamp(sdk)
         if stamp != self._web:
             self._web = stamp
@@ -1549,6 +1557,39 @@ class Http(Plugin):
         return {"answered": body.get("dismiss") is not True}
 
     # --- its own pages: diagnostic, settings -------------------------------------------------------------
+
+    def _moved(self):
+        """Something happened: a request, a look at the web files, a call _heard hears (every tool, hook and page call,
+        what writes files and settings, a command)."""
+        with self._calls:
+            self._made += 1
+            self._calls.notify_all()
+
+    @capability("http", kind="page", shared=True)
+    def activity(self, sdk):
+        """For the line on Home (web/shell/activity.js): how much happened since the last number, as soon as anything
+        did, at most ten times a second. Read only while somebody looks at it. It counts what http hears and does
+        anyway (_moved). Not every call there is (@observe("*")): that made each of them 0.4 ms slower, measured
+        2026-12-24, for a line that only says that something is happening."""
+        gone = Event()
+
+        def close():
+            gone.set()
+            with self._calls:
+                self._calls.notify_all()
+
+        when_closed(close)
+        with self._calls:
+            seen = self._made
+        while not gone.is_set():
+            with self._calls:
+                self._calls.wait_for(lambda: self._made != seen or gone.is_set() or self._leaving)
+                if self._leaving:
+                    return
+                made, seen = self._made - seen, self._made
+            if made and not gone.is_set():
+                yield made
+                gone.wait(ACTIVITY_GAP)
 
     @capability("http", kind="page")
     def ping(self, sdk, text: str = "") -> dict:

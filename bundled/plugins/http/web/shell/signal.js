@@ -15,6 +15,7 @@
 //
 // The plugins between are beads. The one the pointer is at, or a finger touched, swells into a cell with its name.
 
+import { mix, near, oval as ovalOf, shapes as shaped } from "/kit/v1/shapes.js";
 import { N, DIR, clamp, smooth, chance, nameLines } from "./foam.js";
 import { TITLE, NAME, STEP, still, fonts, el, writing, put, outline, at, spring } from "./skin.js";
 
@@ -30,17 +31,7 @@ const NEAR = 20;                       // px from a bead a finger may touch
 const WANTS = { net: "Internet", fs: "Files", proc: "Programs", plugins: "Plugins", config: "Settings", scripts: "Scripts", approvals: "Permissions", app: "Second Brain", "": "Code" };
 const wants = (capability) => WANTS[capability] ?? capability.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
 
-const mix = (a, b, t) => a + (b - a) * t;
-const near = (a, b, k) => {            // the smaller of two distances, the corner between them filled to about k
-  if (k < 0.01) return Math.min(a, b);
-  const h = Math.max(k - Math.abs(a - b), 0) / k;
-  return Math.min(a, b) - (h * h * k) / 4;
-};
-const oval = (dx, dy, a, b, p = 2.7) => {                    // a cell's shape: between an ellipse and a box, as on the map
-  const u = Math.abs(dx) / a, v = Math.abs(dy) / b, f = (u ** p + v ** p) ** (1 / p);
-  if (f < 0.05) return -Math.min(a, b);
-  return ((f - 1) * f ** (p - 1)) / Math.hypot(u ** (p - 1) / a, v ** (p - 1) / b);
-};
+const oval = (dx, dy, a, b) => ovalOf(dx, dy, a, b, 2.7);       // a cell's shape: between an ellipse and a box, as on the map
 
 // The edge of one cell by itself, for outline(): the same shape, a little uneven.
 const oneOf = ({ a, b, one }) => DIR.map(([dx, dy], i) => (1 + 0.04 * Math.sin((i / N) * 12.6 + one)) / ((Math.abs(dx) / a) ** 2.7 + (Math.abs(dy) / b) ** 2.7) ** (1 / 2.7));
@@ -59,7 +50,7 @@ export function signal(box, request) {
 
 function draw(box, request, scale = 1) {
   const { chain, caller, capability } = request;
-  const W = box.clientWidth / scale, H = box.clientHeight / scale, small = box.clientWidth < 420, cols = Math.ceil(W / G) + 3, rows = Math.ceil(H / G) + 3;
+  const W = box.clientWidth / scale, H = box.clientHeight / scale, small = box.clientWidth < 420, { cols, rows, field, into, skin } = shaped(W, H, G);
   const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, "aria-hidden": "true" });
   box.replaceChildren(svg);
   const path = (look) => el("path", { class: look }, svg);
@@ -162,16 +153,6 @@ function draw(box, request, scale = 1) {
 
   const now = { t: 0, s: 0, strength: 1, press: at(), join: at(), neck: at(), back: at(), dark: at(), wide: at(), ended: "", since: 0 };
 
-  const field = () => new Float32Array(cols * rows).fill(99);
-  // d(x, y) taken into a field, only where it can matter.
-  function into(f, x0, y0, x1, y1, k, d) {
-    for (let j = clamp(Math.floor(y0 / G), 0, rows - 1); j <= clamp(Math.ceil(y1 / G) + 1, 0, rows - 1); j++) {
-      for (let i = clamp(Math.floor(x0 / G), 0, cols - 1); i <= clamp(Math.ceil(x1 / G) + 1, 0, cols - 1); i++) {
-        const at = j * cols + i;
-        f[at] = near(f[at], d((i - 1) * G, (j - 1) * G), k);
-      }
-    }
-  }
   const body = (f, n, k, grow = 0) => {                      // a cell: an oval, a little uneven, each in its own way
     const a = n.a + grow, b = n.b + grow, m = 26;
     into(f, n.x - a - m, n.y - b - m, n.x + a + m, n.y + b + m, k, (x, y) => {
@@ -191,42 +172,6 @@ function draw(box, request, scale = 1) {
         return Math.hypot(x - p.x - vx * t, y - p.y - vy * t) - mix(ra, rb, t);
       });
     }
-  }
-
-  // The line where a field is 0 (marching squares), as one smooth path.
-  function skin(f, level = 0) {
-    const next = new Map(), points = new Map();
-    const cut = (i, j, down) => {                            // where it crosses the side from (i, j) to the right, or down
-      const key = (j * cols + i) * 2 + down;
-      if (!points.has(key)) {
-        const a = f[j * cols + i] - level, b = f[(j + down) * cols + i + 1 - down] - level, t = clamp(a / (a - b), 0.02, 0.98);
-        points.set(key, [(i - 1 + (down ? 0 : t)) * G, (j - 1 + (down ? t : 0)) * G]);
-      }
-      return key;
-    };
-    for (let j = 0; j < rows - 1; j++) {
-      for (let i = 0; i < cols - 1; i++) {
-        const o = j * cols + i, a = f[o] < level, b = f[o + 1] < level, c = f[o + cols + 1] < level, d = f[o + cols] < level;
-        if (a === b && b === c && c === d) continue;
-        const top = () => cut(i, j, 0), right = () => cut(i + 1, j, 1), low = () => cut(i, j + 1, 0), left = () => cut(i, j, 1);
-        const go = (from, to) => next.set(from(), to());     // the inside is always on the same hand
-        if (a && c && !b && !d) { go(left, low); go(right, top); }
-        else if (b && d && !a && !c) { go(top, left); go(low, right); }
-        else {
-          const sides = [[a, b, top], [b, c, right], [c, d, low], [d, a, left]];
-          go(sides.find(([p, q]) => !p && q)[2], sides.find(([p, q]) => p && !q)[2]);
-        }
-      }
-    }
-    let out = "";
-    while (next.size) {
-      const loop = [], first = next.keys().next().value;
-      for (let at = first; next.has(at);) { const to = next.get(at); loop.push(points.get(at)); next.delete(at); at = to; }
-      if (loop.length < 5) continue;
-      const mid = (p, q) => `${((p[0] + q[0]) / 2).toFixed(1)} ${((p[1] + q[1]) / 2).toFixed(1)}`;
-      out += `M${mid(loop.at(-1), loop[0])}${loop.map((p, i) => `Q${p[0].toFixed(1)} ${p[1].toFixed(1)} ${mid(p, loop[(i + 1) % loop.length])}`).join("")}Z`;
-    }
-    return out;
   }
 
   // --- one picture

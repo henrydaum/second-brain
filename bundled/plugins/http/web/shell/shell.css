@@ -296,6 +296,22 @@ main {
 
 /* The token form */
 .token { display: flex; flex-direction: column; gap: 0.75rem; max-width: 24rem; }
+.token .draw { height: 10.5rem; margin-bottom: 0.5rem; }
+
+/* The shell's drawings (drawings.js), and the line at the foot of Home (activity.js): on the teal of the map. */
+.draw { flex: none; overflow: hidden; pointer-events: none; background: var(--sb-live); }
+.draw-beside { fill: light-dark(color-mix(in srgb, var(--sb-live) 88%, #fff), color-mix(in srgb, var(--sb-live) 82%, #000)); }
+.draw-cell { fill: light-dark(#c4dadc, #123b41); }
+.draw-you { fill: var(--sb-you); }
+.draw-lit { fill: light-dark(#5bb9c1, #4aa7b1); }
+.draw-dot { fill: light-dark(#115e67, #7fb4ba); }
+.draw-page { fill: var(--sb-bg); transition: fill 160ms linear; }
+.draw-word { fill: var(--sb-fg); text-anchor: middle; font: 20px var(--sb-font-mono); }
+.draw-word.page { font-family: "Second Brain Display", monospace; font-feature-settings: "calt" 0; transition: fill 160ms linear; }
+.draw .cut .draw-page { fill: color-mix(in srgb, var(--sb-live) 70%, var(--sb-bg)); }
+.draw .cut .draw-word.page { fill: var(--sb-live-fg); }
+.home-activity { height: 5rem; background: var(--sb-live); color: #d3e6e8; }
+.home-activity canvas { display: block; width: 100%; height: 100%; }
 
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
@@ -370,6 +386,8 @@ body.arriving { cursor: progress; }
 .frame-cover.page { position: fixed; top: var(--bar); left: 0; right: 0; bottom: 0; }
 .frame-cover.panel { position: absolute; inset: 0; z-index: 2; }
 .frame-cover h2 { margin: 0; font-size: 1.625rem; }
+.fiber { height: 9.5rem; margin-bottom: 1.25rem; }
+@media (max-height: 32rem) { .fiber { display: none; } }     /* a phone on its side: the words need the room */
 .frame-cover p { color: var(--sb-muted); }
 .frame-cover-actions { display: flex; gap: 0.5rem; }
 .off-scene { width: min(20rem, 100%); height: 9rem; margin-bottom: 1.25rem; pointer-events: none; }   /* the cell of a plugin that is not running (scenes.js), or an empty place */

@@ -359,7 +359,11 @@ button.line:hover, button.line:focus-visible { color: var(--sb-fg); }
 .line .state { margin-left: 0.5rem; }
 .line .state::before { content: "["; }
 .line .state::after { content: "]"; }
-.compacted { text-align: center; letter-spacing: 0.02em; }
+/* where the older part was summarized: a strip of threads that join (threads.js), and the words under it */
+.summarized { margin: 0.75rem 0; }
+.summarized > div { height: 4.5rem; overflow: hidden; background: var(--sb-live); }
+.summarized > .line { margin: 0; text-align: center; letter-spacing: 0.02em; }
+.threads-body { fill: light-dark(#c4dadc, #123b41); }
 
 .scheduled { border: 1px solid var(--sb-line); }
 .scheduled-head {

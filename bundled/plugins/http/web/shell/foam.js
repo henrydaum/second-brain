@@ -5,6 +5,9 @@
 // and again each moves to its cell's middle and gains or loses weight, until every cell has about its size. The steps
 // of that are kept (a layout's `way`): along them no cell runs into another, so the map moves along them too.
 
+import { clamp, smooth, chance } from "/kit/v1/shapes.js";
+
+export { clamp, smooth, chance };
 export const WALL = 5;                 // half a wall's thickness, px
 export const FLOOR = 21;               // what a cell keeps under its pages, for the plugin's own dot, px
 const RIM = 9;                         // what it keeps around them
@@ -15,17 +18,8 @@ const SOFT = 40;                       // the rounds over which a cell that open
 export const N = 48;
 export const DIR = [...Array(N)].map((_, k) => [Math.cos((k / N) * 2 * Math.PI), Math.sin((k / N) * 2 * Math.PI)]);
 
-export const clamp = (v, least, most) => Math.max(least, Math.min(most, v));
-export const smooth = (t) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
 export const narrow = (w) => w < 480;                        // a phone: fewer in a row, and smaller
 const sum = (list) => list.reduce((a, b) => a + b, 0);
-
-// A number from 0 to 1 that is always the same for the same words: the map looks thrown together, but never changes.
-export function chance(words) {
-  let h = 2166136261;
-  for (const c of words) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
-  return ((h >>> 0) % 9973) / 9973;
-}
 
 // --- walls and shapes ----------------------------------------------------------------------------------------------
 

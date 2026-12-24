@@ -76,10 +76,12 @@ Call show() again when the data changes: cells grow, shrink, come and go, and pu
 do. It suits up to about 40 things. It draws nothing at rest, shows the result at once to a person
 who asked for less motion, and starts again when the box changes size.
 
-For something else (a chain, a branch growing, two cells joining), the web app's own drawings are in
-bundled/plugins/http/web/shell/ in Second Brain's folder: signal.js joins shapes, scenes.js divides
-and dissolves a cell, wires.js grows branches, skin.js has the springs. A page cannot import them, so
-read them and copy the part you need.
+For something else (a branch, two cells joining, a cell that takes something in), import
+/kit/v1/shapes.js: shapes put into one field are one where they touch. Its first lines are an example.
+The web app's own drawings show what it can do, in bundled/plugins/http/web/shell/ in Second Brain's
+folder: drawings.js (a molecule taken into a cell, a fiber that breaks and heals), signal.js (a chain
+of cells), and threads.js in the chat plugin's page (many threads joining into a few). scenes.js there
+divides and dissolves a cell. A page cannot import those, so read them and copy the part you need.
 
 What makes it look grown rather than generated:
 - **Unequal.** Sizes differ, by the data if possible. Equal cells make a honeycomb, and a ring of them
@@ -134,4 +136,8 @@ what you did not, such as a real phone.
 - Carrying a good idea everywhere. The cells work on Home because the settings page has none.
 - Celebrating. Something new or finished may be shown once, small. It is a tool, not a game.
 - Drawing only the usual case. The long name and the empty list are what people see on day one.
+- Loose ends that hang down. Branches cut back looked like dripping slime, and a molecule with two
+  legs like wet paint. Threads that join, and balls that fuse, were right.
+- Making it say too much. The activity line on Home had numbers, names and a line for each kind of
+  call. What was wanted was "yes, something is happening": one line and nothing else.
 - Judging from the code. Shapes that are right in numbers are often wrong to the eye.

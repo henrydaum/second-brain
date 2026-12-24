@@ -22,6 +22,7 @@
 
 import { call, openPage, pageCall, pageError, pageStamp, pageUrl, web, CallError } from "./api.js";
 import { crumbs } from "./bar.js";
+import { fiber } from "./drawings.js";
 import { h } from "./dom.js";
 import * as events from "./events.js";
 import * as keep from "./keep.js";
@@ -368,6 +369,12 @@ function swap(b) {
 // at once: it was kept, and is shown now even if another was coming.
 function arrived(b, now = false) {
   if (b !== arriving && !now) return;
+  const rest = b.old && b.old.shownUntil ? b.old.shownUntil - performance.now() : 0;
+  if (rest > 0 && b === current && !now) {     // the cover it comes in place of is still being mended
+    clearTimeout(swapTimer);
+    swapTimer = setTimeout(() => arrived(b), rest);
+    return;
+  }
   if (b === arriving || now) {
     clearTimeout(swapTimer);
     arriving = null;
@@ -658,19 +665,28 @@ function cover(b, title, text, why) {
   if (!b.frame) return;
   if (b.cover) b.cover.remove();
   b.covered = why;
-  const actions = [h("button", { type: "button", onclick: () => reload(b) }, "Reload")];
+  const field = h("div", { class: "draw fiber" }), drawn = fiber(field, b.plugin, b.title, why === "start");
+  const again = () => {                  // its fiber grows together while the page loads, and is seen to
+    b.shownUntil = performance.now() + drawn.heal();
+    reload(b);
+  };
+  const actions = [h("button", { type: "button", onclick: again }, "Reload")];
   actions.push(b.where === "page"
     ? h("button", { type: "button", class: "sb-secondary", onclick: () => go("/") }, "Home")
     : h("button", { type: "button", class: "sb-secondary", onclick: closePanel }, "Close"));
-  b.cover = h("div", { class: `frame-cover ${b.where}`, role: "alert" },
+  b.cover = h("div", { class: `frame-cover ${b.where}`, role: "alert" }, field,
     h("h2", { class: "sb-title" }, title), h("p", {}, text), h("div", { class: "frame-cover-actions" }, actions));
+  b.endCover = drawn.end;
   b.frame.after(b.cover);
   paint();
   arrived(b);                            // a page that did not start, or stopped: said at once
 }
 
 function uncover(b) {
-  if (b.cover) b.cover.remove();
+  if (b.cover) {
+    b.endCover();
+    b.cover.remove();
+  }
   b.cover = null;
   b.covered = "";
 }

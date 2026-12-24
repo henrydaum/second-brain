@@ -1,26 +1,20 @@
 // What the cells are drawn and moved with: the map on Home (cells.js) and the small scenes in the shell's cards
 // (scenes.js) are made of the same thing. foam.js says where cells are; this is their skin, their words and their springs.
 
+import { STEP, at, el, spring, still } from "/kit/v1/shapes.js";
 import { N, DIR, clamp, smooth, chance, reach, roomFor } from "./foam.js";
+
+export { STEP, at, el, spring, still };
 
 export const TITLE = '"Second Brain Display"', NAME = '"JetBrains Mono"';      // the pages' and the plugins' (shell.css: .cell text)
 // How hard a cell is pulled to its place, how soon it stops swinging (1: at once), and the same of its edge.
 export const PULL = 12.5, DAMP = 0.64;
 const SKIN = 27, LOOSE = 0.3;
-export const STEP = 0.0084;            // the longest step of a spring, seconds
 
-export const still = matchMedia("(prefers-reduced-motion: reduce)");
 export const pen = document.createElement("canvas").getContext("2d");      // measures the words
 export const fonts = () => Promise.all([document.fonts.load(`20px ${TITLE}`), document.fonts.load(`20px ${NAME}`)]);   // measured only once they are there
 
 // --- drawing -------------------------------------------------------------------------------------------------------
-
-export function el(tag, attrs, parent) {
-  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
-  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
-  if (parent) parent.append(node);
-  return node;
-}
 
 // Lines of text, drawn at 20 px around their middle, then placed and scaled (put): {text, points: what must fit}.
 export function writing(lines, face, look) {
@@ -63,12 +57,6 @@ export function fitted(title, r) {
 }
 
 // --- moving --------------------------------------------------------------------------------------------------------
-
-export const at = (x = 0) => ({ x, v: 0 });                         // a number on a spring
-export function spring(s, to, pull, damp, dt) {
-  s.v += ((to - s.x) * pull * pull - 2 * damp * pull * s.v) * dt;
-  s.x += s.v * dt;
-}
 
 // The edge of a cell or a page, {R: its true shape, r: as drawn, e: the difference, v}: a wobble on top of the true
 // shape, every point on a spring and tied to the two beside it, as a skin is. A new kind of shape (a page becoming

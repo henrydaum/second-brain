@@ -13,6 +13,7 @@
 import { html, useState, useEffect, useRef, useLayoutEffect, useCallback, useMemo, Icon, icons, sendFile } from "/kit/v1/ui.js";
 import { Markdown } from "/kit/v1/markdown.js";
 import { FileView, useFile, useFileUrl } from "/kit/v1/file.js";
+import { threads } from "./threads.js";
 
 icons.mic = ["M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z", "M19 10v2a7 7 0 0 1-14 0v-2", "M12 19v3"];
 icons.shield = ["M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z", "m9 12 2 2 4-4"];
@@ -141,6 +142,8 @@ function pieces(text) {
 
 // --- reading a conversation -------------------------------------------------------------------------------
 
+let summarizedNow = 0;                   // until when a summary line that comes is one made while the person is here
+
 // A chat's transcript, read again whenever something lands in it, and what the model does now.
 // {data, items, more, live, writing, recent, error, sent, say, compacting, loadEarlier, reload, count}: live is
 // the words it is writing (shown until a read has them), writing whether words are coming now, recent the tool it
@@ -194,6 +197,7 @@ export function useConversation(id, { onGone } = {}) {
   useEffect(() => {
     setData(null); setOlder({ items: [], before: "" }); setLive(""); setError(null); setSent(false);
     setWriting(false); setRecent(null); setCompacting(false); setPending([]); keys.current.clear();
+    summarizedNow = 0;
     words.current = ""; held.current = ""; countRef.current = PAGE; setCount(PAGE);
     load();
     let alive = true, stop = null;
@@ -220,6 +224,7 @@ export function useConversation(id, { onGone } = {}) {
         setRecent({ label: item.label, at: Date.now() });
       } else if (item.type === "compacting") {
         setCompacting(Boolean(item.on));
+        summarizedNow = item.on ? Infinity : Date.now() + 4000;
       } else if (item.type === "done") {                         // a turn ended: whatever was sent is answered,
         words.current = "";                                      // even if no read saw it running
         setWriting(false);
@@ -575,7 +580,7 @@ export function Messages({ conv, tasks = [], onTask, scroller }) {
         }
         case "report": return html`<${Report} key=${item.id} item=${item} onTask=${onTask} link=${link} />`;
         case "task_end": return html`<div key=${item.id} class="line"><span class="glyph">x</span> the agent stopped task ${item.which}${item.reason ? `: ${item.reason}` : ""}</div>`;
-        case "compacted": return html`<div key=${item.id} class="line compacted" title="What came before was summarized for the model. You still see all of it.">~~~ summarized for the model ~~~</div>`;
+        case "compacted": return html`<${Summarized} key=${item.id} />`;
         default: return null;
       }
     })}
@@ -879,6 +884,16 @@ function Attachment({ path }) {
   const name = path.replace(/^.*[\\/]/, "");
   if (url) return html`<button type="button" class="thumb" onClick=${() => viewFile(path)} title=${path}><img src=${url} alt=${name} /></button>`;
   return html`<button type="button" class="chip" onClick=${() => viewFile(path)} title=${path}>${name}</button>`;
+}
+
+// Where the chat's older part was summarized for the model: drawn (threads.js), as it happens for the person who is here.
+function Summarized() {
+  const box = useRef(null);
+  useEffect(() => threads(box.current, Date.now() < summarizedNow), []);
+  return html`<div class="summarized" title="What came before was summarized for the model. You still see all of it.">
+    <div ref=${box} aria-hidden="true"></div>
+    <p class="line">summarized for the model</p>
+  </div>`;
 }
 
 function Report({ item, onTask, link }) {
