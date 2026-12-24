@@ -86,7 +86,8 @@ at its address.
   back with useAddress().
 - Its own colours, fonts and rules go in its own CSS. They win over the kit's without !important.
 - For a drawing (the data as a picture, a diagram, an animation), read the draw-with-cells skill. A page
-  with nothing in it yet has one already: `<${Empty} drawing title="No plants yet">`.
+  with nothing in it yet has one already: `<${Empty} drawing title="No plants yet">`. That skill also says
+  how to give the page a mark of its own, beside its title.
 
 ## 4. What the box forbids
 

@@ -498,7 +498,7 @@ body.arriving { cursor: progress; }
 }
 
 /* The brain at the foot of Home: only a sign-off, so it is still, and fades with the controls. */
-.home-brain { width: 11rem; aspect-ratio: 269 / 228.5; margin: 4rem auto 1rem; background: var(--sb-live); -webkit-mask: url("brain.svg") center / contain no-repeat; mask: url("brain.svg") center / contain no-repeat; }
+.home-brain { width: 11rem; aspect-ratio: 269 / 228.5; margin: 4rem auto 1rem; background: var(--sb-line-art); -webkit-mask: url("brain.svg") center / contain no-repeat; mask: url("brain.svg") center / contain no-repeat; }
 
 /* The command bar (commands.js): on Home, and over any page (Ctrl+K), in the dialogs' look. What is typed is in the
    mono font, so the ghost text behind it (the rest of the best match, or a command's usage) lines up letter for

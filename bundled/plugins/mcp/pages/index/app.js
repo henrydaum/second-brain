@@ -13,6 +13,7 @@
 
 import { html, mount, useState, useEffect, useRef, Page, Section, List, Row, Pill, Callout, Empty, Spinner, Button,
   IconButton, Field, Select, Menu, Cluster, useCall, useAction, useAddress, useCrumbs } from "/kit/v1/ui.js";
+import { mark, unfinished } from "./mark.js";
 
 const STATES = { ready: "", sign_in: "caution", down: "bad", starting: "", unknown: "" };
 
@@ -57,12 +58,12 @@ function App() {
     return s ? html`<${Server} s=${s} go=${go} reload=${servers.reload} />`
       : html`<${Page} title=${chosen}><${Callout} tone="caution">There is no server named ${chosen}.<//><//>`;
   }
-  return html`<${Page} title="MCP servers"
+  return html`<${Page} title="MCP servers" mark=${list.length ? mark : null}
       subtitle="Servers that give the agent more tools: on the web, or a program on this computer."
       actions=${html`<${Button} size="sm" icon="plus" onClick=${() => go("?find=")}>Add a server<//>`}>
     <${Section} title="Servers" actions=${list.length ? html`<${IconButton} icon="refresh" label="Reconnect them all"
         disabled=${refreshing.busy} onClick=${() => refresh().then(() => { tried.current.clear(); servers.reload(); })} />` : null}>
-      ${!list.length ? html`<${Empty} drawing title="No servers yet"
+      ${!list.length ? html`<${Empty} mark=${unfinished} title="No servers yet"
           action=${html`<${Button} size="sm" onClick=${() => go("?find=")}>Find one to add<//>`}>Gmail, Drive, GitHub, Notion and many more.<//>`
         : html`<${List}>${list.map((s) => html`<${Row} key=${s.name}
             title=${html`${s.name}<${Pill} tone=${STATES[s.state]}>${stateWord(s)}<//>`} detail=${s.address || s.command}

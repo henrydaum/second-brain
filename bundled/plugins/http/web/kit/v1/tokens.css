@@ -74,6 +74,8 @@
     --sb-live-fg: #ffffff;
     --sb-you: #c3d99b;
     --sb-you-fg: #000000;
+    /* A line drawn on the page itself (a page's mark, the brain on Home): of the two, the one that looks best on it. */
+    --sb-line-art: light-dark(var(--sb-live), var(--sb-you));
     --sb-tint: light-dark(oklch(0.59 0 0), oklch(0.76 0 0));
     --sb-focus-halo: light-dark(color-mix(in srgb, var(--sb-tint) 12%, transparent), color-mix(in srgb, var(--sb-tint) 5%, transparent));
     --sb-divider: color-mix(in srgb, var(--sb-fg) 10%, transparent);   /* a hairline is a fraction of the text */

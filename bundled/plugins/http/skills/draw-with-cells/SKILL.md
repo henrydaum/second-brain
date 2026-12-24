@@ -94,6 +94,28 @@ What makes it look grown rather than generated:
 - **Barely uneven.** An edge that strays 3 or 4 percent is alive. More is a potato.
 - **Always the same.** Use chance(id), never Math.random, so it is the same at every visit.
 
+### A page's mark
+
+A page may have a mark beside its title: one line that says what the page is for. Backups has a loop that
+comes back to where it was, Skills a knot, MCP servers two loops linked. Keep it in mark.js beside app.js
+as path data, and hand it to the kit, which gives it its size, width and color:
+
+    export const mark = ["M6 37C6 10 61 18 61 37C61 56 6 64 6 37Z", "M39 63C39 44 94 36 94 63C94 90 39 82 39 63Z"];
+    <${Page} title="Plants" mark=${mark}>
+    <${Empty} mark=${unfinished} title="No plants yet">
+
+- One line if it can be, two or three at most, in a box of 100 x 100 and 5 in from its edges. Large smooth
+  curves (C, with the two handles at a joint in one straight line), crossing themselves where they like.
+  No fills, no straight outlines, no small parts: leave 7 clear between lines, or they clog.
+- Draw what the page does, not the thing every app has for it. If it could be in an icon set (a folder, a
+  gear), leave it out: a page without a mark is fine.
+- On an empty page the same line is not finished yet: a loop still open, a knot not tied. The page then has
+  that one, large, and none beside its title.
+- It never moves. It is on the page itself, not in lists, buttons or the map.
+
+A line drawn on the page takes its color from the look, `var(--sb-line-art)`: teal in the light, green in
+the dark. Green still means the person's wherever it fills a cell.
+
 ## 5. Move it only to say something
 
 - Something moves because something happened, once, and then it is still. No pulsing, drifting,

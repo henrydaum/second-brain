@@ -5,6 +5,7 @@
 
 import { html, mount, useState, Page, Section, List, Row, Button, Cluster, Callout, Empty, Spinner, Pill,
   useCall, useAction, useAddress, useCrumbs } from "/kit/v1/ui.js";
+import { mark, unfinished } from "./mark.js";
 
 const when = (at) => new Date(at * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const time = (at) => new Date(at * 1000).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
@@ -42,10 +43,10 @@ function App() {
   const auto = list.data.automatic;
   const subtitle = `Copies of the files in ${list.data.folder}, ${auto ? "taken after every turn that changed them"
     : "taken when you press Back up now (automatic backups are off in Settings)"}. Open one to put files back.`;
-  return html`<${Page} title=${title} subtitle=${subtitle}>
+  return html`<${Page} title=${title} subtitle=${subtitle} mark=${days.length ? mark : null}>
     <${Now} reload=${list.reload} />
     ${chosen ? html`<${Callout} tone="caution">That backup is gone: only a week of them is kept whole, then one a day.<//>` : null}
-    ${!days.length ? html`<${Empty} drawing title="No backups yet">${auto ? "One is taken after the next turn that changes a file." : "Back up now takes the first."}<//>` : null}
+    ${!days.length ? html`<${Empty} mark=${unfinished} title="No backups yet">${auto ? "One is taken after the next turn that changes a file." : "Back up now takes the first."}<//>` : null}
     ${days.map((d) => html`<${Section} key=${d.day} title=${d.day}>
       <${List}>${d.backups.map((b) => html`<${Row} key=${b.id} title=${b.name || b.label}
         detail=${`${b.name ? `${b.label} - ` : ""}${summary(b)}`} meta=${time(b.at)}

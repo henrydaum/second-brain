@@ -33,19 +33,27 @@ const PART = 2 * 1024 * 1024;            // bytes of a file sendFile sends in on
 
 // --- layout --------------------------------------------------------------------------------------------
 
-// The recommended page: a reading column with a header. wide: the whole width.
-export function Page({ title, subtitle, actions, wide, class: c, children, ...rest }) {
+// The recommended page: a reading column with a header. wide: the whole width. mark: the page's own mark, beside its
+// title (see Mark).
+export function Page({ title, subtitle, actions, mark, wide, class: c, children, ...rest }) {
   return html`<main class=${cls("sb-page", wide && "sb-wide", c)} ...${rest}>
-    ${title ? html`<${Header} title=${title} subtitle=${subtitle} actions=${actions} />` : null}
+    ${title ? html`<${Header} title=${title} subtitle=${subtitle} actions=${actions} mark=${mark} />` : null}
     ${children}
   </main>`;
 }
 
-export function Header({ title, subtitle, actions, class: c, ...rest }) {
+export function Header({ title, subtitle, actions, mark, class: c, ...rest }) {
   return html`<header class=${cls("sb-header", c)} ...${rest}>
     <div class="sb-header-text"><h1>${title}</h1>${subtitle ? html`<p class="sb-subtitle">${subtitle}</p>` : null}</div>
+    ${mark ? html`<${Mark} lines=${mark} />` : null}
     ${actions ? html`<div class="sb-actions">${actions}</div>` : null}
   </header>`;
+}
+
+// A page's mark: a sign of what the page is for, in even lines (green in the dark, teal in the light). lines: path data
+// (a list of "M..."), drawn 100 x 100 with a line 7 wide. The skill draw-with-cells says how to draw one.
+export function Mark({ lines, class: c, ...rest }) {
+  return html`<svg class=${cls("sb-mark", c)} viewBox="0 0 100 100" aria-hidden="true" ...${rest}>${lines.map((d) => html`<path d=${d} />`)}</svg>`;
 }
 
 // A titled part of a page; its title is a small label (an eyebrow), so the content leads.
@@ -216,10 +224,11 @@ export function Callout({ tone, title, class: c, children, ...rest }) {
 }
 
 // Nothing here yet: what would be, and maybe what to do about it. drawing: with the kit's drawing of an empty place, for a
-// page that has nothing to show yet (not for a search that found nothing).
-export function Empty({ title, action, drawing, class: c, children, ...rest }) {
+// page that has nothing to show yet (not for a search that found nothing). mark: the page's own mark there instead, not
+// finished yet.
+export function Empty({ title, action, drawing, mark, class: c, children, ...rest }) {
   return html`<div class=${cls("sb-empty", c)} ...${rest}>
-    ${drawing ? html`<div class="sb-nothing" aria-hidden="true"></div>` : null}${title ? html`<p class="sb-empty-title">${title}</p>` : null}${children}${action ? html`<div>${action}</div>` : null}
+    ${mark ? html`<${Mark} lines=${mark} />` : drawing ? html`<div class="sb-nothing" aria-hidden="true"></div>` : null}${title ? html`<p class="sb-empty-title">${title}</p>` : null}${children}${action ? html`<div>${action}</div>` : null}
   </div>`;
 }
 

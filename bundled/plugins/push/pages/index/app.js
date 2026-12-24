@@ -2,6 +2,7 @@
 // answer, which says what is wrong when an update breaks something), with Test and Remove. A device is turned on from
 // itself: in the Notifications row on Home. docs/HTTP.md, "Push", says what to check after an iOS update.
 import { html, mount, Page, Section, List, Row, Button, Callout, Empty, Spinner, useCall, useAction } from "/kit/v1/ui.js";
+import { mark, unfinished } from "./mark.js";
 
 const when = (seconds) => new Date(seconds * 1000).toLocaleString();
 
@@ -15,13 +16,13 @@ function App() {
   if (!devices.data) return html`<${Page} title=${title}><${Spinner} /><//>`;
   if (!devices.data.length) {
     return html`<${Page} title=${title} subtitle=${subtitle}>
-      <${Empty} drawing title="No device gets notifications">On your phone, open Second Brain from the Home Screen, then
+      <${Empty} mark=${unfinished} title="No device gets notifications">On your phone, open Second Brain from the Home Screen, then
         Turn on in Home's Notifications row. On a computer, the same in the browser.<//><//>`;
   }
   const last = (d) => !d.last ? "Nothing sent yet"
     : `${d.last.ok ? "Sent" : "Not sent"} ${when(d.last.at)}${d.last.ok ? "" : `: ${d.last.text}`}`;
   const busy = testing.busy || forgetting.busy;
-  return html`<${Page} title=${title} subtitle=${subtitle}>
+  return html`<${Page} title=${title} subtitle=${subtitle} mark=${mark}>
     <${Section} title="Devices">
       <${List}>${devices.data.map((d) => html`<${Row} key=${d.endpoint} title=${d.device}
         detail=${`${d.service} - since ${when(d.added)} - ${last(d)}`}

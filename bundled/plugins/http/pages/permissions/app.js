@@ -3,6 +3,7 @@
 // Above them, what to allow ahead of time: what plugins and scripts declare in pre_approve and is not allowed yet
 // (pre_approve; the kernel asks first, and only the person may answer).
 import { html, mount, Page, Section, List, Row, Button, Callout, Empty, Spinner, useCall, useAction } from "/kit/v1/ui.js";
+import { mark, unfinished } from "./mark.js";
 
 const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -36,11 +37,11 @@ function App() {
   const rows = (list) => html`<${List}>${list.map((p) => html`<${Row} key=${p.key + " " + p.entry}
       title=${p.entry === "*" ? capital(p.label) : p.entry} detail=${p.entry === "*" ? "Anything" : capital(p.label)}
       actions=${html`<${Button} variant="secondary" size="sm" disabled=${busy} onClick=${() => back(p)}>Take back<//>`} />`)}<//>`;
-  return html`<${Page} title=${title} subtitle=${subtitle}>
+  return html`<${Page} title=${title} subtitle=${subtitle} mark=${held.data.length ? mark : null}>
     <${Asked} asked=${ahead.data.asked} allow=${allow} busy=${busy} />
     ${part(true).length ? html`<${Section} title="Always allowed">${rows(part(true))}<//>` : null}
     ${part(false).length ? html`<${Section} title="Always denied">${rows(part(false))}<//>` : null}
-    ${held.data.length ? null : html`<${Empty} drawing title="Nothing is always allowed or denied">When a question offers “Always”, your answer shows here.<//>`}
+    ${held.data.length ? null : html`<${Empty} mark=${unfinished} title="Nothing is always allowed or denied">When a question offers “Always”, your answer shows here.<//>`}
   <//>`;
 }
 

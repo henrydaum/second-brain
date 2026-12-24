@@ -3,7 +3,7 @@
 
 import {
   html, mount, useState, useEffect, Page, Section, Stack, Cluster, Card, List, Row, Button, IconButton, Field, Select,
-  Switch, Tabs, Menu, Collapsible, Pill, Callout, Empty, Spinner, Icon, useCall, useKept, useAddress,
+  Switch, Tabs, Menu, Collapsible, Pill, Callout, Empty, Mark, Spinner, Icon, useCall, useKept, useAddress,
 } from "/kit/v1/ui.js";
 import { Code } from "/kit/v1/code.js";
 import { Markdown } from "/kit/v1/markdown.js";
@@ -81,6 +81,8 @@ function Colours() {
   <//>`;
 }
 
+const KNOT = ["M69.9 82.0C70.8 77.1 71.6 72.2 71.4 67.2C71.2 61.9 69.9 56.4 67.8 51.2C65.7 45.9 62.9 41.0 59.4 36.5C56.0 32.2 52.0 28.3 47.5 25.3C43.2 22.4 38.6 20.2 33.9 19.0C29.6 17.9 25.1 17.6 21.0 18.4C17.3 19.1 13.8 20.7 11.1 23.1C8.5 25.4 6.7 28.5 6.0 31.8C5.2 35.3 5.6 39.1 6.8 42.7C8.2 46.7 10.6 50.4 13.7 53.6C17.1 57.1 21.3 60.0 25.9 62.3C30.7 64.7 36.1 66.3 41.5 67.1C47.1 67.9 52.9 67.9 58.5 67.1C63.9 66.3 69.3 64.7 74.1 62.3C78.7 60.0 82.9 57.1 86.3 53.6C89.4 50.4 91.8 46.7 93.2 42.7C94.4 39.1 94.8 35.3 94.0 31.8C93.3 28.5 91.5 25.4 88.9 23.1C86.2 20.7 82.7 19.1 79.0 18.4C74.9 17.6 70.4 17.9 66.1 19.0C61.4 20.2 56.8 22.4 52.5 25.3C48.0 28.3 44.0 32.2 40.6 36.5C37.1 41.0 34.3 45.9 32.2 51.2C30.1 56.4 28.8 61.9 28.6 67.2C28.4 72.2 29.2 77.1 30.1 82.0"];
+
 function Buttons() {
   const [busy, setBusy] = useState(false);
   return html`<${Section} title="Buttons">
@@ -157,6 +159,7 @@ function Status() {
       <${Callout} title="Something to know">A note in the page, not a toast.<//>
       <${Callout} tone="caution" title="Careful">This one warns.<//>
       <${Callout} tone="bad" title="That failed">The kernel's words for what went wrong go here.<//>
+      <${Cluster}><${Mark} lines=${KNOT} /><span class="sb-muted">A page's mark, beside its title: <code>mark</code> on Page. On Empty, the same not finished yet.</span><//>
       <${Empty} drawing title="Nothing here yet" action=${html`<${Button} icon="plus" variant="secondary">Add one<//>`}>An empty list says what would be in it.<//>
     <//>
   <//>`;

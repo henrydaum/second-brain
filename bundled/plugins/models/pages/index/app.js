@@ -11,6 +11,7 @@ import {
   html, mount, useState, useEffect, Page, Section, List, Row, Button, Field, Select, Menu, Pill, Callout, Empty, Spinner, Card,
   Switch, useCall, useAddress, useCrumbs,
 } from "/kit/v1/ui.js";
+import { mark, unfinished } from "./mark.js";
 
 const where = (p) => `${p.backend}:${p.provider}`;
 
@@ -25,7 +26,7 @@ function Kinds({ go }) {
   const got = useCall("overview");
   useCrumbs([]);
   const kinds = got.data ? got.data.kinds : [];
-  return html`<${Page} title="Models" subtitle="Every kind of model Second Brain uses. Each has its own profiles and keys.">
+  return html`<${Page} title="Models" subtitle="Every kind of model Second Brain uses. Each has its own profiles and keys." mark=${got.data ? mark : null}>
     ${got.error ? html`<${Callout} tone="bad">${got.error.message}<//>` : null}
     ${!got.data ? (got.error ? null : html`<${Spinner} />`)
       : kinds.length ? html`<${List}>${kinds.map((k) => html`<${Row} key=${k.kind} title=${k.title} detail=${k.about}
@@ -62,7 +63,7 @@ function Kind({ kind, back }) {
   }
   const { profiles, providers } = got.data;
   const about = got.data.kind;
-  return html`<${Page} title=${about.title} subtitle=${about.about}
+  return html`<${Page} title=${about.title} subtitle=${about.about} mark=${profiles.length ? mark : null}
       actions=${form ? null : html`<${Button} icon="plus" onClick=${() => setForm({})}>Add a model<//>`}>
     ${problem ? html`<${Callout} tone="bad">${problem.message}<//>` : null}
     ${tried ? html`<${Callout} tone=${tried.tone}>${tried.name}: ${tried.text}<//>` : null}
@@ -78,7 +79,7 @@ function Kind({ kind, back }) {
               { label: "Edit", icon: "pencil", onClick: () => setForm(p) },
               ...(p.default && profiles.length > 1 ? [] : [{ label: "Remove", icon: "trash", danger: true, onClick: () => act("drop", { name: p.name }) }]),
             ]} />`} />`)}<//>`
-        : html`<${Empty} drawing title="Nothing set up yet">${about.empty}<//>`}
+        : html`<${Empty} mark=${unfinished} title="Nothing set up yet">${about.empty}<//>`}
     <//>
     ${providers.some((p) => p.takes_key || p.signs_in) ? html`<${Section} title=${providers.some((p) => p.signs_in) ? "Keys and sign-ins" : "Keys"}>
       <${List}>${providers.filter((p) => p.takes_key || p.signs_in).map((p) => p.signs_in

@@ -3,6 +3,7 @@
 // is llm.usage, for whoever shows it beside a chat.
 
 import { html, mount, Page, Section, Callout, Empty, Spinner, Tabs, useCall, useKept } from "/kit/v1/ui.js";
+import { mark, unfinished } from "./mark.js";
 
 const PERIODS = [{ id: 7, label: "7 days" }, { id: 30, label: "30 days" }, { id: 0, label: "All time" }];
 
@@ -26,12 +27,12 @@ function App() {
   const [days, setDays] = useKept("days", 30);
   const got = useCall("tokens", { days });
   const period = html`<${Tabs} tabs=${PERIODS} value=${days} onChange=${setDays} aria-label="Period" />`;
-  const page = (body) => html`<${Page} title="Token usage" subtitle="What the models read and wrote, as their providers counted it.">
+  const page = (body, sign) => html`<${Page} title="Token usage" subtitle="What the models read and wrote, as their providers counted it." mark=${sign}>
       <div class="tok-period">${period}</div>${body}<//>`;
   if (!got.data) return page(got.error ? html`<${Callout} tone="bad">${got.error.message}<//>` : html`<${Spinner} />`);
   const { total, models, by_day: byDay } = got.data;
   if (!total.calls) {
-    return page(html`<${Empty} drawing title="Nothing yet">${days ? `No model calls in the last ${days} days.` : "No model calls yet."}<//>`);
+    return page(html`<${Empty} mark=${unfinished} title="Nothing yet">${days ? `No model calls in the last ${days} days.` : "No model calls yet."}<//>`);
   }
   const most = Math.max(...byDay.map((d) => d.input + d.output), 1);
   return page(html`
@@ -62,7 +63,7 @@ function App() {
           <td class="tok-bar-cell" title=${`${(d.input + d.output).toLocaleString()} tokens`}>
             <div class="tok-bar" style=${`width: ${(100 * (d.input + d.output)) / most}%`}></div></td></tr>`)}</tbody>
       </table></div>
-    <//>`);
+    <//>`, mark);
 }
 
 mount(App);

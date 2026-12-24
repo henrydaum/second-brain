@@ -4,6 +4,7 @@
 
 import { html, mount, Page, Section, List, Row, Pill, Callout, Empty, Spinner, Button, useCall, useAddress, useCrumbs }
   from "/kit/v1/ui.js";
+import { mark } from "./mark.js";
 
 const firstLine = (text) => String(text || "").trim().split(/\r?\n/)[0];
 
@@ -18,7 +19,7 @@ function App() {
     return html`<${Tool} tool=${tool} name=${chosen} back=${() => go("")} />`;
   }
   const plugins = [...new Set(list.map((t) => t.plugin))];
-  return html`<${Page} title="Tools" subtitle="What the agent can do now: each tool, as its model reads it, by the plugin it comes from.">
+  return html`<${Page} title="Tools" subtitle="What the agent can do now: each tool, as its model reads it, by the plugin it comes from." mark=${mark}>
     ${tools.error ? html`<${Callout} tone="bad">${tools.error.message}<//>` : null}
     ${!tools.data ? html`<${Spinner} />`
       : !list.length ? html`<${Empty} title="No tools">No running plugin offers the agent a tool.<//>`
