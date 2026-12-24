@@ -9,7 +9,8 @@
 // Where there are no Web Locks (a plain http address that is not localhost), every tab has its own stream.
 // An event can arrive twice (a takeover, a replay): one whose id is not newer than the last seen is dropped.
 // Live events ("live": true: hello, a stream's items) have no id; they are never replayed, nor dropped. A tab that
-// joins asks the holder for the connection's "hello", which pages' streams are opened on.
+// joins asks the holder for the connection's "hello", which pages' streams are opened on. One that comes from another
+// run of Second Brain than the last is given to listeners with "restarted": true.
 
 import { snapshot, token } from "./api.js";
 
@@ -70,7 +71,10 @@ function deliver(item, id) {
     if (series === lastSeries && n <= lastN) return;
   }
   if (id) last = id;
-  if (item.type === "hello") hello = item;
+  if (item.type === "hello") {
+    item.restarted = Boolean(hello && hello.run !== item.run);
+    hello = item;
+  }
   for (const fn of listeners.get(item.type) || []) {
     try {
       fn(item, id);

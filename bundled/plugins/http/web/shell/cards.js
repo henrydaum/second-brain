@@ -21,7 +21,7 @@ const NAMED = 4;                       // names in a card, before "and 7 more"
 
 const came = [];                       // notices not yet in a card: {id, plugin, change, page, title}
 const reloads = [];                    // what waits for a reload: {title: "" for the web app, plugin}
-let card = null;                       // the one on screen: {box, end}
+let card = null;                       // the one on screen: {box, kind, about, close, end}
 let timer = 0;
 
 // A notice came. (notices.js: only once each.)
@@ -37,6 +37,16 @@ export function reload(plugin, title) {
   if (reloads.some((r) => r.plugin === plugin && r.title === title)) return;
   reloads.push({ plugin, title });
   soon();
+}
+
+// That page was made afresh, or left: its card goes, or never comes.
+export function settle(plugin, title) {
+  const same = (about) => about.name === plugin && about.page === title;
+  for (const list of [reloads, waiting]) {
+    const at = list.findIndex((r) => (r.about ? r.kind === "updated" && same(r.about) : same({ name: r.plugin, page: r.title })));
+    if (at >= 0) list.splice(at, 1);
+  }
+  if (card && card.kind === "updated" && same(card.about)) card.close();
 }
 
 function soon() {
@@ -116,7 +126,7 @@ function show({ kind, about, title, text, acts, stays }) {
   let left = STAY, tick = 0;
   const end = scene(field, kind, about);
   if (!stays) tick = setInterval(() => { if (!document.hidden && !box.matches(":hover, :focus-within") && (left -= 500) <= 0) close(); }, 500);
-  const mine = card = { box, end: () => { clearInterval(tick); end(); box.remove(); } };
+  const mine = card = { box, kind, about, close, end: () => { clearInterval(tick); end(); box.remove(); } };
   function close() {
     if (card !== mine) return;
     card.end();

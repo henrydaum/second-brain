@@ -25,45 +25,74 @@ api.takeTokenFromUrl();
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("/sw.js").catch((error) => console.warn("no service worker:", error));
   push.check();                       // a device that said yes to notifications keeps its subscription (push.js)
-  // This tab was drawn from the device's copy of the shell, and the server has a newer one (now kept for next time).
+  // This tab was drawn from the device's copy of the shell, and the server has a newer one (now kept on the device).
   navigator.serviceWorker.addEventListener("message", (event) => {
-    if (event.data && event.data.type === "sb/shell-updated") offerReload();
+    if (event.data && event.data.type === "sb/shell-updated") newShell();
   });
-  // A new service worker took over (sw.js itself changed): it starts from the server's copy of everything.
-  let had = Boolean(navigator.serviceWorker.controller);
+  // A new service worker took over (sw.js itself changed), and what the old one was asked may be lost: ask again.
   navigator.serviceWorker.addEventListener("controllerchange", () => {
-    if (had) offerReload();
-    had = true;
+    const stamp = asked;
+    asked = "";
+    if (stamp && !newer) webIs(stamp, quietly);
   });
-}
-
-// In Notifications and a card (cards.js), with a Reload button.
-function offerReload() {
-  notices.note("Second Brain's web app was updated.", { reload: {} });
 }
 
 // The server says what the shell's files are now (in every "hello") and when they change ("web_changed"); this tab
 // was drawn from what they were when it loaded (api.web, from the device's copy if the service worker has one).
-// When they differ the worker fetches them all into a new copy, and the tab offers a reload once it has (above).
-// Without a service worker a reload fetches them anyway.
-let asked = "";
-function webIs(stamp) {
-  if (!stamp || !api.web || stamp === api.web || stamp === asked) return;
+// When they differ the worker fetches them all into a new copy, and says so (above). Without a service worker a reload
+// fetches them anyway.
+// The new shell is loaded without a word where nothing is changed under the person: after a restart (arrived), in a tab
+// only just opened, and on Home in a tab out of sight. Else it is offered, in Notifications and a card (cards.js), and
+// the next place the person goes to loads it (render). One load per stamp goes unasked, so a copy that will not come
+// right never loads over and over.
+const OPENING = 10000;                // ms after it opened that a tab counts as only just opened
+const LOADED = "sb.web.loaded";       // the stamp this tab last loaded itself again for (sessionStorage)
+let asked = "";                       // the stamp the worker was asked to fetch
+let quietly = false;                  // that one may be loaded without a word
+let newer = false;                    // it is on the device, and this tab is still the old one
+
+// Returns whether the tab is about to load itself again.
+function webIs(stamp, arrived = false) {
+  if (!stamp || !api.web || stamp === api.web) return false;
+  if (sessionStorage.getItem(LOADED) === stamp) arrived = false;
+  if (stamp === asked) {
+    quietly = quietly || arrived;
+    if (newer && quietly) newShell();
+    return quietly;
+  }
   asked = stamp;
+  quietly = arrived;
+  newer = false;
   const worker = navigator.serviceWorker && navigator.serviceWorker.controller;
   if (worker) {
     worker.postMessage({ type: "sb/refresh", web: stamp });
     navigator.serviceWorker.getRegistration().then((r) => r && r.update()).catch(() => {});
   } else {
-    offerReload();
+    newShell();
   }
+  return quietly;
 }
-events.on("hello", (hello) => webIs(hello.web));
+
+function newShell() {
+  if (quietly || (document.hidden && location.pathname === "/" && !frames.open() && sessionStorage.getItem(LOADED) !== asked)) return loadShell();
+  newer = true;
+  notices.note("Second Brain's web app was updated.", { reload: {} });
+}
+
+function loadShell() {
+  sessionStorage.setItem(LOADED, asked);
+  location.reload();
+}
+
+events.on("hello", (hello) => {
+  if (!webIs(hello.web, hello.restarted || performance.now() < OPENING) && hello.restarted) frames.restarted();
+});
 events.on("web_changed", (event) => webIs(event.web));
 
 // "/" is Home; "/<plugin>/<page>" is that plugin's page, in a frame, and "/<plugin>" its page named index; anything
 // else is not found.
 function render(path) {
+  if (newer) return loadShell();       // going somewhere: there, with the new shell
   const page = pageAt(path);
   if (page) return frames.show(...page, location.search);
   frames.close();

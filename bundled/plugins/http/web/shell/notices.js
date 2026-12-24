@@ -108,6 +108,18 @@ export function note(text, { reload = null } = {}) {
   if (reload) cards.reload(reload.plugin || "", reload.title || "");
 }
 
+// The page a reload was offered of was made afresh, or left: its notice and its card go.
+export function settle(text, { plugin, title }) {
+  const kept = keep.get("notices", []);
+  const [gone] = kept.filter((n) => n.reload && n.text === text);
+  if (gone) {
+    keep.set("notices", kept.filter((n) => n !== gone));
+    if (gone.unread) keep.set("notices.unread", Math.max(0, keep.get("notices.unread", 0) - 1));
+    list();
+  }
+  cards.settle(plugin, title);
+}
+
 function openList(open) {
   panel.hidden = !open;
   bell.setAttribute("aria-expanded", String(open));

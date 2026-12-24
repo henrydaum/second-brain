@@ -27,7 +27,7 @@ import { h } from "./dom.js";
 import * as events from "./events.js";
 import * as keep from "./keep.js";
 import * as pages from "./pages.js";
-import { note, toast } from "./notices.js";
+import { note, settle, toast } from "./notices.js";
 import { pick } from "./picker.js";
 import { record, steer } from "./recorder.js";
 import { go, mark } from "./router.js";
@@ -55,6 +55,8 @@ const ALIVE_GAP = 3000;               // ms between asks of a page in sight whet
 const HANG_WAIT = 10000;              // ms a page in sight may leave that unanswered before it is covered
 const SWAP_WAIT = 1500;               // ms what was on screen stays while the next page loads and draws; after that
                                       // the next is shown as far as it got
+const CHECK_LIFE = 3000;              // ms the answer to "did this page's files change?" stands (the pointer on a link asks,
+                                      // then the click)
 const AHEAD_LIFE = 10000;             // ms a page read ahead (the pointer on its link) is kept for its click
 const LARGE = /<meta\s+name=["']sb-popup["']\s+content=["']large["']/i;   // a page that wants a popup the size of the
                                       // screen (a browser, a map) says so in its index.html
@@ -62,7 +64,8 @@ export const SHORT = { "/settings": ["http", "settings"] };    // short addresse
 
 // A box is one live frame: {where: "page" | "panel", key (its place in the pool: "plugin/page" for a page,
 // "/plugin/page?search" for a popup), plugin, page, search, frame, html, title, sent, pending, stamp, started (its
-// page said hello), addressed (it follows its own address), crumbs (its own breadcrumbs: [{label, search}], search
+// page said hello), check (the last look at its files: {at, answer}), told (the stamp the person was told of, while it is
+// on screen), addressed (it follows its own address), crumbs (its own breadcrumbs: [{label, search}], search
 // null for no link), cover and covered ("start" or "stopped"), the "changed" not yet told (reason, timer, toldAt),
 // stale (something changed while it was hidden), errors, filling (its page being read), old (the box it replaces,
 // on screen until it has drawn), and for a panel: waiters (who awaits its closing), asked (when opened), ready (ms
@@ -154,6 +157,7 @@ function evict() {
   const spare = [...pool.values()].filter((b) => !(b.where === "page" && favorites.has(b.key))
     && b !== current && b !== onScreen && b !== arriving && b !== shown);
   for (const b of spare.slice(0, Math.max(0, spare.length - KEEP))) drop(b);
+  for (const b of [...pool.values()]) if (b.told && !seen(b) && b !== current) drop(b);   // left: made afresh
 }
 
 function drop(b) {
@@ -161,6 +165,7 @@ function drop(b) {
   boxes.delete(b);
   if (pool.get(b.key) === b) pool.delete(b.key);
   if (b.old) drop(b.old);
+  if (b.told) settle(...updated(b));
   clearTimeout(b.startTimer);
   clearTimeout(b.timer);
   for (const member of b.streams.values()) if (member) streams.close(member);
@@ -253,13 +258,17 @@ async function read(plugin, page) {
 }
 
 // The pointer is on its way to a link to this page: it is read now, and kept a moment for the click. Through the
-// proxy that is most of a page's opening time, done before the press. Nothing to do for a page kept loaded.
+// proxy that is most of a page's opening time, done before the press. Of a page kept loaded, only whether its files are
+// still the same.
 export function readAhead(plugin, page) {
   const id = `${plugin}/${page}`;
   const early = ahead.get(id);
   if (early && performance.now() - early.at < AHEAD_LIFE) return;
   const kept = pool.get(id);
-  if (kept && !kept.covered) return;
+  if (kept && !kept.covered) {
+    if (!seen(kept)) differs(kept);
+    return;
+  }
   const reading = read(plugin, page);
   reading.catch(() => {});
   ahead.set(id, { at: performance.now(), read: reading });
@@ -305,12 +314,14 @@ scheme.onChange(() => {
 
 // --- the page --------------------------------------------------------------------------------------
 
-// Put the page on screen: at once if it is kept loaded and started; else once it has drawn (swap()).
+// Put the page on screen: if it is kept loaded and started, as soon as its files are known to be the same (else it is
+// made afresh, so the person never enters an old copy); if not, once it has drawn (swap()).
 export function show(plugin, page, search) {
   waiting = null;
   closePanel();
   const b = pool.get(`${plugin}/${page}`);
   if (b && !b.covered && (b.search === search || (b.addressed && b.started))) {
+    const here = b === onScreen;
     current = b;
     touch(b);
     if (b.search !== search) {           // the page follows its own address (sb.on("address")): told, not reloaded
@@ -318,8 +329,16 @@ export function show(plugin, page, search) {
       post(b, "sb/event", { type: "address", search });
     }
     where(b);
-    if (b.started) arrived(b, true);
-    else swap(b);
+    if (b.started && (here || events.state() !== "online")) return arrived(b, true);
+    swap(b);
+    if (b.started) {
+      differs(b).then((other) => {
+        if (b !== current || !boxes.has(b)) return;
+        if (!other) arrived(b);
+        else if (b === onScreen) recheck(b);     // the answer took longer than SWAP_WAIT: the person is on it by now
+        else load(plugin, page, b.search, b);
+      });
+    }
     return;
   }
   load(plugin, page, search, b);
@@ -553,7 +572,13 @@ async function openPanel(path, waiters = []) {
   if (parts.length !== 2 || !parts.every((p) => NAME.test(p))) {
     throw new CallError('that is not a page: give "/plugin/page" or "/plugin"', "invalid_argument", 0);
   }
-  let b = pool.get(`/${parts[0]}/${parts[1]}${url.search}`);
+  const key = `/${parts[0]}/${parts[1]}${url.search}`;
+  let b = pool.get(key);
+  if (b && b !== shown && b.started && events.state() === "online") {     // kept: made afresh if its files changed
+    const other = await Promise.race([differs(b), new Promise((resolve) => setTimeout(resolve, SWAP_WAIT, false))]);
+    if (other && b !== shown) drop(b);
+    b = pool.get(key);
+  }
   if (!b) {
     b = box("panel", parts[0], parts[1], url.search);
     b.asked = performance.now();
@@ -603,25 +628,58 @@ function closePanel(tell = true) {
   const ready = b.readyFirst === undefined ? null : b.readyFirst;
   b.readyFirst = null;                   // told once: opened again, it was kept
   for (const resolve of waiters) resolve({ ready });
+  if (b.told) drop(b);                   // its files changed while it was open: made afresh when next opened
 }
 
 // --- files changed ----------------------------------------------------------------------------------
 
-async function recheck(b) {
-  if (!b.stamp || !boxes.has(b)) return;
-  try {
-    const { stamp } = await pageStamp(b.plugin, b.page);
-    if (stamp === b.stamp) return;
-    b.stamp = stamp;                     // told once per change
-  } catch (error) {
-    if (error.status !== 404) return;    // 404: the page is gone
+// The stamp the page's files have now, if it is not the one the box was made from; "gone" if there is no such page;
+// "" if nothing changed, or it could not be asked.
+function differs(b) {
+  if (!b.stamp) return Promise.resolve("");
+  if (!b.check || performance.now() - b.check.at > CHECK_LIFE) {
+    b.check = { at: performance.now(), answer: pageStamp(b.plugin, b.page).then(({ stamp }) => (stamp === b.stamp ? "" : stamp),
+      (error) => (error.status === 404 ? "gone" : "")) };
   }
-  if (!boxes.has(b)) return;
-  if (!seen(b) && b !== current) return reload(b);   // hidden: simply made afresh when next shown
-  // The page's files changed (the agent edited it, say). Reloading on its own could lose what the person is doing
-  // in it, so Notifications says so, with Reload; what the page keeps with sb.keep comes back after it.
-  note(`The page "${b.title}" was updated.`, { reload: { plugin: b.plugin, title: b.title } });
+  return b.check.answer;
 }
+
+// The page's files may have changed: look. quietly: load it again without asking even if it is on screen.
+async function recheck(b, quietly = false) {
+  if (!b.stamp || !boxes.has(b)) return;
+  b.check = null;
+  const other = await differs(b);
+  if (!other || (other === b.told && !quietly) || !boxes.has(b)) return;
+  if (!seen(b) && b !== current) return reload(b);   // hidden: simply made afresh when next shown
+  if (seen(b) && b !== shown && b !== current) return;       // another is taking its place already
+  if (other === "gone") return;                      // sync() covers it
+  if (quietly) return reload(b);
+  // The page's files changed while the person is on it (the agent edited it, say). Reloading on its own could lose
+  // what they are doing in it, so Notifications says so, with Reload; what the page keeps with sb.keep comes back
+  // after it. Left and entered again, it is made afresh (evict(), show()).
+  const first = !b.told;
+  b.told = other;
+  if (first) note(...updated(b));
+}
+
+const updated = (b) => {
+  const about = { plugin: b.plugin, title: b.title };
+  return [`The page "${b.title}" was updated.`, { ...about, reload: about }];
+};
+
+// Second Brain started again. A page from before has lost its files' key (what it loads later would not come), so the
+// hidden ones are let go, the favorites loaded afresh; one on screen is loaded again only if its files changed.
+export function restarted() {
+  ahead.clear();
+  for (const b of [...boxes]) {
+    if (seen(b) || b === current) recheck(b, true);
+    else drop(b);
+  }
+  warm();
+}
+
+// Whether a popup is open over what is on screen.
+export const open = () => Boolean(shown);
 
 // --- keeping pages in step ----------------------------------------------------------------------------
 

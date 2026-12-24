@@ -122,10 +122,11 @@ The event stream. Every event is one "id:" line and one "data:" line of JSON wit
     used          {"type": "used", "plugin"}: the plugin was used in a way that may change what its pages show (it
                   wrote a file or a setting, or one of its kind members was called): its open pages read again
     web_changed   {"type": "web_changed", "web"}: the shell's own files changed; "web" is what they are now (a stamp,
-                  also in every "hello"): a device fetches them and offers a reload
+                  also in every "hello"): a device fetches them, then loads itself again or offers to
     mode          {"type": "mode", "mode"}: the approval mode was changed, here or elsewhere (the terminal's /mode)
 Live events have no id and "live": true; they are not kept, so a reconnect never replays them:
-    hello        {"type": "hello", "connection", "web"}: the first on every connection; streams are opened and claimed for it
+    hello        {"type": "hello", "connection", "web", "run"}: the first on every connection; streams are opened and
+                  claimed for it. "run" is another one after a restart: what a device kept from before is let go
     stream        {"type": "stream", "id", "n", "items"}: a stream's next items, n being the first one's number; only
                   to the connections reading it
     stopping      {"type": "stopping", "restart": bool}: Second Brain is about to stop, or to start again
@@ -866,7 +867,7 @@ class Http(Plugin):
 
     def _check_web(self, sdk):
         """The shell's files changed (an edit, here or in an editor): tell every device ("web_changed"), whose shell has
-        its service worker fetch them and then offers a reload. Looked at every WEB_CHECK seconds."""
+        its service worker fetch them, then loads itself again or offers to (main.js). Looked at every WEB_CHECK seconds."""
         stamp = self._web_stamp(sdk)
         if stamp != self._web:
             self._web = stamp
@@ -1444,7 +1445,7 @@ class Http(Plugin):
             else:
                 snapshot = self._snapshot()
                 first = [_frame(snapshot.pop("id"), snapshot)]
-        hello = f"data: {json.dumps({'type': 'hello', 'connection': request['id'], 'web': self._web, 'live': True})}\n\n"
+        hello = f"data: {json.dumps({'type': 'hello', 'connection': request['id'], 'web': self._web, 'run': self._series, 'live': True})}\n\n"
         return (": connected\n\n" + hello + "".join(first)).encode("utf-8")
 
     def _snapshot(self):
