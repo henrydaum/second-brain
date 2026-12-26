@@ -8,7 +8,7 @@ Second Brain comes with a set of bundled plugins that are an example of what can
 
 ## What it looks like
 
-https://github.com/user-attachments/assets/047bde1d-4093-4f99-98d1-04a338709133
+https://github.com/user-attachments/assets/2ac7024a-9c10-4464-8ba5-4e04fb1b8a56
 
 ## What it does
 
