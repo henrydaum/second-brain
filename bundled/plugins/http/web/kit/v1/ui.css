@@ -107,7 +107,7 @@ button.sb-row-main:active:not(:disabled) { scale: none; }
 }
 .sb-ghost { background: transparent; color: var(--sb-muted); border-color: transparent; }
 .sb-ghost:hover:not(:disabled) { background: var(--sb-surface); color: var(--sb-fg); }
-.sb-danger { background: var(--sb-bad); color: oklch(0.985 0 0); }
+.sb-danger { background: var(--sb-bad); color: light-dark(oklch(0.985 0 0), oklch(0.205 0 0)); }
 .sb-danger-text { color: var(--sb-bad); }
 .sb-btn.sb-sm { min-height: var(--sb-control-sm); padding: 0 0.625rem; font-size: var(--sb-text-xs); }
 .sb-icon-btn { width: var(--sb-control-md); padding: 0; }
@@ -210,9 +210,10 @@ button.sb-row-main:active:not(:disabled) { scale: none; }
   font-size: var(--sb-text-xs);
   white-space: nowrap;
 }
-.sb-pill.sb-bad { color: var(--sb-bad); background: color-mix(in oklch, var(--sb-bad) 12%, transparent); }
-.sb-pill.sb-caution { color: var(--sb-caution); background: color-mix(in oklch, var(--sb-caution) 12%, transparent); }
-.sb-pill.sb-notice { color: var(--sb-notice); background: color-mix(in oklch, var(--sb-notice) 14%, transparent); }
+/* In the light a hue on a tint of itself is too faint to read: it is darkened toward the text. */
+.sb-pill.sb-bad { color: light-dark(color-mix(in oklab, var(--sb-bad) 80%, var(--sb-fg)), var(--sb-bad)); background: color-mix(in oklch, var(--sb-bad) 12%, transparent); }
+.sb-pill.sb-caution { color: light-dark(color-mix(in oklab, var(--sb-caution) 70%, var(--sb-fg)), var(--sb-caution)); background: color-mix(in oklch, var(--sb-caution) 12%, transparent); }
+.sb-pill.sb-notice { color: light-dark(color-mix(in oklab, var(--sb-notice) 65%, var(--sb-fg)), var(--sb-notice)); background: color-mix(in oklch, var(--sb-notice) 14%, transparent); }
 
 .sb-callout {
   display: flex;

@@ -101,6 +101,9 @@ class Worker(Plugin):
     def wait_in(self, sdk, argv: list) -> object:
         return sdk.proc.run(argv, timeout=60)
 
+    def _reads(self, sdk, argv):
+        return list(sdk.proc.read(sdk.proc.start(argv, stdio=True)["id"]))
+
     def _joins(self, sdk, argv):
         return sdk.threading.join([sdk.threading.start("_long", {"argv": argv})])
 
@@ -225,7 +228,7 @@ def test_a_cancel_ends_the_command_or_join_the_work_waits_in(d, tree):
     security.remember("proc.run", [LONG[0]])
     store.write("settings", {"kernel.approval_mode": "yolo"})              # the script's code would ask
     box = open_plugin(plugin("worker", WORKER, tree=tree), d)
-    for method in ("_long", "_joins", "_script"):                          # a command; a join on a thread in one; a script
+    for method in ("_long", "_joins", "_script", "_reads"):                # a command; a join on a thread in one; a script; a quiet read
         began = time.monotonic()
         with pytest.raises(Failed) as err:
             call(d, "worker.cancel_after", method, {"argv": LONG}, 0.5)

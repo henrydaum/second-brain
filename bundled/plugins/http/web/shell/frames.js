@@ -667,7 +667,7 @@ const updated = (b) => {
   return [`The page "${b.title}" was updated.`, { ...about, reload: about }];
 };
 
-// Second Brain started again. A page from before has lost its files' key (what it loads later would not come), so the
+// Second Brain started again. A page from before has lost its streams and its sb.url addresses, so the
 // hidden ones are let go, the favorites loaded afresh; one on screen is loaded again only if its files changed.
 export function restarted() {
   ahead.clear();
@@ -794,12 +794,13 @@ async function heard(event) {
       b.sent = true;
       b.frame.classList.remove("unready");              // drawn in the shell's scheme now (frame.html's #light/#dark)
       event.source.postMessage({ type: "sb/page", html: sent(b) }, "*");
+      if (b === shown && !covered()) b.frame.focus();   // a popup's: unseen until now, it could not take the keyboard
     }
     return;
   }
   if (!msg || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") return;
   const reply = (answer) => {
-    if (msg.id !== undefined) event.source.postMessage({ jsonrpc: "2.0", id: msg.id, ...answer }, "*");
+    if (msg.id !== undefined && event.source) event.source.postMessage({ jsonrpc: "2.0", id: msg.id, ...answer }, "*");
   };
   try {
     reply({ result: await handle(b, msg.method, msg.params || {}) });

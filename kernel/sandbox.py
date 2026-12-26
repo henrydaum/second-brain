@@ -32,10 +32,11 @@ STREAM_NEXT = "__stream_next__"
 RELEASE = "__release__"
 OWN = "own:"                   # "own:_poll" runs the plugin's own method _poll: a thread it started, or a timer's tick
 POLICY = "policy:"             # "policy:notes.delete" runs the plugin's @policy for notes.delete with one request
+PRINTED = "__printed__"        # what a script has printed so far: asked just before it is stopped at its time limit
 OBSERVE = "observe:"           # "observe:heard" runs the plugin's @observe method 'heard' with one event
 THREAD_STACK = 2 * 1024 * 1024    # bytes of stack reserved for each call's thread
 PRINTED_CAP = 1024 * 1024         # characters kept of what a script prints: the last ones
-PRINTED_TAIL = 2000               # ... and of what it had printed when it failed, added to the error
+PRINTED_TAIL = 2000               # ... and of what it had printed when it failed or was stopped, added to the error
 
 
 class _Feed:
@@ -182,6 +183,8 @@ def _invoke(box, method: str, args: list, kwargs: dict) -> Any:
         return box.owned.next(args[0].token, box.sdk._here)
     if method == RELEASE:
         return box.owned.release(args[0].token, box.sdk._here)
+    if method == PRINTED:
+        return sys.stdout.getvalue()[-PRINTED_TAIL:] if isinstance(sys.stdout, io.StringIO) else ""
     args, kwargs = box.owned.resolve(args), box.owned.resolve(kwargs)
     if method.startswith(OWN):                           # any method of the plugin's own (in a script: any function)
         fn = getattr(box.instance or box.module, method[len(OWN):], None)
@@ -384,7 +387,7 @@ def _apply_limits(memory_mb: int | None) -> None:
         threading.stack_size(THREAD_STACK)
     except (ValueError, RuntimeError) as e:
         print(f"[box] thread stack size not set: {e}", file=sys.stderr)
-    if not memory_mb:
+    if not memory_mb or sys.platform != "linux":
         return
     try:
         import resource

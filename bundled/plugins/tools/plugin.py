@@ -269,8 +269,8 @@ class Tools(Plugin):
 
         Args:
             command: The program and its arguments as a list, e.g. ["git", "status"];
-                or one string for a shell line with pipes or && (a shell line always
-                needs the person's approval).
+                or one string for a shell line with pipes or && (each command on it
+                is judged by itself; a line with $ or > always needs the person's approval).
             cwd: The folder to run it in; a relative path is inside the workspace.
             timeout: Seconds to wait before the command is killed, 1 to 600.
         """

@@ -75,7 +75,15 @@ def move(caller, request: dict) -> Verdict:
     """fs.move: the destination is written; the source too, unless copying."""
     args, standing = request["args"], request["standing"]
     src = FREE if args.get("copy") else write_verdict(args["src"], standing, link=True, writer=caller.name)
-    return strictest(src, write_verdict(args["dst"], standing, writer=caller.name))
+    return _both(src, write_verdict(args["dst"], standing, writer=caller.name))
+
+
+def _both(a: Verdict, b: Verdict) -> Verdict:
+    """The stricter of two verdicts on one call; when both ask, one question that names both places."""
+    if not (isinstance(a, Ask) and isinstance(b, Ask)):
+        return strictest(a, b)
+    grant = tuple(dict.fromkeys(a.grant + b.grant)) if a.grant and b.grant else None
+    return Ask(a.title, f"{a.detail}, and {b.detail}", grant, always=False)
 
 
 # --- the network ---------------------------------------------------------------------
@@ -110,7 +118,7 @@ def reaches(caller, request: dict) -> Verdict:
     # answers (the request carries net.http's), so a folder always allowed for
     # writing counts here as well.
     download = write_verdict(to_file, security.standing("fs.write"), writer=caller.name) if to_file is not None else FREE
-    return strictest(reach, download)
+    return _both(reach, download)
 
 
 # --- commands ------------------------------------------------------------------------
@@ -135,19 +143,26 @@ def runs(caller, request: dict) -> Verdict:
     parts = commands.segments(argv, shell)
     if not parts:
         return Ask("Run a command", line, always=False)
-    if _names_own_file(parts, cwd):
+    try:
+        folders = commands.folders(parts, cwd)
+    except Exception:
+        folders = None
+    if folders is None:                              # no telling where a part of it would run
+        return Ask("Run a command", line, always=False)
+    reads = [not env and any(commands.read_only(part, shell, str(f)) for f in where) for part, where in zip(parts, folders)]
+    if any(_names_own_file(part, only, f) for part, only, where in zip(parts, reads, folders) for f in where):
         return Ask("Run a command", f"{line} (asked every time: it names one of Second Brain's own files)",
                    always=False)
     allowed = [" ".join(a.lower().split()) for a in request["standing"]["allow"]]
     denied = [" ".join(d.lower().split()) for d in request["standing"]["deny"]]
     missing = []                                     # the names of the commands nothing covers; "" for one without a name
-    for part in parts:
+    for part, only_reads in zip(parts, reads):
         prefix = commands.command_prefix(part)
         refused = next((d for d in denied if prefix and (prefix == d or prefix.startswith(d + " "))), None)
         if refused:                                  # a denied command anywhere on the line refuses the line
             return Refused(f"you chose to always deny the command {refused!r}")
         listed = prefix and any(prefix == a or prefix.startswith(a + " ") for a in allowed)
-        if not listed and (env or not commands.read_only(part, shell, cwd)):
+        if not listed and not only_reads:
             missing.append(prefix)
     if not missing:
         return FREE
@@ -157,34 +172,35 @@ def runs(caller, request: dict) -> Verdict:
 command_prefix = commands.command_prefix                 # 'git push' for ['git', 'push', '--force']
 
 
-def _names_own_file(parts: list[list[str]], cwd: Any) -> bool:
-    """Whether a command names, written out, one of Second Brain's own files:
-    the app's code, the kernel's own part of the data folder (fs._protected), or a
-    link to the kernel's records. Without this, one "always allow cat" would also
+def _names_own_file(part: list[str], reads: bool, folder: Path) -> bool:
+    """Whether a command run in this folder names, written out, one of Second Brain's own files:
+    the app's code, the kernel's own part of the data folder (fs._protected), a
+    folder that holds either, or a link to the kernel's records. One that only
+    reads may name what fs.read hands over (the code, the logs), not the records
+    or a folder they are in: 'diff -r .. x' prints them. Without this, one "always allow cat" would also
     allow 'cat settings.json' — every secret, no question: what fs refuses must
     not have a cheaper door here. It only takes the free pass away; the command
     is asked, never refused. Names written out in full count ('--out=<path>'
     too), and so does every file a word a shell would expand matches now
     ('head ../s*')."""
     from kernel.syscalls import fs, resolve_path
-    try:
-        folder = commands.folder(cwd)
-    except Exception:
-        return True                                      # no telling where it would run
-    for part in parts:
-        for word in part[1:]:
-            for name in {word, word.partition("=")[2]} - {""}:
-                names = [name]
-                if commands._expands(name):              # a shell would expand it: judge every file it matches now
-                    pattern = re.sub(r"\{[^}]*\}", "*", os.path.expanduser(name))      # {a,b} read as *: never fewer
-                    names = itertools.islice(glob.iglob(pattern, root_dir=folder), MAX_GLOB)
-                for written in names:
-                    try:
-                        target = resolve_path(written, base=folder)
-                    except Exception:
-                        continue                         # not something a path can be, so not one of our files either
-                    if fs._protected(target, writing=True):
-                        return True
+    program = commands._program(part[0])
+    looks = program in commands.NAMES_ONLY
+    if program in commands.SEARCHES_HERE and fs._holds_records(folder):
+        return True
+    for word in part[1:]:
+        for name in {word, word.partition("=")[2]} - {""}:
+            names = [name]
+            if commands._expands(name):                  # a shell would expand it: judge every file it matches now
+                pattern = re.sub(r"\{[^}]*\}", "*", os.path.expanduser(name))      # {a,b} read as *: never fewer
+                names = itertools.islice(glob.iglob(pattern, root_dir=folder), MAX_GLOB)
+            for written in names:
+                try:
+                    target = resolve_path(written, base=folder)
+                except Exception:
+                    continue                             # not something a path can be, so not one of our files either
+                if fs._protected(target, writing=not (reads or looks)) or (not looks and fs._holds_records(target)):
+                    return True
     return False
 
 

@@ -8,7 +8,7 @@ import * as api from "./api.js";
 import * as events from "./events.js";
 import * as keep from "./keep.js";
 import { h } from "./dom.js";
-import { field, hasSecret, usePicker } from "/kit/v1/form.js";
+import { field, hasSecret, name, usePicker } from "/kit/v1/form.js";
 import { pick } from "./picker.js";
 import { signal } from "./signal.js";
 
@@ -148,6 +148,7 @@ function build(dialog) {
     f = field(schema, draft !== undefined ? draft : schema.default, () => {
       if (!secret && f) keep.set(draftKey(dialog), f.get());
     });
+    name(f, "aria-labelledby", `title-${dialog.id}`);
     content = h("form", { class: "answer", novalidate: true, onsubmit: (event) => { event.preventDefault(); send({ answer: f.get() ?? null }); } },
       schema.description ? h("p", { class: "sb-hint" }, schema.description) : null,
       f.el,

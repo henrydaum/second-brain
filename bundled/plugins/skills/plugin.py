@@ -1,7 +1,8 @@
 """Skills: procedures written down, to follow again.
 
 A skill is a folder <name>/ holding SKILL.md, whose first line is "description: <one line>" and whose rest is the
-procedure in plain Markdown. Other files in the folder are the skill's own scripts and templates. Skills come from
+procedure in plain Markdown. One in the open Agent Skills format (agentskills.io), whose description is in a YAML
+header, is read too. Other files in the folder are the skill's own scripts and templates. Skills come from
 two places:
 
     <workspace>/skills/<name>/          the agent's and the person's own: save_skill writes here
@@ -258,7 +259,12 @@ def under(path: str, root: str) -> str:
 
 
 def description_of(text: str) -> str:
-    """The one-line description from a SKILL.md: its 'description:' first line, else its first line."""
+    """The one-line description from a SKILL.md: its 'description:' first line, or the one in its YAML header (the open
+    Agent Skills format, where it may run on over indented lines), else its first line."""
+    header = re.match(r"---\s*\n(.*?)\n---", text, re.S)
+    found = header and re.search(r"^description:(.*(?:\n[ \t]+.*)*)", header[1], re.M | re.I)
+    if found:
+        text = "description: " + re.sub(r"^[>|][+-]?\s", "", " ".join(found[1].split())).strip("\"'")
     for line in text.splitlines():
         line = line.strip()
         if not line:

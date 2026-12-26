@@ -22,7 +22,7 @@ import secrets
 import threading
 import time
 
-from kernel.security import Cancel
+from kernel.handles import ThreadCancel
 from kernel.syscalls import Caller
 from kernel.sandbox import OWN
 from kernel.plugin import capability
@@ -52,7 +52,7 @@ class Threading:
         if not isinstance(args, (dict, type(None))):
             raise Failed("args must be a dict of keyword arguments, e.g. {'folder': 'inbox'}", "invalid_argument")
         entry = {"id": secrets.token_urlsafe(12), "owner": box.key, "done": threading.Event(), "value": None, "error": None,
-                 "cancel": Cancel()}
+                 "cancel": ThreadCancel()}
         with self._lock:
             mine = [e for e in self._threads.values() if e["owner"] == box.key]
             done = [e for e in mine if e["done"].is_set()]
@@ -62,7 +62,7 @@ class Threading:
                 logger.debug("%s: a finished thread nobody joined is forgotten", caller.name)
                 del self._threads[done[0]["id"]]
             self._threads[entry["id"]] = entry
-        root = "plugin" if caller.chain.root == "kernel" and box.loading else caller.chain.root   # on_load's: its own
+        root = "plugin" if box.loading else caller.chain.root   # on_load's: its own
         chain = dataclasses.replace(caller.chain, root=root, links=caller.chain.links[:-1]).timed(entry["cancel"])   # box.call adds the plugin back
 
         def run() -> None:
@@ -111,6 +111,7 @@ class Threading:
         if e is None or e["owner"] != caller.key:
             raise Failed("cancel takes an id that start() gave you", "not_found")
         e["cancel"].event.set()
+        caller.dispatcher.handles.wake()
         return not e["done"].is_set()
 
     @capability("threading", label="ask whether your work was cancelled")

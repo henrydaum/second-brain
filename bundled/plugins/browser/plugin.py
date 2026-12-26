@@ -18,7 +18,7 @@ action before it happens and asks the person when it matters. The acting methods
 press Enter or Space, evaluate, mouse_click, mouse_drag, set_input_files) are free only to browse and to the
 person: anyone else calling them directly is asked by their policies, since nothing judges them. Going to a new site by an address (goto) asks the
 person, once per site and tab, as reaching a site with sdk.net.http does. What a page sends is not
-judged (KI-177). Its visits to this computer carry a cookie
+judged. Its visits to this computer carry a cookie
 (AGENT_COOKIE) by which Second Brain's own front end knows an agent's browser from the person.
 
 The person sees and uses the same tabs on the browser page (pages/index, at /browser?tab=<name>),
@@ -277,6 +277,7 @@ class Browser(Plugin):
         self.by_session = {}           # session id -> Tab
         self.by_target = {}            # target id -> Tab
         self.unclaimed = {}            # target id -> session id, for a page attached before it was claimed
+        self.popups = {}               # session id -> target id of a pop-up that has not said where it goes
         self.orphans = []              # tabs without a name whose handles were all let go: closed at the next call
         self.count = 0
         self.latest = None             # the tab last gone to or looked at: what the browser page shows by default
@@ -612,7 +613,9 @@ class Browser(Plugin):
 
     @capability("browser", label="close a tab in the browser")
     def close(self, sdk, tab) -> bool:
-        """Close a tab, from new_page() or page(name)."""
+        """Close a tab, from new_page() or page(name), or given by its name."""
+        if isinstance(tab, str):
+            tab = self._open_tab(sdk, "n:" + tab)
         with tab.lock, tab.viewer_lock:
             return self._close_tab(sdk, tab)
 
@@ -1474,6 +1477,7 @@ class Browser(Plugin):
             self.by_session.clear()
             self.by_target.clear()
             self.unclaimed.clear()
+            self.popups.clear()
             for view in self.views.values():
                 view.gone = True
             self.viewing.clear()
@@ -1536,7 +1540,8 @@ class Browser(Plugin):
             self._detached(p)
         elif method == "Page.javascriptDialogOpening":
             self._dialog(sdk, session, p)
-        elif method == "Fetch.requestPaused":           # a sign-in tab going back (sign_in's back): caught, unloaded
+        elif method == "Fetch.requestPaused":           # a pop-up setting off, or a sign-in tab going back (sign_in's
+                                                        # back): caught, unloaded
             url = (p.get("request") or {}).get("url") or ""
             with self.cond:
                 tab = self.by_session.get(session)
@@ -1548,7 +1553,7 @@ class Browser(Plugin):
                 self._post(sdk, "Fetch.fulfillRequest", session, requestId=p.get("requestId"), responseCode=200,
                            responseHeaders=[{"name": "Content-Type", "value": "text/html; charset=utf-8"}],
                            body=base64.b64encode(BACK_PAGE).decode())
-            else:
+            elif not self._popup(sdk, session, p.get("frameId"), url):
                 self._post(sdk, "Fetch.continueRequest", session, requestId=p.get("requestId"))
         elif method == "Target.targetInfoChanged":        # a title changed: the browser page lists tabs by it
             info = p.get("targetInfo") or {}
@@ -1602,6 +1607,7 @@ class Browser(Plugin):
                 opener = self.by_target.get(info.get("openerId") or "")
                 if opener is not None:
                     tab, popup = opener, str(info.get("url") or "")
+                    self.popups[child] = target
                 else:
                     self.unclaimed[target] = child
             if tab is not None:
@@ -1609,23 +1615,36 @@ class Browser(Plugin):
                 if not parent and target == tab.target:
                     tab.session = child
             self.cond.notify_all()
-        if popup and popup.startswith(("http://", "https://")):
-            self._post(sdk, "Target.closeTarget", targetId=target)
-            self._post(sdk, "Page.navigate", tab.session, url=popup)
-            self._note(tab, f"The page opened {popup} in a new window, and this tab went there instead.")
+        if popup is not None and self._popup(sdk, child, target, popup):
             return
         if kind in ("page", "iframe"):
             if kind == "page":
                 self._post(sdk, "Page.enable", child)
+            if popup is not None:
+                self._post(sdk, "Fetch.enable", child, patterns=[{"urlPattern": "*", "resourceType": "Document"}])
             if self.agent:
                 self._post(sdk, "Emulation.setUserAgentOverride", child, userAgent=self.agent,
                            **({"userAgentMetadata": self.hints} if self.hints else {}))
             self._post(sdk, "Target.setAutoAttach", child, autoAttach=True, waitForDebuggerOnStart=True, flatten=True)
         self._post(sdk, "Runtime.runIfWaitingForDebugger", child)
 
+    def _popup(self, sdk, session, target, url) -> bool:
+        """Close a pop-up and send its tab where it was going. Chrome often attaches a pop-up without its address, and
+        a page may set it later, so it is also tried as the pop-up asks for its page, before that is sent."""
+        with self.cond:
+            tab = self.by_session.get(session)
+            if tab is None or self.popups.get(session) != target or not url.startswith(("http://", "https://")):
+                return False                             # target: not a frame within the pop-up
+            del self.popups[session]
+        self._post(sdk, "Target.closeTarget", targetId=target)
+        self._post(sdk, "Page.navigate", tab.session, url=url)
+        self._note(tab, f"The page opened {url} in a new window, and this tab went there instead.")
+        return True
+
     def _detached(self, p):
         session = p.get("sessionId")
         with self.cond:
+            self.popups.pop(session, None)
             view = self.viewing.pop(session, None)
             if view is not None:                        # its tab crashed or closed: watch ends
                 view.gone = True

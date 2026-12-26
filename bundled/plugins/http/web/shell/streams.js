@@ -89,10 +89,11 @@ function take(member, m, event) {
     members.delete(member);
     return m.sink.end(event.error ? { message: event.error, code: event.code || "error" } : null);
   }
-  if (event.n < m.next) return;                        // had it already
   if (event.n > m.next) return stop(member, "some of its items were lost on the way");
-  m.next = event.n + event.items.length;
-  m.sink.items(event.items);
+  const items = event.items.slice(m.next - event.n);   // without those it had already
+  if (!items.length) return;
+  m.next += items.length;
+  m.sink.items(items);
 }
 
 function stop(member, why) {

@@ -17,7 +17,8 @@ from threading import Lock
 from kernel import Plugin, capability, policy
 
 CACHE_SECONDS = 3600                           # how long a models() listing is kept
-WAIT = 10                                      # seconds to wait for an answer: a decision model's answer takes about 0.1
+WAIT = 8                                       # seconds to wait for an answer (one takes about 0.1): under the 10 that
+                                               # auto_approve gives a judge, so the judge hears that none came
 PRESETS = {
     "typesafe": {"label": "TypeSafe", "base_url": "https://api.typesafe.ai", "key_setting": "secret_typesafe_key",
                  "needs_key": True},

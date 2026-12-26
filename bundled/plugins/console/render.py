@@ -49,6 +49,12 @@ def dialog_text(dialog):
     return lines
 
 
+def secret(schema):
+    """Whether any part of a question's answer is a secret, so what is typed must not show."""
+    parts = [schema.get("items"), schema.get("additionalProperties"), *(schema.get("properties") or {}).values()]
+    return schema.get("writeOnly") is True or any(secret(p) for p in parts if isinstance(p, dict))
+
+
 def dialog_prompt(dialog):
     schema = dialog.get("schema") or {}
     one, default = _one_of(schema), schema.get("default")
@@ -61,6 +67,8 @@ def dialog_prompt(dialog):
         shown = "(hidden)" if schema.get("writeOnly") else json.dumps(default) if isinstance(default, (list, dict)) \
             else ("y" if default else "n") if isinstance(default, bool) else default
         hint = (hint + ", " if hint else "") + f"now {shown}"
+    if secret(schema):
+        hint = (hint + ", " if hint else "") + "what you type does not show"
     empty = "empty line: deny" if dialog.get("kind") == "approval" else "empty line: no answer"
     return f"({hint}; {empty}) > " if hint else f"({empty}) > "
 

@@ -224,7 +224,7 @@ def test_a_denied_command_refuses_every_line_that_runs_it(data_dir):
             assert err.value.code == "refused" and command in str(err.value), line
         assert person.asked == [] and not (paths.WORKSPACE.path / "x").exists()
         person.answers = ["no", "no"]
-        for line, offered in (("gitk --all", "gitk"), ("rmdir gone", "rmdir gone")):    # another program: asked
+        for line, offered in (("gitk --all", "gitk"), ("rmdir gone", "rmdir")):    # another program: asked
             with pytest.raises(Denied) as err:
                 box.call("runner.line", [line], chain=user)
             assert err.value.code == "refused" and person.asked[-1].grant == ("proc.run", (offered,)), line

@@ -107,6 +107,15 @@ def test_the_sdk_drives_a_real_page_and_an_address_asks_once_per_site(tmp_path, 
         assert WRITES == ["/notes"]
         assert "second_brain_agent=1" in COOKIES[-1]          # on this computer, the browser says it is an agent's
         assert browser("evaluate", tab, "(n) => n * 2", 21) == 42
+        browser("goto", tab, base)
+        browser("evaluate", tab, "() => { document.querySelector('a').target = '_blank'; }")
+        browser("click", tab, ref(browser("snapshot", tab), "link"))           # a new window: this tab goes there
+        end = time.monotonic() + 10
+        while browser("url", tab) != base + "more" and time.monotonic() < end:
+            time.sleep(0.05)
+        assert browser("pages") == [{"name": "notes", "url": base + "more"}]
+        assert browser("close", "notes") is True and browser("pages") == []    # by its name
+        tab = browser("page", "notes")
         with pytest.raises(Exception, match="http and https"):
             browser("goto", tab, "file:///C:/Windows/win.ini")
     finally:

@@ -44,9 +44,13 @@ def segments(argv: Any, shell: Any) -> list[list[str]] | None:
         return _sh_segments(line) if isinstance(line, str) else None
     # cmd.exe and PowerShell quote and expand by rules of their own, which
     # nothing here implements. Only a line with nothing in it for them to
-    # interpret is read — plain words, which any shell splits at the spaces.
-    if isinstance(argv, str) and argv.strip() and set(argv) <= INERT:
-        return [argv.split()]
+    # interpret is read — plain words, which any shell splits at the spaces,
+    # and in cmd the operators between commands.
+    if not isinstance(argv, str):
+        return None
+    parts = re.split(r"&&|\|\||[&|]", argv) if shell == "default" else [argv]
+    if all(part.strip() and set(part) <= INERT for part in parts):
+        return [part.split() for part in parts]
     return None
 
 
@@ -136,7 +140,8 @@ def command_prefix(argv: list[str]) -> str:
     could be another program tomorrow; one the shell picks by pattern; one that
     runs anything (RUNS_ANYTHING, by its file name wherever it is); or a word
     with a shell character. A second word that
-    names a file is not a sub-command: 'pytest test_x.py' is 'pytest'.
+    names a file is not a sub-command: 'pytest test_x.py' is 'pytest', and
+    'rm notes' is 'rm' (NO_SUBCOMMAND).
     """
     if not argv or any(METACHARACTERS & set(word) for word in argv):
         return ""
@@ -150,7 +155,7 @@ def command_prefix(argv: list[str]) -> str:
     # to show what they are pointed at, so 'cat *.json' gets no name at all.
     if program in ("cat", "ls") and any(_expands(word) for word in rest):
         return ""
-    if rest and not rest[0].startswith("-") and not set(rest[0]) & set("/\\."):
+    if rest and program not in NO_SUBCOMMAND and not rest[0].startswith("-") and not set(rest[0]) & set("/\\."):
         return f"{program} {rest[0].lower()}"
     return program
 
@@ -216,8 +221,8 @@ READ_ONLY = {
     ("git", ""): (frozenset({"--version"}), False),
     ("git", "status"): (frozenset({"-s", "--short", "-b", "--branch", "--porcelain", "--long"}), False),
     ("git", "log"): (frozenset({"--oneline", "--graph", "--decorate", "--stat", "--pretty", "--format", "--author",
-                                "--since", "--until", "--max-count", "-n", "--no-merges", "--name-only",
-                                "--name-status", "--reverse"}), True),
+                                "--since", "--until", "--max-count", "-n", "-0", "--no-merges", "--name-only",
+                                "--name-status", "--reverse", "-p", "--all"}), True),
     ("git", "diff"): (frozenset({"--stat", "--cached", "--staged", "--numstat", "--shortstat", "--name-only",
                                  "--name-status"}), True),
     ("git", "show"): (frozenset({"--stat", "--oneline", "--pretty", "--format", "--name-only"}), True),
@@ -239,13 +244,16 @@ READ_ONLY = {
 
     # Reading files, sizes and shapes: each is the shell spelling of something fs.read or fs.list already gives.
     ("wc", ""): (frozenset({"-l", "-w", "-c", "-m", "-L"}), True),
-    ("head", ""): (frozenset({"-n", "-c", "-q", "-v"}), True),
-    ("tail", ""): (frozenset({"-n", "-c", "-q", "-v"}), True),
+    ("head", ""): (frozenset({"-n", "-c", "-q", "-v", "-0"}), True),       # -0: any number ('head -20')
+    ("tail", ""): (frozenset({"-n", "-c", "-q", "-v", "-0"}), True),
+    ("grep", ""): (frozenset({"-n", "-i", "-l", "-L", "-w", "-x", "-v", "-c", "-h", "-H", "-o", "-s", "-q", "-E", "-F",
+                              "-r", "-I", "-m", "-A", "-B", "-C", "-e", "--include", "--exclude", "--exclude-dir",
+                              "--color"}), True),
     ("nl", ""): (frozenset({"-b", "-n", "-w", "-s"}), True),
     ("cut", ""): (frozenset({"-d", "-f", "-c", "-b", "--delimiter", "--fields", "--characters"}), True),
     ("sort", ""): (frozenset({"-n", "-r", "-u", "-k", "-t", "-f", "-h", "-b", "--numeric-sort", "--reverse",
                               "--unique"}), True),
-    ("uniq", ""): (frozenset({"-c", "-d", "-u", "-i"}), True),
+    ("uniq", ""): (frozenset({"-c", "-d", "-u", "-i"}), False),      # after a pipe only: a second file is written to
     ("diff", ""): (frozenset({"-u", "-r", "-q", "-w", "-b", "-i", "-N", "-c", "--unified", "--brief",
                               "--recursive"}), True),
     ("file", ""): (frozenset({"-b", "-i", "--brief", "--mime", "--mime-type"}), True),
@@ -266,14 +274,25 @@ READ_ONLY = {
     ("pwd", ""): (frozenset(), False),
     ("whoami", ""): (frozenset(), False),
     ("hostname", ""): (frozenset(), False),
+    ("echo", ""): (frozenset({"-n", "-e", "---"}), True),
+    ("cd", ""): (frozenset(), True),                      # what runs after it is judged where it leads (folders)
+    ("date", ""): (frozenset({"-u", "-R", "-I"}), False),                  # a bare word sets the clock
 }
 
-# Programs whose first bare word is a file, never a verb. Listed rather than
-# worked out, because for everything else the mistake is the protection:
+# Programs whose first bare word is a file, a pattern or a text, never a verb:
+# an "always" for 'rm notes' would be one for every 'rm notes -rf ...'. Listed
+# rather than worked out, because for everything else the mistake is the protection:
 # 'python script.py' is looked up as ("python", "script.py"), finds nothing,
 # and is asked — which is all that stands between this table and running a file.
 NO_SUBCOMMAND = frozenset({"wc", "head", "tail", "nl", "cut", "sort", "uniq", "diff", "file", "stat", "du",
-                           "basename", "dirname", "which", "md5sum", "sha256sum"})
+                           "basename", "dirname", "which", "md5sum", "sha256sum",
+                           "ls", "cat", "cd", "find", "grep", "sed", "awk", "tr", "tee", "echo", "date", "sleep",
+                           "rm", "rmdir", "mkdir", "touch", "cp", "mv", "ln", "chmod", "chown"})
+
+# These write nothing, and given a folder show at most names and sizes, never what is in its files.
+NAMES_ONLY = frozenset({"ls", "du", "stat", "echo", "cut", "tr"})
+# These read the whole folder they run in when no file is named ('grep -r word').
+SEARCHES_HERE = frozenset({"grep", "rg"})
 
 # ls and cat are judged by what they are pointed at, not by a row in the table.
 LS_SHORT = frozenset("aACdFghHiklLmnopqQrRsStuUvwxXZ1")
@@ -309,11 +328,20 @@ def read_only(argv: list[str], shell: Any = None, cwd: Any = None) -> bool:
         if word == "--" and bare_words:
             continue                             # ends the flags; changes nothing
         if word.startswith("-"):
-            if word.split("=", 1)[0] not in flags:       # --flag=value: the value can't turn a read into a write
+            if not _listed(word, flags):
                 return False
-        elif not bare_words:
+        elif not bare_words and not (program == "date" and word.startswith("+")):      # 'date +%F' only shows it
             return False
     return True
+
+
+def _listed(word: str, flags: frozenset) -> bool:
+    """Whether a flag is on the list: by its name (the value in --flag=value can't turn a read into a
+    write), or as short ones written together, each of them listed: '-sb', '-n5'. '-20' is '-0'."""
+    if word.split("=", 1)[0] in flags:
+        return True
+    letters = word[1:].rstrip("0123456789")
+    return all(f"-{letter}" in flags for letter in letters or "0")
 
 
 def _operands(words: list[str], short: frozenset, long: frozenset) -> list[str] | None:
@@ -394,6 +422,30 @@ def _stamp(p: Path) -> tuple | None:
         return stat.S_ISDIR(s.st_mode), s.st_mtime_ns, s.st_size
     except (OSError, ValueError):               # ValueError: a path too long for Windows
         return None
+
+
+CHANGES_FOLDER = frozenset({"cd", "chdir", "pushd"})
+
+
+def folders(parts: list[list[str]], cwd: Any) -> list[list[Path]] | None:
+    """For each command of a line, every folder it may run in: where the line starts, and where each cd
+    before it leads. Whether a cd worked, or ran in a subshell ('cd x | y'), can't be known, so no
+    folder is dropped. None when a cd can't be followed ('cd -', a pattern)."""
+    from kernel.syscalls import resolve_path
+    here, found = [folder(cwd)], []
+    for part in parts:
+        found.append(here)
+        program = _program(part[0])
+        if program.rstrip(".") not in CHANGES_FOLDER:
+            continue
+        to = [word for word in part[1:] if not (WINDOWS and word.lower() == "/d")] or ["~"]
+        target = os.path.expanduser(to[0])
+        if program.endswith(".") or len(to) > 1 or target.startswith("-") or _expands(target):      # cmd takes 'cd..'
+            return None
+        here = list(dict.fromkeys([*here, *(resolve_path(target, base=f) for f in here)]))
+        if len(here) > 16:
+            return None
+    return found
 
 
 def folder(cwd: Any) -> Path:

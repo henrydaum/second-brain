@@ -45,11 +45,21 @@ export function field(schema, value, changed = () => {}) {
   }
 }
 
+let ids = 0;
+
+// Give a field its name, for a screen reader: name(f, "aria-labelledby", an element's id), say. In a path field its input has it.
+export function name(f, attribute, value) {
+  (f.el.matches(".sb-path") ? f.el.firstChild : f.el).setAttribute(attribute, value);
+}
+
 // A labelled row: the label, a hint from the description, then the field. An element.
 export function labelled(label, description, required, f) {
+  const id = `sb-field-${++ids}`;
+  name(f, "aria-labelledby", id);
+  if (description) name(f, "aria-describedby", `${id}-hint`);
   return h("div", { class: "sb-field" },
-    h("span", { class: "sb-label" }, label, required ? h("span", { class: "sb-required", title: "required" }, " *") : null),
-    description ? h("span", { class: "sb-hint" }, description) : null,
+    h("span", { class: "sb-label", id }, label, required ? h("span", { class: "sb-required", title: "required" }, " *") : null),
+    description ? h("span", { class: "sb-hint", id: `${id}-hint` }, description) : null,
     f.el);
 }
 
@@ -121,7 +131,7 @@ function object(schema, value, changed) {
   const fields = Object.entries(schema.properties).map(([name, sub]) =>
     [name, field(sub, name in given ? given[name] : sub.default, changed), sub]);
   return {
-    el: h("div", { class: "sb-fields" }, fields.map(([name, f, sub]) => labelled(sub.title || name, sub.description, required.has(name), f))),
+    el: h("div", { class: "sb-fields", role: "group" }, fields.map(([name, f, sub]) => labelled(sub.title || name, sub.description, required.has(name), f))),
     get: () => {
       const out = {};
       for (const [name, f] of fields) {
@@ -139,6 +149,7 @@ function list(schema, value, changed) {
   const box = h("div", { class: "sb-rows" });
   const add = (v) => {
     const f = field(schema.items, v, changed);
+    name(f, "aria-label", "Item");
     const entry = { f };
     entry.row = h("div", { class: "sb-item" }, f.el, h("button", {
       type: "button", class: "sb-ghost", "aria-label": "Remove", onclick: () => {
@@ -154,7 +165,7 @@ function list(schema, value, changed) {
   (Array.isArray(value) ? value : []).forEach((v) => add(v));
   const more = h("button", { type: "button", class: "sb-secondary", onclick: () => { add(schema.items.default).focus(); changed(); } }, "Add");
   return {
-    el: h("div", { class: "sb-array" }, box, more),
+    el: h("div", { class: "sb-array", role: "group" }, box, more),
     get: () => rows.map((r) => r.f.get()).filter((v) => v !== undefined),
     focus: () => (rows.length ? rows[0].f.focus() : more.focus()),
   };

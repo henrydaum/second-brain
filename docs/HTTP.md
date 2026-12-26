@@ -30,7 +30,7 @@ Contents:
 | word | meaning |
 |---|---|
 | **shell** | the web app itself (`web/index.html` and `web/shell/`). It loads once per tab and owns the event stream, the dialogs, the notices, the router and every page's frame. It is the only code in the browser that holds the token. |
-| **page** | a folder `pages/<page>/` in a plugin's folder, holding an `index.html` and anything beside it. It opens at `/<plugin>/<page>`; a page named `index` opens at `/<plugin>` too (the chat plugin's page is `/chat`). |
+| **page** | a folder `pages/<page>/` in a plugin's folder, holding an `index.html` and anything beside it. It opens at `/<plugin>/<page>`; a page named `index` opens at `/<plugin>` too (the chat plugin's page is `/chat`). A plugin named `shell`, `kit`, `pages` or `api` would lose its address to http's own files on a reload. |
 | **page member** | a method of the plugin marked `@capability(..., kind="page")`. It is the only thing a page can call. The `page` kind is defined by `http`, and without `http` it is an ordinary method. |
 | **frame**, **box** | the sandboxed iframe a page runs in. In `frames.js` a *box* is the shell's record of one live frame: a page or a popup. |
 | **popup**, **panel** | another page drawn over the current one with `sb.panel(...)`. It is a frame beside the page's, never inside it. |
@@ -39,7 +39,7 @@ Contents:
 | **holder** | the one tab in a browser that holds the event stream and passes events to the others. |
 | **connection** | one open event stream, named by its `hello` event. Pages' streams are tied to a connection. |
 | **event**, **live event** | an event has an id and is kept for replay. A live event (`hello`, `stream`, `stream_end`) has none, is not kept, and is never replayed. |
-| **frame key** | a random key good for one page's files, for an hour after its last use. It is how a frame without the token loads its files. |
+| **frame key** | a key good for one page's files, and always the same for that page on this computer, so a page left open over a restart still loads them. It is how a frame without the token loads its files. |
 | **used** | a plugin did something that may change what its pages show. Its open pages are told to read again. |
 | **member** (of a stream) | one page's reading of one `sb.stream`. A shared stream has several. |
 
@@ -249,7 +249,7 @@ A page is heard only while it is on screen, though it stays loaded: when the per
 - **No network.** The frame CSP (`FRAME_CSP` in `plugin.py`) has `connect-src 'none'`, `form-action 'none'`, no frames and no objects. Besides inline scripts and styles, a frame loads only from the server itself, which serves the page's own folder by key, `/shell/sb.js` and the kit. A frame's requests carry `Origin: null`, which is let through only for `/pages/`, `/kit/` and `/shell/sb.js` (Chrome in Incognito sends it with that plain script too); `/api` refuses it.
 - **The shell names the plugin.** A page never says which plugin it calls. `frames.js` sends `b.plugin`, the plugin whose page that frame is. So `sb.call` reaches only the page's own plugin's `page` members: `_member` looks the method up in `kinds.list("page")` for that plugin and nothing else.
 - **Messages are matched to their frame.** The shell answers only messages whose `event.source` is one of its frames' windows, and handles each as that box.
-- **Keys are per page.** A key is good for the one plugin and page it was given for, and nothing outside that page's folder. Every frame of a page shares its one key, so opening many popups never pushes another page's key out. Path segments must match `SEGMENT` (no `..`, nothing hidden). Only known file types are served, up to 2 MiB; sounds (mp3, m4a, wav, ogg) also in ranges, which Safari's player needs.
+- **Keys are per page.** A key is good for the one plugin and page it was given for, and nothing outside that page's folder. It is made from the page's name and a secret in http's storage folder, so it needs no list and does not run out. Path segments must match `SEGMENT` (no `..`, nothing hidden). Only known file types are served, up to 2 MiB; sounds (mp3, m4a, wav, ogg) also in ranges, which Safari's player needs.
 - **Secrets are typed only into the shell.** Dialogs are the shell's own, drawn over everything, and the kit has no secret field for pages.
 - **The API answers scripts only.** Under `/api`, a request the browser says an image, a script, a style or a frame made (`Sec-Fetch-Dest`) is refused, unless the person typed the address (`Sec-Fetch-Site: none`). The bridge acts only on POST. So `<img src="/api/app/restart">`, in a page or on any website, does nothing, and a frame that navigates itself to `/api/...` gets a 403.
 - **Nobody else frames the shell** (`frame-ancestors 'self'`), so a site can't lay it under its own page to steal a click on Allow.
@@ -319,13 +319,13 @@ The server owns all state. Devices hold copies and are told when to read again.
 
 A page's own calls are not a use, or every read would echo back as a change; what they write is heard as the write. Uses are collected for 0.2 s, so a burst of writes is one event per plugin. The shell turns `used` into `sb.on("changed")` for that plugin's open pages, at most once a second per page. After a snapshot every page is told, with reason `"resync"`.
 
-Not heard (KI-104): data a plugin keeps in another plugin's store (a database), and a command that changes files its command line didn't name. Observing every call (`"*"`) would hear them, but costs about 4 times on every plugin call until KI-103 is fixed in the kernel.
+Not heard: data a plugin keeps in another plugin's store (a database), and a command that changes files its command line didn't name. Observing every call (`"*"`) would hear them, but would put http in the way of every call any plugin makes. A page that shows such data can follow it with a shared stream (§9).
 
 **Call ids.** Every POST from the shell carries an `Idempotency-Key`. On a network failure it is sent again with the same key after 0.5, 1.5 and 4 s. The server (`_once`) does a key once per path:
 - a repeat waits for the first, up to 330 s (a call may run 300), and gets its answer;
 - the same key with another body is refused;
 - keys are kept 10 minutes, at most 1,000;
-- they live in memory, so a repeat that arrives just after the plugin reloads runs again (accepted, KI-104).
+- they live in memory, so a repeat that arrives just after the plugin reloads runs again.
 
 **Pages in step with their plugin.**
 - A page whose plugin stops is covered with a note and comes back by itself when the plugin runs again.
@@ -451,7 +451,7 @@ A stream goes one way, over the one event connection every page shares, and keep
 | keep-alive, and how soon a closed tab is noticed | 15 s | `BEAT`, plugin.py |
 | a look at the shell's own files (`web/`), so an edit reaches the open tabs | every 2 s | `WEB_CHECK`, plugin.py |
 | a served file | 2 MiB | `MAX_FILE`, plugin.py |
-| a frame key's life since last used; keys kept | 1 h; 64 | `KEY_LIFE`, `MAX_KEYS`, plugin.py |
+| an `sb.url` address's life since last read; addresses kept | 1 h; 256 | `URL_LIFE`, `MAX_URLS`, plugin.py |
 | "used" collected for | 0.2 s | `USED_GAP`, plugin.py |
 | call ids kept; for; a repeat waits | 1,000; 10 min; 330 s | `ONCE`, `ONCE_LIFE`, `ONCE_WAIT`, plugin.py |
 | pages' streams open at once | 16 | `MAX_FLOWS`, plugin.py |
@@ -523,5 +523,5 @@ The main ones:
 - **Pairing,** and a token per device.
 - **The rest of the sync work:** `sb.keep` on the server, the read cache, and queued offline writes.
 - **Kept-alive page frames** (only popups are kept today), and drawers and sheets.
-- **Push notifications** reach the devices for the notices marked `push` (today, a schedule's runs): §10, "Push". Not yet: leaving out a device that has the app open (KI-155).
-- **KI-103 and KI-104**, the gaps in "used".
+- **Push notifications** reach the devices for the notices marked `push` (today, a schedule's runs): §10, "Push".
+- **The gaps in "used"** (§8).

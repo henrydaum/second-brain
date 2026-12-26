@@ -2,7 +2,7 @@
 
 It decides nothing. Once a second it takes a full look at each tree's plugins
 folder (and the kernel's settings file, which names the workspace) and notes the
-size and time of every file. A plugin is reported only when it differs from
+size and time of every Python file. A plugin is reported only when it differs from
 what was last reported *and* looked the same twice in a row, so nothing
 half-written is picked up; each is judged by itself. The lifecycle reads the
 quiet ones and, comparing hashes, works out what to do (sync).
@@ -44,7 +44,7 @@ def look() -> Look:
             if entry.is_dir():
                 for base, dirs, names in os.walk(entry.path):
                     dirs[:] = [d for d in dirs if d != "__pycache__" and not d.startswith(".")]
-                    for name in names:
+                    for name in (n for n in names if n.endswith(".py")):   # a data file it writes there is no edit
                         _stat(Path(base) / name, files)
             else:
                 _stat(Path(entry.path), files)

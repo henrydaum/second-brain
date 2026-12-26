@@ -27,7 +27,7 @@ ENTRY = "plugin.py"                        # the entry file of a folder plugin
 SCRIPT_ENTRY = "main.py"                   # the entry file of a folder script
 DECLARATIONS = ("name", "description", "requires", "pip", "settings", "subprocess", "timeout", "memory_mb",
                 "kinds", "storage", "pre_approve")
-SCRIPT_DECLARATIONS = ("timeout", "memory_mb", "pre_approve")     # a script's, at module level
+SCRIPT_DECLARATIONS = ("timeout", "memory_mb", "pre_approve", "pip")     # a script's, at module level ('pip' to refuse it)
 
 BASE_NAMES = ("Plugin", "kernel.Plugin", "kernel.plugin.Plugin")
 CAPABILITY_NAMES = ("capability", "kernel.capability", "kernel.plugin.capability")
@@ -177,6 +177,8 @@ def read(path: str | Path) -> Manifest:
     name = decl.get("name")
     if not isinstance(name, str) or not NAME_RE.match(name):
         raise ManifestError(f"{at('name')}: 'name' is required and must match {NAME_RE.pattern!r}")
+    if name in ("user", "kernel", "plugin"):       # what sdk.caller says when no plugin called; "kernel" also owns settings
+        raise ManifestError(f"{at('name')}: '{name}' is a reserved name; call the plugin something else")
     description = decl.get("description", "")
     if not isinstance(description, str):
         raise ManifestError(f"{at('description')}: 'description' must be a string")
@@ -247,6 +249,8 @@ def read_script(path: str | Path) -> ScriptManifest:
     functions = tuple(n.name for n in entries)
     # Its limits are module-level literals (timeout = 300), read the way a plugin's class attributes are.
     decl, lines = _declarations(path, tree, SCRIPT_DECLARATIONS)
+    if "pip" in decl:
+        raise ManifestError(f"{path}:{lines['pip']}: a script cannot install packages; make it a plugin, which declares 'pip'")
     timeout, memory_mb = _limits(path, decl, lines, 60.0)
     grants = set().union(*(_grants(root / rel, t) for rel, t in trees.items()))
     pre_approve = _pre_approve(f"{path}:{lines.get('pre_approve', 1)}", decl.get("pre_approve", {}), grants)
@@ -285,7 +289,8 @@ def _collect(path: Path, kind: str = "plugin") -> tuple[Path, str, bool, dict[st
             if isinstance(node, ast.ImportFrom) and not node.level and (node.module or "").split(".")[0] == "scripts":
                 imports = [ast.ImportFrom(node.module[8:] or None, node.names, 1, lineno=node.lineno)]
             elif isinstance(node, ast.Import):
-                imports = [ast.ImportFrom(a.name[8:], [], 1, lineno=node.lineno) for a in node.names if a.name.startswith("scripts.")]
+                imports = [ast.ImportFrom(a.name[8:], [a] * (a.name == "scripts"), 1, lineno=node.lineno)     # a bare one names no script
+                           for a in node.names if a.name.split(".")[0] == "scripts"]
             else:
                 imports = []
             if imports and kind == "plugin":

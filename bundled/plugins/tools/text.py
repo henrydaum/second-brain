@@ -168,10 +168,11 @@ def plain(title: str) -> str:
 
 
 def find_section(found: list[dict], name: str) -> list[dict]:
-    """The sections a name picks: its number, an exact title, or else every title containing it."""
+    """The sections a name picks: its number, an exact title, or else every title containing it. A number picks the
+    heading that carries it too ("10. Limits"): the docs name their sections that way."""
     key = plain(name)
     if key.isdigit():
-        return [s for s in found if s["number"] == int(key)]
+        return [s for s in found if s["number"] == int(key) or s["title"].startswith(f"{key}. ")]
     exact = [s for s in found if plain(s["title"]) == key]
     if exact:
         return exact[:1]

@@ -319,6 +319,7 @@ class Lifecycle:
                 self._retry_clashed()
                 record.error = box._stopped() if hasattr(box, "_stopped") else f"'{record.name}' stopped"
                 logger.warning("%s: %s", record.name, record.error)
+                box.stop(unload=False)                   # tidy up after it, or its uninstall finds "a box is running"
                 if record.crashes < RESTARTS:            # started again a few times; an edit starts the count afresh
                     record.crashes, record.state = record.crashes + 1, State.PENDING
                     logger.warning("%s: starting it again (%d of %d)", record.name, record.crashes, RESTARTS)

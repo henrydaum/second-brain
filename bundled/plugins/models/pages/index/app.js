@@ -166,6 +166,9 @@ function Param({ field, value, set }) {
   return html`<${Field} label=${field.label} hint=${field.hint}>${input}<//>`;
 }
 
+// Ollama drops the start of a prompt that is too long (the instructions and the tools) and says nothing.
+const OLLAMA = ". Set the context length in Ollama to at least 64000, or it may forget its instructions and tools";
+
 // Add a profile ({}), or edit one. first: it is the first, so it becomes the default.
 function ProfileForm({ kind, fields, profile, providers: offered, first, done, signedIn }) {
   const editing = Boolean(profile.name);
@@ -246,7 +249,7 @@ function ProfileForm({ kind, fields, profile, providers: offered, first, done, s
         <input value=${name} onInput=${(e) => { setName(e.currentTarget.value); setNamed(true); }} />
       <//>
     </div>
-    ${local ? html`<${Field} label="Server address" hint=${chosen.base_url ? `Leave it empty for ${chosen.base_url}` : "Where the server's API is, e.g. http://my-server:8000/v1"}>
+    ${local ? html`<${Field} label="Server address" hint=${chosen.base_url ? `Leave it empty for ${chosen.base_url}${chosen.provider === "ollama" ? OLLAMA : ""}` : "Where the server's API is, e.g. http://my-server:8000/v1"}>
         <input value=${base} placeholder=${chosen.base_url} onInput=${(e) => setBase(e.currentTarget.value)} />
       <//>` : null}
     ${fields.length ? html`<div class="two">${fields.map((f) => html`<${Param} key=${f.name} field=${f} value=${values[f.name]}

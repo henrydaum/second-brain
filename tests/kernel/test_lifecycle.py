@@ -104,23 +104,23 @@ def test_a_broken_plugin_fails_its_dependents_wait_and_fixing_the_file_brings_th
         def on_load(self, sdk):
             raise RuntimeError("not today")
         '''))
-    write("user", source("user", ["user"], ["shaky"]))
+    write("needy", source("needy", ["needy"], ["shaky"]))
     life.start()
     listed = {p["name"]: p for p in life.list()}
     assert listed["broken"]["state"] == "failed" and "eval()" in listed["broken"]["error"]
     assert listed["nonsense"]["state"] == "failed" and "nonsense.py" in listed["nonsense"]["error"]
-    assert listed["shaky"]["state"] == "failed" and listed["user"]["state"] == "pending"
+    assert listed["shaky"]["state"] == "failed" and listed["needy"]["state"] == "pending"
     assert not life.sync()                                                 # nothing changed: not retried
     bad.write_text(source("broken", ["fixed"]))
     shaky.write_text(source("shaky", ["shaky"]))
     life.sync()
-    assert states(life) == {"broken": "active", "nonsense": "failed", "shaky": "active", "user": "active"}
+    assert states(life) == {"broken": "active", "nonsense": "failed", "shaky": "active", "needy": "active"}
     shaky.write_text("import os\n" + source("shaky", ["shaky"]))          # an edit that breaks a running plugin:
     life.sync()                                                            # the last good copy keeps running
-    assert states(life)["shaky"] == "active" and states(life)["user"] == "active"
+    assert states(life)["shaky"] == "active" and states(life)["needy"] == "active"
     assert "last good copy" in {p["name"]: p for p in life.list()}["shaky"]["error"]
     life.reload("shaky")                                                   # until it stops: then it fails, and its dependents wait
-    assert states(life)["shaky"] == "failed" and states(life)["user"] == "pending"
+    assert states(life)["shaky"] == "failed" and states(life)["needy"] == "pending"
 
 
 def test_a_plugin_that_failed_on_its_provider_is_tried_again_when_the_provider_is_back(life):

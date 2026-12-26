@@ -209,11 +209,12 @@ def test_edits_follow_pip_and_settings(life, pip, asker):
     life.sync()
     assert pip.runs[1:] == [["install", "three"], ["uninstall", "-y", "one"]]
     s = settings()
-    assert "ed.a" not in s and s["ed.b"] == 20 and "ed.d" not in s and "ed.c" not in s   # only what someone changed
+    assert "ed.a" not in s and s["ed.b"] == 20 and "ed.d" not in s                       # only what someone changed
+    assert s["ed.c"] == 30                                                   # left out by an edit: its value waits for uninstall
     assert config.values("ed", life.get("ed").manifest.settings) == {"a": 10, "b": 20, "d": 4, "trace": "ill"}
     assert s["ed.trace"] == "ill"                                            # not installed again
     e = installs.entry("ed")
-    assert e["pip"] == {"two": True, "three": True} and e["settings"] == ["a", "b", "d", "trace"]
+    assert e["pip"] == {"two": True, "three": True} and e["settings"] == ["a", "b", "d", "trace", "c"]
     write("ed", source("ed", pip=["two>=2", "three"], settings={"a": {"type": "integer", "default": 10}, "b": {"type": "integer", "default": 5}, "d": {"type": "integer", "default": 4}, "trace": {"type": "string", "default": ""}}))
     life.sync()                                                              # a new version of the same package
     assert len(pip.runs) == 3 and installs.entry("ed")["pip"] == {"two>=2": True, "three": True}

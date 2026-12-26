@@ -11,7 +11,7 @@
 // Every component takes `class` and `style`, and passes other attributes on to its element, so a page can restyle
 // one of them or hand it an id. Children go where the component puts content. docs/HTTP.md, "The kit".
 
-import { html, render, useState, useEffect, useRef, useCallback } from "./preact.js";
+import { html, render, useState, useEffect, useRef, useCallback, useId } from "./preact.js";
 import { icons } from "./icons.js";
 
 export { html, render, useState, useEffect, useRef, useCallback };
@@ -125,12 +125,19 @@ export function IconButton({ icon, label, variant = "ghost", class: c, ...rest }
 
 // A labelled field around an input: html`<${Field} label="Name" hint="As it shows."><input value=${v} /><//>`.
 export function Field({ label, hint, error, class: c, children, ...rest }) {
-  return html`<label class=${cls("sb-field", c)} ...${rest}>
-    <span class="sb-label">${label}</span>
-    ${children}
-    ${hint ? html`<span class="sb-hint">${hint}</span>` : null}
+  const id = useId();
+  const box = useRef(null);
+  // The hint is outside the label, or it would be read as part of the field's name: it describes the field instead.
+  useEffect(() => {
+    const input = box.current.querySelector("input, select, textarea");
+    if (input && hint) input.setAttribute("aria-describedby", id);
+    else if (input) input.removeAttribute("aria-describedby");
+  });
+  return html`<div class=${cls("sb-field", c)} ref=${box} ...${rest}>
+    <label class="sb-field"><span class="sb-label">${label}</span>${children}</label>
+    ${hint ? html`<span class="sb-hint" id=${id}>${hint}</span>` : null}
     ${error ? html`<span class="sb-problem" role="alert">${error}</span>` : null}
-  </label>`;
+  </div>`;
 }
 
 // options: ["a", "b"] or [{value, label}].
@@ -148,9 +155,21 @@ export function Switch({ checked, onChange, label, disabled, class: c, ...rest }
   </label>`;
 }
 
-// tabs: [{id, label}] or ["a", "b"]; value: the id shown; onChange(id).
+// The arrow keys among the buttons of 'group' (Menu, Tabs): the one 'step' from the one with the focus has it now.
+function arrow(event, group, step) {
+  const all = [...group.querySelectorAll("button")];
+  const to = all[(all.indexOf(document.activeElement) + step + all.length) % all.length];
+  event.preventDefault();                   // used: the page does not scroll
+  if (to) to.focus();
+  return to;
+}
+
+// tabs: [{id, label}] or ["a", "b"]; value: the id shown; onChange(id). The left and right arrows go through them.
 export function Tabs({ tabs = [], value, onChange, class: c, ...rest }) {
-  return html`<div class=${cls("sb-tabs", c)} role="tablist" ...${rest}>
+  return html`<div class=${cls("sb-tabs", c)} role="tablist" onKeyDown=${(e) => {
+      const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+      if (step) arrow(e, e.currentTarget, step).click();
+    }} ...${rest}>
     ${tabs.map((t) => {
       const id = typeof t === "object" ? t.id : t;
       return html`<button type="button" role="tab" aria-selected=${id === value ? "true" : "false"} onClick=${() => onChange && onChange(id)}>
@@ -160,7 +179,8 @@ export function Tabs({ tabs = [], value, onChange, class: c, ...rest }) {
   </div>`;
 }
 
-// A menu behind a button: items [{label, onClick, icon, danger}]. Closes on a choice, Escape or a tap elsewhere.
+// A menu behind a button: items [{label, onClick, icon, danger}]. Closes on a choice, Escape or a tap elsewhere; the
+// up and down arrows go through them.
 export function Menu({ label = "More", icon = "more", items = [], class: c, ...rest }) {
   const box = useRef(null);
   useEffect(() => {
@@ -189,11 +209,22 @@ export function Menu({ label = "More", icon = "more", items = [], class: c, ...r
       document.removeEventListener("keydown", key);
     };
   }, []);
-  return html`<details class=${cls("sb-menu", c)} ref=${box} ...${rest}>
+  const keys = (e) => {
+    const step = { ArrowUp: -1, ArrowDown: 1 }[e.key];
+    if (!step || !items.length) return;
+    box.current.open = true;
+    const on = box.current.querySelector(".sb-menu-items").contains(document.activeElement);
+    arrow(e, box.current, on || step > 0 ? step : 0);
+  };
+  return html`<details class=${cls("sb-menu", c)} ref=${box} onKeyDown=${keys} ...${rest}>
     <summary class="sb-btn sb-ghost sb-icon-btn" aria-label=${label} title=${label}><${Icon} name=${icon} /></summary>
     <div class="sb-menu-items" role="menu">
       ${items.map((it) => html`<button type="button" role="menuitem" class=${cls(it.danger && "sb-danger-text")}
-        onClick=${() => { box.current.open = false; it.onClick && it.onClick(); }}>
+        onClick=${() => {
+          box.current.querySelector("summary").focus();       // or the focus is lost with the closed menu
+          box.current.open = false;
+          it.onClick && it.onClick();
+        }}>
         ${it.icon ? html`<${Icon} name=${it.icon} />` : null}${it.label}
       </button>`)}
     </div>

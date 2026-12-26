@@ -306,10 +306,9 @@ class Conversations(Plugin):
             [{conversation, title, head, created, updated, parent_conversation, forked_at, meta}]: updated is
             when its last node was appended; an untitled conversation's title is "New conversation".
         """
-        meta = {"kind": kind, "parent": parent, **(meta or {})}
+        meta = {**({"kind": kind} if kind else {}), **({"parent": parent} if parent else {}), **(meta or {})}
         if not all(isinstance(k, str) and k.isidentifier() for k in meta):
             raise sdk.Failed("meta's keys are plain words", "invalid_argument")
-        meta = {k: v for k, v in meta.items() if v or k not in ("kind", "parent")}
         return [{**r, "title": _shown(r.get("title"))} for r in dag.list_heads(sdk, meta, float(before or 0))]
 
     @capability("conversations", label="delete a conversation")

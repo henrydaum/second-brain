@@ -43,7 +43,7 @@ def life(tmp_path, logfile, monkeypatch):
     paths.relocate(tmp_path / "data")                         # no bundled=: the real bundled plugins load
     paths.ensure_layout()
     monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
-    store.write("settings", {"kernel.approval_mode": "yolo"})
+    store.write("settings", {"kernel.approval_mode": "yolo", "http.port": 0})
     folder = paths.WORKSPACE.path / "plugins"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "standin.py").write_text(textwrap.dedent(STANDIN))
@@ -125,6 +125,10 @@ def test_plugin_skills_are_listed_read_and_saved_over(life):
     assert (ws / "skills/release-notes/SKILL.md").read_text() == \
         "description: Draft release notes from git log\n\n1. git log\n2. fill template.md\n"
     assert "- release-notes: Draft release notes from git log" in call(life, "standin.prompt", "skills.index")
+    (ws / "skills/pdf-forms").mkdir()                                           # the open Agent Skills format
+    (ws / "skills/pdf-forms/SKILL.md").write_text(
+        "---\nname: pdf-forms\ndescription: >-\n  Fill in PDF forms:\n  read, then write\nlicense: MIT\n---\n\n# PDF forms\n")
+    assert "- pdf-forms: Fill in PDF forms: read, then write\n" in call(life, "standin.prompt", "skills.index")
     read = tool(life, "skills.use_skill", name="release-notes")
     assert read.endswith("/skills/release-notes/:\n- template.md")              # named in full, to run a script there
     # A plugin's skill saved under its own name: the workspace copy is used instead, and the plugin's is untouched.

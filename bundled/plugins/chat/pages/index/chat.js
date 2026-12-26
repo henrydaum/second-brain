@@ -165,6 +165,7 @@ export function useConversation(id, { onGone } = {}) {
   const said = useRef(0);
   const seq = useRef(0), heldFrom = useRef(0), words = useRef(""), held = useRef(""), soon = useRef(0);
   const countRef = useRef(PAGE);
+  const paged = useRef(false);                                   // older items were asked for past the newest MOST
   const gone = useRef(onGone);
   gone.current = onGone;
   const shownId = useRef(id);
@@ -178,7 +179,7 @@ export function useConversation(id, { onGone } = {}) {
     return sb.call("transcript", { conversation: id, count: countRef.current }).then(async (d) => {
       if (typeof gate === "function") await gate();
       if (mine !== seq.current) return;                          // a newer read is coming
-      setData(d);
+      setData((was) => (paged.current && was ? joined(was, d) : d));
       setError(null);
       setPending((p) => (p.some((x) => x.id && d.items.some((i) => i.id === x.id)) ? p.filter((x) => !x.id || !d.items.some((i) => i.id === x.id)) : p));
       if (mine >= heldFrom.current && held.current) {
@@ -198,7 +199,7 @@ export function useConversation(id, { onGone } = {}) {
     setData(null); setOlder({ items: [], before: "" }); setLive(""); setError(null); setSent(false);
     setWriting(false); setRecent(null); setCompacting(false); setPending([]); keys.current.clear();
     summarizedNow = 0;
-    words.current = ""; held.current = ""; countRef.current = PAGE; setCount(PAGE);
+    words.current = ""; held.current = ""; countRef.current = PAGE; setCount(PAGE); paged.current = false;
     load();
     let alive = true, stop = null;
     const later = () => { clearTimeout(soon.current); soon.current = setTimeout(load, 60); };
@@ -246,7 +247,7 @@ export function useConversation(id, { onGone } = {}) {
     if (toolsWere.current === tools) return;
     toolsWere.current = tools;
     setOlder({ items: [], before: "" });
-    countRef.current = PAGE; setCount(PAGE);
+    countRef.current = PAGE; setCount(PAGE); paged.current = false;
     load();
   }, [tools]);
 
@@ -259,6 +260,7 @@ export function useConversation(id, { onGone } = {}) {
     }
     const before = older.before || (data && data.before);
     if (!before) return undefined;
+    paged.current = true;
     const page = await sb.call("transcript", { conversation: id, before, count: PAGE });
     if (gate) await gate();
     if (shownId.current !== id) return undefined;              // another chat is shown now
@@ -288,6 +290,13 @@ export function useConversation(id, { onGone } = {}) {
       id: p.id || p.key, text: p.text, attachments: p.attachments, sending: !p.id }))];
   const more = data ? (older.items.length ? Boolean(older.before) : data.more) : false;
   return { data, items, more, live, writing, recent, error, sent, say, compacting, loadEarlier, reload: load, count };
+}
+
+// A new read of a chat's end, with the items of the last one that it no longer reaches back to: the older pages end
+// where those began, so without them there would be a gap between the two.
+function joined(was, now) {
+  const at = now.items.length ? was.items.findIndex((i) => i.id === now.items[0].id) : -1;
+  return at > 0 ? { ...now, items: [...was.items.slice(0, at), ...now.items] } : now;
 }
 
 // The person's taste in how the page behaves (the plugin's settings): {after_sending: "top" or "follow", enter_sends},

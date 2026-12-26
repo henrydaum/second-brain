@@ -4,7 +4,7 @@ A plugin in a folder is only found; it is installed once the kernel has put in
 its pip packages and run its on_install. (Its settings are not written: settings.json
 holds only values other than the default.) The record is installed.json in the data
 folder, one entry per plugin name: {"tree", "path", "pip": {spec: True if this install
-put it there}, "settings": [its setting names], "uninstall_hook": bool, "installed": iso time}.
+put it there}, "settings": [every setting name it has declared], "uninstall_hook": bool, "installed": iso time}.
 The entry is written once pip is done, with "installed" empty until on_install has run too: a load
 that fails half-way is taken up where it stopped, and what it left goes when the plugin does.
 
@@ -165,8 +165,8 @@ def add_pip(m: Manifest, specs: list[str], dispatcher, chain: Chain | None) -> d
     if missing:
         chain = chain or Chain("kernel")
         dispatcher.policy.check(chain, dispatcher.caller(chain).key, f"install Python packages for {m.name}",
-                                Ask(f"Install Python packages for '{m.name}'", ", ".join(missing)),   # "always" covers the act
-                                key="pip", label=f"install Python packages for '{m.name}'")
+                                Ask(f"Install Python packages for '{m.name}'", f"{', '.join(missing)} (for '{m.name}')"),
+                                key="pip", label="install Python packages")      # an "always" covers every plugin's
         code, out = PIP([sys.executable, "-m", "pip", "install", *missing])
         importlib.invalidate_caches()
         if code:
@@ -184,12 +184,12 @@ def reconcile(m: Manifest, old: dict, dispatcher, chain: Chain | None) -> None:
     new = [s for s in m.pip if s not in pip]                  # new, or gone missing since
     if new:
         pip.update({s: v or ours.get(dist(s), False) for s, v in add_pip(m, new, dispatcher, chain).items()})
-    e = {**old, "tree": _tree(m), "path": str(m.path), "pip": pip, "settings": list(m.settings),
+    e = {**old, "tree": _tree(m), "path": str(m.path), "pip": pip,
+         "settings": list(dict.fromkeys([*m.settings, *old_settings])),       # one an edit left out keeps its value until uninstall
          "uninstall_hook": bool(old.get("installed")) and keep_copy(m)}
     if e != old:
         store.update(RECORD, lambda d: d.__setitem__(m.name, e))
         logger.info("%s: install record updated", m.name)
-    remove_settings(m.name, [k for k in old_settings if k not in m.settings], m.path)
     remove_pip(m.name, [s for s, v in old_pip.items() if v and dist(s) not in {dist(t) for t in m.pip}])
 
 

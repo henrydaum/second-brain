@@ -15,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+from typing import IO
 
 from kernel import kinds, log, paths
 from kernel.security import Chain
@@ -62,8 +63,27 @@ def hand_over(kernel: Kernel) -> None:
         kernel.request_stop()
 
 
+def hold() -> IO | None:
+    """Lock the data folder for this process, which lets go when it ends; None if another copy has it."""
+    file = open(paths.DATA_DIR / "running.lock", "w")
+    try:
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        file.close()
+        return None
+    return file
+
+
 def run(argv: list[str] = ()) -> int:
     paths.ensure_layout()
+    if (lock := hold()) is None:                       # two would run every timer twice and overwrite each other's records
+        print(f"Second Brain is already running with the data folder {paths.DATA_DIR}")
+        return 1
     for stream in (sys.stdin, sys.stdout):             # an undecodable byte typed, or one the console cannot show, is replaced
         stream.reconfigure(errors="replace")
     repl = sys.stdin.isatty() and "--no-repl" not in argv
@@ -83,6 +103,7 @@ def run(argv: list[str] = ()) -> int:
     terminal.of(kernel.dispatcher).close()              # a read waiting on the person fails "ended" now
     restart = kernel.restart
     kernel.stop()
+    lock.close()                                       # for the copy a restart starts
     if restart and os.name == "nt":                    # execv there leaves the old process beside the new one
         return subprocess.call([sys.executable, *sys.argv])
     if restart:

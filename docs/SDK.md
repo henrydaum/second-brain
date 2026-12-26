@@ -458,8 +458,7 @@ class Feed(Plugin):
 - **Closing.** Breaking out of the loop, or closing the stream from another
   thread (`sdk.stream.close`), closes the connection. So does your plugin
   stopping. A read has no time limit: a quiet connection waits for as long
-  as it is quiet. `sdk.threading.cancel` does not reach a read yet (KI-165),
-  so to stop a thread that reads, close its stream.
+  as it is quiet, until `sdk.threading.cancel` or a closed stream ends it.
 - **Who may connect** is the same as for `net.http`: a site you always
   allowed for either is free, any other asks, and one you always denied for
   either is refused.
@@ -591,7 +590,8 @@ program given by a relative path, and a line using redirection (`>`), `$VAR`,
 `$(...)`, backticks or a backslash — write files with `sdk.fs.write` instead
 of `>`, and prefer plain commands joined by `&&` or `|`. A command that
 names one of Second Brain's own files (its code, settings.json and its
-other records, its logs, the installed plugins) always asks. Commands get Second
+other records, its logs, the installed plugins), or a folder that holds them,
+always asks, unless it only reads and what it reads is not those records. Commands get Second
 Brain's environment minus variables that look like credentials (the desktop's own — DISPLAY, WAYLAND_DISPLAY, XAUTHORITY, DBUS_SESSION_BUS_ADDRESS, XDG_*, LC_*, SSH_AUTH_SOCK, GPG_AGENT_INFO — are kept). A started
 process's output goes to its `log` file, which begins with a header the kernel
 writes (`$ command`, `# cwd: ...`); once stopped with `proc.stop` a process
@@ -651,7 +651,8 @@ sdk.scripts.list()                                     # [{name, tree, path, fun
 `run` waits for the script and always returns a dict: `{"value": what the function returned, "printed": what it printed}` (the last 1 MB of print, if
 there was more). A script that fails raises its error in the caller, with
 the end of what it had printed added to the message ("printed before the
-error:"). `run_code` runs text under the same
+error:"), and so does one stopped at its time limit ("printed before it was
+stopped:"). `run_code` runs text under the same
 contract — it defines `main(sdk, ...)`, may say `timeout = ...`, is read by
 the same validator and judged on your chain — without a file in anyone's
 scripts folder; in its errors the text is called `code.py`. Nothing is kept
@@ -759,7 +760,7 @@ The rules:
   thread as where `start` was called (an open `sdk.scope` included), the
   person's approvals and an unattended mark above apply as they did there — and
   they still do after the starting call has returned. One started from
-  `on_load` at startup is your plugin's own work, as a timer's tick is: it
+  `on_load` is your plugin's own work, as a timer's tick is: it
   may ask the person.
 - `join` waits for all the ids and returns their values in order; then
   they are forgotten. If one failed, its `sdk.Failed` is raised there, code
@@ -777,6 +778,8 @@ The rules:
   beneath it on the chain, in any plugin: the waits in it end with
   `sdk.Failed`, code `cancelled` — `proc.run` kills its command,
   `dialog.ask` withdraws its question (an approval counts as no answer),
+  a read of `proc.read`, `net.websocket` or a streamed `net.http` closes its stream (in a thread,
+  only when that thread is cancelled, not the call that started it: a reader may outlive it),
   `join` stops waiting, `scripts.run` ends the script's process. Closing a
   stream from another thread does the same to the read inside its
   generator, and stopping a plugin (a reload, an unload, quitting) does it
@@ -1211,10 +1214,12 @@ def run(self, sdk):
         sdk.terminal.write(f"you said {line}")
 ```
 
-`sdk.terminal.read(prompt="")` returns the next line the person types; at the
+`sdk.terminal.read(prompt="", hidden=False)` returns the next line the person types; at the
 end of input, or when the app stops, it raises `Failed`, code `ended`. If
 two reads wait at once (the main loop's, and a dialog's), the newest gets the
-next line and the older one's prompt is shown again. `sdk.terminal.write(text, end="\n")` prints, from any of the plugin's threads. Only the plugin holding
+next line and the older one's prompt is shown again. `hidden=True` is for a
+secret: what is typed does not show. It cannot hide a line the terminal was
+already reading when it was called. `sdk.terminal.write(text, end="\n")` prints, from any of the plugin's threads. Only the plugin holding
 the terminal may call either. The bundled `console` plugin is the REPL;
 `python main.py --no-repl` runs without one.
 
@@ -1769,8 +1774,10 @@ was closed, but only when it is sure: if the folder the plugin lived in has
 moved, is missing, or holds a file it cannot read, nothing is uninstalled and
 the log says why.
 
-Editing a plugin keeps it installed. New packages are installed; packages and
-settings no longer declared are removed. A changed default applies at once to
+Editing a plugin keeps it installed. New packages are installed; packages no
+longer declared are removed. A setting no longer declared cannot be read, but
+its stored value is kept until uninstall, so a save that left it out by
+mistake loses nothing. A changed default applies at once to
 everyone who left the setting alone (settings.json holds only the values
 someone changed). A storage folder is made when an edit first
 declares one, and kept until uninstall when an edit stops declaring it.

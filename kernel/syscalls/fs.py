@@ -114,7 +114,7 @@ class Fs:
             entries = [e for e in entries if matcher.match(e.relative_to(root).as_posix())]
         entries = _sorted(entries, sort)
         limit = _whole(limit, "limit") or len(entries)
-        return {"root": str(root), "entries": [_entry(e) if details else str(e) for e in entries[:limit]],
+        return {"root": str(root), "entries": [_entry(e) if details else _shown(e) for e in entries[:limit]],
                 "truncated": len(entries) > limit, "scan_truncated": not scanned_all}
 
     @capability("fs", label="search files")
@@ -164,7 +164,7 @@ class Fs:
             if b"\x00" in raw[:1024]:
                 skipped_binary += 1
                 continue
-            text, rel = raw.decode("utf-8", errors="replace"), f.relative_to(base).as_posix()
+            text, rel = raw.decode("utf-8", errors="replace"), _shown(f.relative_to(base).as_posix())
             lines = text.splitlines()
             hit_lines = (sorted({text.count("\n", 0, m.start()) for m in rx.finditer(text)}) if multiline
                          else [i for i, line in enumerate(lines) if rx.search(line)])
@@ -300,7 +300,8 @@ def _protected(p: Path, follow: bool = True, writing: bool = False) -> str:
     (a Mac's disk ignores case). Its own records (settings.json, installed.json
     and their temp files) are never read or written through the SDK; the app's
     code, the data folder itself, its logs, the installed plugins and the
-    uninstall copies are never written ('writing'). The rest of the data folder
+    uninstall copies are never written ('writing'), nor is a folder that holds
+    the code or the data: deleting it takes them with it. The rest of the data folder
     is a folder like any other. follow=False judges a link itself."""
     def fold(q: Path) -> Path:
         return Path(str(q).casefold())
@@ -311,7 +312,14 @@ def _protected(p: Path, follow: bool = True, writing: bool = False) -> str:
     own = (paths.ROOT_DIR, paths.LOGS, paths.INSTALLED.path, paths.DATA_DIR / "uninstall")
     if writing and (target == data or any(target.is_relative_to(fold(place)) for place in own)):
         return "it belongs to Second Brain itself"
+    if writing and any(target in fold(place).parents for place in (paths.ROOT_DIR, data)):
+        return "it holds Second Brain's own files"
     return ""
+
+
+def _holds_records(folder: Path) -> bool:
+    """Whether the kernel's own records are somewhere under this folder: the data folder, or one above it."""
+    return Path(os.path.realpath(paths.DATA_DIR).casefold()).is_relative_to(os.path.realpath(folder).casefold())
 
 
 def _readable(path: str) -> Path:
@@ -339,9 +347,6 @@ def _writable(path: str, link: bool = False) -> Path:
     p = resolve_path(path, link=link)
     if (why := _protected(p, follow=not link, writing=True)):
         raise Denied(f"{path} can't be changed: {why}", "protected")
-    home = paths.fold(Path(os.path.realpath(paths.DATA_DIR)))
-    if paths.fold(p) == home or paths.fold(p) in home.parents:    # deleting or moving the data folder takes the records with it
-        raise Denied(f"{path} can't be changed: it holds the kernel's own records", "protected")
     return p
 
 
@@ -443,4 +448,10 @@ def _entry(p: Path) -> dict:
         size, mtime = info.st_size, info.st_mtime_ns
     except OSError:
         size = mtime = None
-    return {"path": str(p), "name": p.name, "is_dir": p.is_dir(), "size": size, "mtime": mtime}
+    return {"path": _shown(p), "name": _shown(p.name), "is_dir": p.is_dir(), "size": size, "mtime": mtime}
+
+
+def _shown(name: Path | str) -> str:
+    """A path as text that can cross to a box: what is not Unicode in a file's name reads '?', so one such
+    file does not fail the whole answer."""
+    return str(name).encode("utf-8", "replace").decode("utf-8")

@@ -10,7 +10,8 @@ import { h } from "./dom.js";
 
 const MAX = 50;
 const LINK = /\[([^\]\n]+)\]\(([^)\s]+)\)/g;                     // [label](address), as in markdown
-const GOES = /^(\/(?!\/)(?!api(\/|\?|#|$))|https?:\/\/)/i;          // a page here ("/settings?key=x"), or a site
+const GOES = /^(\/(?![\/\\])(?!api(\/|\?|#|$))|https?:\/\/)/i;          // a page here ("/settings?key=x"), or a site
+const goes = (url) => (url.startsWith("/") ? { href: url } : { href: url, target: "_blank", rel: "noopener noreferrer" });   // a site: in a new tab
 const panel = document.getElementById("notices");
 const bell = document.getElementById("bell");
 const slot = document.getElementById("toast");
@@ -148,7 +149,7 @@ function list() {
     kept.length
       ? h("ul", {}, kept.map((n) => h("li", {},
         h("span", { class: "notice-time" }, when(n.time)),
-        GOES.test(n.url || "") && !n.text.match(LINK) ? h("a", { href: n.url }, n.text) : h("span", {}, linked(n.text)),
+        GOES.test(n.url || "") && !n.text.match(LINK) ? h("a", goes(n.url), n.text) : h("span", {}, linked(n.text)),
         n.reload ? h("button", { type: "button", class: "bar-text notice-act", onclick: () => location.reload() }, "Reload") : "")))
       : h("p", { class: "notice-none" }, "Nothing yet."),
     ...(kept.length ? [h("button", { type: "button", class: "bar-text notice-clear", onclick: () => { keep.set("notices", []); list(); } }, "Clear")] : []));
@@ -160,8 +161,7 @@ function linked(text) {
   const out = [];
   let at = 0;
   for (const m of text.matchAll(LINK)) {
-    out.push(text.slice(at, m.index), GOES.test(m[2])
-      ? h("a", m[2].startsWith("/") ? { href: m[2] } : { href: m[2], target: "_blank", rel: "noopener noreferrer" }, m[1]) : m[0]);
+    out.push(text.slice(at, m.index), GOES.test(m[2]) ? h("a", goes(m[2]), m[1]) : m[0]);
     at = m.index + m[0].length;
   }
   out.push(text.slice(at));

@@ -8,7 +8,7 @@ from typing import Any
 
 from kernel import discovery, kinds, paths, security, validator
 from kernel.security import FREE, Ask, Verdict
-from kernel.syscalls import Caller, resolve_path, terminal
+from kernel.syscalls import Caller, config, resolve_path, terminal
 from kernel.syscalls.fs import _protected
 from kernel import manifest
 from kernel.manifest import ManifestError
@@ -30,7 +30,10 @@ class Plugins:
 
     @capability("plugins", label="describe a plugin")
     def describe(self, caller: Caller, name: str) -> dict:
-        """One plugin's declarations and the methods it provides, with their parameters."""
+        """One plugin's declarations and the methods it provides, with their parameters ("kernel": its own settings)."""
+        if name == config.KERNEL:
+            return {"name": name, "description": "Second Brain itself", "settings": {
+                "type": "object", "properties": config.KERNEL_SETTINGS, "additionalProperties": False}}
         held = caller.dispatcher.lifecycle and caller.dispatcher.lifecycle.get(name)   # as read: rediscovering is slow
         found = None if held and held.manifest else discovery.discover(paths.dirs("plugins")).plugins
         m = held.manifest if found is None else found.get(name)

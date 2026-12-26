@@ -38,7 +38,7 @@ function Skill({ name, back }) {
           <${List}>${got.data.files.map((f) => html`<${Row} key=${f.path} title=${f.path} meta=${size(f.size)}
             onClick=${() => sb.panel("/viewer/view?path=" + encodeURIComponent(f.full))} />`)}<//>
         <//>` : null}
-        <${Markdown} text=${got.data.text.replace(/^description:.*\n+/i, "")} />`}
+        <${Markdown} text=${got.data.text.replace(/^(---\s*\n[^]*?\n---|description:.*)\s*\n/i, "")} />`}
   <//>`;
 }
 

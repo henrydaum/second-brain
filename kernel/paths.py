@@ -87,10 +87,10 @@ def use_workspace(folder: str | Path | None) -> bool:
         p, o = fold(path), fold(own)
         if path != DATA_DIR / "workspace" and (p == o or o in p.parents or p in o.parents):
             raise OSError(f"{path} would put Second Brain's own files ({own}) inside the workspace")
+    for r in ROOTS:                                  # first: a folder that can't be made leaves the workspace as it was
+        (path / r).mkdir(parents=True, exist_ok=True)
     WORKSPACE = Tree("workspace", path)
     TREES = (WORKSPACE, INSTALLED, BUNDLED)
-    for r in ROOTS:
-        (path / r).mkdir(parents=True, exist_ok=True)
     return True
 
 

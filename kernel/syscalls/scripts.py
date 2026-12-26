@@ -38,6 +38,8 @@ class Scripts:
         keyword argument of that name; every other keyword goes to the script."""
         from kernel.boxes import run_script
         target = resolve_path(path, base=paths.WORKSPACE.path / "scripts")
+        if not target.exists() and target.with_name(target.name + ".py").is_file():      # "count" for count.py
+            target = target.with_name(target.name + ".py")
         if target.name == SCRIPT_ENTRY:
             target = target.parent
         if target in {d.resolve() for d in paths.dirs("scripts")}:       # as list() says it

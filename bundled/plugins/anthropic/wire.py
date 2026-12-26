@@ -7,7 +7,7 @@ image and document blocks: a tool's images inside its tool_result, its PDFs afte
 and marks two cache breakpoints: the system prompt (with the tools before it; kept an hour) and the
 last message's last block (five minutes), so the whole prefix is reused on the next step. The longer
 one comes first, as the API requires. Every assistant message's signed thinking (its "replay") goes back
-as it came, so what was sent before is sent again byte for byte. A profile's reasoning_effort asks for
+as it came, and in its place among the text and the tool calls, so what was sent before is sent again byte for byte. A profile's reasoning_effort asks for
 adaptive thinking at that effort (output_config), with its summary shown; without one the model thinks as it does by default. A Reader turns the SSE
 stream into the shared events:
 
@@ -67,10 +67,7 @@ def to_anthropic(messages):
             blocks.extend(after)
         else:
             blocks.extend(shown)
-            kept = m.get("replay") if isinstance(m.get("replay"), dict) else {}        # signed thinking, as it came
-            blocks.extend(dict(b) for b in kept.get("anthropic_thinking") or [] if isinstance(b, dict))
-            if text:
-                blocks.append({"type": "text", "text": text})
+            calls = {}
             if role == "assistant":
                 for c in m.get("tool_calls") or []:
                     fn = c.get("function") if isinstance(c.get("function"), dict) else None
@@ -80,8 +77,21 @@ def to_anthropic(messages):
                             args = json.loads(fn.get("arguments") or "{}")
                         except ValueError:
                             args = {}
-                    blocks.append({"type": "tool_use", "id": str(c.get("id", "")),
-                                   "name": str(fn["name"] if fn else c.get("name", "")), "input": args})
+                    calls[str(c.get("id", ""))] = {"type": "tool_use", "id": str(c.get("id", "")),
+                                                   "name": str(fn["name"] if fn else c.get("name", "")), "input": args}
+            kept = m.get("replay") if isinstance(m.get("replay"), dict) else {}
+            for b in kept.get("anthropic_thinking") or []:             # signed thinking as it came, the rest in its place
+                if b.get("type") == "text":
+                    said, text = text[:b["length"]], text[b["length"]:]
+                    if said.strip():                                   # the API refuses text that is only spaces
+                        blocks.append({"type": "text", "text": said})
+                elif b.get("type") == "tool_use":
+                    blocks.extend([calls.pop(b["id"])] if b["id"] in calls else [])
+                else:
+                    blocks.append(dict(b))
+            if text:
+                blocks.append({"type": "text", "text": text})
+            blocks.extend(calls.values())
         if not blocks:
             continue
         if out and out[-1]["role"] == role:
@@ -132,6 +142,18 @@ def build_body(request, default_max_tokens=64000):
     return body
 
 
+UNBOUND = "bound to a different conversation"          # in the 400 for thinking whose request has changed since
+
+
+def drop_unbound(body, headers):
+    """Ask the API to drop the signed thinking that no longer fits instead of refusing the request. Thinking is
+    signed for the tools, system text and messages before it, so a plugin loaded or unloaded mid-chat changes what
+    earlier thinking stood on, and every later request would be refused. Changes both in place."""
+    headers["anthropic-beta"] = "thinking-binding-controls-2026-08-01"
+    body["thinking"] = {**(body.get("thinking") or {"type": "adaptive"}),
+                        "block_binding": {"prefix_mismatch_behavior": "drop_block"}}
+
+
 class StreamError(Exception):
     """The server sent an error event inside the stream: args (code, retryable, message)."""
 
@@ -150,7 +172,8 @@ class Reader:
         self.model = model
         self.text, self.reasoning, self.calls = [], [], []
         self.blocks = {}                          # index -> the open block {"type", "id", "name", "json"}
-        self.thinking = []                        # the signed thinking blocks, as the API wants them back
+        self.thinking = []                        # the signed thinking blocks, as the API wants them back, and where the
+                                                  # rest came among them: {"type": "text", "length"}, {"type": "tool_use", "id"}
         self.usage = {"input_tokens": 0, "output_tokens": 0, "cached_tokens": 0, "cache_write_tokens": 0}
         self.stop = "end"
         self.ended = self.refused = False         # message_stop (or a stop reason) came: the reply is whole
@@ -176,6 +199,8 @@ class Reader:
             self.blocks[data.get("index", 0)] = {"type": block.get("type"), "id": block.get("id", ""),
                                                  "name": block.get("name", ""), "json": "", "thinking": "",
                                                  "signature": "", "data": block.get("data", "")}
+            if block.get("type") == "text":
+                self.thinking.append({"type": "text", "length": len(block.get("text") or "")})
             if block.get("type") == "text" and block.get("text"):
                 self.text.append(block["text"])
                 return [{"type": "text", "delta": block["text"]}]
@@ -184,6 +209,8 @@ class Reader:
             dt = delta.get("type")
             if dt == "text_delta" and delta.get("text"):
                 self.text.append(delta["text"])
+                if self.thinking and self.thinking[-1]["type"] == "text":
+                    self.thinking[-1]["length"] += len(delta["text"])
                 return [{"type": "text", "delta": delta["text"]}]
             if dt == "signature_delta" and data.get("index", 0) in self.blocks:
                 self.blocks[data.get("index", 0)]["signature"] += delta.get("signature") or ""
@@ -209,6 +236,7 @@ class Reader:
                 call = {"id": block["id"] or f"call_{len(self.calls) + 1}", "name": block["name"],
                         "args": args if isinstance(args, dict) else {"value": args}}
                 self.calls.append(call)
+                self.thinking.append({"type": "tool_use", "id": call["id"]})
                 return [dict(call, type="tool_call")]
         elif kind == "message_delta":
             reason = (data.get("delta") or {}).get("stop_reason")
@@ -236,7 +264,7 @@ class Reader:
             self.usage["output_tokens"] = int(u.get("output_tokens") or 0)
 
     def finish(self):
-        """The closing "done" event; "replay" holds the signed thinking blocks, when there are any. A stream that ended
+        """The closing "done" event; "replay" holds the signed thinking blocks and the order they came in, when there are any. A stream that ended
         without message_stop or a stop reason was cut (a connection closed early): StreamError, never a whole reply."""
         if not self.ended:
             raise StreamError("unavailable", True, "the reply ended before its end: the connection was cut")
@@ -247,7 +275,7 @@ class Reader:
         done = {"type": "done", "text": "".join(self.text), "reasoning": "".join(self.reasoning),
                 "tool_calls": list(self.calls), "usage": dict(self.usage), "model": self.model,
                 "stop": self.stop}
-        if self.thinking:
+        if any("thinking" in b["type"] for b in self.thinking):
             done["replay"] = {"anthropic_thinking": list(self.thinking)}
         return out + [done]
 

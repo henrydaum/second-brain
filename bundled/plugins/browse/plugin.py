@@ -77,7 +77,7 @@ class Browse(Plugin):
 
     @capability("browse", label="close a tab in the browser")
     def close(self, sdk, tab) -> bool:
-        """Close a tab."""
+        """Close a tab, from new_page() or page(name), or given by its name."""
         return sdk.browser.close(tab)
 
     # --- reading: free ---------------------------------------------------------------------

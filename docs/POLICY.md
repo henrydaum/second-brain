@@ -46,13 +46,13 @@ rather than in a box with the 10-second limit — the only differences.
 | syscall | free | ask | never |
 |---|---|---|---|
 | fs.read / read_bytes / stat / exists / list / search / temp, log.\*, paths.get, plugins.\* (list, describe, validate, load, unload, reload, install — its pip packages ask, §3; disable of the caller itself), info.\*, kinds.\* (list, call, defined — the call itself is then judged as the member's own), config.read, proc.status / stop / write / read (your own processes only), scripts.run / run_code / list, timers.\* (every, cancel, list — each tick is then judged as a call of the plugin's own), threading.\* (start, join — what a thread does is judged call by call, on its starter's chain) | always | | |
-| fs.write / write_bytes / mkdir / delete / move | in the workspace, the temp folder, the writing plugin's own storage folder (`storage/<name>`), or a writable folder | elsewhere (offer: always allow this folder) | the app's code, and the kernel's own part of the data folder: the folder itself, the record files directly in it (settings.json, installed.json — any `*.json` or `*.tmp`), `logs/`, `installed/`, `uninstall/`. The rest of the data folder (another plugin's storage, a repository) is a folder like any other: it asks, and may be always allowed |
-| net.http | host on the allowed list (covers subdomains) | any other host (offer: always allow it; on this computer, its port: `127.0.0.1:9222`, since each port is another service); to_file judged as a write | |
+| fs.write / write_bytes / mkdir / delete / move | in the workspace, the temp folder, the writing plugin's own storage folder (`storage/<name>`), or a writable folder | elsewhere (offer: always allow this folder) | the app's code, and the kernel's own part of the data folder: the folder itself, the record files directly in it (settings.json, installed.json — any `*.json` or `*.tmp`), `logs/`, `installed/`, `uninstall/`; and any folder that holds the app's code or the data folder. The rest of the data folder (another plugin's storage, a repository) is a folder like any other: it asks, and may be always allowed |
+| net.http | host on the allowed list (covers subdomains) | any other host (offer: always allow it; on this computer, its port: `127.0.0.1:9222`, since each port is another service); to_file judged as a write, in the same question | |
 | net.listen | | always (offer: always allow this plugin on this port, stored as "name:port"); bundled plugins are asked too | |
 | net.websocket | host on the allowed list for it or for net.http (covers subdomains) | any other host (offer: always allow it, for net.websocket) | |
 | net.send | always (it reaches only a connection the caller itself opened) | | |
 | net.push / close | always (they reach only a reply the caller itself left open) | | |
-| proc.run / start | every command on the line only reads (git status, git log, ls, cat of a file fs.read would return, wc, head, …) or is on the allowed list ("git push", or "git" for all of git) | anything else (offer: always allow the commands not yet covered — all of them together, or no offer if one has no name); always asks, with no offer, when the command names one of Second Brain's own files. A start that sets variables (`env`) is free only when every command is on the allowed list: reading is not enough, since a variable can change what a command runs. `env` may only add variables, never change one Second Brain passes on (`PATH`) | |
+| proc.run / start | every command on the line only reads (git status, git log, ls, cat of a file fs.read would return, wc, head, …) or is on the allowed list ("git push", or "git" for all of git) | anything else (offer: always allow the commands not yet covered — all of them together, or no offer if one has no name); always asks, with no offer, when the command names one of Second Brain's own files or a folder that holds them (`grep -r word ~`, `rm -rf ~`). One that only reads may name the app's code and the logs, as fs.read may; `ls`, `du` and the like may name any folder, since they show no contents. A start that sets variables (`env`) is free only when every command is on the allowed list: reading is not enough, since a variable can change what a command runs. `env` may only add variables, never change one Second Brain passes on (`PATH`) | |
 | config.write | your own settings | anyone else's, one setting at a time (an "always" covers that setting); kernel.workspace only the person | the standing answers (§4), kernel.approval_mode |
 | approvals.forget | | always; only the person may allow it | |
 | app.shutdown, app.restart | | always, only the person | |
@@ -73,8 +73,11 @@ program tomorrow), shells,
 interpreters and launchers (sh, bash, python, node, env, xargs, sudo, ssh,
 …), and any line with a redirection, `$VAR`, `$(...)`, backticks, a
 subshell, a `VAR=1` prefix, a backslash, a comment or an unbalanced quote.
-For cmd and PowerShell only a line of plain words is read at all; anything
-else asks. The read-only list is deliberately short and by (program,
+For cmd and PowerShell only plain words are read at all, and in cmd the
+`&&`, `||`, `|` and `&` between them; anything
+else asks. What follows a `cd` is judged in the folder it leads to as well as
+the one the line starts in, since a `cd` may fail; one that can't be followed
+(`cd -`, a pattern) asks. The read-only list is deliberately short and by (program,
 sub-command, flags): an unknown flag asks, and nothing that runs other code
 (pytest, make, npm install, find) is on it. It guards against carelessness,
 not against a hostile checkout.
@@ -97,7 +100,9 @@ judged in `run_script` (§3).
   stdlib off the pure list like sqlite3 or threading) is among the standing
   grants under **code** → **free**;
 - otherwise **ask** — "Run code Second Brain can't see inside: 'images' uses
-  PIL" — offering to always allow those libraries. Code the validator can't
+  PIL" — offering to always allow those libraries. Such a library does its own
+  reading and writing, past every rule about files, and the "always" holds for
+  every plugin that uses it. Code the validator can't
   follow (a computed getattr) always asks, with no "always" offer.
 
 Checked when a plugin is loaded (on_load runs its code; at boot nobody is
@@ -135,9 +140,13 @@ and each method has an allow list and a deny list:
 - An answer holds for **every plugin** that calls the method: allowing
   `calculator.add` once means no plugin is asked about it again.
 - Deny entries are matched exactly against what a policy offers (`"*"`
-  denies every call to the method). Allow entries are matched exactly by the
+  denies every call to the method that needs approval, except one only the
+  person may answer, which no standing answer touches). Allow entries are matched exactly by the
   kernel too, and a policy may cover more with its own rule: a folder covers
   its subfolders, a site its subdomains, `git` covers `git push`.
+- A command's answer covers its flags, those that write a file included:
+  always allowing `git log` also frees `git log --output=FILE`, and `sort`
+  frees `sort -o FILE`.
 - The fs methods are separate keys: allowing writes into a folder does not
   allow deleting there.
 

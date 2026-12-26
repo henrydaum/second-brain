@@ -32,7 +32,22 @@ class _Entry:
     local: str
     stream: bool
     holders: set[str] = field(default_factory=set)
-    reading: Cancel | None = None          # the read inside the generator now: close() cancels its waits
+    reading: "Chain | None" = None         # the read inside the generator now; its last clock is close()'s, to cancel its waits
+
+
+class ThreadCancel(Cancel):
+    """A thread's own flag (sdk.threading.cancel): where its work begins on the chain."""
+
+
+def _cancelled(chain: "Chain") -> bool:
+    """Is a read in one of the kernel's own streams to end? A thread may outlive the call that started it (one
+    that reads a server's output for everybody), so only what was cancelled since its thread began counts."""
+    for clock in reversed(chain.clocks):
+        if isinstance(clock, Cancel) and clock.event.is_set():
+            return True
+        if isinstance(clock, ThreadCancel):
+            break
+    return False
 
 
 class Kernel:
@@ -110,11 +125,15 @@ class Handles:
         entry = self._use(handle, chain.caller)
         if not entry.stream:
             raise Failed("that handle is not a stream", "invalid_argument")
-        entry.reading = cancel = Cancel()
+        entry.reading = reading = chain.timed(Cancel())
         try:                                              # a close from another thread cancels what the body waits in
-            batch = entry.owner.call(STREAM_NEXT, [Handle(entry.local, True)], {}, chain.timed(cancel))
+            if entry.owner is self.kernel and _cancelled(chain):
+                chain.check()                             # after 'reading' is set: a cancel is seen here or by wake()
+            batch = entry.owner.call(STREAM_NEXT, [Handle(entry.local, True)], {}, reading)
         finally:
             entry.reading = None
+            if entry.owner is self.kernel and _cancelled(chain):
+                chain.check()                             # woken by a cancel: say so, never a clean end
         if chain.caller not in entry.holders:             # its provider (or this reader) stopped while the read was inside
             raise Failed(f"the stream was cut: '{entry.owner.name}' or its reader stopped", "unknown_handle")
         if batch.get("done"):
@@ -127,10 +146,19 @@ class Handles:
         in it now has its waits cancelled: a command, a question, a join."""
         entry = self._use(handle, chain.caller)
         self._forget(handle.token)
-        if entry.reading is not None:
-            entry.reading.event.set()
+        if (reading := entry.reading) is not None:
+            reading.clocks[-1].event.set()
+            self.wake()
         if not entry.owner.dead:
             entry.owner.call(RELEASE, [Handle(entry.local, entry.stream)], {}, chain, timeout=call_limit(entry.owner))
+
+    def wake(self) -> None:
+        """Some work was cancelled: end the kernel's own streams it is reading. They wait on a socket or a
+        program, not in an SDK call that would see the cancel; a plugin's stream waits in SDK calls."""
+        with self._lock:
+            cancelled = [e for e in self._entries.values() if e.owner is self.kernel and (r := e.reading) and _cancelled(r)]
+        for e in cancelled:
+            self.kernel.owned.release(e.local)
 
     def drop(self, box: "Box") -> None:
         """A box stopped: its own tokens die; streams it was the only holder of are closed."""

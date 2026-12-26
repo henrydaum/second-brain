@@ -78,7 +78,7 @@ def life(tmp_path, logfile, monkeypatch):
     paths.relocate(tmp_path / "data")                         # no bundled=: the real bundled plugins load
     paths.ensure_layout()
     monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
-    store.write("settings", {"kernel.approval_mode": "yolo"})
+    store.write("settings", {"kernel.approval_mode": "yolo", "http.port": 0})
     put("plugins", "standin.py", STANDIN)
     put("plugins", "screen.py", SCREEN)
     put("notes", "a.md", "alpha\nbeta\ngamma\n")

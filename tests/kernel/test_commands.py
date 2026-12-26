@@ -72,6 +72,7 @@ def test_a_line_whose_effect_is_in_no_command_name_is_not_split(line):
 def test_the_name_is_the_program_and_its_subcommand_and_interpreters_have_none():
     assert command_prefix(["git", "push", "--force"]) == "git push"
     assert command_prefix(["rm", "-rf", "/"]) == "rm"
+    assert command_prefix(["rm", "notes", "-rf", "x"]) == "rm"           # its first word is a file, not a verb
     for argv in (["python", "train.py"], ["sh", "-c", "x"], ["sudo", "rm"], ["x/git", "status"],
                  ["git", "push", "|", "tee"], ["cat", "*.json"]):
         assert command_prefix(argv) == "", argv
@@ -86,10 +87,13 @@ def test_a_program_given_by_its_full_path_is_named_by_that_path(tmp_path):
 
 
 def test_only_commands_that_merely_read_are_read_only():
-    for argv in (["git", "status"], ["git", "log", "--oneline"], ["wc", "-l", "a.py"], ["ls", "-la"], ["python", "--version"]):
+    for argv in (["git", "status"], ["git", "log", "--oneline"], ["wc", "-l", "a.py"], ["ls", "-la"], ["python", "--version"],
+                 ["git", "status", "-sb"], ["head", "-20", "a.py"], ["grep", "-rn", "word", "src"], ["date", "+%F"]):
         assert read_only(argv), argv
     for argv in (["git", "push"], ["git", "branch", "new"], ["git", "status", "--made-up"], ["sort", "-o", "x", "y"],
-                 ["find", ".", "-exec", "rm", "{}", ";"], ["python", "x.py"], ["git", "status", "|", "rm"], []):
+                 ["find", ".", "-exec", "rm", "{}", ";"], ["python", "x.py"], ["git", "status", "|", "rm"], [],
+                 ["uniq", "a.txt", "written.txt"], ["sort", "-no", "x", "y"], ["tail", "-20f", "x"], ["date", "01020304"],
+                 ["python", "-"], ["python", "-3"]):
         assert not read_only(argv), argv
 
 
@@ -176,15 +180,52 @@ def test_a_command_naming_second_brains_own_files_always_asks(run, tmp_path):
     assert offered(run(["cat", "installed.json"], cwd=str(paths.DATA_DIR))) is None
 
 
+def test_a_command_reaching_a_folder_that_holds_the_records_always_asks(run):
+    """Reading or deleting the whole folder reaches settings.json without naming it."""
+    security.remember("proc.run", ["grep", "rm", "diff"])
+    above = str(paths.DATA_DIR.parent)
+    for argv, cwd in ((["diff", "-r", "-N", "../..", "."], None), (["grep", "-r", "KEY", above], None),
+                      (["grep", "-r", "KEY"], above), (["rm", "-rf", above], None)):
+        assert offered(run(argv, cwd=cwd)) is None, argv
+    assert run(["ls", above]) is FREE                                    # names are no secret
+    assert run(["wc", "-l", str(paths.ROOT_DIR / "main.py")]) is FREE    # the code may be read, as fs.read does
+    assert offered(run(["tee", str(paths.ROOT_DIR / "main.py")])) is None
+
+
 def test_the_rule_asks_and_never_refuses_on_its_own(run):
     for argv, shell in ((["definitely-not-known"], None), ("rm -rf /", "default"), (None, None), (["x"], "no-such-shell")):
         assert isinstance(run(argv, shell), Ask), argv
     assert not isinstance(run(["rm", str(paths.DATA_DIR / "settings.json")]), Never)
 
 
-def test_other_shells_are_not_split(run, monkeypatch):
+def test_other_shells_are_read_only_when_plain(run, monkeypatch):
     assert offered(run("git push; ls", "powershell")) is None
+    assert offered(run("git push && ls", "powershell")) is None
     monkeypatch.setattr(commands, "WINDOWS", True)                       # there, "default" is cmd.exe
     security.remember("proc.run", ["git push", "rm"])
-    assert offered(run("git push && rm -rf x", "default")) is None
+    assert run("git push && rm -rf x", "default") is FREE                 # cmd splits here as sh does
+    assert offered(run("git push&make all | git status", "default")) == ("make all",)
+    for line in ("git push && rm %X%", "git push && rm ^& x", 'git push && rm "x & y"', "git status > x", "git status &&", "a |& b"):
+        assert offered(run(line, "default")) is None, line
     assert run("git push origin main", "default") is FREE
+
+
+def test_a_search_of_the_folder_it_runs_in_is_seen_however_grep_is_spelt(run):
+    for grep in ("grep", "grep.exe", "GREP"):
+        assert isinstance(run(f"{grep} -r word", "default", cwd=str(paths.DATA_DIR)), Ask), grep
+        assert run(f"{grep} -r word", "default") is FREE, grep
+
+
+def test_a_cd_is_followed(run):
+    inner = paths.WORKSPACE.path / "repo" / "sub"
+    inner.mkdir(parents=True)
+    (inner / "a.txt").write_text("x")
+    security.remember("proc.run", ["head", "rm", "cd"])
+    for line in ("cd repo && git log", "cd repo && cd sub && cat a.txt", "cd repo/sub; git status | head -5"):
+        assert run(line, "default") is FREE, line
+    up = os.path.relpath(paths.DATA_DIR, inner).replace(os.sep, "/")       # from there it reaches the records
+    root = os.path.relpath(paths.ROOT_DIR, inner).replace(os.sep, "/") if paths.ROOT_DIR.drive == inner.drive else ""
+    for line in (f"cd repo/sub && head {up}/settings.json", f"cd {up} && head settings.json", "cd - && head a", "cd re* && git log",
+                 "pushd .. && head settings.json", *([f"cd repo/sub && cd {root} && rm kernel/rules.py"] if root else [])):
+        verdict = run(line, "default")
+        assert isinstance(verdict, Ask) and offered(verdict) is None, line

@@ -31,7 +31,7 @@ from kernel.syscalls import config
 from kernel.dispatch import Dispatcher
 from kernel.security import Cancel, Chain
 from kernel import loader, wire
-from kernel.sandbox import OWN, Owned, invoke, prepare
+from kernel.sandbox import OWN, PRINTED, Owned, invoke, prepare
 from kernel.manifest import Manifest, read_script
 from kernel.sdk import SDK, Denied, Failed, Terminated
 
@@ -124,6 +124,7 @@ class Box:
         self.dispatcher.withdraw(self)
         for state in list(self.calls.values()):
             state.event.set()
+        self.dispatcher.handles.wake()
         self.dispatcher.handles.end(self, STOP_GRACE)    # its open streams: or a read waiting in one would hold the stop up
         with self._idle:
             self._idle.wait_for(lambda: self._busy == 0, STOP_GRACE)
@@ -262,12 +263,14 @@ class ProcessBox(Box):
                 if timeout is not None and cut is None and self.mode != "script" and state.running_time() > timeout:
                     self.log.warning("%s ran longer than %.0fs; cancelling what it waits in", method, timeout)
                     state.event.set()                    # a command or question ends; only a call that runs on is killed
+                    self.dispatcher.handles.wake()
                     cut = time.monotonic()
                 elif timeout is not None and state.running_time() > timeout and (cut is None or time.monotonic() - cut > TIMEOUT_GRACE):
                     self.why = f"{method} ran longer than {timeout:.0f}s, so the box was stopped"
                     self.log.error("%s", self.why)
+                    printed = self._printed() if self.mode == "script" else ""
                     self._kill()
-                    raise Failed(f"{self.name}: {self.why}", "timeout")
+                    raise Failed(f"{self.name}: {self.why}{printed}", "timeout")
         finally:
             self.calls.pop(cid, None)
         answer = state.answer or {}
@@ -277,6 +280,17 @@ class ProcessBox(Box):
             self.stderr_tail.clear()                     # keep crash reports about what came after
             return answer.get("value")
         wire.raise_error(answer.get("error") or {"kind": "failed", "message": self._stopped(), "code": "box_exited"})
+
+    def _printed(self) -> str:
+        """The end of what a script had printed, for the error that says it was stopped; "" if it does not answer."""
+        cid = next(self.ids)
+        state = self.calls[cid] = _Call(Chain())
+        with contextlib.suppress(Failed):
+            self._send({"k": "call", "id": cid, "method": PRINTED})
+            state.done.wait(1.0)
+        self.calls.pop(cid, None)
+        text = (state.answer or {}).get("value")
+        return f"\nprinted before it was stopped:\n{text}" if text else ""
 
     def _setting(self, key: str, value: Any) -> None:
         if not self.dead and self.ready.is_set():
@@ -491,6 +505,7 @@ def _with_grace(fn, timeout: float, clock: _Call, box: Box):
         t.join(0.05)
     if t.is_alive() and not box.dead:                # over its time: cancel what it waits in, and give it a moment
         clock.event.set()
+        box.dispatcher.handles.wake()
         t.join(TIMEOUT_GRACE)
         if not t.is_alive():
             raise Failed(f"did not finish within {timeout:.0f}s and was cancelled", "timeout")

@@ -482,7 +482,7 @@ class Mcp(Transport, Plugin):
 
     def _finish_here(self, sdk, server, tab):
         """sign_in_here's wait, while the sign-in is good for (SIGN_IN_LIFE) and its tab is open. A sign-in that
-        fails is the server's trouble on the page, and its tab closes all the same."""
+        fails is the server's trouble on the page, and its tab closes all the same, as does one left unfinished."""
         end = time.time() + SIGN_IN_LIFE
         while time.time() < end:
             address = sdk.browser.came_back(tab, min(240, end - time.time()))
@@ -498,6 +498,10 @@ class Mcp(Transport, Plugin):
                 return
             if not sdk.browser.view(tab):              # the person closed it: given up
                 return
+        with self._lock:                               # begun again meanwhile: that sign-in's own wait closes the tab
+            again = any(b.get("tab") == tab and time.time() - b["at"] < SIGN_IN_LIFE for b in self._pending.values())
+        if not again and sdk.browser.view(tab):
+            sdk.browser.close(sdk.browser.page(tab))
 
     @capability("mcp", kind="page", label="sign out of an MCP server")
     def sign_out(self, sdk, name: str) -> None:

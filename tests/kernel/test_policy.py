@@ -185,6 +185,8 @@ def test_reaches(caller, tmp_path):
         return rules.reaches(caller, request("net.http", args))
     asked = rule({"url": "https://api.example.com/x", "to_file": None})
     assert isinstance(asked, Ask) and asked.grant == ("api.example.com",) and asked.always is False
+    both = rule({"url": "https://example.com/", "to_file": str(tmp_path / "dl" / "x.bin")})      # one yes, so it names both
+    assert "example.com" in both.detail and "x.bin" in both.detail and both.grant == ("example.com", str(tmp_path / "dl"))
     security.remember("net.http", ["example.com"])
     assert rule({"url": "https://api.example.com/x", "to_file": None}) is FREE      # subdomains covered
     assert isinstance(rule({"url": "https://notexample.com/", "to_file": None}), Ask)

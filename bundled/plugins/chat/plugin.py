@@ -134,17 +134,13 @@ class Chat(Plugin):
         started them (until one is made a side chat)."""
         main, busy = sdk.agent.main(), set(sdk.agent.active())
         out = {"main": None, "chats": []}
-        for c in sdk.conversations.list():
-            if c["meta"].get("kind") == "task":
-                continue
+        # By kind (one with no kind is a side chat): a list holds the newest 500, and the tasks would fill it.
+        for c in [c for kind in ("main", "side", "") for c in sdk.conversations.list(meta={"kind": kind})]:
             entry = _entry(c, busy)
             if c["conversation"] == main:
                 out["main"] = entry
             else:
                 out["chats"].append(entry)
-        if out["main"] is None:                          # older than the newest 500
-            info = sdk.conversations.info(main)
-            out["main"] = _entry({**info, "updated": info["created"]}, busy)
         out["chats"].sort(key=lambda c: c["updated"], reverse=True)
         return out
 

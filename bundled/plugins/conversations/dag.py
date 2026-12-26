@@ -150,7 +150,7 @@ def list_heads(sdk, meta, before=0.0):
     where, params = [], []
     for key, value in meta.items():
         if value in (None, False, "", 0):
-            where.append(f"NOT coalesce(json_extract(h.meta, '$.{key}'), 0)")
+            where.append(f"coalesce(json_extract(h.meta, '$.{key}'), '') IN ('', 0)")
         else:
             where.append(f"json_extract(h.meta, '$.{key}') = ?")
             params.append(value)

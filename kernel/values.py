@@ -170,8 +170,8 @@ def expand(schema: dict, value: Any) -> Any:
 
 
 def is_json(value: Any) -> bool:
+    """Whether JSON gives 'value' back as it is: not NaN, a tuple, or a name that is not text, however deep."""
     try:
-        json.dumps(value)
+        return json.loads(json.dumps(value, allow_nan=False)) == value
     except (TypeError, ValueError):
         return False
-    return not isinstance(value, (tuple, set, bytes))

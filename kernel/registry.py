@@ -127,9 +127,9 @@ class Registry:
 
     # --- the questions that order everything ----------------------------------------------
     def provider(self, capability: str) -> Record | None:
-        """The ACTIVE plugin providing a capability, if any."""
+        """The ACTIVE plugin providing a capability, if any (not one whose box just died: the lifecycle hears soon)."""
         for record in self.records.values():
-            if record.state is State.ACTIVE and capability in record.provides:
+            if record.state is State.ACTIVE and capability in record.provides and not record.box.dead:
                 return record
         return None
 

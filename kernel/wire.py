@@ -19,7 +19,7 @@ so several can be in flight at once and nested calls work.
                                             A provided method, on_load/on_unload,
                                             a script function, own:<method> (a
                                             thread or a timer's tick), or the kernel's
-                                            __stream_next__ / __release__
+                                            __stream_next__ / __release__ / __printed__
     result  {id, ok, value | error}         answer to one of the box's requests
     setting {key, value}                    one of the plugin's settings was written
   box -> kernel
@@ -141,12 +141,12 @@ def read(stream: BinaryIO) -> dict | None:
     if len(line) > MAX_MESSAGE or not line.endswith(b"\n"):
         raise ProtocolError("message too long or cut off")
     try:
-        message = json.loads(line)
-    except ValueError as e:
-        raise ProtocolError(f"not JSON: {e}") from None
+        message = decode(json.loads(line))
+    except (ValueError, RecursionError) as e:            # not JSON, bytes that are not base64, or nested too deep to read
+        raise ProtocolError(f"not readable: {e}") from None
     if not isinstance(message, dict) or not isinstance(message.get("k"), str):
         raise ProtocolError("a message must be an object with a 'k' field")
-    return decode(message)
+    return message
 
 
 def error_of(exc: BaseException) -> dict:

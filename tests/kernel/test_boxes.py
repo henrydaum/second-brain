@@ -463,8 +463,8 @@ class Lite(Plugin):
 LITE_USER = '''
 from kernel import Plugin, capability
 class User(Plugin):
-    name = "user"
-    @capability("user")
+    name = "asks_lite"
+    @capability("asks_lite")
     def go(self, sdk) -> int:
         return sdk.lite.version()
 '''
@@ -477,13 +477,13 @@ def test_code_the_validator_cannot_see_into_asks_to_run(guarded):
     assert err.value.code == "unattended" and "sqlite3" in str(err.value)
     guarded.ask.answers = ["once", "always"]
     open_plugin(m, guarded, chain=Chain("user"))                      # asked, allowed once
-    user = open_(guarded, plugin("user", LITE_USER, tree="workspace"))
-    assert user.call("user.go", chain=Chain("user")) == 3             # asked again: "always"
+    user = open_(guarded, plugin("asks_lite", LITE_USER, tree="workspace"))
+    assert user.call("asks_lite.go", chain=Chain("user")) == 3             # asked again: "always"
     load, run = guarded.ask.asked
-    assert load.call == "load lite" and run.call == "run lite.version" and str(run.chain) == "user → user"
+    assert load.call == "load lite" and run.call == "run lite.version" and str(run.chain) == "user → asks_lite"
     assert "sqlite3" in run.detail and ("always", "Always allow sqlite3") in run.options
     assert security.standing("code") == {"allow": ["sqlite3"], "deny": []}
-    assert user.call("user.go") == 3                                  # on the list now: free, even unattended
+    assert user.call("asks_lite.go") == 3                                  # on the list now: free, even unattended
     assert len(guarded.ask.asked) == 2
 
 

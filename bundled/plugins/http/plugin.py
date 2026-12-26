@@ -212,7 +212,7 @@ FRAME_CSP = ("sandbox allow-scripts allow-forms allow-downloads; default-src 'no
              "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; "
              "font-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'; "
              "frame-ancestors 'self'")
-KEY_LIFE = 3600                  # seconds a frame key lasts since it was last used
+URL_LIFE = 3600                  # seconds an sb.url address lasts since it was last read
 USED_GAP = 0.2                   # seconds "used" events are collected for, so a burst of writes is one per plugin
 ONCE = 1000                      # Idempotency-Keys remembered (a device's call ids), the oldest forgotten first
 ONCE_LIFE = 600                  # seconds one is remembered
@@ -223,7 +223,7 @@ MAX_SOCKETS = 10                 # pages' sockets open at once: each is written 
 TICKET_LIFE = 30                 # seconds a socket's ticket waits for its WebSocket (sb.socket)
 LOST_GRACE = 30                  # seconds a stream waits for a device that lost its connection to claim it again
 FLOW_RING = 1000                 # a stream's last items kept, for a device whose connection changed to be sent again
-MAX_KEYS = 64                    # frame keys kept at once; the oldest goes first
+MAX_TICKETS = 64                 # sockets' tickets waiting at once
 MAX_URLS = 256                   # sb.url addresses kept at once; the one read longest ago goes first
 WINDOW = 4 * 1024 * 1024         # bytes asked of a member that reads in windows, for one range of a request
 MAX_WHOLE = 64 * 1024 * 1024     # bytes sent for a request with no range (a player always asks for ranges)
@@ -248,6 +248,7 @@ class Http(Plugin):
     name = "http"
     description = "The web front end: the shell, the kernel's dialogs on every device, and the kernel's own calls, on 127.0.0.1."
     requires = []
+    storage = True
     kinds = {
         "page": {
             "description": "A method a plugin's own web pages may call: sb.call(\"name\", {args}) in the page runs "
@@ -267,8 +268,8 @@ class Http(Plugin):
     }
 
     def on_load(self, sdk):
-        self._lock = Lock()                  # guards _dialogs and _keys
-        self._keys = {}                      # frame key -> {"plugin", "page", "folder", "until"}: one page's files
+        self._lock = Lock()                  # guards _dialogs and _urls
+        self._secret = self._page_secret(sdk)    # what the pages' keys are made with (_key)
         self._urls = {}                      # sb.url id -> {"same", "plugin", "page", "name", "args", "windowed", "stream", "until"}
         self._writing = {}                   # request id -> the stream an open sb.url reply is written from (_url_pump)
         self._streams = Lock()               # guards _subs, _seq and _ring, and keeps the events in order on every stream
@@ -282,7 +283,7 @@ class Http(Plugin):
         self._ports = set()                  # the ports listened on since loading (a listener stays until the plugin unloads)
         self._standing = {}                  # port -> the timer asking for listening there to be allowed for good
         self._asking = set()                 # the ports whose question is open now: a tick meanwhile asks nothing
-        self._folders = {}                   # plugin name -> its folder, lower case with "/": whose pages a path is in
+        self._folders = {}                   # plugin name -> its folder, with "/": where its pages are, and whose a path is
         self._owners = {}                    # capability -> the plugin that provides it
         self._paged = set()                  # the plugins with a pages/ folder: the only ones whose use is told
         self._found = None                   # the pages on disk as last read (_pages), None: read them again
@@ -390,9 +391,9 @@ class Http(Plugin):
         return self._serve(sdk, request)
 
     def _serve(self, sdk, request):
-        origin, public = request["headers"].get("origin", ""), urlsplit(str(self.settings.get("public_url") or "").strip())
+        origin, public = request["headers"].get("origin", ""), self._public()
         allowed = [o.strip().rstrip("/") for o in str(self.settings.get("allowed_origins") or "").split(",") if o.strip()]
-        if public.scheme and public.netloc:
+        if public.netloc:
             allowed.append(f"{public.scheme}://{public.netloc}")
         welcome = self._ours(origin) or origin.lower() in [a.lower() for a in allowed]
         cors = {"Access-Control-Allow-Origin": origin, "Vary": "Origin",
@@ -423,6 +424,12 @@ class Http(Plugin):
             return {"status": 200, "stream": True, "body": answer,
                     "headers": {**cors, "Content-Type": "text/event-stream", "Cache-Control": "no-cache"}}
         return {"status": status, "headers": {**cors, "Content-Type": "application/json"}, "body": json.dumps(answer)}
+
+    def _public(self):
+        """The setting public_url, split, as a browser names it: https if no scheme is written, and no default port."""
+        given = str(self.settings.get("public_url") or "").strip().rstrip("/")
+        url = urlsplit(given if "://" in given or not given else f"https://{given}")
+        return url._replace(netloc=url.netloc.removesuffix({"https": ":443", "http": ":80"}.get(url.scheme, ":")))
 
     def _ours(self, origin):
         """Whether a page's origin is this computer on a port http listens on. Another local port is another program
@@ -516,7 +523,7 @@ class Http(Plugin):
             return 200, {"name": "Second Brain", "see": ["/api/health", "/api/events", "/api/dialogs"]}
         if parts == ["health"] and get:
             return 200, {"ok": True, "name": "Second Brain"}
-        if parts == ["events"] and get:
+        if parts == ["events"] and method == "GET":        # a HEAD has no body to leave open
             return 200, self._open(sdk, request)
         if parts == ["snapshot"] and get:
             with self._streams:
@@ -667,7 +674,7 @@ class Http(Plugin):
 
     def _know_plugins(self, sdk):
         listed = sdk.plugins.list()
-        self._folders = {p["name"]: (p.get("path") or "").replace("\\", "/").rstrip("/").lower() for p in listed
+        self._folders = {p["name"]: (p.get("path") or "").replace("\\", "/").rstrip("/") for p in listed
                          if p.get("path")}
         self._owners = {cap: p["name"] for p in listed for cap in p.get("provides") or []}
         self._paged = {p["name"] for p in listed if p.get("path") and sdk.fs.exists(f"{p['path']}/pages")}
@@ -809,6 +816,7 @@ class Http(Plugin):
         path = path.replace("\\", "/").rstrip("/")
         low = path.lower()
         for plugin, folder in self._folders.items():
+            folder = folder.lower()
             if low in (folder, f"{folder}/pages"):
                 return plugin, ""
             if low.startswith(f"{folder}/pages/"):
@@ -817,23 +825,14 @@ class Http(Plugin):
         return None
 
     def _frame_key(self, sdk, body):
-        """A page, ready to open in one request: a key for its files, for the frames the shell opens of it (one per page:
-        every frame of it shares it, so opening many never pushes another page's out), its index.html and title, and its
-        own modules; refused if its plugin is not running."""
+        """A page, ready to open in one request: a key for its files, for the frames the shell opens of it (one per
+        page), its index.html and title, and its own modules; refused if its plugin is not running."""
         plugin, page = body.get("plugin"), body.get("page")
         entry, folder = self._page_folder(sdk, plugin, page)
         if entry["state"] != "active":
             why = entry.get("error") or entry["state"]
             raise Refused(409, f"the plugin '{plugin}' is not running: {why}", "not_running")
-        now = time.monotonic()
-        with self._lock:
-            for old in [k for k, v in self._keys.items() if v["until"] < now]:
-                del self._keys[old]
-            key = next((k for k, v in self._keys.items() if (v["plugin"], v["page"], v["folder"]) == (plugin, page, folder)), "")
-            while not key and len(self._keys) >= MAX_KEYS:
-                del self._keys[min(self._keys, key=lambda k: self._keys[k]["until"])]
-            key = key or secrets.token_urlsafe(12)
-            self._keys[key] = {"plugin": plugin, "page": page, "folder": folder, "until": now + KEY_LIFE}
+        key = self._key(plugin, page)
         index = sdk.fs.read_bytes(f"{folder}/pages/{page}/index.html").decode("utf-8", "replace")
         title = TITLE.search(index)
         return {"key": key, "base": f"/pages/{key}/{plugin}/{page}/", "stamp": self._stamp(sdk, folder, page),
@@ -917,15 +916,26 @@ class Http(Plugin):
         sdk.log.warning(f"the page /{plugin}/{page} failed: {message}")
         return {}
 
+    @staticmethod
+    def _page_secret(sdk):
+        """The secret the pages' keys are made with, kept on disk: a page left open over a restart still loads its files."""
+        path = f"{sdk.paths.get('storage')}/page-secret"
+        try:
+            return sdk.fs.read(path)
+        except sdk.Failed:                                # the first start
+            made = secrets.token_hex(32)
+            sdk.fs.write(path, made)
+            return made
+
+    def _key(self, plugin, page):
+        """The key for one page's files: always the same for that page, and good for no other."""
+        return hmac.new(self._secret.encode(), f"{plugin}/{page}".encode(), "sha256").hexdigest()[:32]
+
     def _keyed(self, key, plugin, page):
-        """The folder of the page a frame key was given for, if the path names that page; using a key keeps it."""
-        now = time.monotonic()
-        with self._lock:
-            entry = self._keys.get(key)
-            if not entry or entry["until"] < now or (entry["plugin"], entry["page"]) != (plugin, page):
-                raise Refused(404, "this page's key is not known (any more); open the page again", "not_found")
-            entry["until"] = now + KEY_LIFE
-            return f"{entry['folder']}/pages/{page}"
+        """The folder of the page a path names, if the key in it is that page's."""
+        if plugin not in self._folders or not hmac.compare_digest(key.encode(), self._key(plugin, page).encode()):
+            raise Refused(404, "this is not the page's key; open the page again", "not_found")
+        return f"{self._folders[plugin]}/pages/{page}"
 
     def _call(self, sdk, body):
         """A page's sb.call: a method of the page's own plugin (the shell names it) marked kind="page"."""
@@ -955,7 +965,7 @@ class Http(Plugin):
                 del self._urls[min(self._urls, key=lambda k: self._urls[k]["until"])]
             uid = uid or secrets.token_urlsafe(12)
             self._urls[uid] = {"same": same, "plugin": body["plugin"], "page": body["page"], "name": member["name"],
-                               "args": args, "windowed": windowed, "stream": stream, "until": now + KEY_LIFE}
+                               "args": args, "windowed": windowed, "stream": stream, "until": now + URL_LIFE}
         return {"url": f"{base}~url/{uid}"}
 
     def _url_stream(self, sdk, request, entry):
@@ -1010,7 +1020,7 @@ class Http(Plugin):
             entry = self._urls.get(uid)
             if not entry or entry["until"] < now or (entry["plugin"], entry["page"]) != (plugin, page):
                 raise Refused(404, "this address is not known (any more): ask sb.url again", "not_found")
-            entry["until"] = now + KEY_LIFE
+            entry["until"] = now + URL_LIFE
         if entry["stream"]:
             return self._url_stream(sdk, request, entry)
 
@@ -1077,7 +1087,7 @@ class Http(Plugin):
     def _flow_open(self, sdk, body):
         """Open a page's stream, or join the shared one being read; read on a thread of ours (_pump)."""
         conn, member_id = body.get("connection"), body.get("member")
-        if not isinstance(member_id, str) or not member_id:
+        if not isinstance(conn, str) or not isinstance(member_id, str) or not member_id:
             raise Refused(400, 'send {"plugin", "method", "args", "connection", "member"}', "invalid_argument")
         member, args = self._member(sdk, body)
         if not member.get("stream"):
@@ -1159,7 +1169,7 @@ class Http(Plugin):
         with self._lock:
             for old in [k for k, t in self._tickets.items() if t["until"] < now]:
                 del self._tickets[old]
-            if len(self._tickets) >= MAX_KEYS:
+            if len(self._tickets) >= MAX_TICKETS:
                 raise Refused(503, "too many sockets are being opened at once; try again", "busy")
             ticket = secrets.token_urlsafe(12)
             self._tickets[ticket] = {"plugin": body["plugin"], "name": member["name"], "receiver": receiver,
@@ -1251,6 +1261,8 @@ class Http(Plugin):
         self._drain(sdk, conns)
 
     def _flow_leave(self, sid, member):
+        if not isinstance(member, str):
+            raise Refused(400, 'send {"member": "..."}', "invalid_argument")
         with self._lock:
             flow = self._flows.get(sid)
             if not flow:
@@ -1268,7 +1280,7 @@ class Http(Plugin):
     def _flow_claim(self, sdk, body):
         """A device's streams come on its new connection: first what was sent from 'next' on, and the end if it came."""
         conn, members = body.get("connection"), body.get("members")
-        if not isinstance(members, dict) or not all(isinstance(m, dict) for m in members.values()):
+        if not isinstance(conn, str) or not isinstance(members, dict) or not all(isinstance(m, dict) for m in members.values()):
             raise Refused(400, 'send {"connection", "members": {member: {"id", "next"}}}', "invalid_argument")
         found = {}
         with self._streams:
@@ -1386,7 +1398,7 @@ class Http(Plugin):
     @capability("http", kind="command")
     def web(self, sdk, args):
         """Where the web front end is, and the browsers connected to it now."""
-        port, public = self.settings.get("port"), str(self.settings.get("public_url") or "").strip().rstrip("/")
+        port, public = self.settings.get("port"), self._public()
         if not port:
             where = "off (the setting http.port is 0)"
         elif port in self._ports:
@@ -1395,15 +1407,15 @@ class Http(Plugin):
             where = (f"not on port {port} yet: it waits for your yes, or you said no (/restart asks again); "
                      "the old port answers until then")
         lines = ["The web front end:", f"  on this computer   {where}",
-                 f"  proxy address      {public}" if public else
+                 f"  proxy address      {public.geturl()}" if public.netloc else
                  "  proxy address      not set up: put the address a proxy (tailscale serve) answers at in http.public_url"]
         if self.settings.get("secret_token"):
             lines.append("  a token is set: a new device asks for it once (the setting http.secret_token)")
         with self._streams:
             browsers = [dict(sub) for sub in self._subs.values()]
         now = time.monotonic()
-        lines.append(f"  pages open         {len(browsers) or 'none'}")
-        public_host = urlsplit(public).netloc.lower() if public else ""
+        lines.append(f"  browsers open      {len(browsers) or 'none'}")
+        public_host = public.netloc.lower()
         for b in sorted(browsers, key=lambda b: b["since"]):
             host = b["host"].lower()
             if public_host and host == public_host:

@@ -23,7 +23,7 @@ import { lookInto } from "./cells.js";
 
 const HISTORY = "sb.commands";                   // the command lines run on this device, newest last
 const MOST = 50;
-const SHOWN = 8;                                 // at most this many listed
+const SHOWN = 8;                                 // at most this many listed, but for a bare "/": every command
 const mac = /Mac|iPhone|iPad/.test(navigator.platform);
 export const SHORTCUT = mac ? "⌘K" : "Ctrl K";
 
@@ -51,9 +51,17 @@ export function toggle() {
   if (inline && inline.onScreen()) return inline.focus();
   if (layer) return close();
   before = document.activeElement;
-  layer = h("div", { class: "cmd-layer", onmousedown: (event) => { if (event.target === layer) close(); } });
+  layer = h("div", { class: "cmd-layer", onkeydown: around, onmousedown: (event) => { if (event.target === layer) close(); } });
   document.body.append(layer);
   render(html`<div class="cmd-panel" role="dialog" aria-modal="true" aria-label="Command bar"><${Bar} over /></div>`, layer);
+}
+
+// Tab goes round inside the bar over a page, never into what is under it.
+function around(event) {
+  if (event.key !== "Tab" || event.defaultPrevented) return;
+  const all = [...layer.querySelectorAll("input, button")];
+  event.preventDefault();
+  all[(all.indexOf(document.activeElement) + (event.shiftKey ? -1 : 1) + all.length) % all.length].focus();
 }
 
 function close() {
@@ -144,7 +152,7 @@ function listFor(text, data) {
     if (p.spaced) return [];
     const starts = data.commands.filter((c) => c.method.startsWith(p.word));
     const within = data.commands.filter((c) => !c.method.startsWith(p.word) && c.method.includes(p.word));
-    return [...starts, ...within].slice(0, SHOWN).map(commandThing);
+    return [...starts, ...within].slice(0, p.word ? SHOWN : undefined).map(commandThing);
   }
   const typed = text.trim().toLowerCase();
   if (!typed) return [];
@@ -189,6 +197,7 @@ function remember(line) {
 // --- the bar -------------------------------------------------------------------------------------------
 
 function Bar({ over }) {
+  const id = over ? "cmd-over" : "cmd-home";
   const input = useRef(null);
   const [text, setText] = useState("");
   const [picked, setPicked] = useState(0);
@@ -221,11 +230,14 @@ function Bar({ over }) {
 
   const list = focused && back.current < 0 ? listFor(text, data) : [];
   const shown = Math.min(picked, Math.max(list.length - 1, 0));
+  useEffect(() => {                                    // the one the arrow keys came to, in a list longer than its room
+    if (shown >= 0) document.getElementById(`${id}-${shown}`)?.scrollIntoView({ block: "nearest" });
+  }, [shown]);
   const ghost = focused && back.current < 0 ? ghostFor(text, list, shown, data) : null;
   const type = (value) => {
     back.current = -1;
     setText(value);
-    setPicked(0);
+    setPicked(value === "/" ? -1 : 0);                 // nothing is picked by "/" alone, so Enter runs nothing
   };
 
   const run = async (c, args) => {
@@ -250,6 +262,7 @@ function Bar({ over }) {
   const enter = () => {
     const p = parse(text);
     if (p.slash) {
+      if (list.length && shown < 0) return;
       const exact = data.commands.find((c) => c.method === p.word);
       if (list.length && (shown > 0 || !exact)) return act(list[shown]);
       if (exact) return run(exact, p.args.trim());
@@ -278,7 +291,7 @@ function Bar({ over }) {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       const step = event.key === "ArrowDown" ? 1 : -1;
       event.preventDefault();
-      if (list.length) setPicked((shown + step + list.length) % list.length);
+      if (list.length) setPicked((Math.max(shown, step > 0 ? -1 : 0) + step + list.length) % list.length);
       else if (back.current >= 0 || !text) recall(step);
     } else if ((event.key === "Tab" || (event.key === "ArrowRight" && end)) && ghost && ghost.takes) {
       event.preventDefault();
@@ -295,13 +308,12 @@ function Bar({ over }) {
     }
   };
 
-  const id = over ? "cmd-over" : "cmd-home";
   return html`<div class=${`cmd ${over ? "cmd-over" : "cmd-home"}`}>
     <div class="cmd-box">
     <div class="cmd-field">
       <input ref=${input} value=${text} role="combobox" aria-label="Command bar" aria-autocomplete="list"
         aria-expanded=${String(list.length > 0)} aria-controls=${`${id}-list`}
-        aria-activedescendant=${list.length ? `${id}-${shown}` : undefined}
+        aria-activedescendant=${list.length && shown >= 0 ? `${id}-${shown}` : undefined}
         placeholder="Type a page or a plugin, or / for a command" autocomplete="off" autocapitalize="off" spellcheck="false"
         enterkeyhint="go" onInput=${(event) => type(event.currentTarget.value)} onKeyDown=${keys}
         onFocus=${() => { setFocused(true); read(); }} onBlur=${() => setFocused(false)} />

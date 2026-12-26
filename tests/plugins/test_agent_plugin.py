@@ -22,8 +22,8 @@ from kernel.security import Chain
 # A model that answers from the last message it is sent: "slow" streams for a while; "TASK", "ASK" and "PESTER"
 # start a task that reports once, asks a question and then reports (and is closed), or asks forever; tools' answers are
 # acknowledged; anything else is echoed. The context note (the date, the mode) is not what was said.
-# It reads at most READS tokens (the system text and the tools too, about 12000: keep READS well above that plus one
-# LONG message, and below it plus two), counted as characters / 4,
+# It reads at most ROOM tokens beside the system text and the tools, however long those are (above one LONG message
+# of 4000, below two), counted as characters / 4,
 # and says so as Anthropic does; "LONG" messages are answered "noted"; a summary request (the last message, at the end
 # of the chat's own request or of its older part) is answered at once.
 SCRIPTED = '''
@@ -31,7 +31,7 @@ SCRIPTED = '''
     import time
     from kernel import Plugin, capability
 
-    READS = 18000
+    ROOM = 6000
 
     def start(title, prompt):
         return "", [{"id": "c1", "name": "start_task", "args": {"title": title, "prompt": prompt}}]
@@ -56,11 +56,14 @@ SCRIPTED = '''
 
         @capability("scripted", kind="llm_backend", display_name="Scripted")
         def chat(self, sdk, request):
-            read = (sum(len(str(m.get("content") or "")) + len(json.dumps(m.get("tool_calls") or []))
-                        for m in request["messages"]) + len(json.dumps(request.get("tools") or []))) // 4
-            if read > READS:
+            def count(messages):
+                return sum(len(str(m.get("content") or "")) + len(json.dumps(m.get("tool_calls") or [])) for m in messages)
+            tools = len(json.dumps(request.get("tools") or []))
+            read = (count(request["messages"]) + tools) // 4
+            reads = (count([m for m in request["messages"] if m["role"] == "system"]) + tools) // 4 + ROOM
+            if read > reads:
                 self.too_long += 1
-                raise sdk.Failed(f"prompt is too long: {read} tokens > {READS} maximum", "context_limit")
+                raise sdk.Failed(f"prompt is too long: {read} tokens > {reads} maximum", "context_limit")
             last = [m for m in request["messages"] if m["role"] != "assistant"
                     and not str(m.get("content") or "").startswith("<context>")][-1]
             said = str(last.get("content") or "")
@@ -106,7 +109,7 @@ SCRIPTED = '''
             elif said == "go on" and any("was stopped here" in str(m.get("content")) for m in request["messages"]):
                 text = "going on"
             elif said.endswith("run a command"):
-                text, calls = tool("run_command", command="echo hi")
+                text, calls = tool("run_command", command="mkdir made")
             elif said.startswith("RUN"):
                 text, calls = start("Runner", "run a command")
             elif said.endswith("look for the number"):
@@ -309,7 +312,7 @@ def test_tasks_run_unattended_when_set(tmp_path, logfile, monkeypatch, locked):
 
 def test_a_transcript_too_long_is_summarized_and_nothing_is_lost(life):
     c = call(life, "conversations.create", "chat")
-    texts = [f"LONG {i} " + "x" * 16000 for i in range(3)]          # 4000 tokens each; the model reads 18000, the tools about 8000 of it
+    texts = [f"LONG {i} " + "x" * 16000 for i in range(3)]          # 4000 tokens each; the model has room for 6000
     for i, text in enumerate(texts):
         call(life, "agent.say", c, text)
         settle(life, lambda: sum(n["kind"] == "TurnEnded" for n in call(life, "conversations.read", c, folded=False))

@@ -29,6 +29,8 @@ class Person:
         self.term = terminal.of(life.dispatcher)
         r, self.w = os.pipe()
         self.term.stdin, self.term.stdout = os.fdopen(r, encoding="utf-8"), io.StringIO()
+        self.shown = []                                         # whether what is typed shows, each time that was set
+        self.term._show = self.shown.append
         self.term.holder = "console"
         box, member = kinds.members(life.dispatcher, "repl")[0]
         self.done = threading.Event()
@@ -139,10 +141,22 @@ def test_a_command_that_asks_is_answered_here(life):
     at = person.sees("allowed_origins = https://app.example", after=at)
     assert store.read("settings")["http.allowed_origins"] == "https://app.example"
     person.type("/config http.secret_token")                    # a secret is asked for, and never shown
-    at = person.sees("never shown again", after=at)
+    at = person.sees("what you type does not show", after=at)
+    while person.shown[-1]:                                     # the terminal hides what is typed next
+        time.sleep(0.02)
     person.type("s3cret-token-value")
-    person.sees("http.secret_token is stored", after=at)
+    at = person.sees("http.secret_token is stored", after=at)
     assert "s3cret-token-value" not in person.screen
+    at = person.sees("> ", after=at)
+    asked = ask(life, "Your key?", schema={"type": "string", "writeOnly": True})     # asked while a line is being read
+    at = person.sees("press Enter", after=at)
+    person.type("not taken: this line would show")
+    at = person.sees("what you type does not show", after=at)
+    while person.shown[-1]:
+        time.sleep(0.02)
+    person.type("another-secret")
+    asked.join(20)
+    assert asked.result == ["another-secret"]
     person.type("/nowhere")
     person.sees("/nowhere is not a command")
     person.type("/quit")

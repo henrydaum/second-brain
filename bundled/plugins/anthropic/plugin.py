@@ -12,7 +12,7 @@ from threading import Lock
 
 from kernel import Plugin, capability, policy
 
-from .wire import Reader, StreamError, build_body, classify, error_text
+from .wire import UNBOUND, Reader, StreamError, build_body, classify, drop_unbound, error_text
 
 VERSION = "2023-06-01"
 CACHE_SECONDS = 3600                           # how long a models() listing is kept
@@ -32,6 +32,7 @@ class Anthropic(Plugin):
     def on_load(self, sdk):
         self.lock = Lock()
         self.cache = {"at": 0.0, "rows": []}
+        self.unbound = set()      # models that refused earlier thinking: asked to drop what no longer fits, until a restart
 
     def _base(self, sdk, override=""):
         return (override or sdk.config.read("base_url") or "https://api.anthropic.com").rstrip("/")
@@ -62,27 +63,37 @@ class Anthropic(Plugin):
             raise sdk.Failed("request must be {model, messages, tools, params}", "bad_request")
         url = self._base(sdk, request.get("base_url") or "") + "/v1/messages"
         body = build_body(request, int(self._number(sdk, "max_output_tokens", 64000)))
-        reader = Reader(str(request.get("model") or ""))
-        status, rest, retry_after = 0, [], ""
-        try:
-            for item in sdk.net.http(url, method="POST", headers=self._headers(sdk), json=body,
-                                     stream=True, timeout=self._number(sdk, "timeout", 120)):
-                if isinstance(item, dict):
-                    status = item.get("status", 0)
-                    retry_after = (item.get("headers") or {}).get("retry-after", "")
-                elif status != 200:
-                    rest.append(item)
-                else:
-                    yield from reader.line(item)
-        except StreamError as exc:
-            code, retry, msg = exc.args
-            raise sdk.Failed(f"Anthropic: {msg}", code, retryable=retry) from None
-        except sdk.Failed as exc:
-            if exc.code in ("timeout", "unreachable"):
-                raise sdk.Failed(f"Anthropic did not answer ({exc})", exc.code, retryable=True) from None
-            raise
-        if status != 200:
+        headers = self._headers(sdk)
+        model = str(request.get("model") or "")
+        if model in self.unbound:
+            drop_unbound(body, headers)
+        while True:
+            reader = Reader(model)
+            status, rest, retry_after = 0, [], ""
+            try:
+                for item in sdk.net.http(url, method="POST", headers=headers, json=body,
+                                         stream=True, timeout=self._number(sdk, "timeout", 120)):
+                    if isinstance(item, dict):
+                        status = item.get("status", 0)
+                        retry_after = (item.get("headers") or {}).get("retry-after", "")
+                    elif status != 200:
+                        rest.append(item)
+                    else:
+                        yield from reader.line(item)
+            except StreamError as exc:
+                code, retry, msg = exc.args
+                raise sdk.Failed(f"Anthropic: {msg}", code, retryable=retry) from None
+            except sdk.Failed as exc:
+                if exc.code in ("timeout", "unreachable"):
+                    raise sdk.Failed(f"Anthropic did not answer ({exc})", exc.code, retryable=True) from None
+                raise
+            if status == 200:
+                break
             msg = error_text(rest) or f"HTTP {status}"
+            if status == 400 and UNBOUND in msg and "anthropic-beta" not in headers:     # nothing was said yet: ask again
+                self.unbound.add(model)
+                drop_unbound(body, headers)
+                continue
             code, retry = classify(status, msg)
             if code == "rate_limited" and retry_after:
                 msg += f" (try again in {retry_after} s)"

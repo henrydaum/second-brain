@@ -26,6 +26,7 @@ from kernel import Plugin, capability, observe
 from . import commands, render
 
 PROMPT = "> "
+PRESS_ENTER = "(press Enter to go on) > "         # the line being read would show a secret, or hide what is no secret
 WAITING = "nobody was there to give it"         # how the kernel says a plugin waits for the person's yes
 
 
@@ -48,6 +49,7 @@ class Console(Plugin):
         self._question = None           # the question open here: {"id", "dialog", "prompt", "answer", "done", "gone"}
         self._running = None            # the command running on our thread, by name
         self._reading = False           # run() waits at the terminal: its prompt is showing
+        self._hidden = False            # ...for a line that does not show as it is typed
         self._free = Event()            # run() may read: no command is running, or one asks something
         self._free.set()
         self._holding = False           # run() holds the terminal
@@ -76,10 +78,11 @@ class Console(Plugin):
                     if sdk.threading.cancelled():
                         return
                 with self._lock:
-                    prompt = self._question["prompt"] if self._question else PROMPT
+                    self._hidden = hidden = self._secret()
+                    prompt = self._prompt()
                     self._reading = True
                 try:
-                    line = sdk.terminal.read(prompt)
+                    line = sdk.terminal.read(prompt, hidden=hidden)
                 except sdk.Failed as exc:
                     if exc.code == "ended":
                         return
@@ -97,7 +100,9 @@ class Console(Plugin):
         """One line typed: the answer to the question open here, or a command."""
         with self._lock:
             question = self._question
-        if question is not None:
+            if self._hidden != self._secret():            # typed at PRESS_ENTER: not an answer, nor a command
+                return
+        if question is not None and line.strip() != "/quit":     # with its slash it is never an answer
             return self._answer(sdk, question, line)
         name, _, args = line.strip().lstrip("/").partition(" ")
         if not name:
@@ -115,6 +120,16 @@ class Console(Plugin):
                 self._running = None
                 self._settle()
             self.write(sdk, f"(/{name} could not start: {exc})")
+
+    def _secret(self):
+        """Whether the question open here asks for a secret. (Under the lock.)"""
+        return self._question is not None and render.secret(self._question["dialog"].get("schema") or {})
+
+    def _prompt(self):
+        """The prompt for the line being read. One that began before a secret was asked for would show it. (Under the lock.)"""
+        if self._hidden != self._secret():
+            return PRESS_ENTER
+        return self._question["prompt"] if self._question else PROMPT
 
     def _command(self, sdk, name, args):
         try:
@@ -166,7 +181,7 @@ class Console(Plugin):
             self._settle()
             self.write(sdk, ("\n" if self._reading else "") + "\n".join(render.dialog_text(dialog)))
             if self._reading:                            # its prompt is the one showing now
-                self.write(sdk, question["prompt"], end="")
+                self.write(sdk, self._prompt(), end="")
         while not question["done"].wait(0.5):
             if not self._holding:
                 break
@@ -203,7 +218,7 @@ class Console(Plugin):
             question["done"].set()
             self.write(sdk, ("\n" if self._reading else "") + "(answered elsewhere)")
             if self._reading:
-                self.write(sdk, PROMPT, end="")
+                self.write(sdk, self._prompt(), end="")
         return None
 
     def _let_go(self):
@@ -297,7 +312,7 @@ class Console(Plugin):
         with self._lock:
             self.write(sdk, ("\n" if self._reading else "") + text)
             if self._reading:
-                self.write(sdk, self._question["prompt"] if self._question else PROMPT, end="")
+                self.write(sdk, self._prompt(), end="")
 
     def write(self, sdk, text, end="\n"):
         """Everything the console shows goes through here, made plain ASCII punctuation first."""

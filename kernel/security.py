@@ -328,11 +328,12 @@ class Question:
           reason      why that mode asks the person ("" when it gave no reason, or did not judge)
         """
         from kernel.observers import cut, known          # late: observers imports this module
-        args = {k: v if len(repr(v)) <= 1000 else _short(v, 1000) for k, v in self.args.items()}
+        args = cut(self.args, known())                   # first, whole: a request's secrets (a key in a header) and handles hidden
+        args = {k: v if isinstance(v, str) or len(repr(v)) <= 1000 else _short(v, 1000) for k, v in args.items()}
         return {"text": self.text, "label": self.label or self.call,
                 "call": self.call, "capability": self.call.partition(".")[0] if " " not in self.call else "",
                 "title": self.title, "detail": self.detail,
-                "args": cut(args, known()),              # a request's secrets (a key in a header) hidden
+                "args": args,
                 "who": self.who, "caller": dict(self.caller),
                 "chain": {"root": self.chain.root, "links": list(self.chain.links),
                           "attended": self.chain.attended, "text": str(self.chain)},

@@ -203,6 +203,11 @@ class Handler(BaseHTTPRequestHandler):
         if "failctx" in text:
             return self.error(400, "prompt is too long: 300000 tokens > 200000 maximum" if anthropic
                               else "This model's maximum context length is 8192 tokens", "invalid_request_error")
+        if anthropic and body["model"] == "claude-strict" and any(
+                b["type"] == "thinking" for m in body["messages"] for b in m["content"]) \
+                and "block_binding" not in body.get("thinking", {}):           # its request has changed since
+            return self.error(400, "messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound "
+                              "to a different conversation. Remove the block.", "invalid_request_error")
         self.reply(200, anthropic_reply(body) if anthropic else openai_reply(body))
 
     def do_GET(self):
@@ -275,6 +280,7 @@ def life(tmp_path, logfile, monkeypatch, server):
                    "params": {"temperature": 0.2, "max_output_tokens": 500, "extra": {"seed": 7}}},
             "claude": {"backend": "anthropic", "model": "claude-a",
                        "params": {"max_output_tokens": 1000, "temperature": 0.5}},
+            "claude_strict": {"backend": "anthropic", "model": "claude-strict", "params": {}},
             "claude_thinks": {"backend": "anthropic", "model": "claude-a", "params": {"reasoning_effort": "low"}},
             "local": {"backend": "openai_compat", "provider": "ollama", "base_url": f"{server}/v1", "model": "big-model",
                       "params": {}},
@@ -419,7 +425,8 @@ def test_anthropic_thinking_and_its_replay(life):
     assert body["thinking"] == {"type": "adaptive", "display": "summarized"} and body["output_config"] == {"effort": "low"}
     # every assistant message's signed thinking goes back as it came, so the prefix stays the same
     first = call(life, "client.chat", user("think, then use a tool"), TOOLS, profile="claude_thinks")[-1]
-    assert first["replay"] == {"anthropic_thinking": [{"type": "thinking", "thinking": "Hmm, yes.", "signature": "sig"}]}
+    assert first["replay"] == {"anthropic_thinking": [{"type": "thinking", "thinking": "Hmm, yes.", "signature": "sig"},
+                                                      {"type": "tool_use", "id": "toolu_1"}]}
     old = {"anthropic_thinking": [{"type": "thinking", "thinking": "old", "signature": "old-sig"}]}
     history = user("think, then use a tool") + [
         {"role": "assistant", "content": "earlier", "replay": old},
@@ -434,6 +441,23 @@ def test_anthropic_thinking_and_its_replay(life):
     assert sent[3]["content"][1]["type"] == "tool_use"
     call(life, "client.chat", history, TOOLS, profile="claude")                        # no effort set: sent back too
     assert "thinking" not in SEEN[-1][2] and SEEN[-1][2]["messages"][3]["content"][0]["type"] == "thinking"
+    # thinking between the text and the calls goes back between them
+    thought = [{"type": "thinking", "thinking": t, "signature": t} for t in "ab"]
+    order = {"anthropic_thinking": [thought[0], {"type": "text", "length": 3}, {"type": "tool_use", "id": "c1"}, thought[1],
+                                    {"type": "tool_use", "id": "c2"}]}
+    calls = [{"id": i, "name": "tools__read_file", "args": {}} for i in ("c1", "c2")]
+    call(life, "client.chat", user("go") + [{"role": "assistant", "content": "One", "tool_calls": calls, "replay": order}] + [
+        {"role": "tool", "tool_call_id": i, "content": "say ok"} for i in ("c1", "c2")], TOOLS, profile="claude")
+    assert [b.get("id") or b.get("text") or b["thinking"] for b in SEEN[-1][2]["messages"][1]["content"]] == \
+        ["a", "One", "c1", "b", "c2"]
+    # thinking refused because the tools changed since: asked again to drop it, and from the start after that
+    n = len(SEEN)
+    for sends in (2, 3):
+        assert call(life, "client.chat", history + user("say ok")[1:], TOOLS, profile="claude_strict")[-1]["text"] == "ok"
+        assert len(SEEN) - n == sends
+    path, headers, body = SEEN[-1]
+    assert headers["anthropic-beta"] == "thinking-binding-controls-2026-08-01"
+    assert body["thinking"] == {"type": "adaptive", "block_binding": {"prefix_mismatch_behavior": "drop_block"}}
     # openai_compat ignores replay
     history = user("hi") + [{"role": "assistant", "content": "yo", "replay": {"anthropic_thinking": []}},
                             {"role": "user", "content": "say ok"}]

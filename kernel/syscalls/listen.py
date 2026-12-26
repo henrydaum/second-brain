@@ -17,6 +17,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import logging
+import os
 import secrets
 import socket
 import threading
@@ -182,6 +183,7 @@ class _Handler(BaseHTTPRequestHandler):
 
 class Listener(ThreadingHTTPServer):
     daemon_threads = True
+    allow_reuse_address = os.name != "nt"         # on Windows it lets a second program take a port that is in use
     request_queue_size = 128                      # a browser opens several connections at once; the default of 5 resets them
 
     def __init__(self, port: int, box, method: str, sockets) -> None:

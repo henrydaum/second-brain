@@ -25,7 +25,8 @@ def test_messages_are_framed_checked_and_capped(monkeypatch):
     buf.seek(0)
     assert wire.read(buf) == {"k": "call", "id": 1, "method": "a.b", "args": [b"raw"], "kwargs": {}}
     assert wire.read(buf) is None
-    for line in (b"not json\n", b"[1]\n", b'{"no_k": 1}\n'):
+    for line in (b"not json\n", b"[1]\n", b'{"no_k": 1}\n', b'{"k":"x","v":{"__bytes__":"a"}}\n',
+                 b'{"k":"x","v":' + b"[" * 5000 + b"]" * 5000 + b"}\n"):       # nested too deep to read
         with pytest.raises(wire.ProtocolError):
             wire.read(io.BytesIO(line))
     monkeypatch.setattr(wire, "MAX_MESSAGE", 100)

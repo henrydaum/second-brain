@@ -581,7 +581,7 @@ not a loadable plugin is listed too, FAILED, with the reason.
 
 **The watcher** notices that the folders changed, and says so. Once a second
 it takes a full look at each tree's plugins folder and notes the size and
-time of every file of every plugin. A plugin is reported only when it differs
+time of every Python file of every plugin. A plugin is reported only when it differs
 from what was last reported and looked the same on two looks in a row, so
 nothing half-written is picked up; each plugin is judged by itself, so one
 that keeps changing never holds up the others (it is named as still changing,
@@ -701,7 +701,7 @@ As SDK methods:
 | call | asks? | does |
 |---|---|---|
 | `plugins.list()` | free | the list above |
-| `plugins.describe(name)` | free | one plugin's declarations and the methods it provides |
+| `plugins.describe(name)` | free | one plugin's declarations and the methods it provides (`"kernel"`: the kernel's own settings) |
 | `plugins.validate(path)` | free | check a plugin file or folder the way the kernel will before loading it |
 | `plugins.load(name)` | free | load a pending or failed plugin (not one turned off: `enable` does that) |
 | `plugins.unload(name)` | free | unload it, dependents first; it stays unloaded until `load` or an edit |
@@ -933,7 +933,7 @@ there; these are the differences.
 |---|---|---|
 | a plugin's memory ceiling (`memory_mb`) | not applied | `MEMORY_MB`, kernel/boxes.py |
 | `proc.stop` and shutdown | end a command's tree only while the command itself is still running (above) | kernel/syscalls/proc.py |
-| `shell="default"` | cmd.exe, not /bin/sh: only a line of plain words is read, so a line with `&&` or `|` always asks, with no "always" (POLICY.md §2; KI-73). A list with no shell is judged as on Linux | `WINDOWS`, kernel/commands.py; `_invocation`, kernel/syscalls/proc.py |
+| `shell="default"` | cmd.exe, not /bin/sh: only plain words are read, with `&&`, `||`, `|` and `&` between commands, so a line with a quote, a backslash or a `%` always asks, with no "always" (POLICY.md §2). A list with no shell is judged as on Linux | `WINDOWS`, kernel/commands.py; `_invocation`, kernel/syscalls/proc.py |
 | symlinks | an account may make them only with Developer Mode on, or as an administrator; without that, the guards against links were not exercised there (their tests skip) | kernel/manifest.py, kernel/syscalls/fs.py |
 | closing a `net.http` or `net.websocket` stream from another thread | ends a read waiting on it only once the socket is really closed, so `_hang_up` detaches and closes it after the shutdown (on Linux the shutdown alone does it) | `_hang_up`, kernel/syscalls/net.py and websocket.py |
 | a connection to a closed port on this computer | refused after about 2 s of retries, not at once; below that `timeout=` it is reported as `timeout`, not `unreachable` | kernel/syscalls/net.py |

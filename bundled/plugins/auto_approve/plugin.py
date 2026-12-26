@@ -56,6 +56,7 @@ CALL = 8000                 # characters of the tool call's arguments
 CHECK_EVERY = 5.0           # seconds between tries to reach the decision model while nobody answers
 SEEN = 1.0                  # seconds after which an unanswered question was seen and closed, not missed
 PAGES = 5                   # pages of READ nodes read back to find the person's last words
+PAUSE = 30.0                # seconds the judges leave a decision model alone after it did not answer in time
 REMEMBERED = 256            # decision model answers kept: the same questions about the same state are not asked again
 
 
@@ -99,6 +100,7 @@ class AutoApprove(Plugin):
         self.lock = Lock()
         self.checking = None            # the timer making sure the decision model can be reached, while it runs
         self.declined = False           # the person said no to the model's site: judges no longer ask about it
+        self.resume = 0.0               # when a decision model that did not answer is tried again (monotonic)
         self.answered = {}              # (state, questions) as JSON -> the decision model's answers: it is
                                         # deterministic, so the same request in a turn costs one call, not one each
         self._check_soon(sdk)           # the mode counts as ask until this plugin has loaded: the tick looks
@@ -248,11 +250,17 @@ class AutoApprove(Plugin):
         with self.lock:
             got = self.answered.get(key)
         if got is None:
+            if time.monotonic() < self.resume:          # it is down: ask the person now, not after another wait
+                raise sdk.Failed("the decision model did not answer a moment ago", "timeout")
             try:
                 got = sdk.decision.answer(state, asked)["answers"]
             except sdk.Denied as exc:
                 if exc.code == "unattended":            # the model's site is not always allowed: ask the person to
                     self._check_soon(sdk)               # allow it, from work that may ask (not again after a no)
+                raise
+            except sdk.Failed as exc:
+                if exc.code == "timeout":
+                    self.resume = time.monotonic() + PAUSE
                 raise
             with self.lock:
                 self.answered[key] = got

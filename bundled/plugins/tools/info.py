@@ -66,8 +66,8 @@ def markdown(sdk, path: str, title: str, name: str, ask: str, limit: int) -> str
         raise sdk.Failed(f"{title} has no section matching '{name}'; its sections are:\n" + contents(found),
                          "not_found")
     if len(hits) > 1:
-        return (f"several sections of {title} match '{name}'; ask again with one number:\n"
-                + "\n".join(f"  {s['number']}. {s['title']}" for s in hits))
+        return (f"several sections of {title} match '{name}'; ask again with the title of one:\n"
+                + "\n".join(f"  {s['title']}" for s in hits))
     return section_text(text, hits[0], found, limit)
 
 
@@ -141,7 +141,13 @@ def plugins(sdk, name: str) -> str:
         lines.append('One plugin in detail: info(topic="plugins", name=<plugin>).')
         return "\n".join(lines)
     entry = next((p for p in listed if p["name"] == name), None)
-    d = sdk.plugins.describe(name)
+    try:
+        d = sdk.plugins.describe(name)
+    except sdk.Failed:
+        if entry and entry.get("error"):                  # refused before its declarations were kept: say why
+            return f"plugin {name}\nstate: {entry['state']}, tree: {entry.get('tree', '')}, file: {entry.get('path', '')}\n" \
+                   f"why not running: {entry['error']}"
+        raise
     lines = [f"plugin {d['name']}: {d.get('description', '')}"]
     if entry:
         lines.append(f"state: {entry['state']}, tree: {entry.get('tree', '')}, file: {entry.get('path', '')}")
@@ -395,7 +401,7 @@ def _entries(sdk):
         for sec in sections(text):
             yield ("doc", f"{base} section {sec['number']}: {sec['title']}",
                    "\n".join(lines[sec["line"] + 1:sec["own_end"]]),
-                   f'info(topic="docs", name="{base}", section="{sec["number"]}")')
+                   f'info(topic="docs", name="{base}", section="{sec["title"]}")')
 
 
 def _snippet(text: str, hits: list[str], most: int = 160) -> str:

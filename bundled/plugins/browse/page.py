@@ -104,14 +104,18 @@ BLOCKS = r"""
 """
 
 # The text of a block BLOCKS marked: a heading's is the heading and what follows it up to the next heading
-# as high or higher. null when it is gone.
+# as high or higher. A heading may sit in a wrapper of its own beside a short link (Wikipedia's [edit]): what follows
+# the wrapper is its section. null when it is gone.
 BLOCK_TEXT = r"""
 (id) => {
   const el = document.querySelector(`[data-sb-block="${id}"]`);
   if (!el) return null;
   if (!/^H\d$/.test(el.tagName)) return el.innerText;
-  const level = +el.tagName[1], parts = [el.innerText];
-  for (let s = el.nextElementSibling; s; s = s.nextElementSibling) {
+  let head = el;
+  while (head.parentElement && head.parentElement !== document.body
+    && head.parentElement.innerText.trim().length <= el.innerText.trim().length + 20) head = head.parentElement;
+  const level = +el.tagName[1], parts = [head.innerText];
+  for (let s = head.nextElementSibling; s; s = s.nextElementSibling) {
     if (/^H\d$/.test(s.tagName) && +s.tagName[1] <= level) break;
     if (s.querySelector && [...s.querySelectorAll('h1, h2, h3, h4, h5, h6')].some(h => +h.tagName[1] <= level)) break;
     parts.push(s.innerText);

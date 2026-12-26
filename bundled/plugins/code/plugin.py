@@ -49,8 +49,8 @@ class Code(Plugin):
 
         Args:
             code: The Python to run. Top-level statements; no need to define a function.
-            timeout: Seconds it may take; 0 uses the plugin's setting. A run stopped for taking longer loses
-                what it printed, so try slow work on a small part first.
+            timeout: Seconds it may take; 0 uses the plugin's setting. A run stopped for taking longer gives
+                back only the end of what it printed, so try slow work on a small part first.
         """
         conversation = sdk.context.get("conversation", "")
         state = self._state(sdk, conversation)

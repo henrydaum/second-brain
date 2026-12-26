@@ -201,7 +201,7 @@ class Dispatcher:
         try:
             return self._watched(chain, method, args, kwargs, via)
         except Failed as e:
-            with contextlib.suppress(Failed):          # a damaged settings file: the message as it was
+            with contextlib.suppress(Exception):       # a settings file damaged, or held by a program: the message as it was
                 e.args = (hide(str(e)),)
             raise
 

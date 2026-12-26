@@ -31,7 +31,10 @@ search.addEventListener("keydown", (event) => {
 const seen = new IntersectionObserver((entries) => {
   const top = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
   if (!top) return;
-  for (const b of index.children) b.toggleAttribute("aria-current", b.dataset.plugin === top.target.dataset.plugin);
+  for (const b of index.children) {
+    if (b.dataset.plugin === top.target.dataset.plugin) b.setAttribute("aria-current", "true");
+    else b.removeAttribute("aria-current");
+  }
 }, { rootMargin: "0px 0px -70% 0px" });
 
 const rows = new Map();               // "plugin.setting" -> {row, s}: each drawn setting, as last drawn
