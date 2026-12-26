@@ -96,8 +96,9 @@ Sound, which people mostly hear on a phone:
   suspends it whenever the person leaves the app.
 - A sound file sits beside index.html: `new Audio("bell.mp3").play()`. mp3, m4a and wav play everywhere, ogg not on
   older iPhones. One over 2 MiB comes from a page member, with sb.url.
-- Stop when the page goes out of sight, since it stays loaded and would play on:
-  `sb.on("seen", ({ seen }) => { if (!seen) stop(); })`.
+- A page is heard only while it is on screen. When the person leaves it or closes its popup, the shell pauses its
+  players and mutes its Web Audio, and undoes both when they are back. Write nothing for that, and offer no
+  background music: it cannot be done. play() while out of sight is refused (NotAllowedError).
 - A phone's speaker plays almost nothing below about 200 Hz: give a deep sound some higher tones too.
 - The shell already makes sound play in an iPhone's Silent Mode. Leave navigator.audioSession alone. A test with
   a fake AudioContext shows nothing about what is heard, so say that nobody has listened to it yet.

@@ -63,7 +63,8 @@
 //                                A page's own calls are not told back, except what they wrote. Returns a function
 //                                that stops it.
 //   sb.on("seen", fn)           fn({seen}) when this page goes out of sight (another page, a closed popup: it stays
-//                                loaded) or comes back. A page that streams or plays pauses while unseen.
+//                                loaded) or comes back. A page that streams or animates pauses while unseen. Its
+//                                sound needs nothing: it stops and comes back by itself (below, "Sound").
 //   sb.on("scheme", fn)          fn({scheme, theme}) when the person picks light, dark or the system's on Home (scheme:
 //                                "system", "light" or "dark"; theme: the one in use, "light" or "dark"). The kit's
 //                                colours follow by themselves; a page that draws its own (a canvas) listens.
@@ -232,6 +233,76 @@
     w.fire("message", data);
   }
 
+  // Sound: a page is heard only while it is on screen (it stays loaded after the person leaves it). Out of sight, what
+  // an <audio> or <video> plays is paused, and goes on when the page is back; one started meanwhile is refused, as a
+  // browser refuses sound nobody asked for. What the page makes with Web Audio goes through a gate of ours before the
+  // speakers, shut meanwhile: not suspended, since the page's timers run on, and all they had started against a stopped
+  // clock would sound at once when it is back. Speech is ended.
+  var seen = true;
+  var players = new Set();            // the elements playing, as far as we know (new Audio() is in no document)
+  var paused = new Map();             // those paused by us -> what to call once they play again
+  var gates = new Map();              // an AudioContext -> its gate
+  var play = HTMLMediaElement.prototype.play, pause = HTMLMediaElement.prototype.pause;
+  HTMLMediaElement.prototype.play = function () {
+    var el = this;
+    if (!seen) return Promise.reject(new DOMException("this page is out of sight, so it plays nothing", "NotAllowedError"));
+    players.forEach(function (p) { if (p.paused) players.delete(p); });
+    players.add(el);
+    return play.call(el).catch(function (error) {
+      if (!paused.has(el)) throw error;
+      return new Promise(function (resolve) { paused.set(el, resolve); });     // paused by us before it began
+    });
+  };
+  HTMLMediaElement.prototype.pause = function () {
+    paused.delete(this);              // the page wants it paused: it stays so
+    return pause.call(this);
+  };
+  addEventListener("play", function (event) {      // by its own controls, or autoplay
+    if (seen) players.add(event.target);
+    else pause.call(event.target);
+  }, true);
+  if (window.AudioContext) {
+    var connect = AudioNode.prototype.connect, disconnect = AudioNode.prototype.disconnect;
+    AudioNode.prototype.connect = function (to) {
+      var ctx = this.context;
+      if (!(to instanceof AudioDestinationNode) || to !== ctx.destination || !(ctx instanceof AudioContext)) return connect.apply(this, arguments);
+      if (!gates.has(ctx)) {
+        gates.forEach(function (g, c) { if (c.state === "closed") gates.delete(c); });
+        var gate = ctx.createGain();
+        gate.gain.value = seen ? 1 : 0;
+        connect.call(gate, to);
+        gates.set(ctx, gate);
+      }
+      connect.call(this, gates.get(ctx), arguments[1] || 0);
+      return to;
+    };
+    AudioNode.prototype.disconnect = function (from) {
+      var args = Array.prototype.slice.call(arguments);
+      if (from instanceof AudioDestinationNode && gates.has(this.context)) args[0] = gates.get(this.context);
+      return disconnect.apply(this, args);
+    };
+  }
+  function hear(now) {
+    if (now === seen) return;
+    seen = now;
+    gates.forEach(function (gate, ctx) {                  // in a few ms, not at once: a cut clicks
+      if (ctx.state !== "closed") gate.gain.setTargetAtTime(now ? 1 : 0, ctx.currentTime, 0.01);
+    });
+    if (now) {
+      var back = Array.from(paused);
+      paused.clear();
+      back.forEach(function (one) { one[0].play().then(one[1], function () {}); });
+    } else {
+      players.forEach(function (el) {
+        if (el.paused) return;
+        paused.set(el, function () {});
+        pause.call(el);
+      });
+      players.clear();
+      if (window.speechSynthesis && speechSynthesis.speaking) speechSynthesis.cancel();
+    }
+  }
+
   function tell(method, params) {
     parent.postMessage({ jsonrpc: "2.0", method: method, params: params }, "*");
   }
@@ -262,6 +333,7 @@
     }
     if (typeof msg.method === "string" && msg.method.indexOf("sb/socket-") === 0 && msg.params) return heardSocket(msg.method, msg.params);
     if (msg.method === "sb/event" && msg.params && msg.params.type === "scheme") setScheme(msg.params.scheme);
+    if (msg.method === "sb/event" && msg.params && msg.params.type === "seen") hear(Boolean(msg.params.seen));
     if (msg.method === "sb/event" && msg.params && listeners[msg.params.type]) {
       listeners[msg.params.type].slice().forEach(function (fn) {
         try {
