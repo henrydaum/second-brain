@@ -89,6 +89,19 @@ at its address.
   with nothing in it yet has one already: `<${Empty} drawing title="No plants yet">`. That skill also says
   how to give the page a mark of its own, beside its title.
 
+Sound, which people mostly hear on a phone:
+
+- Start it from a tap or a click, never on load: browsers refuse it otherwise. Make the AudioContext in that
+  handler, and in every later one resume it first: `if (ctx.state !== "running") await ctx.resume()`. A phone
+  suspends it whenever the person leaves the app.
+- A sound file sits beside index.html: `new Audio("bell.mp3").play()`. mp3, m4a and wav play everywhere, ogg not on
+  older iPhones. One over 2 MiB comes from a page member, with sb.url.
+- Stop when the page goes out of sight, since it stays loaded and would play on:
+  `sb.on("seen", ({ seen }) => { if (!seen) stop(); })`.
+- A phone's speaker plays almost nothing below about 200 Hz: give a deep sound some higher tones too.
+- The shell already makes sound play in an iPhone's Silent Mode. Leave navigator.audioSession alone. A test with
+  a fake AudioContext shows nothing about what is heard, so say that nobody has listened to it yet.
+
 ## 4. What the box forbids
 
 A page runs boxed: no network, no origin of its own, no modal dialogs. Inline scripts and styles,
@@ -107,7 +120,7 @@ library from elsewhere:
 | eval, new Function, setTimeout with a string | refused | Real functions. An old library that needs eval must be replaced. |
 | iframe, object, embed | not allowed | Link to it with sb.open, or draw it another way. |
 | Web Workers | they do not start | Do the work on the page, a slice per frame with requestAnimationFrame, so it stays responsive. |
-| A file over 2 MiB, or of a type other than html, js, css, svg, png, ico, json, woff2 and txt | not served | Split big inline parts into files. Convert a jpg, gif or webp to png, or put it in as a `data:` address (pictures, sound and fonts may be data: addresses). |
+| A file over 2 MiB, or of a type other than html, js, css, svg, png, ico, json, woff2, txt, mp3, m4a, wav and ogg | not served | Split big inline parts into files. Convert a jpg, gif or webp to png, or put it in as a `data:` address (pictures, sound and fonts may be data: addresses). |
 | `src="/x.js"`, a `<base>` tag | the shell sets the page's base | Make paths relative (`x.js`), and remove the `<base>`. |
 
 check_html.py, in this skill's folder, finds all of these in a file, and in the scripts and styles

@@ -13,7 +13,8 @@ import posixpath
 import re
 
 MAX_FILE = 2 * 1024 * 1024
-SERVED = {".html", ".js", ".mjs", ".css", ".svg", ".png", ".ico", ".json", ".woff2", ".txt"}
+SERVED = {".html", ".js", ".mjs", ".css", ".svg", ".png", ".ico", ".json", ".woff2", ".txt",
+          ".mp3", ".m4a", ".wav", ".ogg"}
 SHOWN = 20
 
 CHECKS = [

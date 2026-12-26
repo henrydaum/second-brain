@@ -52,7 +52,34 @@ export async function permission() {
   }
 }
 
-const letGo = (stream) => stream.getTracks().forEach((t) => t.stop());
+// Sound on an iPhone or iPad. Left to itself, Safari plays what a page makes with Web Audio as background sound, which
+// Silent Mode mutes without a word; "playback" is heard whatever the switch says. Only the shell can say so: Safari
+// ignores it from a frame that may not use the microphone, which is every page's. Safari also refuses the microphone
+// while it is said, so it is taken back for as long as anything here listens. Other browsers have no audioSession.
+let listening = 0;                                  // microphones asked for or open
+function sound() {
+  if (navigator.audioSession) navigator.audioSession.type = listening ? "auto" : "playback";
+}
+sound();
+
+// The microphone: every stream listen() gives is let go of exactly once, with letGo().
+async function listen() {
+  listening++;
+  sound();
+  try {
+    return await navigator.mediaDevices.getUserMedia({ audio: VOICE });
+  } catch (error) {
+    listening--;
+    sound();
+    throw error;
+  }
+}
+
+function letGo(stream) {
+  stream.getTracks().forEach((t) => t.stop());
+  listening--;
+  sound();
+}
 
 // Ask the person for the microphone, and let go of it at once. Rejects with the browser's error. Once it was denied,
 // Safari (iOS too) asks again when this comes straight from a tap (asksAgain); the others refuse without asking, until
@@ -60,7 +87,7 @@ const letGo = (stream) => stream.getTracks().forEach((t) => t.stop());
 // its constraints: tried in Chrome 159.)
 export const asksAgain = "GestureEvent" in window;          // Safari's engine only
 export async function allow() {
-  letGo(await navigator.mediaDevices.getUserMedia({ audio: VOICE }));
+  letGo(await listen());
 }
 
 const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
@@ -149,7 +176,8 @@ export function record(title, most, over, held = false, owner = null) {
       document.removeEventListener("pointerup", lost, true);
       removeEventListener("resize", moved);
       if (live === me) live = null;
-      if (stream) stream.getTracks().forEach((t) => t.stop());
+      if (stream) letGo(stream);
+      stream = null;                                                        // finish may come twice (Escape, then onstop)
       if (audio) audio.close().catch(() => {});
       bar.remove();
       resolve(value);
@@ -208,7 +236,7 @@ export function record(title, most, over, held = false, owner = null) {
         : "The microphone needs a secure address: https, or this computer's own (localhost).");
       return;
     }
-    navigator.mediaDevices.getUserMedia({ audio: VOICE }).then((got) => {
+    listen().then((got) => {
       stream = got;
       if (!bar.isConnected) { finish(null); return; }                       // cancelled while the browser asked
       const [type, ext] = TYPES.find(([t]) => MediaRecorder.isTypeSupported(t)) || ["", "webm"];

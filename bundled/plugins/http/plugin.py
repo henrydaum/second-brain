@@ -24,7 +24,8 @@ opens it at /<plugin>/<page>. The shell runs it in a frame and hands it sb.js (w
 out: sb.call reaches the plugin's methods marked kind="page" and nothing else. A frame holds no token; the shell asks
 for a key instead (POST /api/frames), good for that one page's files only:
 
-    GET  /pages/<key>/<plugin>/<page>/<file>    a file of the page's folder (index.html, its scripts, styles, images)
+    GET  /pages/<key>/<plugin>/<page>/<file>    a file of the page's folder (index.html, its scripts, styles, images,
+                                                sounds; a Range header asks for part of a sound)
     GET  /pages/<key>/<plugin>/<page>/~url/<id>   the bytes a page member gives, at an address sb.url made (below);
                                                 a Range header asks for part of them (video, a big file)
 
@@ -200,7 +201,8 @@ MAX_FILE = 2 * 1024 * 1024       # bytes of one served file
 SEGMENT = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9._-]*$")      # one part of a file's path: no "..", nothing hidden
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
          ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".json": "application/json",
-         ".webmanifest": "application/manifest+json", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8"}
+         ".webmanifest": "application/manifest+json", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8",
+         ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".wav": "audio/wav", ".ogg": "audio/ogg"}
 AT_ROOT = ("sw.js", "manifest.webmanifest", "favicon.ico", "icon.png")     # files served at / itself (a service worker's scope is its folder)
 SHELL_CSP = ("default-src 'self'; img-src 'self' data: blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; "
              "form-action 'none'; frame-ancestors 'self'")
@@ -608,6 +610,17 @@ class Http(Plugin):
                    "Cache-Control": "public, max-age=31536000, immutable" if forever else "no-cache", **extra}
         if request["headers"].get("if-none-match") == tag:
             return {"status": 304, "headers": headers}
+        if kind.startswith("audio/"):        # Safari plays a sound only from a server that gives it in parts
+            headers.update({"Content-Type": kind, "Accept-Ranges": "bytes"})
+            size, match = info["size"], RANGE.match(request["headers"].get("range", "").strip())
+            if match and any(match.groups()) and request["headers"].get("if-range", tag) == tag:
+                first, last = match.groups()
+                start = int(first) if first else max(0, size - int(last))
+                end = min(int(last), size - 1) if first and last else size - 1
+                if start > end:
+                    return {"status": 416, "headers": {**headers, "Content-Range": f"bytes */{size}"}, "body": b""}
+                return {"status": 206, "headers": {**headers, "Content-Range": f"bytes {start}-{end}/{size}"},
+                        "body": sdk.fs.read_bytes(path, start, end - start + 1)}
         body = sdk.fs.read_bytes(path)
         if stamp:                            # what the shell's files are, as this copy of it was served (main.js compares)
             body = body.replace(b"<head>", f'<head>\n<meta name="sb-web" content="{stamp}">'.encode(), 1)
