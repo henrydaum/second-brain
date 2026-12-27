@@ -14,7 +14,7 @@ STOPS = {"stop": "end", "tool_calls": "tool_calls", "function_call": "tool_calls
 FILTERED = "[The provider's content filter stopped this reply.]"   # added to a filtered reply, so it never ends in silence
 
 
-REPLAYS_REASONING = ("deepseek",)     # presets that want an assistant's reasoning back within a run of tool calls
+REPLAYS_REASONING = ("deepseek",)     # With tools enabled, DeepSeek needs reasoning even for replies without calls.
 
 
 def wire_messages(messages, preset=""):
@@ -43,11 +43,12 @@ def wire_messages(messages, preset=""):
         elif parts:
             w["content"] = ([{"type": "text", "text": w["content"]}] if w["content"] else []) + parts
         calls = m.get("tool_calls") or []
+        if m["role"] == "assistant" and preset in REPLAYS_REASONING:
+            replay = m.get("replay") if isinstance(m.get("replay"), dict) else {}
+            if isinstance(replay.get("reasoning_content"), str):
+                w["reasoning_content"] = replay["reasoning_content"]
         if m["role"] == "assistant" and calls:
             w["tool_calls"] = [wire_call(c) for c in calls]
-            replay = m.get("replay") if isinstance(m.get("replay"), dict) else {}
-            if preset in REPLAYS_REASONING and isinstance(replay.get("reasoning_content"), str):
-                w["reasoning_content"] = replay["reasoning_content"]     # thinking mode with tools needs it back
             if not w["content"]:
                 w["content"] = None
         out.append(w)
@@ -110,13 +111,14 @@ class Reader:
     """Reads a chat-completions SSE stream, line by line, into events.
 
     Usage:
-        reader = Reader(model)
+        reader = Reader(model, preset)
         for line in lines:
             yield from reader.line(line)
         yield from reader.finish()
     """
 
-    def __init__(self, model):
+    def __init__(self, model, preset=""):
+        self.preset = preset
         self.model = model
         self.text, self.reasoning = [], []
         self.calls = {}                           # index -> {"id", "name", "args": str}
@@ -195,8 +197,8 @@ class Reader:
         stop = "tool_calls" if calls and self.stop == "end" else self.stop
         out.append({"type": "done", "text": "".join(self.text), "reasoning": "".join(self.reasoning),
                     "tool_calls": calls, "usage": dict(self.usage), "model": self.model, "stop": stop})
-        if calls and self.reasoning:              # kept for the step after the calls (wire_messages sends it back)
-            out[-1]["replay"] = {"reasoning_content": "".join(self.reasoning)}
+        if self.preset in REPLAYS_REASONING and self.reasoning:
+            out[-1]["replay"] = {"reasoning_content": out[-1]["reasoning"]}
         return out
 
 

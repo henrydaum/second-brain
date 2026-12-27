@@ -269,6 +269,7 @@ def start(tmp_path, monkeypatch, settings):
 def life(tmp_path, logfile, monkeypatch, server):
     SEEN.clear()
     life = start(tmp_path, monkeypatch, {
+        "openai_compat.secret_deepseek_key": "sk-deepseek-test",
         "openai_compat.secret_custom_key": "sk-custom-123",
         "openai_compat.custom_base_url": f"{server}/v1",
         "anthropic.secret_api_key": "sk-ant-456",
@@ -276,6 +277,8 @@ def life(tmp_path, logfile, monkeypatch, server):
         "codex.secret_signin": {"access_token": CODEX_TOKEN},       # no refresh token: nothing reaches auth.openai.com
         "models.profiles": {"llm": {
             "default": {"backend": "mock", "model": "mock-small", "params": {}},
+            "ds": {"backend": "openai_compat", "provider": "deepseek", "base_url": f"{server}/v1",
+                   "model": "deepseek-chat", "params": {}},
             "oa": {"backend": "openai_compat", "provider": "custom", "model": "big-model",
                    "params": {"temperature": 0.2, "max_output_tokens": 500, "extra": {"seed": 7}}},
             "claude": {"backend": "anthropic", "model": "claude-a",
@@ -330,6 +333,21 @@ def test_openai_text_streams_with_usage_and_the_key_swapped_in(life):
     events = call(life, "client.chat", user("think, then answer"), profile="oa")
     assert [e["delta"] for e in events if e["type"] == "reasoning"] == ["Let me ", "think."]
     assert events[-1]["reasoning"] == "Let me think." and events[-1]["text"] == "hello from openai"
+
+
+def test_deepseek_replays_reasoning_even_when_the_reply_made_no_calls(life):
+    history = user("think, then answer")
+    done = call(life, "client.chat", history, TOOLS, profile="ds")[-1]
+    history += [{"role": "assistant", "content": done["text"], "replay": done["replay"]},
+                {"role": "user", "content": "think and use a tool"}]
+    step = call(life, "client.chat", history, TOOLS, profile="ds")[-1]
+    assert SEEN[-1][2]["messages"][2]["reasoning_content"] == "Let me think."
+    history += [{"role": "assistant", "content": "", "tool_calls": step["tool_calls"], "replay": step["replay"]},
+                {"role": "tool", "tool_call_id": "call_a", "content": "ok"}]
+    call(life, "client.chat", history, TOOLS, profile="ds")
+    assert [m["reasoning_content"] for m in SEEN[-1][2]["messages"] if m["role"] == "assistant"] == ["Let me think."] * 2
+    call(life, "client.chat", history, TOOLS, profile="oa")
+    assert all("reasoning_content" not in m for m in SEEN[-1][2]["messages"])
 
 
 def test_openai_streamed_tool_call_is_assembled(life):

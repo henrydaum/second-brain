@@ -110,7 +110,7 @@ class OpenaiCompat(Plugin):
             raise sdk.Failed(f"no API key for {preset['label']}: set openai_compat.{preset['key_setting']}", "auth")
         url = self._base_url(sdk, name, preset, request.get("base_url") or "") + "/chat/completions"
         body = build_body(request, name)
-        reader = Reader(str(request.get("model") or ""))
+        reader = Reader(str(request.get("model") or ""), name)
         try:
             stream = sdk.net.http(url, method="POST", headers=self._headers(sdk, preset), json=body,
                                   stream=True, timeout=self._timeout(sdk))
