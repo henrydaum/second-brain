@@ -44,6 +44,19 @@ def hide(text: str, secrets: tuple[str, ...] | None = None) -> str:
     return text
 
 
+def redact(value: Any, secrets: tuple[str, ...], exact=()) -> Any:
+    """Hide secrets throughout a result, including its keys. Short answers count only on an exact match."""
+    if isinstance(value, str):
+        return "(secret)" if value in exact else hide(value, secrets)
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return "(secret)" if str(value) in exact or str(value) in secrets else value
+    if isinstance(value, dict):
+        return {redact(k, secrets, exact): redact(v, secrets, exact) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [redact(x, secrets, exact) for x in value]
+    return value
+
+
 def cut(value: Any, secrets: tuple[str, ...] = ()) -> Any:
     """'value' as an event carries it: plain JSON, every secret replaced, long strings cut,
     bytes as their size."""
@@ -55,7 +68,7 @@ def cut(value: Any, secrets: tuple[str, ...] = ()) -> Any:
     if isinstance(value, Handle):                      # its token is a generated id, never shown
         return "(a stream)" if value.stream else "(an object)"
     if isinstance(value, dict):
-        return {str(k): cut(v, secrets) for k, v in list(value.items())[:ITEMS]}
+        return {hide(str(k), secrets): cut(v, secrets) for k, v in list(value.items())[:ITEMS]}
     if isinstance(value, (list, tuple)):
         return [cut(v, secrets) for v in value[:ITEMS]]
     if isinstance(value, (int, float)) and not isinstance(value, bool):    # a secret number, by its digits

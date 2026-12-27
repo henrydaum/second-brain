@@ -74,8 +74,7 @@ class Plugins:
                 "verdict": "Passes: trusted (it ships with the app)." if shipped else report.render(),
                 "errors": [str(f) for f in report.errors],         # (what ships is trusted whatever the validator would warn of)
                 "warnings": ([] if shipped else [str(f) for f in report.warnings]) + kinds.notes(m, known) + replaces,
-                "needs_process": report.needs_process and not shipped, **_describe(m, known),
-                "unapproved": {k: list(v) for k, v in security.unapproved(m.pre_approve).items()}}   # of pre_approve
+                "needs_process": report.needs_process and not shipped, **_describe(m, known)}
 
     @capability("plugins", label="load a plugin")
     def load(self, caller: Caller, name: str) -> dict:
@@ -202,6 +201,7 @@ def _describe(m: manifest.Manifest, known: dict[str, dict]) -> dict[str, Any]:
         "name": m.name, "description": m.description, "requires": list(m.requires),
         "provides": list(m.provides), "grants": list(m.grants), "pip": list(m.pip),
         "pre_approve": {k: list(v) for k, v in m.pre_approve.items()},
+        "unapproved": {k: list(v) for k, v in security.unapproved(m.pre_approve).items()},
         "settings": {"type": "object", "properties": m.settings, "additionalProperties": False},   # one schema
         "files": list(m.files), "kinds": m.kinds, "notes": kinds.notes(m, known),
         "policies": [{"method": p.method, "doc": p.doc} for p in m.policies],    # its own rules for its methods

@@ -26,6 +26,7 @@ from typing import Any
 from kernel import paths
 
 WINDOWS = os.name == "nt"
+MAX_GLOB = 2000            # files a command's wildcard is followed to, looking for one of Second Brain's own
 
 
 # --- what will run -------------------------------------------------------------------
@@ -145,7 +146,7 @@ def command_prefix(argv: list[str]) -> str:
     """
     if not argv or any(METACHARACTERS & set(word) for word in argv):
         return ""
-    program = _program(argv[0])
+    program = program_name(argv[0])
     if not program or _runs_anything(program):
         return ""
     rest = argv[1:]
@@ -160,7 +161,7 @@ def command_prefix(argv: list[str]) -> str:
     return program
 
 
-def _program(word: str) -> str:
+def program_name(word: str) -> str:
     """A program's bare name, lower-cased, without '.exe'; a full path, as the file it reaches (a short
     8.3 name, a trailing dot or a link resolved), lower-cased as standing answers are; '' for any other
     path, or a pattern."""
@@ -313,7 +314,7 @@ def read_only(argv: list[str], shell: Any = None, cwd: Any = None) -> bool:
         return False
     if shell is not None and any(_expands(word) for word in argv):
         return False                             # the shell would swap in file names nobody here has seen
-    program, rest = _program(argv[0]), argv[1:]
+    program, rest = program_name(argv[0]), argv[1:]
     if program in ("ls", "cat"):
         if shell is not None and (WINDOWS or shell != "default"):
             return False                         # in PowerShell these are aliases for other commands
@@ -424,6 +425,23 @@ def _stamp(p: Path) -> tuple | None:
         return None
 
 
+def possible_paths(part: list[str], folder: Path):
+    """Paths the command could name, including flag values and up to MAX_GLOB matches per pattern.
+    Unlike named(), this considers even a word that might be a flag or a literal."""
+    from kernel.syscalls import resolve_path
+    for word in part[1:]:
+        for name in {word, word.partition("=")[2]} - {""}:
+            names = [name]
+            if _expands(name):                  # a shell would expand it: judge every file it matches now
+                pattern = re.sub(r"\{[^}]*\}", "*", os.path.expanduser(name))      # {a,b} read as *: never fewer
+                names = itertools.islice(glob.iglob(pattern, root_dir=folder), MAX_GLOB)
+            for written in names:
+                try:
+                    yield resolve_path(written, base=folder)
+                except Exception:
+                    continue                             # not something a path can be, so not one of our files either
+
+
 CHANGES_FOLDER = frozenset({"cd", "chdir", "pushd"})
 
 
@@ -435,7 +453,7 @@ def folders(parts: list[list[str]], cwd: Any) -> list[list[Path]] | None:
     here, found = [folder(cwd)], []
     for part in parts:
         found.append(here)
-        program = _program(part[0])
+        program = program_name(part[0])
         if program.rstrip(".") not in CHANGES_FOLDER:
             continue
         to = [word for word in part[1:] if not (WINDOWS and word.lower() == "/d")] or ["~"]

@@ -766,7 +766,7 @@ The kernel's files, by the system each belongs to:
 | security policy | `security.py` (verdicts, the chain, the modes, the standing answers), `rules.py` (the built-ins' own rules: folders, sites, commands, settings), `commands.py` (what a command line will run, and which files it named that it changed), `dialogs.py` (questions to the person: every answerer at once; the first to answer or close it ends it, one that raises is passed over) |
 | plugin watcher | `watcher.py` (notices that the plugin folders changed), `discovery.py` (finds plugin files and reads their manifests) |
 | registry | `registry.py` (every plugin and its state), `lifecycle.py` (the only thing that loads and unloads), `installs.py` (what installing each plugin did) |
-| shared | `dispatch.py` (the one path every call takes: it joins the sandbox, the policy and the SDK), `observers.py` (who hears about calls and the kernel's events after the fact: a queue and a thread per observing plugin), `paths.py` (every path, in one table), `store.py` (the kernel's JSON files), `log.py` (logging setup), `run.py` (the dispatcher, lifecycle and watcher started together), `__init__.py` (the front door plugins import) |
+| shared | `dispatch.py` (the one path every call takes: it joins the sandbox, the policy and the SDK), `answers.py` (how a dialog answer goes straight to its destination and stays hidden from the asker), `observers.py` (who hears about calls and the kernel's events after the fact: a queue and a thread per observing plugin), `paths.py` (every path, in one table), `store.py` (the kernel's JSON files), `log.py` (logging setup), `run.py` (the dispatcher, lifecycle and watcher started together), `__init__.py` (the front door plugins import) |
 
 Only `__init__.py`, `plugin.py`, `sdk.py`, `sandbox.py`, `wire.py` and `loader.py`
 run inside a process box; they are stdlib-only and import nothing else from the
@@ -834,7 +834,7 @@ what a person is likely to change; the list is at the end.)
 | an error's message that crosses | 100,000 characters; the rest is cut | `MAX_ERROR`, kernel/wire.py |
 | a script run | 60 s and 4096 MB by default; the script's own `timeout` (at most 3600 s) and `memory_mb` (64 to 16384) | `read_script`, kernel/manifest.py |
 | a plugin's approval mode judging one question | 30 s, then the person is asked | `JUDGE_TIMEOUT`, kernel/dispatch.py |
-| a wildcard in a command, followed to see whether it names one of Second Brain's own files | the first 2,000 files it matches | `MAX_GLOB`, kernel/rules.py |
+| a wildcard in a command, followed to see whether it names one of Second Brain's own files | the first 2,000 files it matches | `MAX_GLOB`, kernel/commands.py |
 | a plugin's @policy judging one request | 10 s; one that overruns in a process box stops its plugin and the call fails (`unavailable`); in the app's own box the person is asked instead | `POLICY_TIMEOUT`, kernel/dispatch.py |
 | items a stream sends per read | 1: a read runs the provider's generator to its next `yield` | `Owned.next`, kernel/sandbox.py |
 | one read of a stream | no limit: it waits as long as the stream is quiet (closing one has the provider's call limit; `net.http` keeps its own) | `Handles.next`, kernel/handles.py |

@@ -1669,10 +1669,9 @@ class Http(Plugin):
     def pre_approvals(self, sdk) -> dict:
         """For the page /http/permissions: what plugins and scripts ask to be always allowed ahead of time (their
         pre_approve) that is not yet, {"asked": [{who, what, calls, lines}]}."""
-        table = sdk.config.read("kernel.standing") or {}
         asked = []
         for entry in sdk.plugins.list():
-            calls = _unapproved(table, (sdk.plugins.describe(entry["name"]) or {}).get("pre_approve") or {})
+            calls = sdk.plugins.describe(entry["name"]).get("unapproved")
             if calls:
                 asked.append({"who": entry["name"], "what": "plugin", "calls": calls})
         for script in sdk.scripts.list():
@@ -1732,18 +1731,6 @@ def _bytes_of(name, got, args):
 
 
 STANDING_WORDS = {"code": "run code that uses", "pip": "install Python packages"}   # keys that are not methods
-
-
-def _unapproved(table, calls):
-    """Of a pre_approve, what the person has answered neither "always allow" nor "always deny" to (as the kernel
-    judges it: by exact entry)."""
-    out = {}
-    for key, entries in calls.items():
-        held = (table.get(key) or {}) if isinstance(table, dict) else {}
-        answered = (held.get("allow") or []) + (held.get("deny") or [])
-        if "*" not in answered and (rest := [e for e in entries if e not in answered]):
-            out[key] = rest
-    return out
 
 
 def _label(sdk, key):

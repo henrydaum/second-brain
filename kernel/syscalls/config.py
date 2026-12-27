@@ -58,18 +58,8 @@ class Config:
         into a secret question) read as "(secret)", as observers and the log see it: for what goes on
         to be read elsewhere, such as a decision model's state. Lists and dicts are walked; a secret
         shorter than 8 characters is not hidden (KI-96)."""
-        from kernel.observers import hide, known
-        secrets = known()
-
-        def walk(v: Any) -> Any:
-            if isinstance(v, str):
-                return hide(v, secrets)
-            if isinstance(v, dict):
-                return {walk(k) if isinstance(k, str) else k: walk(x) for k, x in v.items()}   # a key may be one
-            if isinstance(v, (list, tuple)):
-                return [walk(x) for x in v]
-            return "(secret)" if isinstance(v, (int, float)) and not isinstance(v, bool) and str(v) in secrets else v
-        return walk(value)
+        from kernel.observers import known, redact
+        return redact(value, known())
 
     @capability("config", label="change a setting")
     def write(self, caller: Caller, key: str, value: Any) -> None:

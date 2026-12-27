@@ -13,12 +13,8 @@ covering deny is Refused. The verdicts are kernel.security's: FREE, Ask, Never.
 """
 from __future__ import annotations
 
-import glob
-import itertools
 import json
 import urllib.parse
-import os
-import re
 import shlex
 from pathlib import Path
 from typing import Any
@@ -26,8 +22,6 @@ from typing import Any
 from kernel import commands, paths, security, values
 from kernel.security import FREE, Ask, Never, Refused, Verdict, strictest
 from kernel.sdk import Failed
-
-MAX_GLOB = 2000            # files a command's wildcard is followed to, looking for one of Second Brain's own
 
 
 # --- files ---------------------------------------------------------------------------
@@ -169,9 +163,6 @@ def runs(caller, request: dict) -> Verdict:
     return Ask("Run a command", line, tuple(dict.fromkeys(missing)) if all(missing) else None, always=False)
 
 
-command_prefix = commands.command_prefix                 # 'git push' for ['git', 'push', '--force']
-
-
 def _names_own_file(part: list[str], reads: bool, folder: Path) -> bool:
     """Whether a command run in this folder names, written out, one of Second Brain's own files:
     the app's code, the kernel's own part of the data folder (fs._protected), a
@@ -183,24 +174,14 @@ def _names_own_file(part: list[str], reads: bool, folder: Path) -> bool:
     is asked, never refused. Names written out in full count ('--out=<path>'
     too), and so does every file a word a shell would expand matches now
     ('head ../s*')."""
-    from kernel.syscalls import fs, resolve_path
-    program = commands._program(part[0])
+    from kernel.syscalls import fs
+    program = commands.program_name(part[0])
     looks = program in commands.NAMES_ONLY
     if program in commands.SEARCHES_HERE and fs._holds_records(folder):
         return True
-    for word in part[1:]:
-        for name in {word, word.partition("=")[2]} - {""}:
-            names = [name]
-            if commands._expands(name):                  # a shell would expand it: judge every file it matches now
-                pattern = re.sub(r"\{[^}]*\}", "*", os.path.expanduser(name))      # {a,b} read as *: never fewer
-                names = itertools.islice(glob.iglob(pattern, root_dir=folder), MAX_GLOB)
-            for written in names:
-                try:
-                    target = resolve_path(written, base=folder)
-                except Exception:
-                    continue                             # not something a path can be, so not one of our files either
-                if fs._protected(target, writing=not (reads or looks)) or (not looks and fs._holds_records(target)):
-                    return True
+    for target in commands.possible_paths(part, folder):
+        if fs._protected(target, writing=not (reads or looks)) or (not looks and fs._holds_records(target)):
+            return True
     return False
 
 

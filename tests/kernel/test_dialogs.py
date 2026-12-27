@@ -333,7 +333,8 @@ class Filler(Plugin):
     @capability("filler")
     def login(self, sdk):
         return sdk.keeper.both(sdk.dialog.answer("Sign in", schema={"type": "object", "properties": {
-            "user": {"type": "string"}, "password": {"type": "string", "writeOnly": True}}}), b="!")
+            "user": {"type": "string"}, "password": {"type": "string", "writeOnly": True},
+            "pin": {"type": "integer", "writeOnly": True}}}), b="!")
 
     @capability("filler")
     def folder(self, sdk):
@@ -350,7 +351,7 @@ class Filler(Plugin):
 
 
 def test_an_answer_goes_into_its_call_never_to_the_asker(stop):
-    person = Person("typed-secret-123", "hello-secret-99", None, {"user": "ann", "password": "pw-secret-77"}, "notes", 7)
+    person = Person("typed-secret-123", "hello-secret-99", None, {"user": "ann", "password": "pw-secret-77", "pin": 1234}, "notes", 7)
     life = kernel(person, plugins=(("bundled", "keeper", KEEPER), ("workspace", "filler", FILLER)))
     stop(life)
     call(life, "filler.fill")                            # needs approval: one question asks for it and approves
@@ -377,7 +378,7 @@ def test_an_answer_goes_into_its_call_never_to_the_asker(stop):
     with pytest.raises(Failed, match="one sdk.dialog.answer"):
         call(life, "filler.two")
     login = call(life, "filler.login")                    # only what is writeOnly is a secret
-    assert login == [{"user": "ann", "password": "(secret)"}, "!"]
+    assert login == [{"user": "ann", "password": "(secret)", "pin": "(secret)"}, "!"]
     assert "is not given the hidden fields" in person.seen[3].body
     call(life, "filler.folder")                           # no secret: a plain setting takes it
     assert store.read("settings")["keeper.plain"] == "notes" and "is not given" not in person.seen[4].body

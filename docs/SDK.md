@@ -883,7 +883,7 @@ sdk.paths.get(name)                          # self (your plugin's own folder), 
                                              # storage = True), workspace, scripts, plugins,
                                              # temp, data, installed, bundled, python (use it for pip), platform
 sdk.plugins.list()                           # every plugin: its state, and why if it isn't running
-sdk.plugins.describe(name)                   # its capabilities, methods and their parameters
+sdk.plugins.describe(name)                   # capabilities, methods, parameters, pre_approve and unapproved (entries without a standing answer)
 sdk.plugins.validate(path)                   # check a plugin before it is loaded; changes nothing ('unapproved': of its pre_approve)
 sdk.plugins.load(name)                       # load a pending or failed plugin
 sdk.plugins.unload(name)                     # unload it (what needs it unloads first); stays unloaded
