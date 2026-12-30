@@ -26,7 +26,9 @@ A call that isn't free must also be written out in the caller's code (its
 grants); one the kernel can't see is refused as `undeclared`. A call made
 through `sdk.kinds.call("tool", name, args)` is covered by the grant
 `kind:tool`, which `sdk.plugins.describe(name)["grants"]` shows with the
-plugin's other grants.
+plugin's other grants. One made with `sdk.plugins.call(name, ...)`, which only
+a plugin that ships with the app may use (network, for the calls other nodes
+ask for), needs no grant. It is judged like any other.
 
 ## 2. Built-ins: a policy beside each method
 
@@ -45,7 +47,7 @@ rather than in a box with the 10-second limit — the only differences.
 
 | syscall | free | ask | never |
 |---|---|---|---|
-| fs.read / read_bytes / stat / exists / list / search / temp, log.\*, paths.get, plugins.\* (list, describe, validate, load, unload, reload, install — its pip packages ask, §3; disable of the caller itself), info.\*, kinds.\* (list, call, defined — the call itself is then judged as the member's own), config.read, proc.status / stop / write / read (your own processes only), scripts.run / run_code / list, timers.\* (every, cancel, list — each tick is then judged as a call of the plugin's own), threading.\* (start, join — what a thread does is judged call by call, on its starter's chain) | always | | |
+| fs.read / read_bytes / stat / exists / list / search / temp, log.\*, paths.get, plugins.\* (list, describe, validate, call — the call it makes is then judged as its own, load, unload, reload, install — its pip packages ask, §3; disable of the caller itself), info.\*, kinds.\* (list, call, defined — the call itself is then judged as the member's own), config.read, proc.status / stop / write / read (your own processes only), scripts.run / run_code / list, timers.\* (every, cancel, list — each tick is then judged as a call of the plugin's own), threading.\* (start, join — what a thread does is judged call by call, on its starter's chain) | always | | |
 | fs.write / write_bytes / mkdir / delete / move | in the workspace, the temp folder, the writing plugin's own storage folder (`storage/<name>`), or a writable folder | elsewhere (offer: always allow this folder) | the app's code, and the kernel's own part of the data folder: the folder itself, the record files directly in it (settings.json, installed.json — any `*.json` or `*.tmp`), `logs/`, `installed/`, `uninstall/`; and any folder that holds the app's code or the data folder. The rest of the data folder (another plugin's storage, a repository) is a folder like any other: it asks, and may be always allowed |
 | net.http | host on the allowed list (covers subdomains) | any other host (offer: always allow it; on this computer, its port: `127.0.0.1:9222`, since each port is another service); to_file judged as a write, in the same question | |
 | net.listen | | always (offer: always allow this plugin on this port, stored as "name:port"); bundled plugins are asked too | |

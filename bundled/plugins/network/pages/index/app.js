@@ -1,0 +1,202 @@
+// The Network page, at /network: the person's computers that run Second Brain.
+//   /network            which are connected, drawn (map.js) and in a list, with what one uses from another
+//   /network?c=<name>   one computer: what this one uses from it, what else it runs, and removing it
+//   /network?add=1      connecting another one. One of the two makes an invitation and the other takes it, and this view
+//                       has both halves, so it is the same one on either computer.
+// It is read again whenever the plugin says something changed (watch).
+
+import { html, mount, useState, useEffect, useRef, Page, Section, List, Row, Pill, Callout, Empty, Spinner, Button,
+  Collapsible, Field, Menu, Cluster, useCall, useAction, useAddress, useCrumbs, useFollow } from "/kit/v1/ui.js";
+import { network } from "./map.js";
+import { mark, unfinished } from "./mark.js";
+
+const SYSTEMS = { win32: "Windows", darwin: "macOS", linux: "Linux" };
+const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const to = (name) => `?c=${encodeURIComponent(name)}`;
+
+function App() {
+  const [params, go] = useAddress();
+  const net = useCall("overview");
+  useFollow("watch", {}, net.reload);
+  const [joined, setJoined] = useState("");        // the computer connected a moment ago: the drawing lets it grow in
+  const chosen = params.get("c") || "", adding = params.has("add");
+  useCrumbs(chosen ? [chosen] : adding ? ["connect a computer"] : []);
+  const d = net.data;
+  if (!d) return html`<${Page} title="Network">${net.error ? html`<${Callout} tone="bad">${net.error.message}<//>` : html`<${Spinner} />`}<//>`;
+  if (adding) {
+    return html`<${Connect} d=${d} go=${go} done=${(name) => { setJoined(name); net.reload(); go(""); }} />`;
+  }
+  if (chosen) {
+    const n = d.nodes.find((x) => x.name === chosen && x.known);
+    return n ? html`<${Computer} key=${n.name} n=${n} uses=${d.uses.filter((u) => u.by === d.name && u.node === n.name)} go=${go} />`
+      : html`<${Page} title=${chosen} actions=${html`<${Back} go=${go} />`}><${Callout} tone="caution">No computer named ${chosen} is on the network here.<//><//>`;
+  }
+  const mine = d.nodes.filter((n) => n.known), others = d.nodes.filter((n) => !n.known);
+  return html`<${Page} title="Network" mark=${mine.length ? mark : null}
+      subtitle=${mine.length ? null : "Several computers, each with Second Brain, that can use each other's plugins, files and agents."}>
+    ${d.deaf ? html`<${Callout} tone="caution" title="Your other computers can't reach this one">${d.deaf}<//>` : null}
+    ${!mine.length ? html`<${Empty} mark=${unfinished} title=${`Only ${d.name} so far`}
+        action=${html`<${Button} size="sm" onClick=${() => go("?add=1")}>Connect a computer<//>`}>Install Second Brain on another computer, then connect the two.<//>`
+      : html`<${Drawing} d=${d} joined=${joined} seen=${() => setJoined("")} choose=${(name) => go(to(name))} />
+      <${Section} title="Computers" actions=${html`<${Button} size="sm" icon="plus" onClick=${() => go("?add=1")}>Connect a computer<//>`}>
+        <${List}>
+          <${Row} title=${html`${d.name}<${Pill}>this one<//>`} detail=${`${SYSTEMS[d.platform] || d.platform}, ${count(d.plugins, "plugin")} running`} />
+          ${mine.map((n) => html`<${Row} key=${n.name} onClick=${() => go(to(n.name))}
+            title=${html`${n.name}<${Pill} tone=${n.connected ? "" : "caution"}>${n.connected ? "connected" : "away"}<//>`}
+            detail=${n.connected ? `${SYSTEMS[n.platform] || n.platform}, ${count(n.plugins, "plugin")} running` : sentence(n.why)} />`)}
+          ${others.map((n) => html`<${Row} key=${n.name} title=${n.name} detail=${`Connected to ${beside(d, n.name)}, not to this computer`} />`)}
+        <//>
+      <//>
+      ${d.uses.length ? html`<${Section} title="Used from another computer">
+        <${List}>${d.uses.map((u) => html`<${Row} key=${`${u.plugin} ${u.by}`} onClick=${u.by === d.name ? () => go(to(u.node)) : null}
+          title=${u.plugin} detail=${`Runs on ${u.node}, used by ${u.by}`} meta=${u.runs ? null : "not running"} />`)}<//>
+      <//>` : null}`}
+  <//>`;
+}
+
+const beside = (d, name) => d.links.filter((l) => l.includes(name)).map(([a, b]) => (a === name ? b : a)).join(" and ");
+
+function Back({ go }) {
+  return html`<${Button} variant="secondary" size="sm" icon="chevron-left" onClick=${() => go("")}>Go back<//>`;
+}
+
+// The drawing. joined: a computer it first shows the network without, so that it is seen to come.
+function Drawing({ d, joined, seen, choose }) {
+  const box = useRef(null), map = useRef(null), latest = useRef(null);
+  latest.current = choose;
+  useEffect(() => {
+    try {
+      map.current = network(box.current, (name) => latest.current(name));
+    } catch (error) {
+      console.error("the drawing:", error);          // the list below says the same
+    }
+    return () => map.current?.end();
+  }, []);
+  useEffect(() => {
+    if (!joined) { map.current?.show(d); return undefined; }
+    map.current?.show({ ...d, nodes: d.nodes.filter((n) => n.name !== joined), links: d.links.filter((l) => !l.includes(joined)),
+      uses: d.uses.filter((u) => u.by !== joined && u.node !== joined) });
+    const wait = setTimeout(seen, 500);
+    return () => clearTimeout(wait);
+  }, [d, joined]);
+  const n = d.nodes.length, tall = n < 3 ? 15 : n < 6 ? 20 : 26;
+  return html`<div ref=${box} class="net-map" style=${`--tall: ${tall}rem`} role="img" aria-label=${says(d)}></div>`;
+}
+
+function says(d) {
+  const away = d.nodes.filter((n) => !n.connected).map((n) => n.name);
+  return `${d.links.map(([a, b]) => `${a} and ${b} are connected.`).join(" ")}${away.length ? ` Away: ${away.join(", ")}.` : ""}`;
+}
+
+// One computer: whether it is there, what this one uses from it, and what else runs on it.
+function Computer({ n, uses, go }) {
+  const [use, using] = useAction("page_use");
+  const [remove, removing] = useAction("page_remove");
+  const [sure, setSure] = useState(false);
+  const [instead, setInstead] = useState("");       // a plugin of this computer's own that the other's would take the place of
+  const [busy, setBusy] = useState("");
+  const more = useCall("their_plugins", { node: n.name });
+  const change = (plugin, node) => {
+    setBusy(plugin);
+    use({ plugin, node }).then(() => { setInstead(""); more.reload(); }, () => {}).then(() => setBusy(""));
+  };
+  const row = (p) => html`<${Row} key=${p.name} title=${p.name} detail=${p.description.split(/\r?\n/)[0]}
+    actions=${html`<${Button} variant=${p.here ? "ghost" : "secondary"} size="sm" busy=${busy === p.name} disabled=${Boolean(busy)}
+      onClick=${() => (p.here ? setInstead(p.name) : change(p.name, n.name))}>Use here<//>`} />`;
+  const own = (more.data || []).filter((p) => !p.here), both = (more.data || []).filter((p) => p.here);
+  const items = [...(n.web ? [{ label: "Open its pages", icon: "external", onClick: () => sb.open(n.web) }] : []),
+    { label: "Remove", icon: "trash", danger: true, onClick: () => setSure(true) }];
+  return html`<${Page} title=${n.name} subtitle=${n.connected ? `${SYSTEMS[n.platform] || n.platform}, ${count(n.plugins, "plugin")} running` : null}
+      actions=${html`<${Cluster} gap="0.25rem"><${Back} go=${go} /><${Menu} label="More" items=${items} /><//>`}>
+    ${sure ? html`<${Callout} tone="caution" title=${`Remove ${n.name}?`}>
+        <p>The two can no longer reach each other${uses.length ? `, and ${uses.map((u) => u.plugin).join(", ")} ${uses.length === 1 ? "is" : "are"} no longer used from it` : ""}. Connecting them again takes a new invitation.</p>
+        <${Cluster}><${Button} variant="danger" size="sm" busy=${removing.busy} onClick=${() => remove({ node: n.name }).then(() => go(""), () => {})}>Remove<//>
+          <${Button} variant="ghost" size="sm" onClick=${() => setSure(false)}>Keep it<//><//>
+        ${removing.error ? html`<p class="net-problem">${removing.error.message}</p>` : null}
+      <//>` : null}
+    ${n.connected ? null : html`<${Callout} tone="caution" title="It is away">${sentence(n.why)} It is connected again as soon as it can be reached.<//>`}
+    ${using.error ? html`<${Callout} tone="bad">${using.error.message}<//>` : null}
+    ${instead ? html`<${Callout} tone="caution" title=${`Use ${n.name}'s ${instead}?`}>
+        <p>It takes the place of this computer's own ${instead}, whose settings and data stay as they are.</p>
+        <${Cluster}><${Button} size="sm" busy=${using.busy} onClick=${() => change(instead, n.name)}>Use it<//>
+          <${Button} variant="ghost" size="sm" onClick=${() => setInstead("")}>Keep this one's<//><//>
+      <//>` : null}
+    <${Section} title="Used on this computer">
+      ${uses.length ? html`<${List}>${uses.map((u) => html`<${Row} key=${u.plugin} title=${u.plugin} meta=${u.runs ? null : "not running"}
+          actions=${html`<${Button} variant="ghost" size="sm" busy=${busy === u.plugin} onClick=${() => change(u.plugin, "here")}>Stop using it<//>`} />`)}<//>`
+        : html`<p class="net-muted">Nothing yet. A plugin you use from ${n.name} works here like any other, and runs there.</p>`}
+    <//>
+    ${n.connected ? html`<${Section} title=${`Runs on ${n.name}`}>
+      ${more.error ? html`<p class="net-problem">${more.error.message}</p>`
+        : !more.data ? html`<${Spinner} />`
+        : html`${own.length ? html`<${List}>${own.map(row)}<//>` : html`<p class="net-muted">Nothing more that this computer doesn't have.</p>`}
+          ${both.length ? html`<${Collapsible} class="net-both" title=${`${count(both.length, "plugin")} that this computer has too`}><${List}>${both.map(row)}<//><//>` : null}`}
+    <//>` : null}
+  <//>`;
+}
+
+const sentence = (words) => (words ? `${words[0].toUpperCase()}${words.slice(1).replace(/\.$/, "")}.` : "");
+
+// Connecting another computer. The invitation is made on one and taken on the other, whichever is easier.
+function Connect({ d, go, done }) {
+  const [invite, inviting] = useAction("page_invite");
+  const [tailscale, asking] = useAction("page_tailscale");
+  const [join, joining] = useAction("page_join");
+  const [made, setMade] = useState(null);            // {invitation, until, had: who was connected then}
+  const [address, setAddress] = useState(d.address);
+  const [other, setOther] = useState(false);         // the person types this computer's address
+  const [taken, setTaken] = useState("");
+  const [said, setSaid] = useState("");
+  const [copied, setCopied] = useState(false);
+  const link = useRef(null);
+  const ask = (at) => invite({ address: at }).then((m) => {
+    setCopied(false);
+    setMade({ ...m, until: new Date(Date.now() + m.minutes * 60000), had: d.nodes.filter((n) => n.connected).map((n) => n.name) });
+  }, () => {});
+  useEffect(() => {                                  // the other computer took it
+    const came = made && !d.invited && d.nodes.find((n) => n.connected && n.known && !made.had.includes(n.name));
+    if (came) done(came.name);
+  }, [d, made]);
+  const over = made && !d.invited && Date.now() > made.until - 5000;
+  const copy = () => {
+    link.current.select();
+    setCopied(document.execCommand("copy"));
+  };
+  const take = () => join({ invitation: taken }).then(({ said: words, node }) => (node ? done(node) : setSaid(words)), () => {});
+  return html`<${Page} title="Connect a computer" subtitle="One computer makes an invitation, and the other one takes it. Afterwards each can do on the other what your own agent can."
+      actions=${html`<${Back} go=${go} />`}>
+    <${Section} title=${`Invite it to ${d.name}`}><div class="net-half">
+      ${made ? html`
+          <p>On the other computer, open Network, choose Connect a computer, and paste this under "I have an invitation".</p>
+          <div class="net-link"><input ref=${link} readonly value=${made.invitation} aria-label="The invitation" onFocus=${(e) => e.target.select()} />
+            <${Button} icon=${copied ? "check" : "copy"} onClick=${copy}>${copied ? "Copied" : "Copy"}<//></div>
+          ${over ? html`<p class="net-problem">It is too old now. <${Button} variant="ghost" size="sm" onClick=${() => ask("")}>Make a new one<//></p>`
+            : html`<p class="net-muted"><${Spinner} label="Waiting" /> Waiting for it. The invitation works once, until ${made.until.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.</p>`}`
+        : d.address && !other ? html`
+          <p>It will reach this computer at <strong>${d.address}</strong>. <${Button} variant="ghost" size="sm" onClick=${() => setOther(true)}>Change<//></p>
+          <${Button} busy=${inviting.busy} onClick=${() => ask("")}>Make an invitation<//>`
+        : html`
+          <p>First, this computer needs an address the other one can reach. Tailscale gives it one that only your own devices reach. It is free, and has to be installed and signed in on both.</p>
+          <${Button} variant=${other ? "secondary" : "primary"} busy=${asking.busy || (inviting.busy && !other)} onClick=${() => tailscale().then((at) => { setAddress(at); setOther(false); return ask(at); }, () => {})}>Use Tailscale<//>
+          ${asking.error ? html`<p class="net-problem">${asking.error.message}</p>` : null}
+          ${other ? html`
+            <${Field} label="Its address" hint=${`An https:// address that leads to port ${d.port} on this computer.`}>
+              <input value=${address} placeholder="https://" spellcheck="false" autocapitalize="off" onInput=${(e) => setAddress(e.target.value)}
+                onKeyDown=${(e) => e.key === "Enter" && address.trim() && ask(address)} /><//>
+            <${Cluster}><${Button} busy=${inviting.busy} disabled=${!address.trim()} onClick=${() => ask(address)}>Make an invitation<//>
+              <${Button} variant="ghost" onClick=${() => { setAddress(d.address); setOther(false); }}>Cancel<//><//>`
+            : html`<${Button} variant="ghost" size="sm" onClick=${() => setOther(true)}>It has another address<//>`}`}
+      ${inviting.error ? html`<p class="net-problem">${inviting.error.message}</p>` : null}
+    </div><//>
+    <${Section} class="net-or" title="I have an invitation"><div class="net-half">
+      <p>From the other computer. ${d.name} connects to it now, and again whenever the connection is lost.</p>
+      <${Field} label="The invitation" error=${joining.error ? joining.error.message : null}>
+        <input value=${taken} spellcheck="false" autocapitalize="off" placeholder="https://...#..." onInput=${(e) => { setTaken(e.target.value); setSaid(""); }}
+          onKeyDown=${(e) => e.key === "Enter" && taken.trim() && take()} /><//>
+      <${Button} busy=${joining.busy} disabled=${!taken.trim()} onClick=${take}>Connect<//>
+      ${said ? html`<${Callout}>${said}<//>` : null}
+    </div><//>
+  <//>`;
+}
+
+mount(App);

@@ -1,0 +1,29 @@
+.net-map { --cell: light-dark(#c4dadc, #123b41); --off: color-mix(in srgb, var(--sb-live) 78%, #000); height: var(--tall); margin-bottom: 2rem; overflow: hidden; background: var(--sb-live); }
+.net-body { fill: var(--cell); }
+.net-cell.known { cursor: pointer; }
+.net-cell.me .net-body { fill: var(--sb-bg); }
+.net-cell.away .net-body { fill: var(--off); }
+.net-map text { font-family: var(--sb-font-title); font-feature-settings: "calt" 0; text-anchor: middle; fill: var(--sb-fg); pointer-events: none; }
+.net-map .away text, .net-map .net-words text { fill: var(--sb-live-fg); }
+.net-map .net-words text { font-size: 13px; }
+.net-bead { fill: var(--cell); stroke: var(--sb-live); stroke-width: 2.5px; }
+.net-bead.me { fill: var(--sb-bg); }
+.net-bead.off, .net-dot.off { fill: transparent; }
+.net-dot { fill: light-dark(var(--sb-live), #7fb4ba); }
+
+@media (max-width: 40rem) { .net-map { height: calc(var(--tall) + 3.5rem); } }      /* the arms need the room */
+
+.net-muted { color: var(--sb-muted); font-size: var(--sb-text-sm); }
+.net-problem { color: var(--sb-bad); font-size: var(--sb-text-sm); overflow-wrap: anywhere; }
+.sb-row-title .sb-pill { margin-left: 0.5rem; vertical-align: 0.1em; }
+.sb-page > .sb-callout { margin-bottom: 1.5rem; }
+.net-both { margin-top: 1rem; }
+.net-both .sb-collapsible-body { padding-left: 0; }
+.net-half { display: flex; flex-direction: column; align-items: flex-start; gap: 0.75rem; max-width: 40rem; }
+.net-half p { margin: 0; }
+.net-half .sb-field { width: 100%; }
+.net-half input { width: 100%; font-family: var(--sb-font-mono); }
+.net-link { display: flex; gap: 0.5rem; width: 100%; }
+.net-link input { flex: 1; min-width: 0; }
+.net-link .sb-btn { flex: none; }
+.net-or { margin-top: 3rem; padding-top: 1.75rem; border-top: 1px solid var(--sb-line); }

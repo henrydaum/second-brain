@@ -16,6 +16,9 @@ from kernel.plugin import capability, policy
 from kernel.sdk import Denied, Failed
 
 
+ANY = "*"          # plugins.call: made by name, by a plugin trusted to (kernel/dispatch.py, _check)
+
+
 class Plugins:
     name = "plugins"
 
@@ -75,6 +78,14 @@ class Plugins:
                 "errors": [str(f) for f in report.errors],         # (what ships is trusted whatever the validator would warn of)
                 "warnings": ([] if shipped else [str(f) for f in report.warnings]) + kinds.notes(m, known) + replaces,
                 "needs_process": report.needs_process and not shipped, **_describe(m, known)}
+
+    @capability("plugins", label="call a method by name")
+    def call(self, caller: Caller, method: str, args: list | None = None, kwargs: dict | None = None) -> Any:
+        """Call any method by its name, judged as sdk.<capability>.<method>(...) written out would be. Only for a
+        plugin that ships with the app and passes on what others ask for (network): its own code can't show what."""
+        if caller.tree != "bundled":
+            raise Denied("only a plugin that ships with Second Brain may call a method by its name", "undeclared")
+        return caller.dispatcher.dispatch(caller.chain, method, list(args or []), dict(kwargs or {}), via=ANY)
 
     @capability("plugins", label="load a plugin")
     def load(self, caller: Caller, name: str) -> dict:

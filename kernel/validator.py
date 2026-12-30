@@ -429,7 +429,8 @@ class _Checker(ast.NodeVisitor):
                 self._error(kw.value, f"'{kw.arg}' makes it read files by itself; {FILE_READING_OPTIONS[kw.arg]}")
         if name in REFLECTION and (isinstance(func, ast.Attribute) or name not in self.bound):
             self._reflection(node, name)
-        if isinstance(func, ast.Attribute) and name in EFFECT_METHODS and (_chain(func) or [""])[0] != "sdk":
+        if isinstance(func, ast.Attribute) and name in EFFECT_METHODS and (_chain(func) or [""])[0] != "sdk" \
+                and (getattr(func.value, "attr", ""), EFFECT_METHODS[name]) != ("fs", f"sdk.fs.{name}"):   # win.fs.mkdir()
             self._error(node, f".{name}() touches files directly; use {EFFECT_METHODS[name]} instead")
         self.generic_visit(node)
 

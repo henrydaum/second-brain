@@ -295,6 +295,17 @@ class SDK:
             raise Failed(f"{name!r} is not a method name like 'db.insert'", "invalid_argument")
         return _streams(self, self._transport(name, list(args), kwargs))
 
+    def node(self, name: str) -> "SDK":
+        """The SDK of another node: sdk.node("Windows").fs.read(path) runs there, and that node judges it. Each call
+        goes through whichever plugin provides 'network'."""
+        def transport(method: str, args: list, kwargs: dict) -> Any:
+            if method.startswith("stream."):                  # a stream from there is one of ours here
+                return self._transport(method, args, kwargs)
+            return self._transport("network.call", [name, method, args, kwargs], {})
+        there = SDK(self.plugin, transport)
+        there._here = self._here                              # so its scope() is this thread's
+        return there
+
     def __getattr__(self, capability: str) -> Namespace:
         if not _PART.match(capability):
             raise AttributeError(capability)

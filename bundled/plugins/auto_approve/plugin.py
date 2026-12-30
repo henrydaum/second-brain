@@ -284,8 +284,8 @@ class AutoApprove(Plugin):
 
     def _situation(self, sdk, question) -> dict:
         """What every judge is told besides the question: {person_said, tool_call}. In a task's conversation the
-        person's words are its parent's, then the instruction it was started with. Nothing when there is no
-        conversation, or it cannot be read."""
+        person's words are its parent's, then the instruction it was started with; in a chat that another computer's
+        agent started (network), what that agent asks for. Nothing when there is no conversation, or it cannot be read."""
         context = question.get("context") or {}
         conversation, call = context.get("conversation"), context.get("call")
         if not conversation:
@@ -303,9 +303,10 @@ class AutoApprove(Plugin):
         said, size = [], 0
         for node in reversed(parent + nodes):
             body = node.get("body") or {}
-            if not _said(node):
-                continue
-            by = {"agent": "(the agent, starting this task) ", "schedule": "(a schedule the person set up) "}.get(body.get("from"), "")
+            if not _said(node) or body.get("node") and not meta.get("node"):
+                continue                              # (what another computer's agent answered here is news, no request)
+            by = f"(the agent on {body['node']}, another computer of the person's) " if body.get("node") else \
+                {"agent": "(the agent, starting this task) ", "schedule": "(a schedule the person set up) "}.get(body.get("from"), "")
             text = by + str(body["text"]).strip()
             if size + len(text) > SAID:
                 said.append(text[:max(SAID - size, 200)])

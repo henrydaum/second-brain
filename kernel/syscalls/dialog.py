@@ -100,7 +100,8 @@ class DialogSyscall:
             schema = values.declare(schema)
         except ValueError as e:
             raise Failed(str(e), "invalid_argument") from None
-        return Dialog(title, body, schema, kind="input", detail={"who": caller.key, "chain": str(caller.chain)})
+        return Dialog(title, body, schema, kind="input", detail={"who": caller.key, "chain": str(caller.chain),
+                                                                 "context": dict(caller.chain.tags)})
 
     @staticmethod
     def _ask(caller: Caller, dialog: Dialog) -> Any:

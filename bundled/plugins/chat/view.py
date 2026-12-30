@@ -2,6 +2,7 @@
 
 ENDINGS = {"cancelled": "Stopped", "error": "Something went wrong", "blocked": "Stopped: too many steps"}
 STOPS_TASKS = ("end_task", "subagents__end_task")    # the agent's tool that stops a task, by both its names
+TELLS_NODES = ("message_node", "network__message_node")    # and the one that says something to another computer's agent
 # A turn open on disk that nothing runs: Second Brain stopped in it (a crash, a kill). Shown as the agent will end it
 # at the next message (its _end_orphan), not as working with nothing to stop.
 ORPHANED = {"reason": "cancelled", "label": ENDINGS["cancelled"], "detail": "Second Brain stopped during this turn"}
@@ -12,8 +13,11 @@ def items(nodes, tools=False, live=True):
     are among its parts too (the chat's setting show_tool_calls). live: whether a turn runs in this conversation now
     (agent.active); when not, a turn left open is shown ended (ORPHANED), not running.
 
-    {type: "user", id, text, attachments, from, at}: the person's words, or ("from": "agent" or "schedule") the main
-        agent's or a schedule's to a task (a hook's send-backs are left out).
+    {type: "user", id, text, attachments, from, node, at}: the person's words, or ("from": "agent" or "schedule") the
+        main agent's or a schedule's to a task (a hook's send-backs are left out); "node" names the computer whose
+        agent said it, "" for this one.
+    {type: "told", id, node, text, at}: what the agent said to the agent on another computer, whose answer comes as a
+        "user" item with that node.
     {type: "turn", id, turn, parts: [{id, text}], end, running, calling, at}: the agent's answers in one turn,
         and with tools its tool calls in their places, {id, tool: {name, hint, called, answered, error}} (hint: what
         it was given, in a few words; called and answered: its nodes' ids, answered "" while it runs), and what a
@@ -36,7 +40,7 @@ def items(nodes, tools=False, live=True):
                 current = _put(out, {"type": "user", "id": node["id"], "text": str(body.get("text") or ""),
                                      "attachments": [a for a in body.get("attachments") or [] if isinstance(a, str)],
                                      "from": body.get("from") if body.get("from") in ("agent", "schedule") else "person",
-                                     "at": node["at"]})
+                                     "node": str(body.get("node") or ""), "at": node["at"]})
         elif kind == "SubagentSpawned":
             if body.get("by") != "schedule":
                 current = _put(out, {"type": "task", "id": node["id"], "task": body.get("child"),
@@ -56,14 +60,18 @@ def items(nodes, tools=False, live=True):
                 shown[body["call_id"]].update(answered=node["id"], error=body.get("error") is not None)
             if body.get("call_id") not in stopping or body.get("error"):
                 continue
-            args = stopping.pop(body["call_id"])
-            current = _put(out, {"type": "task_end", "id": node["id"], "which": str(args.get("task") or ""),
-                                 "reason": str(args.get("reason") or ""), "at": node["at"]})
+            tool, args = stopping.pop(body["call_id"])
+            if tool in TELLS_NODES:
+                current = _put(out, {"type": "told", "id": node["id"], "node": str(args.get("node") or ""),
+                                     "text": str(args.get("text") or ""), "at": node["at"]})
+            else:
+                current = _put(out, {"type": "task_end", "id": node["id"], "which": str(args.get("task") or ""),
+                                     "reason": str(args.get("reason") or ""), "at": node["at"]})
         elif turn and kind in ("TurnBegan", "ModelSaid", "ToolCalled", "Shown", "TurnEnded"):
             if kind == "ToolCalled":
                 calls.setdefault(turn, {})[body.get("call_id")] = str(body.get("tool") or "")
-                if body.get("tool") in STOPS_TASKS and isinstance(body.get("args"), dict):
-                    stopping[body.get("call_id")] = body["args"]
+                if body.get("tool") in STOPS_TASKS + TELLS_NODES and isinstance(body.get("args"), dict):
+                    stopping[body.get("call_id")] = body["tool"], body["args"]
             if current is None or current["type"] != "turn" or current["turn"] != turn:
                 current = _put(out, {"type": "turn", "id": node["id"], "turn": turn, "parts": [], "end": None,
                                      "running": False, "calling": [], "at": node["at"]})

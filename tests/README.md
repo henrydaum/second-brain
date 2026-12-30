@@ -22,7 +22,8 @@ tree belongs in `plugins/`.
    a library the kernel cannot see into makes code untrusted: it runs in its own process and needs the
    person's yes. Everything in the bundled tree is trusted and runs inside the kernel.
 3. **One call path.** Every SDK call goes through one dispatcher: the caller's code must show the call
-   (or the kind it reaches through), the chain records who called whom, and it is bounded in depth.
+   (or the kind it reaches through; a plugin that ships with the app may pass on a call by its name,
+   judged like any other), the chain records who called whom, and it is bounded in depth.
 4. **The policy decides: free, ask or never.** Built-in rules judge by arguments (folders, sites,
    commands, settings); a plugin's own @policy can only tighten; standing answers ("always") are kept
    per method and grant; the approval mode (lockdown, ask, yolo, a plugin's mode) answers, after the

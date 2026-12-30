@@ -97,7 +97,8 @@ What makes it look grown rather than generated:
 ### A page's mark
 
 A page may have a mark beside its title: one line that says what the page is for. Backups has a loop that
-comes back to where it was, Skills a knot, MCP servers two loops linked. Keep it in mark.js beside app.js
+comes back to where it was, Skills a knot, MCP servers two loops linked, Network
+three arms that take hold of each other. Keep it in mark.js beside app.js
 as path data, and hand it to the kit, which gives it its size, width and color:
 
     export const mark = ["M50 95C...", ...];              // running mark.py prints a whole one: a sprout
@@ -116,7 +117,7 @@ as path data, and hand it to the kit, which gives it its size, width and color:
   are cut square. No fills, no straight outlines.
 - The line is 7 thick: a loop is at least 24 across and lines that do not touch are 14 apart, or they clog.
 - Ask what else it looks like. Two curled hooks read as "96", a loop with crossed ends as an awareness
-  ribbon, a fold in a circle as a bitten apple. If you see something else once, so will everyone.
+  ribbon, a fold in a circle as a bitten apple, two loops on a stem as genitals. If you see something else once, so will everyone.
 - On an empty page the same line is not finished yet: a loop still open, a knot not tied, a sprout with
   one leaf. The page then has that one, large, and none beside its title. It must be a shape too, not only
   a scrap of the whole.

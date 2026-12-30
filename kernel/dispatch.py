@@ -247,7 +247,7 @@ class Dispatcher:
                     answer["to"], answer["where"] = answers.destination(caller, method, fn, named)
                 verdict = policy_fn(caller, self._request(chain, method, named)) if policy_fn else security.FREE
                 seen["approval"] = self._check(chain, method, verdict, named, label=getattr(fn, LABEL_MARK, ""),
-                                               answer=answer)
+                                               via=via, answer=answer)
             if answer:                                 # judged again on what was typed: never more than was asked
                 args, kwargs = answers.fill(self, chain, method, answer, args, kwargs)
                 real = policy_fn(caller, self._request(chain, method, _named(fn, caller, args, kwargs, method))) \
@@ -359,7 +359,7 @@ class Dispatcher:
         if verdict is None:
             return
         caller = self.boxes.get(chain.caller)
-        if caller is None or not (method in caller.grants or (via and f"kind:{via}" in caller.grants)):
+        if caller is None or not (method in caller.grants or via == "*" or (via and f"kind:{via}" in caller.grants)):
             raise Denied(f"'{chain.caller}' calls {method}, which its code does not show; calls must be written "
                          f"out as sdk.<capability>.<method>(...)", "undeclared")
         answering = (lambda question: answers.ask(self, chain, method, answer, question)) \

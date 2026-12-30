@@ -48,7 +48,7 @@ class Dialog:
     """One question for the person. 'kind' is "approval" (the kernel asks leave for a call)
     or "input" (a plugin asks). 'schema' declares the answer (kernel/values.py); an
     approval's is a string whose 'oneOf' are its choices. 'detail' is the whole request as
-    plain data for an approval (Question.data), and who asks for input ({"who", "chain"});
+    plain data for an approval (Question.data), and who asks for input ({"who", "chain", "context"});
     'question' is the Question itself (native answerers only)."""
     title: str
     body: str = ""

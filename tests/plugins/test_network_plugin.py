@@ -1,0 +1,337 @@
+"""The bundled network plugin (bundled/plugins/network): two Second Brains on this computer, the test's own (the Laptop)
+and one in a process of its own (the Tower), each with the network as its only bundled plugin (and the agent, with a scripted model, where two agents talk).
+
+Plugin tests (see tests/README.md): an invitation connects two computers once, and they find each other again after
+one was gone, while a stranger is refused; the other computer's SDK works as this one's does, streams and errors
+included, and a call in flight when it goes fails; the computer that does the work decides, and its question goes to
+where the work started, once for a file copied in many calls; a plugin used from the other computer is a plugin here,
+with what requires it, and follows what happens to it there; the agents talk, each in a chat of its own, and what is said
+to one from the other computer never makes it ask the person (docs/NETWORK.md). Waits poll (20 s), never fixed sleeps.
+"""
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import textwrap
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from kernel import Failed, paths
+from kernel.boxes import run_script
+from kernel.run import Kernel
+from kernel.security import Chain
+
+TOWER = '''
+import sys
+
+from kernel import Failed, paths
+from kernel.run import Kernel
+from kernel.security import Chain
+
+data, bundled, address = sys.argv[1:]
+paths.relocate(data, bundled=bundled)
+alone = []
+
+def answer(dialog):
+    if alone:
+        raise Failed("nobody is at this screen", "unavailable")
+    return "once"
+
+kernel = Kernel(answerer=answer, watch_interval=0.2)
+kernel.start()
+print(kernel.dispatcher.boxes["network"].call("network.invite", [address], chain=Chain("user")), flush=True)
+alone.append(True)                      # from here on, whoever is asked is at the other computer
+sys.stdin.read()                        # until the test lets go
+kernel.stop()
+'''
+
+PHOTOS = '''
+from kernel import Plugin, capability, policy
+
+class Photos(Plugin):
+    name = "photos"
+    settings = {"border": {"type": "integer", "default": 2, "description": "How wide the border is."}}
+
+    @capability("photos", kind="tool", label="crop a photo")
+    def crop(self, sdk, path: str, width: int = 400) -> str:
+        """Crop a photo to a width."""
+        return f"{path}, {width} wide, border {self.settings['border']}"
+
+    @capability("photos")
+    def each(self, sdk, count: int):
+        """The photos, one by one."""
+        try:
+            yield from range(count)
+        finally:
+            sdk.fs.write("each_ended.txt", "yes")
+
+    @capability("photos")
+    def who(self, sdk) -> dict:
+        """The tags of the work that calls."""
+        return sdk.context
+
+    @capability("photos")
+    def wait(self, sdk):
+        """Never answers, until nobody waits for it."""
+        sdk.fs.write("waiting.txt", "yes")
+        while not sdk.threading.cancelled():
+            sdk.threading.join([], 0.05)
+'''
+
+ALBUM = '''
+from kernel import Plugin, capability
+
+class Album(Plugin):
+    name = "album"
+    requires = ["photos"]
+
+    @capability("album")
+    def make(self, sdk, name: str) -> str:
+        """An album, with a photo of the other plugin's."""
+        return f"{name}: {sdk.photos.crop('cat.jpg')}"
+'''
+
+# A model that, told by the person, says so to the Tower's agent, and told so, tries what needs a yes and tells how
+# that went. It says whether its turn is unattended.
+MODEL = '''
+from kernel import Plugin, capability
+
+class Scripted(Plugin):
+    name = "scripted"
+
+    @capability("scripted", kind="llm_backend", display_name="Scripted")
+    def chat(self, sdk, request):
+        said = [m for m in request["messages"] if m["role"] != "assistant"
+                and not str(m.get("content") or "").startswith("<context>")][-1]
+        text, calls = "", []
+        if said["role"] == "user" and "TELL THE TOWER" in said["content"]:
+            calls = [{"id": "c1", "name": "message_node", "args": {"node": "Tower", "text": "RUN IT"}}]
+        elif said["role"] == "user" and "RUN IT" in said["content"]:
+            try:
+                sdk.proc.run(["python", "-c", "1"])
+                text = "I ran it"
+            except sdk.Failed as e:
+                text = "I could not run it: " + e.code
+        else:
+            text = "noted: " + str(said["content"])
+        text += " (unattended)" if sdk.context.get("unattended") else ""
+        yield {"type": "done", "text": text, "tool_calls": calls, "usage": {}, "model": "scripted-1",
+               "stop": "tool_calls" if calls else "end"}
+'''
+AGENT = ("agent", "conversations", "database", "llm", "models", "prompt", "subagents", "tools")
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def until(check, seconds=20):
+    """Poll until check() is true; return what it gave."""
+    end = time.monotonic() + seconds
+    while not (found := check()):
+        assert time.monotonic() < end, "it never happened"
+        time.sleep(0.05)
+    return found
+
+
+class Laptop:
+    """This test's kernel, and the process the Tower runs in."""
+
+    def __init__(self, tmp, bundled=()):
+        self.tmp, self.port, self.asked, self.answer = tmp, free_port(), [], "once"
+        for name in ("network", *bundled):
+            shutil.copytree(paths.ROOT_DIR / "bundled/plugins" / name, tmp / "bundled/plugins" / name,
+                            ignore=shutil.ignore_patterns("__pycache__"))
+        for folder, settings, name, text in (
+                (tmp / "tower", {"network.name": "Tower", "network.port": self.port}, "photos", PHOTOS),
+                (paths.DATA_DIR, {"network.name": "Laptop"}, "album", ALBUM)):
+            (folder / "workspace/plugins").mkdir(parents=True)
+            (folder / "workspace/plugins" / f"{name}.py").write_text(text)
+            if bundled:
+                (folder / "workspace/plugins/scripted.py").write_text(MODEL)
+                settings["models.profiles"] = {"llm": {"default": {"backend": "scripted", "model": "scripted-1", "params": {}}}}
+            (folder / "settings.json").write_text(json.dumps(settings))
+        self.kernel = Kernel(answerer=self._answer, watch_interval=0.2)
+        self.kernel.start()
+        self.invitation = self.start_tower()
+
+    def _answer(self, dialog):
+        self.asked.append(dialog)
+        return self.answer
+
+    def start_tower(self):
+        """Start the Tower, and return an invitation of its."""
+        (self.tmp / "tower.py").write_text(TOWER)
+        self.tower = subprocess.Popen(
+            [sys.executable, str(self.tmp / "tower.py"), str(self.tmp / "tower"), str(self.tmp / "bundled"), f"http://127.0.0.1:{self.port}"],
+            env={**os.environ, "PYTHONPATH": str(paths.ROOT_DIR)}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        return self.tower.stdout.readline().strip()
+
+    def run(self, code):
+        """What the code returns, run as an agent on the Laptop runs its own, 'tower' being the other computer's SDK."""
+        file = Path(tempfile.mkdtemp(dir=paths.TEMP)) / "try.py"
+        file.write_text("def main(sdk):\n    tower = sdk.node('Tower')\n" + textwrap.indent(textwrap.dedent(code), "    "))
+        return run_script(file, self.kernel.dispatcher, chain=Chain("user"))["value"]
+
+    def state(self, plugin):
+        return next((p["state"] for p in self.kernel.lifecycle.list() if p["name"] == plugin), "not there")
+
+    def close(self):
+        self.kernel.stop()
+        self.tower.stdin.close()
+        try:
+            self.tower.wait(20)
+        except subprocess.TimeoutExpired:
+            self.tower.kill()
+        self.tower.stdout.close()
+
+
+@pytest.fixture
+def alone(tmp_path, logfile):
+    laptop = Laptop(tmp_path)
+    yield laptop
+    laptop.close()
+
+
+@pytest.fixture
+def laptop(alone):
+    assert alone.run(f"return sdk.network.join({alone.invitation!r})") == "Connected to Tower."
+    alone.asked.clear()
+    return alone
+
+
+def knock(port, key):
+    """The status a WebSocket with this key is answered with."""
+    with socket.create_connection(("127.0.0.1", port), 10) as s:
+        s.sendall(f"GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n"
+                  f"Sec-WebSocket-Key: MDEyMzQ1Njc4OWFiY2RlZg==\r\nAuthorization: Bearer {key}\r\n\r\n".encode())
+        return int(s.recv(100).split()[1])
+
+
+def test_an_invitation_connects_two_computers_for_good(alone):
+    nodes = "return {n['name']: n['connected'] for n in sdk.network.nodes()}"
+    code = alone.invitation.partition("#")[2]
+    alone.answer = "no"
+    with pytest.raises(Failed):                                        # the person decides who comes in
+        alone.run(f"return sdk.network.join({alone.invitation!r})")
+    alone.answer = "once"
+    assert alone.run(f"return sdk.network.join({alone.invitation!r})") == "Connected to Tower."
+    assert alone.run(nodes) == {"Laptop": True, "Tower": True}
+    assert knock(alone.port, code) == knock(alone.port, "") == 401     # it worked once, and a stranger has nothing
+
+    alone.tower.kill()
+    until(lambda: alone.run(nodes) == {"Laptop": True, "Tower": False})
+    with pytest.raises(Failed) as away:
+        alone.run("return tower.paths.get('platform')")
+    assert (away.value.code, away.value.retryable) == ("unreachable", True)
+    alone.tower.wait(), alone.start_tower()
+    until(lambda: alone.run(nodes) == {"Laptop": True, "Tower": True})
+    assert alone.run("return tower.paths.get('platform')") == sys.platform
+
+
+def test_another_computers_sdk_works_as_this_ones_does(laptop):
+    assert laptop.run("tower.fs.write('a.txt', 'hi')\nreturn [tower.fs.read('a.txt'), sdk.fs.exists('a.txt')]") == ["hi", False]
+    assert laptop.run("tower.fs.write_bytes('b', bytes([0, 255]))\nreturn list(tower.fs.read_bytes('b'))") == [0, 255]
+    assert laptop.run("with sdk.scope(job='j1'):\n    return tower.photos.who()['job']") == "j1"
+    assert laptop.run("return list(tower.photos.each(100))") == list(range(100))
+    laptop.run("tower.fs.delete('each_ended.txt')")
+    assert laptop.run("for i in tower.photos.each(100_000):\n    if i == 50:\n        return i") == 50
+    until(lambda: laptop.run("return tower.fs.exists('each_ended.txt')"))      # leaving a stream here ends it there
+    with pytest.raises(Failed) as missing:
+        laptop.run("tower.fs.read('nope.txt')")
+    assert missing.value.code == "not_found" and "On Tower: " in str(missing.value)
+    for reading in ("config.read('network.secret_keys')", "plugins.call('config.read', ['network.secret_keys'])",
+                    "call('kinds.call', 'tool', 'config.read', {'key': 'network.secret_keys'})"):
+        with pytest.raises(Failed):                                    # the keys of the network stay where they are
+            laptop.run(f"return tower.{reading}")
+
+    laptop.run("sdk.fs.write('gone.txt', '')")
+    waiting = '''
+        import json
+        from kernel import Failed
+        try:
+            tower.photos.wait()
+        except Failed as e:
+            return e.code
+    '''
+    said = []
+    call = threading.Thread(target=lambda: said.append(laptop.run(waiting)))
+    call.start()
+    until((laptop.tmp / "tower/workspace/waiting.txt").exists)
+    laptop.tower.kill()
+    call.join(20)
+    assert said == ["connection_lost"]
+
+
+def test_the_computer_that_works_decides_and_asks_where_the_work_started(laptop):
+    outside = laptop.tmp / "outside.txt"
+    write = f"tower.fs.write({str(outside)!r}, 'hi')"
+    laptop.answer = "no"
+    with pytest.raises(Failed) as refused:
+        laptop.run(write)
+    assert refused.value.code == "refused" and not outside.exists()
+    assert len(laptop.asked) == 1 and laptop.asked[0].title.startswith("On Tower: ")
+    laptop.answer = "once"
+    laptop.run(write)
+    assert outside.read_text() == "hi" and len(laptop.asked) == 2
+    for node in ("sdk", "tower"):                                      # nobody is there for work that runs by itself
+        with pytest.raises(Failed):
+            laptop.run(f"with {node}.scope(unattended=True):\n    {write}")
+    assert len(laptop.asked) == 2
+    laptop.run(f"sdk.fs.write_bytes('big.bin', bytes(8_000_000))\nsdk.network.copy('big.bin', {f'Tower:{outside}'!r})")
+    assert outside.stat().st_size == 8_000_000 and len(laptop.asked) == 3      # one question, though it takes several calls
+
+
+def test_a_plugin_used_from_another_computer_is_a_plugin_here(laptop):
+    def made():
+        try:
+            return laptop.run("return sdk.album.make('Cats')")
+        except Failed:                                                 # it is starting, or starting again
+            return ""
+
+    learned = "return {m['name']: [m['parameters'], m['doc'], m['label'], m['kind']] for m in %s.plugins.describe('photos')['methods']}"
+    assert laptop.state("album") != "active"                           # it requires photos, which only the Tower has
+    assert laptop.run("return sdk.network.use('photos', 'Tower')") == "photos is used from Tower now."
+    until(lambda: made() == "Cats: cat.jpg, 400 wide, border 2")
+    assert laptop.run(learned % "sdk") == laptop.run(learned % "tower")        # whoever reads it here learns the same
+
+    laptop.run("text = tower.fs.read('plugins/photos.py')\ntower.fs.write('plugins/photos.py', text.replace('400', '500'))")
+    until(lambda: made() == "Cats: cat.jpg, 500 wide, border 2")
+    laptop.run("tower.plugins.unload('photos')")
+    until(lambda: "active" not in (laptop.state("photos"), laptop.state("album")))
+    laptop.run("tower.plugins.load('photos')")
+    until(made)
+    assert laptop.run("return sdk.network.nodes()[1]['uses']") == ["photos"]
+    laptop.run("sdk.network.use('photos', 'here')")
+    until(lambda: laptop.state("photos") == "not there" and laptop.state("album") != "active")
+    assert laptop.run("return sdk.network.nodes()[1]['uses']") == []
+
+
+def test_the_agents_talk_and_the_one_spoken_to_asks_nobody(tmp_path, logfile):
+    laptop = Laptop(tmp_path, bundled=AGENT)
+    try:
+        laptop.run(f"return sdk.network.join({laptop.invitation!r})")
+        for node in ("sdk", "tower"):
+            until(lambda: laptop.run(f"return any(p['name'] == 'scripted' and p['running'] for p in {node}.plugins.list())"))
+        laptop.asked.clear()
+        chat = laptop.run("chat = sdk.conversations.create('Plans')\nsdk.agent.say(chat, 'TELL THE TOWER')\nreturn chat")
+
+        def words(node, chat):
+            return laptop.run(f"return [n['body']['text'] for n in {node}.conversations.read({chat!r}) if n['kind'] == 'ModelSaid']")
+
+        answer = until(lambda: next((w for w in words("sdk", chat) if "I could not run it" in w), None))
+        there = laptop.run("return [c['conversation'] for c in tower.conversations.list(meta={'node': 'Laptop'})]")
+        assert len(there) == 1                                         # the Tower's agent works in a chat of its own
+        assert words("tower", there[0]) == ["I could not run it: unattended (unattended)"]
+        assert not answer.endswith("(unattended) (unattended)")        # but here the person's own work goes on
+        assert laptop.asked == []
+    finally:
+        laptop.close()

@@ -79,7 +79,8 @@ class Subagents(Plugin):
 
     def on_load(self, sdk):
         self._lock = Lock()
-        self._waiting = set()                    # parents a report came back to, for the next relay tick
+        self._waiting = {}                       # parent a report came back to, for the next relay tick -> the node
+                                                 # its task's work came from ("from_node"), None for this one
         self._starting = Lock()                  # one task started at a time: the cap and the numbers hold
         sdk.timers.every(RELAY, "_tick")
 
@@ -540,21 +541,22 @@ class Subagents(Plugin):
         starts a chain of its own ("plugin -> subagents"), so the woken turn does not carry the task's chain,
         which carried the parent's before it; a back and forth would otherwise grow the chain with every hop
         until the kernel refuses it. It also leaves the task's unattended mark behind: the parent's turn asks
-        as its own would."""
+        as its own would. That it came from another node stays: such a turn is unattended itself (agent.wake)."""
         with self._lock:
-            self._waiting.add(parent)
+            self._waiting[parent] = sdk.context.get("from_node")
 
     def _tick(self, sdk):
         """Wake the conversations reports came back to."""
         with self._lock:
-            waiting, self._waiting = self._waiting, set()
-        for parent in waiting:
+            waiting, self._waiting = self._waiting, {}
+        for parent, node in waiting.items():
             try:
-                sdk.agent.wake(parent)
+                with sdk.scope(**({"from_node": node} if node else {})):
+                    sdk.agent.wake(parent)
             except sdk.Failed as exc:
                 if exc.code not in ("not_found", "invalid_argument"):
                     with self._lock:
-                        self._waiting.add(parent)                # no thread to be had just now: the next tick tries
+                        self._waiting.setdefault(parent, node)   # no thread to be had just now: the next tick tries
                 sdk.log.warning(f"subagents: could not wake {parent} for a report: {exc}")
 
 

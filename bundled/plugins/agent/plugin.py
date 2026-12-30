@@ -17,7 +17,8 @@ words and wakes the conversation; wake() runs turns there until nothing in it is
 person's words, or a task's report that is not quiet, after the last answer). Words that arrive while a
 turn runs are taken in by that turn at its next step. A woken turn runs on the chain of whoever woke it:
 the person's may ask them; one woken in work marked unattended (sdk.scope(unattended=True): a schedule's, or
-a task's when subagents is set so) never asks: the approval mode answers alone. stop() cuts a turn short, or keeps a woken one from starting; nothing restarts it but something
+a task's when subagents is set so) never asks: the approval mode answers alone. One woken from another node (the
+network plugin's tag from_node) is unattended too: a turn goes on long after the call that woke it. stop() cuts a turn short, or keeps a woken one from starting; nothing restarts it but something
 new to answer (a message), and the model then reads that it was stopped (compose: a TurnEnded that did not
 complete becomes a note).
 
@@ -122,7 +123,8 @@ class Agent(Plugin):
     @capability("agent", label="say something in a conversation and have it answered")
     def say(self, sdk, conversation: str, text: str, attachments: list | None = None) -> dict:
         """Append the person's words to a conversation and have the agent answer them. Words said from inside a tool
-        call, or by the agent's browser, are marked as the agent's (from "agent"), never taken for the person's.
+        call, by the agent's browser or on another node are marked as an agent's (from "agent"), never taken for the
+        person's.
 
         The answer is worked out on a thread of the agent's (see wake), so this returns at once; follow
         the conversation (conversations.follow) to see it come. Said while a turn runs, the words are
@@ -140,11 +142,14 @@ class Agent(Plugin):
         if not isinstance(text, str) or not (text.strip() or attachments):
             raise sdk.Failed("say something: the text is empty", "invalid_argument")
         body = {"text": text, "attachments": attachments}
-        if sdk.context.get("call") or sdk.context.get("agent_browser"):   # said from inside a tool call (the model's own
-            body["from"] = "agent"          # code) or by the agent's browser on the chat page: the agent's, not the person's
-        node = sdk.conversations.act(conversation, "UserSaid", body)
+        node = sdk.context.get("from_node")                    # said on another node, and by whom nobody here can tell
+        if node or sdk.context.get("call") or sdk.context.get("agent_browser"):   # from inside a tool call (the model's
+            body["from"] = "agent"          # own code) or by the agent's browser on the chat page: not the person's
+        if node:
+            body["node"] = node
+        said = sdk.conversations.act(conversation, "UserSaid", body)
         self.wake(sdk, conversation)
-        return node
+        return said
 
     @capability("agent", label="answer what is waiting in a conversation")
     def wake(self, sdk, conversation: str) -> bool:
@@ -152,7 +157,7 @@ class Agent(Plugin):
         the person's words or a task's report after the last answer.
 
         The turns run on the chain of the call that woke them: one the person woke may ask them; one woken
-        in work marked unattended is unattended too.
+        in work marked unattended, or from another node, is unattended.
 
         Args:
             conversation: The conversation's id.
@@ -169,7 +174,8 @@ class Agent(Plugin):
                 return False
             self._runs[conversation] = self._fresh()
         try:
-            sdk.threading.start("_drive", {"conversation": conversation})
+            with sdk.scope(**({"unattended": True} if sdk.context.get("from_node") else {})):
+                sdk.threading.start("_drive", {"conversation": conversation})
         except sdk.Failed:
             with self._lock:
                 self._runs.pop(conversation, None)

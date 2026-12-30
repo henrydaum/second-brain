@@ -558,7 +558,12 @@ export function Messages({ conv, tasks = [], onTask, scroller }) {
     : running || sent ? { calling: [] }                          // a turn about to begin (or begun, not yet read)
       : busyTasks ? { tasks: busyTasks } : null;                 // over, with tasks to come back
   const taskOf = (id) => tasks.find((t) => t.task === id);
-  const brief = items.find((i) => i.type === "user" && i.from !== "person");   // a task's own brief, folded
+  const brief = items.find((i) => i.type === "user" && i.from !== "person" && !i.node);   // a task's own brief, folded
+  const waits = new Map();                                       // another computer -> what its agent has not answered yet
+  for (const i of items) {
+    if (i.type === "told") waits.set(i.node.toLowerCase(), i);
+    else if (i.node) waits.delete(i.node.toLowerCase());
+  }
   const newestTab = useMemo(() => {                              // each tab's last card: the one drawn live
     const found = new Map();
     for (const item of items) {
@@ -577,7 +582,11 @@ export function Messages({ conv, tasks = [], onTask, scroller }) {
   return html`<div class="messages" ref=${box} onClick=${click}>
     ${items.map((item) => {
       switch (item.type) {
-        case "user": return html`<${UserSaid} key=${item.key || item.id} item=${item} folded=${item === brief} />`;
+        case "user": return item.node
+          ? html`<${Passed} key=${item.id} who=${item.node} text=${item.text} open=${item.text.length < 400} link=${link} />`
+          : html`<${UserSaid} key=${item.key || item.id} item=${item} folded=${item === brief} />`;
+        case "told": return html`<${Passed} key=${item.id} who=${`to ${item.node}`} text=${item.text} link=${link}
+          state=${waits.get(item.node.toLowerCase()) === item ? "waiting" : ""} />`;
         case "turn": return html`<${Turn} key=${item.id} item=${item} last=${item === lastTurn} conv=${conv}
           live=${item === runningTurn ? live : ""} link=${link} resolve=${resolve} newestTab=${newestTab} />`;
         case "task": {
@@ -653,6 +662,16 @@ function UserSaid({ item, folded }) {
     ${item.attachments.length ? html`<div class="attached">${item.attachments.map((p) => html`<${Attachment} key=${p} path=${p} />`)}</div>` : null}
     ${item.text ? html`<div class="bubble">${item.text}</div>` : null}
   </div>`;
+}
+
+// What passed between the agent here and the one on another computer: its words, or ours to it, folded to their first line.
+function Passed({ who, text, open, state, link }) {
+  return html`<details class="brief" open=${open}>
+    <summary><span class="brief-who">${who}</span>
+      <span class="brief-gist">${plain(text.split("\n").find((l) => l.trim()))}</span>
+      ${state ? html`<span class="state">${state}</span>` : null}</summary>
+    <div class="brief-text"><${Markdown} text=${text} link=${link} /></div>
+  </details>`;
 }
 
 // The words being written, drawn at a steady pace: a model sends them in bursts, and a burst drawn at once reads as

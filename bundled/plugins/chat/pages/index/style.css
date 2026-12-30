@@ -357,8 +357,8 @@ button.line:hover, button.line:focus-visible { color: var(--sb-fg); }
 .tool-head { margin: 0.25rem 0; color: var(--sb-muted); }
 .tool-head.bad { color: var(--sb-bad); }
 .line .state { margin-left: 0.5rem; }
-.line .state::before { content: "["; }
-.line .state::after { content: "]"; }
+:is(.line, .brief) .state::before { content: "["; }
+:is(.line, .brief) .state::after { content: "]"; }
 /* where the older part was summarized: a strip of threads that join (threads.js), and the words under it */
 .summarized { margin: 0.75rem 0; }
 .summarized > div { height: 4.5rem; overflow: hidden; background: var(--sb-live); }
@@ -386,6 +386,7 @@ button.line:hover, button.line:focus-visible { color: var(--sb-fg); }
 .brief-gist { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .brief[open] .brief-gist { display: none; }
 .brief-text { margin-top: 0.375rem; white-space: pre-wrap; overflow-wrap: anywhere; line-height: var(--sb-leading); }
+.brief-text:has(> .sb-markdown) { white-space: normal; }
 
 /* the composer: rounded, the text above and the controls below, Send a circle in its corner */
 .dock {

@@ -118,7 +118,8 @@ def messages(nodes):
     CommandRun -> a user-role note when the command is shown to the model; Compacted -> a
     user-role note with the summary (a system one would move into the system text, and the
     provider's cache with it); a ToolAnswered's hook notes (after_tool) follow its result; SubagentReturned -> a user-role note (report_note); the main agent's
-    words to a task (UserSaid "from" agent or schedule) carry their preface, or a label; ContextNoted -> a
+    words to a task (UserSaid "from" agent or schedule), and those of an agent on another node (its "node"), carry their
+    preface, or a label; ContextNoted -> a
     user-role "<context>" note; a TurnEnded that did not complete -> a user-role note saying the turn
     stopped there (so a message after a stop reads as "go on"); everything else is skipped. A ModelSaid's reasoning text is never
     sent back; its "replay" (a backend's opaque data, e.g. signed thinking) rides on its message, unless it was said before
@@ -134,8 +135,9 @@ def messages(nodes):
         if kind == "UserSaid":
             text = body["text"]
             if body.get("from") in ("agent", "schedule"):   # the main agent's (or a schedule's) words to a task
-                text = (str(body["preface"]) + "\n\n" + text) if body.get("preface") else \
-                    f"[a message from {'the main agent' if body['from'] == 'agent' else 'a schedule'}]\n" + text
+                who = f"the agent on {body['node']}" if body.get("node") else \
+                    "the main agent" if body["from"] == "agent" else "a schedule"
+                text = (str(body["preface"]) + "\n\n" + text) if body.get("preface") else f"[a message from {who}]\n" + text
             m = {"role": "user", "content": text}
             if body.get("attachments"):
                 m["content"] += "\n[attached: " + ", ".join(str(a) for a in body["attachments"]) + "]"

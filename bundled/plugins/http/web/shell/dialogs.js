@@ -133,8 +133,8 @@ function build(dialog) {
   };
 
   let content;
-  if (dialog.kind === "approval") {
-    content = h("div", { class: "actions" }, (schema.oneOf || []).map((option, i) =>
+  if (schema.oneOf && schema.oneOf.length <= 6 && schema.default === undefined) {     // a few answers with names: an approval's, or a question's
+    content = h("div", { class: "actions" }, schema.oneOf.map((option, i) =>
       h("button", { type: "button", class: i ? "sb-secondary" : "", onclick: () => send({ answer: option.const }) },
         option.title || String(option.const))));
   } else if (schema.type === "boolean" && !schema.enum && !schema.oneOf) {

@@ -35,7 +35,7 @@ POLICY_NAMES = ("policy", "kernel.policy", "kernel.plugin.policy")
 OBSERVE_NAMES = ("observe", "kernel.observe", "kernel.plugin.observe")
 HOOKS = ("on_load", "on_unload", "on_install", "on_uninstall")
 CONTRACT_NAMES = ("Plugin", "capability", "observe", "policy")
-SDK_NAMES = ("Failed", "Denied", "available", "ask", "never", "caller", "context", "scope")   # sdk attributes that are not capabilities
+SDK_NAMES = ("Failed", "Denied", "available", "ask", "never", "caller", "context", "scope", "node")   # sdk attributes that are not capabilities
 KIND_GRANT = "kind:"          # a grant "kind:tool": the code calls members of the kind 'tool' chosen at run time
 KIND_CALLS = ("kinds.call",)  # calling through a kind takes a literal kind name (kinds.list takes any: listing reaches nothing)
 KIND_KEYS = ("description", "params", "methods", "required", "meta", "closed")   # what a kind's definition may hold
@@ -685,6 +685,8 @@ def _grants(path: Path, tree: ast.Module) -> set[str]:
             continue                                   # passing it to a helper function
         if isinstance(parent, ast.Attribute) and parent.value is node:
             if parent.attr in SDK_NAMES:
+                if parent.attr == "node":
+                    found.add("network.call")          # what it reaches there is judged there
                 continue
             grand = parents.get(parent)
             if isinstance(grand, ast.Attribute) and grand.value is parent:

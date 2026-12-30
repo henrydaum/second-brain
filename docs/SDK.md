@@ -247,6 +247,13 @@ to learn which calls it makes, and that list is what approval covers; a call it
 can't see is refused. So don't store `sdk` or parts of it in variables, and
 don't build method names at run time.
 
+**Another computer.** `sdk.node("Windows")` is the same SDK on another Second
+Brain of the person's: `sdk.node("Windows").fs.read("notes.md")` reads the file
+there. It is the one part of `sdk` you may keep in a variable (`win =
+sdk.node("Windows")`), since the kernel records every call on it as
+`network.call`, and the other computer judges what is called there. Read
+docs/NETWORK.md before you use it.
+
 ## Who called, and for what
 
 Every call carries two facts the kernel keeps for you, so you never pass them
@@ -888,6 +895,7 @@ sdk.plugins.validate(path)                   # check a plugin before it is loade
 sdk.plugins.load(name)                       # load a pending or failed plugin
 sdk.plugins.unload(name)                     # unload it (what needs it unloads first); stays unloaded
 sdk.plugins.reload(name)                     # unload, then load
+sdk.plugins.call(method, args=None, kwargs=None)  # call a method by its name; only for a plugin that ships with the app
 sdk.plugins.disable(name)                    # turn it off: unload it and keep it unloaded at every start and
                                              # through edits; asks, unless it is your own, naming what stops with it
 sdk.plugins.enable(name)                     # turn it back on and load it, with what it needs that was off (asking
@@ -1299,7 +1307,8 @@ as they are (the body of an approval is the plain sentence, "'helper' wants
 to run a command: git push origin main", and who started it). `detail` is
 for your code, not for the screen: for an approval, the whole request as an
 approval mode receives it (`text`, `label`, `call`, `args`, `caller`,
-`chain`, `grant`, …); for a question, who asks.
+`chain`, `grant`, …); for a question, who asks (`who`, `chain`) and the tags on
+its work (`context`).
 
 Return what the person did:
 
@@ -1527,7 +1536,9 @@ Who made the call it heard, and for what, are in `event["caller"]` and
 and everything that work leads to (a thread it starts, a turn it begins), is
 not told back to it: an observer of `"fs.write"` that writes a file does not
 hear its own write. Other observers still hear it, and what *they* do about it
-is told back to neither of them, so two observers cannot keep each other going.
+is told back to neither of them, so two observers cannot keep each other going
+(on one computer: two that pass what they hear to each other across the network
+can, NETWORK.md §8).
 A timer an observer sets is not: its ticks are the plugin's own work, as any
 tick is, and what they do is heard, by the observer too.
 
@@ -1871,7 +1882,7 @@ every edit:
 | `from json import *` (any star import but `from kernel import *`)                                                                                                  | name what you use: `from json import loads, dumps`                                                    |
 | a format string whose fields reach internals (`'{0.__init__.__globals__}'.format(o)`)                                                                                | format the values themselves                                                                            |
 | changing a shared module (`json.dumps = ...`, through another name too, or its own data: `mimetypes.types_map[...] = ...`, `knownfiles.append(...)`)             | keep your own state                                                                                     |
-| `path.read_text()`, `.write_text()`, `.mkdir()`, `.unlink()` on anything but the SDK                                                                           | `sdk.fs.read`, `sdk.fs.write`, `sdk.fs.mkdir`, `sdk.fs.delete`                                  |
+| `path.read_text()`, `.write_text()`, `.mkdir()`, `.unlink()` on anything but the SDK (`win.fs.mkdir()` on another node is the SDK)                                                                           | `sdk.fs.read`, `sdk.fs.write`, `sdk.fs.mkdir`, `sdk.fs.delete`                                  |
 | a single-file plugin or script importing a sibling file                                                                                                                | make it a folder: `plugins/<name>/plugin.py` or `scripts/<name>/main.py` + helpers. A script may import another script: `from scripts.<name> import x` |
 | a symlinked plugin file                                                                                                                                                | a real file                                                                                             |
 
