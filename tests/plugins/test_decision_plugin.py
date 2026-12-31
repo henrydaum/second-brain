@@ -10,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
+from conftest import only
 from kernel import Failed, installs, paths, store
 from kernel.dispatch import Dispatcher
 from kernel.lifecycle import Lifecycle
@@ -70,6 +71,7 @@ def life(tmp_path, logfile, monkeypatch, server):
         "models.defaults": {"decision": "jev"},
     })
     life = Lifecycle(Dispatcher())
+    only("decision", "typesafe_compat")
     life.start()
     yield life
     life.stop()

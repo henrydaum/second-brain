@@ -10,6 +10,7 @@ import textwrap
 
 import pytest
 
+from conftest import only
 from kernel import installs, paths, store
 from kernel.dispatch import Dispatcher
 from kernel.lifecycle import Lifecycle
@@ -85,6 +86,7 @@ def life(tmp_path, logfile, monkeypatch):
     put("notes/deep", "b.txt", "beta again\n")
     d = Dispatcher()
     life = Lifecycle(d)
+    only("tools", "agent", "skills", "http", "models")
     life.start()
     yield life
     life.stop()

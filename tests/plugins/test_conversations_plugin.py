@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from conftest import only
 from kernel import installs, paths, store
 from kernel.dispatch import Dispatcher
 from kernel.lifecycle import Lifecycle
@@ -117,6 +118,7 @@ def life(logfile, monkeypatch, tmp_path):
     put("front", FRONT)
     d = Dispatcher()
     life = Lifecycle(d)
+    only("conversations")
     life.start()
     yield life
     life.stop()
@@ -237,7 +239,7 @@ def test_illegal_actions_are_refused_and_the_agent_side_is_one_caller(life):
 
 
 def test_hooks_fire_after_the_append_under_the_conversation_scope(life, logfile):
-    from conftest import log_lines
+    from conftest import log_lines, only
     c = call(life, "conversations.create")
     call(life, "conversations.act", c, "UserSaid", {"text": "hi"})
     call(life, "conversations.act", c, "TurnBegan", {})                                  # not a point of the recorder

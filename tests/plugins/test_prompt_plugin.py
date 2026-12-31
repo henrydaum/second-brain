@@ -10,7 +10,7 @@ import textwrap
 
 import pytest
 
-from conftest import bundled_module
+from conftest import bundled_module, only
 from kernel import installs, paths, store
 from kernel.dispatch import Dispatcher
 from kernel.lifecycle import Lifecycle
@@ -79,6 +79,7 @@ def start(tmp_path, monkeypatch, settings=None):
     (paths.WORKSPACE.path / "hello.txt").write_text("hi\n")
     d = Dispatcher()
     life = Lifecycle(d)
+    only("agent", "memory", "skills", "tools", "subagents", "timekeeper", "network")
     life.start()
     return life, d
 

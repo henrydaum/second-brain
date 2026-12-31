@@ -9,6 +9,7 @@ import textwrap
 
 import pytest
 
+from conftest import only
 from kernel import Denied, installs, paths, store
 from kernel.dispatch import Dispatcher
 from kernel.lifecycle import Lifecycle
@@ -76,6 +77,7 @@ def test_a_plugin_judges_its_own_requests_and_auto_passes_the_answer_on(tmp_path
     store.write("settings", {"kernel.approval_mode": "auto", "kernel.approval_mode_from": "auto_approve",
                              "http.port": 0})            # http listens nowhere: its one question would count here
     life = Lifecycle(Dispatcher(answerer=person))
+    only("auto_approve")
     life.start()
 
     def save(text):

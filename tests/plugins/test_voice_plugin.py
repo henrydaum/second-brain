@@ -11,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
+from conftest import only
 from kernel import Failed, installs, paths, store
 from kernel.dispatch import Dispatcher
 from kernel.lifecycle import Lifecycle
@@ -67,6 +68,7 @@ def life(tmp_path, logfile, monkeypatch, server):
     })
     (paths.WORKSPACE.path / "note.webm").write_bytes(b"\x1aE\xdf\xa3 not really opus")
     life = Lifecycle(Dispatcher())
+    only("voice", "whisper_compat")
     life.start()
     yield life
     life.stop()

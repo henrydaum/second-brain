@@ -14,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
+from conftest import only
 from kernel import installs, paths, store
 from kernel.dispatch import Dispatcher
 from kernel.lifecycle import Lifecycle
@@ -139,6 +140,7 @@ def start(tmp_path, monkeypatch, settings):
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "standin.py").write_text(textwrap.dedent(STANDIN))
     life = Lifecycle(Dispatcher())
+    only("web", "agent")
     life.start()
     return life
 

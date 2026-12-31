@@ -14,7 +14,7 @@ import time
 
 import pytest
 
-from conftest import bundled_module
+from conftest import bundled_module, only
 from kernel import installs, paths, store
 from kernel.dispatch import Dispatcher
 from kernel.lifecycle import Lifecycle
@@ -179,6 +179,7 @@ def boot(tmp_path, monkeypatch, **settings):
     d = Dispatcher(answerer=lambda dialog: asked.append(dialog.question) or "no")
     life = Lifecycle(d)
     life.asked = asked
+    only("subagents", "tools")
     life.start()
     return life
 

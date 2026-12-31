@@ -1,3 +1,4 @@
+import functools
 import importlib
 import logging
 import os
@@ -10,7 +11,30 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from kernel import log, paths  # noqa: E402
+from kernel import installs, log, manifest, paths, store, validator  # noqa: E402
+
+BUNDLED = paths.ROOT_DIR / "bundled" / "plugins"
+
+# Most plugin tests start the real bundled plugins, each time in a kernel of their own. Their code does not change
+# during a run, so each worker reads and checks a bundled plugin once. Any other plugin is read as always.
+_read, _validate = manifest.read, validator.validate
+_read_bundled, _validate_bundled = functools.cache(_read), functools.cache(lambda files: _validate(dict(files)))
+manifest.read = lambda path: (_read_bundled if Path(path).parent == BUNDLED else _read)(Path(path))
+validator.validate = lambda files: _validate_bundled(tuple(files.items())) \
+    if all(isinstance(f, bytes) or f.is_relative_to(BUNDLED) for f in files.values()) else _validate(files)
+
+
+def only(*names):
+    """Leave every bundled plugin off but these and what they require. Call it before the lifecycle starts: a kernel
+    with three plugins starts several times faster than one with all of them (test_every_bundled_plugin_loads)."""
+    found = {m.name: m for m in (manifest.read(f) for f in BUNDLED.iterdir() if (f / manifest.ENTRY).is_file())}
+    provider = {cap: m.name for m in found.values() for cap in m.provides}
+    wanted, todo = set(), list(names)
+    while todo:
+        if (name := todo.pop()) not in wanted:
+            wanted.add(name)
+            todo += [provider[cap] for cap in found[name].requires]
+    store.update("settings", lambda s: s.update({installs.DISABLED: sorted(set(found) - wanted)}))
 
 
 def _symlinks_work() -> bool:

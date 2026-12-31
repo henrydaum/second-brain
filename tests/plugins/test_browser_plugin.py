@@ -15,6 +15,7 @@ from types import MappingProxyType
 
 import pytest
 
+from conftest import only
 from kernel import installs, paths, store
 from kernel.dispatch import Dispatcher
 from kernel.lifecycle import Lifecycle
@@ -78,6 +79,7 @@ def test_the_sdk_drives_a_real_page_and_an_address_asks_once_per_site(tmp_path, 
     monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
     store.write("settings", {"browser.browser_path": BROWSER})
     life = Lifecycle(Dispatcher(answerer=person))
+    only("browser", "http", "mcp")
     life.start()
     chain = Chain("user", tags=MappingProxyType({"conversation": "c1"}))     # the person: the layer below browse is theirs
 
@@ -145,6 +147,7 @@ def test_only_the_person_uses_a_tab_unjudged_and_a_sign_in_tab_is_private(tmp_pa
     monkeypatch.setattr(installs, "PIP", lambda args: (0, ""))
     store.write("settings", {"browser.browser_path": BROWSER, "http.port": port, "kernel.approval_mode": "yolo"})
     life = Lifecycle(Dispatcher(answerer=person))
+    only("browser", "http", "mcp")
     life.start()                                              # http loads (yolo lets it listen), then the person is asked
     life.dispatcher.dispatch(Chain("user"), "approvals.set_mode", ["ask"], {})
 

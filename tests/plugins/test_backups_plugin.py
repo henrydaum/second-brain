@@ -12,6 +12,7 @@ import time
 
 import pytest
 
+from conftest import only
 from kernel import installs, paths, store
 from kernel.dispatch import Dispatcher
 from kernel.lifecycle import Lifecycle
@@ -59,6 +60,7 @@ def life(tmp_path, logfile, monkeypatch):
     for name, text in (("driver", DRIVER), ("helper", HELPER)):
         (folder / f"{name}.py").write_text(textwrap.dedent(text))
     life = Lifecycle(Dispatcher(answerer=lambda dialog: "no"))
+    only("backups", "file_tracker", "agent")
     life.start()
     yield life
     life.stop()

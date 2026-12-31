@@ -6,6 +6,7 @@ own line, and nothing is written among the person's scripts.
 """
 import pytest
 
+from conftest import only
 from kernel import installs, paths, store
 from kernel.dispatch import Dispatcher
 from kernel.lifecycle import Lifecycle
@@ -21,6 +22,7 @@ def life(tmp_path, logfile, monkeypatch):
     store.write("settings", {"kernel.approval_mode": "yolo"})
     d = Dispatcher()
     life = Lifecycle(d)
+    only("code")
     life.start()
     yield life
     life.stop()

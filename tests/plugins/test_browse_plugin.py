@@ -17,6 +17,7 @@ from types import MappingProxyType
 
 import pytest
 
+from conftest import only
 from kernel import installs, paths, store
 from kernel.dispatch import Dispatcher
 from kernel.lifecycle import Lifecycle
@@ -100,6 +101,7 @@ def test_actions_are_judged_before_they_happen_and_a_secret_is_typed_by_the_pers
                                                            "model": "jev-latest",
                                                            "base_url": f"http://127.0.0.1:{servers[1].server_address[1]}"}}}})
     life = Lifecycle(Dispatcher(answerer=person))
+    only("browse", "typesafe_compat", "auto_approve", "mcp", "tools", "conversations")
     life.start()
     chain = Chain("user", tags=MappingProxyType({"conversation": "c1", "call": "n1"}))   # as in a tool call of the agent's
 

@@ -27,6 +27,7 @@ import urllib.request
 
 import pytest
 
+from conftest import only
 from kernel import installs, paths, store
 from kernel.dispatch import Dispatcher
 from kernel.lifecycle import Lifecycle
@@ -138,6 +139,7 @@ def base(tmp_path, logfile, monkeypatch):
     store.write("settings", {"http.port": port, "kernel.standing": {"net.listen": {"allow": [f"http:{port}"]}}})
     d = Dispatcher()
     life = Lifecycle(d)
+    only("http")
     life.start()
     states = {p["name"]: p for p in life.list()}
     assert states["http"]["state"] == "active" and states["http"]["requires"] == [], states["http"]

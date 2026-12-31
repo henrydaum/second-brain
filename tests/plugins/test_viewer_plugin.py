@@ -12,6 +12,7 @@ import time
 
 import pytest
 
+from conftest import only
 from kernel import installs, paths, store
 from kernel.dispatch import Dispatcher
 from kernel.lifecycle import Lifecycle
@@ -47,6 +48,7 @@ def life(tmp_path, logfile, monkeypatch):
                              "kernel.standing": {"net.listen": {"allow": [f"http:{port}"]}}})
     d = Dispatcher()
     life = Lifecycle(d)
+    only("viewer", "http")
     life.start()
     yield life
     life.stop()

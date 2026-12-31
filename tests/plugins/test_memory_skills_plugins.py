@@ -11,6 +11,7 @@ import time
 
 import pytest
 
+from conftest import only
 from kernel import installs, paths, store
 from kernel.dispatch import Dispatcher
 from kernel.lifecycle import Lifecycle
@@ -49,6 +50,7 @@ def life(tmp_path, logfile, monkeypatch):
     (folder / "standin.py").write_text(textwrap.dedent(STANDIN))
     d = Dispatcher()
     life = Lifecycle(d)
+    only("memory", "skills", "agent", "tools", "http", "subagents", "timekeeper")
     life.start()
     yield life
     life.stop()

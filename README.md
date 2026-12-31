@@ -128,7 +128,7 @@ For developers, and anyone who wants to borrow ideas.
 - **Trust comes from the code, not its claims.** The kernel reads a plugin's source without running it. Pure Python that only uses the SDK runs inline. Anything that reaches around the SDK is refused with the way to do it instead, and a library the kernel cannot see inside runs in its own subprocess, behind your yes. A plugin can tighten its own rules, never loosen them.
 - **Live.** Save a plugin and it loads. Edit it and it reloads along with everything that depends on it. Delete it and it uninstalls cleanly.
 - **Nobody home means no.** Scheduled work is marked unattended, and anything it would have asked you about is refused instead of left waiting.
-- **Pinned by tests.** About 435 tests guard [twelve promises](tests/README.md) the kernel makes.
+- **Pinned by tests.** About 550 tests guard [twelve promises](tests/README.md) the kernel makes.
 
 A whole plugin can be this small. Drop it in the workspace's `plugins` folder and the agent has a new tool, with no restart. The first time it reaches wttr.in, you are asked.
 

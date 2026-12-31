@@ -24,7 +24,7 @@ from kernel.lifecycle import Lifecycle
 from kernel.security import Chain
 from kernel import Failed
 
-from conftest import log_lines
+from conftest import log_lines, only
 
 BUNDLED = Path(__file__).resolve().parents[2] / "bundled" / "plugins"
 SEEN = []                                      # (path, headers, body) of every request the server got
@@ -261,6 +261,7 @@ def start(tmp_path, monkeypatch, settings):
     (folder / "client.py").write_text(textwrap.dedent(CLIENT))
     d = Dispatcher()
     life = Lifecycle(d)
+    only("llm", "openai_compat", "anthropic", "codex")
     life.start()
     return life
 

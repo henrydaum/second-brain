@@ -7,6 +7,7 @@ import textwrap
 
 import pytest
 
+from conftest import only
 from kernel import installs, paths, store
 from kernel.dispatch import Dispatcher
 from kernel.lifecycle import Lifecycle
@@ -113,6 +114,7 @@ def life(tmp_path, logfile, monkeypatch):
     put("picky", PICKY)
     d = Dispatcher()
     life = Lifecycle(d)
+    only("llm")
     life.start()
     yield life
     life.stop()

@@ -15,6 +15,7 @@ import urllib.request
 
 import pytest
 
+from conftest import only
 from kernel import Failed, installs, kinds, paths, store
 from kernel.dispatch import Dispatcher
 from kernel.lifecycle import Lifecycle
@@ -73,6 +74,7 @@ def start(tmp_path, settings):
     store.write("settings", settings)
     d = Dispatcher()
     life = Lifecycle(d)
+    only("console", "http")
     life.start()
     return life
 

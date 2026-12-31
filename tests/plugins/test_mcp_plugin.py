@@ -21,6 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
+from conftest import only
 from kernel import installs, paths, store
 from kernel.dispatch import Dispatcher
 from kernel.lifecycle import Lifecycle
@@ -281,6 +282,7 @@ def life(tmp_path, logfile, monkeypatch):
                                  "client_id": "file-id", "client_secret": "file-secret-123",
                                  "auth_uri": f"{base}/authorize", "token_uri": f"{base}/token"}}}})
     life = Lifecycle(Dispatcher())
+    only("mcp")
     life.start()
     yield life
     life.stop()

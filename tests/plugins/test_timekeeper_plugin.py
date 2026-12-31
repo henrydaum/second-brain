@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from conftest import only
 from kernel import installs, paths, store
 from kernel.dispatch import Dispatcher
 from kernel.lifecycle import Lifecycle
@@ -65,6 +66,7 @@ def start(tmp_path, monkeypatch, mode):
     d = Dispatcher(answerer=person)
     life = Lifecycle(d)
     life.person = person
+    only("timekeeper")
     life.start()
     return life
 
