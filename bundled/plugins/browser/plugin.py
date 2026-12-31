@@ -608,7 +608,7 @@ class Browser(Plugin):
             finally:
                 tab.capturing = False
         path = str(path or "") or sdk.fs.temp(suffix=".png")
-        sdk.fs.write_bytes(path, base64.b64decode(shot))
+        sdk.fs.write(path, base64.b64decode(shot))
         return path
 
     @capability("browser", label="close a tab in the browser")

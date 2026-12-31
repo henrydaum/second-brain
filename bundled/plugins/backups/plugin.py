@@ -157,7 +157,7 @@ class Backups(Plugin):
             for rel in [path] if path else sorted(wanted):
                 digest = wanted[rel][0]
                 if now.get(rel, [None])[0] != digest:
-                    sdk.fs.write_bytes(f"{workspace}/{rel}", sdk.fs.read_bytes(self._object(store, digest)))
+                    sdk.fs.write(f"{workspace}/{rel}", sdk.fs.read_bytes(self._object(store, digest)))
                     restored.append(rel)
             for rel in [] if path else sorted(set(now) - set(wanted)):
                 try:
@@ -242,7 +242,7 @@ class Backups(Plugin):
             if store not in self._kept:                     # the contents kept already: one look, when needed
                 self._kept[store] = {p.replace("\\", "/").rsplit("/", 1)[-1] for p in self._stored(sdk, store)}
             if digest not in self._kept[store]:
-                sdk.fs.write_bytes(self._object(store, digest), data)
+                sdk.fs.write(self._object(store, digest), data)
                 self._kept[store].add(digest)
             files[rel] = [digest, len(data), entry["mtime"]]   # a file that grew meanwhile: read whole next time
         partial = bool(listing["scan_truncated"])

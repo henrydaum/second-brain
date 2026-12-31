@@ -1,4 +1,4 @@
-# The security policy (kernel/security.py, kernel/rules.py)
+# The security policy (kernel/security.py, kernel/syscalls/)
 
 The plan, in Henry's words: treat a capability like a script.
 
@@ -39,21 +39,22 @@ same class carrying `@policy("fs.write")`, written
 arguments by name, "caller": who asks, "context": the tags on the call
 (docs/SDK.md, "Who called, and for what"), "standing": the standing grants for
 this capability}` — exactly what a plugin's policy is given. A method with
-no policy is free. The bodies of the built-ins' policies live in
-kernel/rules.py (folders, sites, commands, settings) with the command parser
-in kernel/commands.py, so that logic is in one place; a built-in answers with
+no policy is free, and one policy may judge several methods
+(`@policy("fs.write", "fs.mkdir")`). Two things the rules share have a place of
+their own: `write_verdict` (kernel/syscalls/fs.py) judges every write, a
+download's too, and kernel/commands.py reads command lines. A built-in answers with
 the kernel's own verdicts (FREE, Ask, Never) and runs in the kernel itself
 rather than in a box with the 10-second limit — the only differences.
 
 | syscall | free | ask | never |
 |---|---|---|---|
-| fs.read / read_bytes / stat / exists / list / search / temp, log.\*, paths.get, plugins.\* (list, describe, validate, call — the call it makes is then judged as its own, load, unload, reload, install — its pip packages ask, §3; disable of the caller itself), info.\*, kinds.\* (list, call, defined — the call itself is then judged as the member's own), config.read, proc.status / stop / write / read (your own processes only), scripts.run / run_code / list, timers.\* (every, cancel, list — each tick is then judged as a call of the plugin's own), threading.\* (start, join — what a thread does is judged call by call, on its starter's chain) | always | | |
-| fs.write / write_bytes / mkdir / delete / move | in the workspace, the temp folder, the writing plugin's own storage folder (`storage/<name>`), or a writable folder | elsewhere (offer: always allow this folder) | the app's code, and the kernel's own part of the data folder: the folder itself, the record files directly in it (settings.json, installed.json — any `*.json` or `*.tmp`), `logs/`, `installed/`, `uninstall/`; and any folder that holds the app's code or the data folder. The rest of the data folder (another plugin's storage, a repository) is a folder like any other: it asks, and may be always allowed |
+| fs.read / read_bytes / stat / exists / list / search / temp, log.\*, paths.get, plugins.\* (list, describe, validate, call — the call it makes is then judged as its own, load, unload, reload — the pip packages of a first load ask, §3; disable of the caller itself), info.\*, kinds.\* (list, call, defined — the call itself is then judged as the member's own), config.read, proc.status / stop / write / read (your own processes only), scripts.run / run_code / list, timers.\* (every, cancel, list — each tick is then judged as a call of the plugin's own), threading.\* (start, join — what a thread does is judged call by call, on its starter's chain) | always | | |
+| fs.write / mkdir / delete / move | in the workspace, the temp folder, the writing plugin's own storage folder (`storage/<name>`), or a writable folder | elsewhere (offer: always allow this folder) | the app's code, and the kernel's own part of the data folder: the folder itself, the record files directly in it (settings.json, installed.json — any `*.json` or `*.tmp`), `logs/`, `installed/`, `uninstall/`; and any folder that holds the app's code or the data folder. The rest of the data folder (another plugin's storage, a repository) is a folder like any other: it asks, and may be always allowed |
 | net.http | host on the allowed list (covers subdomains) | any other host (offer: always allow it; on this computer, its port: `127.0.0.1:9222`, since each port is another service); to_file judged as a write, in the same question | |
 | net.listen | | always (offer: always allow this plugin on this port, stored as "name:port"); bundled plugins are asked too | |
 | net.websocket | host on the allowed list for it or for net.http (covers subdomains) | any other host (offer: always allow it, for net.websocket) | |
-| net.send | always (it reaches only a connection the caller itself opened) | | |
-| net.push / close | always (they reach only a reply the caller itself left open) | | |
+| net.send | always (it reaches only a connection the caller itself opened, or a reply it left open) | | |
+| net.close | always (it reaches only a reply or a WebSocket the caller itself left open) | | |
 | proc.run / start | every command on the line only reads (git status, git log, ls, cat of a file fs.read would return, wc, head, …) or is on the allowed list ("git push", or "git" for all of git) | anything else (offer: always allow the commands not yet covered — all of them together, or no offer if one has no name); always asks, with no offer, when the command names one of Second Brain's own files or a folder that holds them (`grep -r word ~`, `rm -rf ~`). One that only reads may name the app's code and the logs, as fs.read may; `ls`, `du` and the like may name any folder, since they show no contents. A start that sets variables (`env`) is free only when every command is on the allowed list: reading is not enough, since a variable can change what a command runs. `env` may only add variables, never change one Second Brain passes on (`PATH`) | |
 | config.write | your own settings | anyone else's, one setting at a time (an "always" covers that setting); kernel.workspace only the person | the standing answers (§4), kernel.approval_mode |
 | approvals.forget | | always; only the person may allow it | |

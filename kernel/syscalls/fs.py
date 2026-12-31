@@ -2,8 +2,8 @@
 
 Paths may be absolute, '~/...', or relative — relative paths are in the agent
 workspace. Symlinks are followed: a path is judged, and acted on, where it
-really leads (deleting or moving a link acts on the link itself). Text is UTF-8 (undecodable bytes are replaced); use read_bytes /
-write_bytes for anything that is not text. Writes create the folders above
+really leads (deleting or moving a link acts on the link itself). Text is UTF-8 (undecodable bytes are replaced); use read_bytes
+for anything that is not text. Writes create the folders above
 them. The kernel's own files (its settings, which hold secrets, and its
 records) can't be read or written through here.
 
@@ -12,6 +12,7 @@ ripgrep fast path and with one answer shape each for list and search.
 """
 from __future__ import annotations
 
+import contextlib
 import errno
 import os
 import re
@@ -19,13 +20,10 @@ import shutil
 import stat as stat_module
 import tempfile
 from pathlib import Path
+from typing import Any, Iterator
 
-from kernel import paths
-from kernel import rules
-from kernel import store
-from kernel.security import Ask, Verdict
-from kernel.syscalls import Caller, resolve_path
-from kernel import wire
+from kernel import paths, store, wire
+from kernel.security import FREE, Ask, Caller, Never, Refused, Verdict, strictest
 from kernel.plugin import capability, policy
 from kernel.sdk import Denied, Failed
 
@@ -91,7 +89,7 @@ class Fs:
     @capability("fs", label="check whether a file exists")
     def exists(self, caller: Caller, path: str) -> bool:
         """Whether a file or folder is there."""
-        return resolve_path(path).exists()
+        return paths.resolve(path).exists()
 
     @capability("fs", label="list a folder")
     def list(self, caller: Caller, path: str = ".", glob: str = "*", recursive: bool = False,
@@ -148,7 +146,7 @@ class Fs:
             raise _missing(path, base)
         results, skipped_binary, skipped_large, truncated = [], 0, 0, False
         for f in files:
-            if _protected(f):
+            if paths.protected(f):
                 continue
             try:
                 info = os.stat(f)
@@ -185,30 +183,29 @@ class Fs:
         return {"root": str(base), "mode": mode, "results": results, "truncated": truncated,
                 "scan_truncated": not scanned_all, "skipped_binary": skipped_binary, "skipped_large": skipped_large}
 
-    # --- writing: each judged by where it lands (kernel/rules.py); reading is free ------
+    # --- writing: each judged by where it lands (write_verdict); reading is free --------
     @capability("fs", label="write a file")
-    def write(self, caller: Caller, path: str, data: str, mode: str = "overwrite") -> dict:
-        """Create, overwrite (mode='overwrite') or add to (mode='append') a text file."""
-        if not isinstance(data, str):
-            raise Failed("write takes text; use write_bytes for bytes", "invalid_argument")
-        return _put(path, data.encode("utf-8"), mode)
+    def write(self, caller: Caller, path: str, data: str | bytes, mode: str = "overwrite") -> dict:
+        """Create, overwrite (mode='overwrite') or add to (mode='append') a file: text (as UTF-8), or bytes."""
+        if not isinstance(data, (str, bytes)):
+            raise Failed("write takes text or bytes", "invalid_argument")
+        if mode not in ("overwrite", "append"):
+            raise Failed(f"mode must be 'overwrite' or 'append', not {mode!r}", "invalid_argument")
+        p, raw = _writable(path), data.encode("utf-8") if isinstance(data, str) else data
+        if p.is_dir():
+            raise Failed(f"{path} is a folder", "invalid_argument")
 
-    @policy("fs.write")
+        def go():
+            p.parent.mkdir(parents=True, exist_ok=True)
+            with open(p, "ab" if mode == "append" else "wb") as f:
+                f.write(raw)
+        _io(go, "write", path)
+        return {"path": str(p), "bytes": len(raw)}
+
+    @policy("fs.write", "fs.mkdir")
     def write_policy(self, caller: Caller, request: dict) -> Verdict:
         """Free in the workspace, the temp folder and your allowed folders; otherwise ask."""
-        return rules.writes(caller, request)
-
-    @capability("fs", label="write a file")
-    def write_bytes(self, caller: Caller, path: str, data: bytes, mode: str = "overwrite") -> dict:
-        """Create, overwrite or add to (mode='append') a file of raw bytes."""
-        if not isinstance(data, (bytes, bytearray)):
-            raise Failed("write_bytes takes bytes; use write for text", "invalid_argument")
-        return _put(path, bytes(data), mode)
-
-    @policy("fs.write_bytes")
-    def write_bytes_policy(self, caller: Caller, request: dict) -> Verdict:
-        """As fs.write."""
-        return rules.writes(caller, request)
+        return write_verdict(request["args"]["path"], request["standing"], caller.name)
 
     @capability("fs", label="make a folder")
     def mkdir(self, caller: Caller, path: str, exist_ok: bool = True) -> dict:
@@ -226,11 +223,6 @@ class Fs:
         except OSError as e:
             raise Failed(f"mkdir {path}: {e.strerror or e}", "io_error", retryable=e.errno in TRANSIENT) from None
         return {"path": str(p)}
-
-    @policy("fs.mkdir")
-    def mkdir_policy(self, caller: Caller, request: dict) -> Verdict:
-        """As fs.write."""
-        return rules.writes(caller, request)
 
     @capability("fs", label="move or copy a file")
     def move(self, caller: Caller, src: str, dst: str, copy: bool = False) -> dict:
@@ -257,7 +249,9 @@ class Fs:
     @policy("fs.move")
     def move_policy(self, caller: Caller, request: dict) -> Verdict:
         """The destination is written; the source too, unless copying."""
-        return rules.move(caller, request)
+        args, standing = request["args"], request["standing"]
+        source = FREE if args["copy"] else write_verdict(args["src"], standing, caller.name, link=True)
+        return strictest(source, write_verdict(args["dst"], standing, caller.name))
 
     @capability("fs", label="delete a file")
     def delete(self, caller: Caller, path: str) -> dict:
@@ -271,11 +265,11 @@ class Fs:
     @policy("fs.delete")
     def delete_policy(self, caller: Caller, request: dict) -> Verdict:
         """As fs.write, judging a link itself rather than what it points at; the whole workspace, only you decide."""
-        path = request["args"].get("path")
-        if isinstance(path, str) and paths.fold(resolve_path(path, link=True)) == paths.fold(paths.WORKSPACE.path):
+        path = request["args"]["path"]
+        if isinstance(path, str) and paths.fold(paths.resolve(path, link=True)) == paths.fold(paths.WORKSPACE.path):
             return Ask("Delete the whole workspace", f"{paths.WORKSPACE.path} and everything in it: your files and "
                        "the plugins there (they are uninstalled)", person=True)
-        return rules.writes(caller, request, link=True)
+        return write_verdict(path, request["standing"], caller.name, link=True)
 
     @capability("fs", label="make a scratch folder")
     def temp(self, caller: Caller, directory: bool = False, suffix: str = "") -> str:
@@ -293,38 +287,41 @@ class Fs:
         return name
 
 
+# --- the rule --------------------------------------------------------------------------
+
+def write_verdict(path: Any, standing: dict, writer: str, link: bool = False) -> Verdict:
+    """May 'writer' write here? Free inside the workspace, the temp folder, the plugin's own storage folder and
+    the folders always allowed ('standing': the person's answers for the method, each covering everything under
+    it); never the kernel's own files or the app's code; refused in a folder always denied; otherwise ask."""
+    target = paths.resolve(path, link=link)
+    if (why := paths.protected(target, follow=not link, writing=True)):
+        return Never(f"{target}: {why}")
+
+    def inside(folders) -> Path | None:
+        return next((f for f in folders if paths.fold(target).is_relative_to(paths.fold(f))), None)
+    if inside((paths.WORKSPACE.path, paths.TEMP, paths.STORAGE / writer)):
+        return FREE                                      # what is free stays free, whatever was denied above it
+    if (denied := inside(_folders(standing["deny"]))):
+        return Refused(f"you chose to always deny writing in {denied}")
+    if inside(_folders(standing["allow"])):
+        return FREE
+    folder = target if target.is_dir() else target.parent
+    offer = (str(folder),) if folder != Path(folder.anchor) else None
+    return Ask("Change files outside the workspace", f"{target} is not in a folder you allowed", offer, always=False)
+
+
+def _folders(entries: list[str]) -> Iterator[Path]:
+    """The folders a method's standing answers name (one edited by hand may be no path at all)."""
+    for entry in entries:
+        with contextlib.suppress(Failed, OSError, ValueError):
+            yield paths.resolve(entry)
+
+
 # --- helpers ---------------------------------------------------------------------------
 
-def _protected(p: Path, follow: bool = True, writing: bool = False) -> str:
-    """Why the kernel keeps this path to itself, or "" — by real path, folded
-    (a Mac's disk ignores case). Its own records (settings.json, installed.json
-    and their temp files) are never read or written through the SDK; the app's
-    code, the data folder itself, its logs, the installed plugins and the
-    uninstall copies are never written ('writing'), nor is a folder that holds
-    the code or the data: deleting it takes them with it. The rest of the data folder
-    is a folder like any other. follow=False judges a link itself."""
-    def fold(q: Path) -> Path:
-        return Path(str(q).casefold())
-    real = Path(os.path.realpath(p)) if follow else Path(os.path.realpath(p.parent)) / p.name
-    target, data = fold(real), fold(Path(os.path.realpath(paths.DATA_DIR)))
-    if target.parent == data and target.suffix in (".json", ".tmp"):
-        return "it is one of the kernel's own records"
-    own = (paths.ROOT_DIR, paths.LOGS, paths.INSTALLED.path, paths.DATA_DIR / "uninstall")
-    if writing and (target == data or any(target.is_relative_to(fold(place)) for place in own)):
-        return "it belongs to Second Brain itself"
-    if writing and any(target in fold(place).parents for place in (paths.ROOT_DIR, data)):
-        return "it holds Second Brain's own files"
-    return ""
-
-
-def _holds_records(folder: Path) -> bool:
-    """Whether the kernel's own records are somewhere under this folder: the data folder, or one above it."""
-    return Path(os.path.realpath(paths.DATA_DIR).casefold()).is_relative_to(os.path.realpath(folder).casefold())
-
-
 def _readable(path: str) -> Path:
-    p = resolve_path(path)
-    if (why := _protected(p)):
+    p = paths.resolve(path)
+    if (why := paths.protected(p)):
         raise Denied(f"{path} can't be read: {why}", "protected")
     return p
 
@@ -344,8 +341,8 @@ def _regular(path: str) -> Path:
 
 
 def _writable(path: str, link: bool = False) -> Path:
-    p = resolve_path(path, link=link)
-    if (why := _protected(p, follow=not link, writing=True)):
+    p = paths.resolve(path, link=link)
+    if (why := paths.protected(p, follow=not link, writing=True)):
         raise Denied(f"{path} can't be changed: {why}", "protected")
     return p
 
@@ -355,21 +352,6 @@ def _same_device(a: Path, folder: Path) -> bool:
         return os.stat(a, follow_symlinks=False).st_dev == os.stat(folder).st_dev
     except OSError:
         return False
-
-
-def _put(path: str, data: bytes, mode: str) -> dict:
-    if mode not in ("overwrite", "append"):
-        raise Failed(f"mode must be 'overwrite' or 'append', not {mode!r}", "invalid_argument")
-    p = _writable(path)
-    if p.is_dir():
-        raise Failed(f"{path} is a folder", "invalid_argument")
-
-    def go():
-        p.parent.mkdir(parents=True, exist_ok=True)
-        with open(p, "ab" if mode == "append" else "wb") as f:
-            f.write(data)
-    _io(go, "write", path)
-    return {"path": str(p), "bytes": len(data)}
 
 
 TRANSIENT = {errno.EAGAIN, errno.EBUSY, errno.EINTR, errno.ETXTBSY}

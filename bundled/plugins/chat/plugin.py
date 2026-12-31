@@ -363,9 +363,9 @@ class Chat(Plugin):
         if up is None:
             up = {"temp": sdk.fs.temp(), "name": _clean(name), "at": time.time()}
             token = secrets.token_hex(8)
-            sdk.fs.write_bytes(up["temp"], chunk)
+            sdk.fs.write(up["temp"], chunk)
         else:
-            sdk.fs.write_bytes(up["temp"], chunk, mode="append")
+            sdk.fs.write(up["temp"], chunk, mode="append")
         up["at"] = time.time()
         if not last:
             with self._lock:

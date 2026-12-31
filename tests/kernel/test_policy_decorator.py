@@ -364,7 +364,7 @@ def test_the_manifest_reads_policies(tmp_path):
 
 
 @pytest.mark.parametrize("mark,signature,error", [
-    ('@policy', "(self, sdk, request)", "takes only the method it judges"),
+    ('@policy', "(self, sdk, request)", "takes the methods it judges"),
     ('@policy("other.m")', "(self, sdk, request)", "names no @capability method"),
     ('@policy("c.m")', "(self, sdk)", "a policy must be written"),
     ('@policy("c.m")\n    @capability("c")', "(self, sdk, request)", "no other decorator"),

@@ -30,7 +30,7 @@ def d(data_dir):
     yield d
     for box in list(d.boxes.values()):
         box.stop()
-    next(o for o in d.syscall_objects if o.name == "proc")._stop_all()
+    next(o for o in d.syscall_objects if o.name == "proc")._close()
 
 
 def caller(d, name="tester"):

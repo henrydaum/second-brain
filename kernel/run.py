@@ -25,8 +25,7 @@ class Kernel:
         self.dispatcher = Dispatcher(answerer=answerer)
         self.lifecycle = Lifecycle(self.dispatcher)
         self.registry = self.lifecycle.registry
-        self.watcher = Watcher(lambda found: self.lifecycle.sync(wait=False, hold=tuple(found["changing"])),
-                               interval=watch_interval)
+        self.watcher = Watcher(lambda changing: self.lifecycle.sync(wait=False, hold=changing), interval=watch_interval)
         self.dispatcher.on_stop = self.request_stop
         self._stop = threading.Event()
         self.restart = False

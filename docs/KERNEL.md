@@ -163,10 +163,10 @@ the only doors to the outside world: `log`, `fs`, `net.http` / `websocket` / `li
 `terminal` — plus `stream.next` / `close`, which the SDK calls itself. The
 reference: [SDK.md](SDK.md).
 
-`timers` is the kernel's clock: `sdk.timers.every(seconds, "_poll")` has
-one kernel thread call one of the plugin's own methods (private ones included)
-every so often, each tick a call into its box on a thread of its own under
-the chain "plugin → name"; a plugin's timers go when it unloads.
+`timers` is the kernel's clock: `sdk.timers.every(seconds, "_poll")` starts
+a kernel thread that calls one of the plugin's own methods (private ones
+included) every so often, each tick a call into its box under the chain
+"plugin → name"; a plugin's timers go when it unloads.
 `threading` runs a plugin's own methods on kernel threads:
 `sdk.threading.start("_fetch", {...})` is one more call into the plugin's
 box on the chain of the call that started it, and `join(ids)` collects the
@@ -195,7 +195,7 @@ a call into the plugin's box, whose return value is the reply, under the
 chain "user → name" for a plugin in the bundled or installed tree (a front
 end: the request is the person's own work) and "plugin → name" for a
 workspace plugin. A reply left open (`"stream": True`) is a socket the
-kernel keeps, named by an id only its plugin can `push` to or `close`:
+kernel keeps, named by an id only its plugin can `send` to or `close`:
 that is how server-sent events are served. A WebSocket the handler answers
 101 stays on its connection's thread, which reads its frames
 (`websocket.py`, unmasked the other way round) and calls the handler with
@@ -500,7 +500,7 @@ plugin in one of two ways:
 - **Over HTTP.** `net.listen`, which asks once and can be always allowed. The
   program sends its input as POSTs, at about 0.8 ms each since every request
   is a new connection. It reads replies from one GET that the plugin keeps
-  open and `push`es into: about 0.04 ms per small message, and up to
+  open and `send`s into: about 0.04 ms per small message, and up to
   120 MB/s.
 - **Over a WebSocket**, for a program that serves one (a browser's DevTools):
   `net.websocket`, judged as `net.http` is. A DevTools command to headless
@@ -575,8 +575,8 @@ refused instead; the user's "always allow" outranks every mode.
 
 ## 6. Loading and unloading plugins
 
-Code: `kernel/registry.py`, `watcher.py`, `lifecycle.py`, `installs.py`,
-and `run.py`, which starts the dispatcher, lifecycle and watcher together.
+Code: `kernel/discovery.py`, `registry.py`, `watcher.py`, `lifecycle.py`,
+`installs.py`, and `run.py`, which starts the dispatcher, lifecycle and watcher together.
 
 ### Three parts, one job each
 
@@ -715,12 +715,11 @@ As SDK methods:
 | `plugins.describe(name)` | free | one plugin's declarations and the methods it provides (`"kernel"`: the kernel's own settings) |
 | `plugins.validate(path)` | free | check a plugin file or folder the way the kernel will before loading it |
 | `plugins.call(method, args, kwargs, by="")` | free; the call it makes is judged | call a method by its name: for a bundled plugin that passes on what others ask for (network) |
-| `plugins.load(name)` | free | load a pending or failed plugin (not one turned off: `enable` does that) |
+| `plugins.load(name)` | free; pip packages ask | load a pending or failed plugin (not one turned off: `enable` does that); its first load installs it |
 | `plugins.unload(name)` | free | unload it, dependents first; it stays unloaded until `load` or an edit |
-| `plugins.reload(name)` | free | unload then load |
+| `plugins.reload(name)` | free; new pip packages ask | unload then load, which brings its install up to date |
 | `plugins.disable(name)` | asks, unless it is the caller's own | turn it off: unload it, and keep it unloaded through restarts and edits; what needs it stops until it is back |
 | `plugins.enable(name)` | free, unless it needs plugins that are off | turn it back on and load it, with the plugins it needs that were off |
-| `plugins.install(name)` | free; pip packages ask | install a plugin now, or bring its install up to date |
 | `plugins.uninstall(name)` | always | unload it, run `on_uninstall`, remove its settings and the packages it installed |
 | `app.shutdown()`, `app.restart()` | always | unload everything and stop, or start again |
 
@@ -772,13 +771,13 @@ The kernel's files, by the system each belongs to:
 | system | files |
 |---|---|
 | plugin contract | `plugin.py` (the base class, `@capability`, `@policy`, `@observe`), `manifest.py` (a plugin's declarations, read without importing it), `values.py` (the schema a setting holds and a question asks for, a small part of JSON Schema, and its check), `kinds.py` (what a method is for: definitions, checks, members) |
-| SDK | `sdk.py` (the object a plugin talks through: `sdk.fs.read`, handles, streams), `syscalls/` (the built-ins behind it: log, fs, net, proc, scripts, config, paths, plugins, app, info, approvals, dialog, kinds, timers, threading, terminal), `handles.py` (handles and streams on the kernel's side) |
+| SDK | `sdk.py` (the object a plugin talks through: `sdk.fs.read`, handles, streams), `syscalls/` (the built-ins behind it: log, fs, net, proc, scripts, config, paths, plugins, app, info, approvals, dialog, kinds, timers, threading, terminal; `kept.py` is what several of them keep for plugins by id), `handles.py` (handles and streams on the kernel's side) |
 | validator | `validator.py` (reads the code with `ast`, never imports it: may it run, can it be trusted) |
 | sandbox | `boxes.py` (process and inline boxes from the kernel's side; `open_plugin`, `run_script`), `sandbox.py` (the inside of a box: loading the code, running its methods), `loader.py` (the files become a package, every byte checked), `wire.py` (one JSON object per line between a box and the kernel) |
-| security policy | `security.py` (verdicts, the chain, the modes, the standing answers), `rules.py` (the built-ins' own rules: folders, sites, commands, settings), `commands.py` (what a command line will run, and which files it named that it changed), `dialogs.py` (questions to the person: every answerer at once; the first to answer or close it ends it, one that raises is passed over) |
-| plugin watcher | `watcher.py` (notices that the plugin folders changed), `discovery.py` (finds plugin files and reads their manifests) |
-| registry | `registry.py` (every plugin and its state), `lifecycle.py` (the only thing that loads and unloads), `installs.py` (what installing each plugin did) |
-| shared | `dispatch.py` (the one path every call takes: it joins the sandbox, the policy and the SDK), `answers.py` (how a dialog answer goes straight to its destination and stays hidden from the asker), `observers.py` (who hears about calls and the kernel's events after the fact: a queue and a thread per observing plugin), `paths.py` (every path, in one table), `store.py` (the kernel's JSON files), `log.py` (logging setup), `run.py` (the dispatcher, lifecycle and watcher started together), `__init__.py` (the front door plugins import) |
+| security policy | `security.py` (verdicts, the chain, the modes, the standing answers; a built-in's own rule is beside it, in `syscalls/`), `commands.py` (what a command line will run, and which files it named that it changed), `dialogs.py` (questions to the person: every answerer at once; the first to answer or close it ends it, one that raises is passed over) |
+| plugin watcher | `watcher.py` (notices that the plugin folders changed), `discovery.py` (finds the plugins in the folders and makes a record of each) |
+| registry | `registry.py` (which record stands for each name, who provides what, who needs whom), `lifecycle.py` (the only thing that loads and unloads), `installs.py` (what installing each plugin did) |
+| shared | `dispatch.py` (the one path every call takes: it joins the sandbox, the policy and the SDK), `answers.py` (how a dialog answer goes straight to its destination and stays hidden from the asker), `observers.py` (who hears about calls and the kernel's events after the fact: a queue and a thread per observing plugin), `paths.py` (every path, in one table, and where a path that a call names really leads), `store.py` (the kernel's JSON files), `log.py` (logging setup), `run.py` (the dispatcher, lifecycle and watcher started together), `__init__.py` (the front door plugins import) |
 
 Only `__init__.py`, `plugin.py`, `sdk.py`, `sandbox.py`, `wire.py` and `loader.py`
 run inside a process box; they are stdlib-only and import nothing else from the
@@ -796,7 +795,7 @@ one's design is in the docstring at the top of its `plugin.py`.
 | plugin | what it is |
 |---|---|
 | conversations | each conversation is an append-only log of typed actions, a DAG with a head; every change goes through `act`, which checks the action is legal now. Each has a small JSON meta (`info`, `set`): its kind (main, side or task), a task's parent, its model. `tail` reads the last nodes of a long path. Defines the kinds `hook` and `frontend`. |
-| agent | the loop; it keeps nothing in memory but the current step. `say`/`wake` drive turns on a thread of its own until nothing is left unanswered; `main()` is the main chat (meta kind "main"); a conversation's meta `profile` is its model. Defines the kind `tool`. |
+| agent | the loop; it keeps nothing in memory but the current step. `say`/`wake` drive turns on a thread of its own until nothing is left unanswered; `main()` is the main chat (meta kind "main"); a conversation's meta `profile` is its model. Defines the kind `tool`, and works out the JSON Schema a model is given for each tool from its annotations (`schema.py`). |
 | models | the profiles of every kind of model, by kind, and their page (/models; one kind at /models?kind=llm). Defines the kinds `model_kind`, whose members are the routers below (llm, decision, voice: each one's Try it, parameter checks and how the page shows it), and `model_backend`, what every backend offers whatever it serves (its providers, models, keys and sign-in) |
 | llm | the router: the kind `llm_backend`, whose members are openai_compat, anthropic and codex (a ChatGPT plan, signed in to with a code typed on OpenAI's page: the Models page's Sign in, or `/codex sign-in`); its profiles are the models plugin's kind llm |
 | voice, whisper_compat | Voice models (a recording in, what was said out), set up as LLMs are: voice is the router, with the kind `voice_backend`, and its profiles are the models plugin's kind voice (/models?kind=voice); whisper_compat speaks OpenAI's transcription API, to Groq, OpenAI or a whisper.cpp server of your own. The chat's microphone button records through the shell (`sb.record`: a page's frame may not use the microphone) and writes what was said into the message |
@@ -836,7 +835,7 @@ what a person is likely to change; the list is at the end.)
 | events waiting for one observing plugin | 1,000; more are dropped and counted (`missed`) | `QUEUE`, kernel/observers.py |
 | what an event carries of a value | strings: 1,000 characters; lists and dicts: 100 items; bytes: their size | `CUT`, `ITEMS`, kernel/observers.py |
 | stopping: calls in flight, then `on_unload`, then exit | 5 s each | `STOP_GRACE`, kernel/boxes.py |
-| memory for a plugin in its own process | 4096 MB, unless it sets `memory_mb` (64 to 16384); applied on Linux only (macOS and Windows ignore it) | `MEMORY_MB`, kernel/boxes.py; `MAX_MEMORY_MB`, kernel/plugin.py |
+| memory for a plugin in its own process | 4096 MB, unless it sets `memory_mb` (64 to 16384); applied on Linux only (macOS and Windows ignore it) | `MEMORY_MB`, kernel/manifest.py; `MAX_MEMORY_MB`, kernel/plugin.py |
 | requests one process may have waiting at once | 64 | `MAX_REQUESTS`, kernel/boxes.py |
 | calls one plugin may be running at once | 128; more get `busy` | `MAX_CALLS`, kernel/boxes.py |
 | stack reserved per call thread in a process box | 2 MB | `THREAD_STACK`, kernel/sandbox.py |
@@ -945,7 +944,7 @@ there; these are the differences.
 
 | what | on Windows | where |
 |---|---|---|
-| a plugin's memory ceiling (`memory_mb`) | not applied | `MEMORY_MB`, kernel/boxes.py |
+| a plugin's memory ceiling (`memory_mb`) | not applied | `MEMORY_MB`, kernel/manifest.py |
 | `proc.stop` and shutdown | end a command's tree only while the command itself is still running (above) | kernel/syscalls/proc.py |
 | `shell="default"` | cmd.exe, not /bin/sh: only plain words are read, with `&&`, `||`, `|` and `&` between commands, so a line with a quote, a backslash or a `%` always asks, with no "always" (POLICY.md §2). A list with no shell is judged as on Linux | `WINDOWS`, kernel/commands.py; `_invocation`, kernel/syscalls/proc.py |
 | symlinks | an account may make them only with Developer Mode on, or as an administrator; without that, the guards against links were not exercised there (their tests skip) | kernel/manifest.py, kernel/syscalls/fs.py |

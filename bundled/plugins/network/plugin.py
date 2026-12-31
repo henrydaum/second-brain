@@ -279,7 +279,7 @@ class Network(Plugin):
                 size, data = 0, None
                 while data is None or len(data) == PART:
                     data = do(at, "fs.read_bytes", file, size, PART)
-                    do(there, "fs.write_bytes", part + name, data, "append")
+                    do(there, "fs.write", part + name, data, "append")
                     size += len(data)
             def same(old, new):
                 return (old["size"], old["mtime"]) == (new["size"], new["mtime"])

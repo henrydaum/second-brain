@@ -14,6 +14,7 @@ import time
 
 import pytest
 
+from conftest import bundled_module
 from kernel import installs, paths, store
 from kernel.dispatch import Dispatcher
 from kernel.lifecycle import Lifecycle
@@ -394,11 +395,22 @@ def test_an_empty_reply_is_sent_back_but_not_for_ever(life):
         assert [n["body"]["text"] for n in call(life, "conversations.read", c) if n["kind"] == "ModelSaid"] == replies
 
 
+@pytest.mark.parametrize("annotation,schema", [
+    ("", {}), ("list[int]", {"type": "array", "items": {"type": "integer"}}),
+    ("Optional[int]", {"type": ["integer", "null"]}), ("Literal['a'] | None", {"enum": ["a", None]}),
+    ("int | str", {}),
+])
+def test_the_schema_a_model_is_given(annotation, schema):
+    arguments = bundled_module("agent", "schema").arguments
+    member = {"doc": "Do it.\n\nArgs:\n    x: what to do,\n        and how\n", "parameters": [
+        {"name": "x", "annotation": annotation, "default": None, "required": True},
+        {"name": "n", "annotation": "int", "default": None, "required": False}, {"name": "**more", "annotation": "", "default": None, "required": False}]}
+    assert arguments(member) == {"type": "object", "required": ["x"], "properties": {
+        "x": {**schema, "description": "what to do, and how"}, "n": {"type": ["integer", "null"], "default": None}}}
+
+
 def test_words_said_after_a_stop_still_want_an_answer():
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("agent_compose", paths.ROOT_DIR / "bundled/plugins/agent/compose.py")
-    compose = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(compose)
+    compose = bundled_module("agent", "compose")
 
     def node(kind, at, **body):
         return {"kind": kind, "at": at, "body": body}

@@ -4,7 +4,7 @@ from __future__ import annotations
 import sys
 
 from kernel import paths
-from kernel.syscalls import Caller
+from kernel.security import Caller
 from kernel.plugin import capability
 from kernel.sdk import Failed
 
@@ -18,11 +18,11 @@ class Paths:
         workspace, scripts, plugins (the agent's), temp, data, installed, bundled, python (the interpreter
         running Second Brain — use it for pip), platform (sys.platform)."""
         box = caller.dispatcher.boxes.get(caller.name)
-        if name == "storage" and not (box is not None and box.manifest and box.manifest.storage):
+        if name == "storage" and not (box is not None and box.manifest.storage):
             raise Failed(f"'{caller.name}' has no storage folder: declare storage = True in its class", "invalid_argument")
         known = {
             # a plugin's or script's own folder (a single file's: the one it is in), as a folder script's root is the scripts folder
-            **({"self": (box.root / box.entry).parent, "storage": paths.STORAGE / caller.name} if box is not None else {}),
+            **({"self": (box.manifest.root / box.manifest.entry).parent, "storage": paths.STORAGE / caller.name} if box is not None else {}),
             "workspace": paths.WORKSPACE.path,
             "scripts": paths.WORKSPACE.path / "scripts",
             "plugins": paths.WORKSPACE.path / "plugins",

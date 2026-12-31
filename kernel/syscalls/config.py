@@ -8,15 +8,14 @@ credential: only its owner reads it. A plugin gets its own settings as self.sett
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
 from typing import Any
 
 from kernel import store
-from kernel import rules
 from kernel.values import SECRETS, declare, expand, problem    # kernel/values.py
-from kernel.security import STANDING_DOC, Verdict
-from kernel.syscalls import Caller
+from kernel.security import FREE, MODE_FROM, MODE_SETTING, STANDING_DOC, STANDING_SETTING, Ask, Caller, Never, Verdict
 from kernel.plugin import capability, policy
 from kernel.sdk import Failed
 
@@ -81,8 +80,23 @@ class Config:
     @policy("config.write")
     def write_policy(self, caller: Caller, request: dict) -> Verdict:
         """Your own settings are free; another plugin's ask; the kernel's standing
-        permissions and approval mode, never (kernel/rules.py)."""
-        return rules.writes_setting(caller, request)
+        permissions and approval mode, never."""
+        value = request["args"]["value"]
+        owner, short = resolve(caller, request["args"]["key"])
+        key = f"{owner}.{short}"
+        if key == STANDING_SETTING:
+            return Never("the standing permissions change only by your own 'always' answers")
+        if key in (MODE_SETTING, MODE_FROM):
+            return Never("the approval mode changes only through approvals.set_mode")
+        if key == f"{KERNEL}.workspace":
+            return Ask(f"Move the workspace to {value!r}", "everything in that folder could then be "
+                       "changed without asking; only you may decide this", person=True)
+        if owner == caller.name:
+            return FREE
+        shown = "(hidden)" if key in SECRETS else value if isinstance(value, str) else \
+            json.dumps(value, ensure_ascii=False, default=str)      # as typed: text as it is, anything else as JSON
+        return Ask("Change another plugin's setting", f"{key} = {shown}", (key,), always=False)
+
 
 # --- shared with the rest of the kernel -------------------------------------------
 
@@ -100,7 +114,7 @@ def declared(dispatcher, owner: str) -> dict[str, dict[str, Any]]:
         return KERNEL_SETTINGS
     box = dispatcher.boxes.get(owner) if dispatcher is not None else None
     if box is not None:
-        return box.declared
+        return box.manifest.settings
     record = dispatcher.lifecycle.get(owner) if dispatcher is not None and dispatcher.lifecycle else None
     if record is None or record.manifest is None:
         raise Failed(f"no plugin '{owner}' is known, so its settings are unknown", "not_found")

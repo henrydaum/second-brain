@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from kernel import paths, security, validator
-from kernel.syscalls import Caller, resolve_path
+from kernel.security import Caller
 from kernel.manifest import SCRIPT_ENTRY, ManifestError, read_script
 from kernel.plugin import capability
 from kernel.sdk import Failed
@@ -37,7 +37,7 @@ class Scripts:
         'entry' is this method's own word, so a script cannot be passed a
         keyword argument of that name; every other keyword goes to the script."""
         from kernel.boxes import run_script
-        target = resolve_path(path, base=paths.WORKSPACE.path / "scripts")
+        target = paths.resolve(path, base=paths.WORKSPACE.path / "scripts")
         if not target.exists() and target.with_name(target.name + ".py").is_file():      # "count" for count.py
             target = target.with_name(target.name + ".py")
         if target.name == SCRIPT_ENTRY:

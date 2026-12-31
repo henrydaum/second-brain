@@ -34,9 +34,7 @@ def ask(dispatcher, chain: Chain, method: str, answer: dict, question: Question 
     """Put a dialog.answer's question to the person, saying where the answer goes, and keep the answer in
     'answer'. 'question': the approval the call needs, which answering gives (one question, not two)."""
     prompt, title, schema = answer["ask"], answer["ask"]["title"], answer["ask"]["schema"]
-    if not chain.attended or not dispatcher.dialogs.can_answer(chain):
-        raise Denied(f"'{chain.caller}' needs your answer to \"{title}\" for {method}, and nobody was there to "
-                     f"give it{' (the work runs unattended)' if chain.unattended else ''}", "unattended")
+    dispatcher.policy.someone_there(chain, f"'{chain.caller}' needs your answer to \"{title}\" for {method}")
     approves = question and f"Answering also allows this, once: {question.title}" + \
         (f" ({question.detail})" if question.detail else "")
     asker = "The assistant" if "agent" in chain.links else \

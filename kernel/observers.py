@@ -140,7 +140,7 @@ class Observers:
 
     def add(self, box: "Box") -> None:
         with self._lock:
-            if getattr(getattr(box, "manifest", None), "observers", ()) and box not in self.feeds:
+            if box.manifest.observers and box not in self.feeds:
                 self.feeds = {**self.feeds, box: Feed(box)}
 
     def remove(self, box: "Box") -> None:

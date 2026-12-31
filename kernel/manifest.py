@@ -24,17 +24,14 @@ from kernel.sdk import SDK
 from kernel import security, values
 
 ENTRY = "plugin.py"                        # the entry file of a folder plugin
+MEMORY_MB = 4096                           # memory ceiling for a process box that declares none (Linux)
 SCRIPT_ENTRY = "main.py"                   # the entry file of a folder script
 DECLARATIONS = ("name", "description", "requires", "pip", "settings", "subprocess", "timeout", "memory_mb",
                 "kinds", "storage", "pre_approve")
 SCRIPT_DECLARATIONS = ("timeout", "memory_mb", "pre_approve", "pip")     # a script's, at module level ('pip' to refuse it)
 
-BASE_NAMES = ("Plugin", "kernel.Plugin", "kernel.plugin.Plugin")
-CAPABILITY_NAMES = ("capability", "kernel.capability", "kernel.plugin.capability")
-POLICY_NAMES = ("policy", "kernel.policy", "kernel.plugin.policy")
-OBSERVE_NAMES = ("observe", "kernel.observe", "kernel.plugin.observe")
 HOOKS = ("on_load", "on_unload", "on_install", "on_uninstall")
-CONTRACT_NAMES = ("Plugin", "capability", "observe", "policy")
+CONTRACT_NAMES = ("Plugin", "capability", "observe", "policy")      # what the reader looks for, by these names alone
 SDK_NAMES = ("Failed", "Denied", "available", "ask", "never", "caller", "context", "scope", "node")   # sdk attributes that are not capabilities
 KIND_GRANT = "kind:"          # a grant "kind:tool": the code calls members of the kind 'tool' chosen at run time
 KIND_CALLS = ("kinds.call",)  # calling through a kind takes a literal kind name (kinds.list takes any: listing reaches nothing)
@@ -47,7 +44,6 @@ RESERVED_METHODS = frozenset(a for a in dir(Plugin) if not a.startswith("__"))
 RESERVED_CAPABILITIES = frozenset(a for a in dir(SDK) if not a.startswith("_")) | {"plugin"} | frozenset(keyword.kwlist)
 
 PIP_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*(\[[A-Za-z0-9_.,-]+\])?\s*([<>=!~]=?\s*[A-Za-z0-9_.*+!-]+(\s*,\s*[<>=!~]=?\s*[A-Za-z0-9_.*+!-]+)*)?$")
-_PART = re.compile(r"^[a-z][a-z0-9_]*$")
 _METHOD_RE = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")     # "notes.delete"
 
 
@@ -78,6 +74,13 @@ class Method:
     @property
     def full_name(self) -> str:     # "db.insert"
         return f"{self.capability}.{self.name}"
+
+    def data(self) -> dict[str, Any]:
+        """The method as plain data, the same wherever it is shown: info.describe, plugins.describe, kinds.list."""
+        return {"name": self.full_name, "label": self.label, "doc": self.doc, "returns": self.returns,
+                "kind": self.kind, "stream": self.stream,
+                "parameters": [{"name": p.name, "annotation": p.annotation, "default": p.default,
+                                "required": not p.has_default and not p.name.startswith("*")} for p in self.parameters]}
 
 
 @dataclass(frozen=True)
@@ -118,32 +121,28 @@ class Manifest:
     policies: tuple[Policy, ...] = ()     # its own rules for its methods (@policy)
     observers: tuple[Observer, ...] = ()  # what it hears about after the fact (@observe)
     subprocess: bool = False              # True: always its own process
-    timeout: float | None = None          # seconds one call into it may run; None: the kernel's CALL_TIMEOUT
-    memory_mb: int = 4096                 # its memory ceiling in its own process
+    timeout: float | None = None          # seconds one call into it (or one run of a script) may take; None: the kernel's CALL_TIMEOUT
+    memory_mb: int = MEMORY_MB            # its memory ceiling in its own process
     storage: bool = False                 # True: a folder of its own, made at install, deleted at uninstall
     pre_approve: dict[str, tuple[str, ...]] = field(default_factory=dict)   # what it asks to be always allowed (_pre_approve)
 
+    def described(self) -> list[dict[str, Any]]:
+        """The provided methods as plain data. 'policy' is what the plugin's own rule for a method says of
+        itself: its docstring, True if it has none, False if there is no rule."""
+        rules = {p.method: p.doc or True for p in self.policies}
+        return [{**m.data(), "policy": rules.get(m.full_name, False)} for m in self.methods]
+
 
 @dataclass(frozen=True)
-class ScriptManifest:
+class ScriptManifest(Manifest):
     """A script: a .py file with a module-level entry function, main(sdk, **kwargs),
     or a folder holding main.py and the helper files it imports (from .helper
     import x), as a plugin folder holds plugin.py. It may import the scripts
     beside it too (from scripts.find import main), checked as its own files are.
     It may declare its own limits at module level: timeout = 300, memory_mb = 512,
     and what it asks to be always allowed: pre_approve = {...}, as a plugin does."""
-    path: Path                            # the file, or the folder
-    name: str                             # the file's stem, or the folder's name
-    root: Path
-    entry: str
-    files: dict[str, str]                 # relative path -> sha256, entry first
-    grants: tuple[str, ...]
-    functions: tuple[str, ...]            # module-level functions taking sdk first: possible entry points
-    digest: str
+    functions: tuple[str, ...] = ()       # module-level functions taking sdk first: possible entry points
     doc: str = ""                         # the module docstring: what the script is for
-    timeout: float = 60.0                 # seconds one run may take
-    memory_mb: int = 4096                 # its memory ceiling (the same default as a plugin's)
-    pre_approve: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 def read(path: str | Path) -> Manifest:
@@ -206,11 +205,9 @@ def read(path: str | Path) -> Manifest:
 
     methods, hooks, policies, observers = _methods(where, cls)
     kinds = _kinds(at("kinds"), decl.get("kinds", {}))
-    subprocess = decl.get("subprocess", False)
     for key in ("subprocess", "storage"):
         if not isinstance(decl.get(key, False), bool):
             raise ManifestError(f"{at(key)}: '{key}' must be True or False")
-    timeout, memory_mb = _limits(where, decl, lines, None)     # undeclared: calls get 300 s, on_load 60 s
     provides = list(dict.fromkeys(m.capability for m in methods))
     for cap in provides:
         if cap in RESERVED_CAPABILITIES or cap == "kinds":       # "kinds" is the kernel's built-in about kinds
@@ -218,16 +215,13 @@ def read(path: str | Path) -> Manifest:
     for cap in set(requires) & set(provides):
         raise ManifestError(f"{where}: '{name}' requires '{cap}', which it provides itself")
 
-    grants = set().union(*(_grants(root / rel, t) for rel, t in trees.items()))
-    pre_approve = _pre_approve(at("pre_approve"), decl.get("pre_approve", {}), grants)
-    files = {rel: _sha(root / rel) for rel in trees}
     return Manifest(
-        path=path, name=name, class_name=cls.name, root=root, entry=entry, files=files,
+        path=path, name=name, class_name=cls.name, entry=entry,
         description=description, requires=tuple(requires), provides=tuple(provides),
-        methods=tuple(methods), grants=tuple(sorted(grants)), pip=tuple(pip), settings=settings,
-        hooks=tuple(hooks), digest=_digest(files), kinds=kinds, policies=tuple(policies), observers=tuple(observers),
-        subprocess=subprocess, timeout=timeout and float(timeout), memory_mb=memory_mb,
-        storage=decl.get("storage", False), pre_approve=pre_approve,
+        methods=tuple(methods), pip=tuple(pip), settings=settings, hooks=tuple(hooks),
+        kinds=kinds, policies=tuple(policies), observers=tuple(observers),
+        subprocess=decl.get("subprocess", False), storage=decl.get("storage", False),
+        **_alike(where, root, trees, decl, lines, None),          # no timeout declared: calls get 300 s, on_load 60 s
     )
 
 
@@ -251,14 +245,20 @@ def read_script(path: str | Path) -> ScriptManifest:
     decl, lines = _declarations(path, tree, SCRIPT_DECLARATIONS)
     if "pip" in decl:
         raise ManifestError(f"{path}:{lines['pip']}: a script cannot install packages; make it a plugin, which declares 'pip'")
-    timeout, memory_mb = _limits(path, decl, lines, 60.0)
+    return ScriptManifest(path=path.parent if folder else path, name=path.parent.name if folder else path.stem, class_name="",
+                          entry=entry, functions=functions, doc=ast.get_docstring(tree) or "",
+                          **_alike(path, root, trees, decl, lines, 60.0))
+
+
+def _alike(where: Path, root: Path, trees: dict[str, ast.Module], decl: dict, lines: dict, timeout: float | None) -> dict[str, Any]:
+    """What a plugin's manifest and a script's say alike: its files, the calls its code makes, and its limits ('timeout'
+    if it declares none)."""
     grants = set().union(*(_grants(root / rel, t) for rel, t in trees.items()))
-    pre_approve = _pre_approve(f"{path}:{lines.get('pre_approve', 1)}", decl.get("pre_approve", {}), grants)
+    timeout, memory_mb = _limits(where, decl, lines, timeout)
     files = {rel: _sha(root / rel) for rel in trees}
-    return ScriptManifest(path=path.parent if folder else path, name=path.parent.name if folder else path.stem, root=root,
-                          entry=entry, files=files, grants=tuple(sorted(grants)), functions=functions,
-                          digest=_digest(files), doc=ast.get_docstring(tree) or "", timeout=float(timeout),
-                          memory_mb=memory_mb, pre_approve=pre_approve)
+    return {"root": root, "files": files, "digest": _digest(files), "grants": tuple(sorted(grants)),
+            "timeout": timeout and float(timeout), "memory_mb": memory_mb,
+            "pre_approve": _pre_approve(f"{where}:{lines.get('pre_approve', 1)}", decl.get("pre_approve", {}), grants)}
 
 
 # --- files -------------------------------------------------------------------
@@ -368,7 +368,7 @@ def _digest(files: dict[str, str]) -> str:
 
 def _limits(where: Path, decl: dict, lines: dict, timeout: float | None) -> tuple[float | None, int]:
     """The declared 'timeout' (or the default given) and 'memory_mb', checked."""
-    timeout, memory_mb = decl.get("timeout", timeout), decl.get("memory_mb", 4096)
+    timeout, memory_mb = decl.get("timeout", timeout), decl.get("memory_mb", MEMORY_MB)
     if "timeout" in decl and (isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0 < timeout <= MAX_TIMEOUT):
         raise ManifestError(f"{where}:{lines['timeout']}: 'timeout' must be a number of seconds above 0 and at most {MAX_TIMEOUT:g}")
     if isinstance(memory_mb, bool) or not isinstance(memory_mb, int) or not 64 <= memory_mb <= MAX_MEMORY_MB:
@@ -437,36 +437,28 @@ def _methods(path: Path, cls: ast.ClassDef) -> tuple[list[Method], list[str], li
         if node.name in HOOKS:
             _written(at, node, node.name, [])
             hooks.append(node.name)
-        observe_marks = [d for d in node.decorator_list if _dotted(d) in OBSERVE_NAMES]
-        if observe_marks:
-            observers.append(_observer(at, node, observe_marks))
-            if node.name in seen:
-                raise ManifestError(f"{at}: method '{node.name}' is defined twice")
-            seen.add(node.name)
+        marks = {_contract(d): d for d in node.decorator_list}
+        if not marks.keys() & {"capability", "policy", "observe"}:
             continue
-        policy_marks = [d for d in node.decorator_list if _dotted(d) in POLICY_NAMES]
-        if policy_marks:
-            policies.append(_policy(at, node, policy_marks, policies))
-            continue
-        marks = [d for d in node.decorator_list if _dotted(d) in CAPABILITY_NAMES]
-        if not marks:
-            continue
-        _not_async(at, node, f"def {node.name}(self, sdk, ...):")
-        if len(node.decorator_list) != 1:
-            raise ManifestError(f"{at}: method '{node.name}' may carry no decorator other than @capability")
-        cap, label, kind, meta = _capability_of(at, marks[0], node.name)
-        if not NAME_RE.match(node.name):
-            raise ManifestError(f"{at}: method '{node.name}' must match {NAME_RE.pattern!r}")
-        if node.name in RESERVED_METHODS or node.name in HOOKS:
-            raise ManifestError(f"{at}: '{node.name}' is reserved on Plugin; rename the method")
         if node.name in seen:
             raise ManifestError(f"{at}: method '{node.name}' is defined twice")
         seen.add(node.name)
-        methods.append(dataclasses.replace(_method(at, cap, node), label=label, kind=kind, meta=meta))
+        if "observe" in marks:
+            observers.append(_observer(at, node, marks["observe"]))
+        elif "policy" in marks:
+            policies += _policies(at, node, marks["policy"], policies)
+        else:
+            _not_async(at, node, f"def {node.name}(self, sdk, ...):")
+            if len(node.decorator_list) != 1:
+                raise ManifestError(f"{at}: method '{node.name}' may carry no decorator other than @capability")
+            cap, label, kind, meta = _capability_of(at, marks["capability"], node.name)
+            if not NAME_RE.match(node.name):
+                raise ManifestError(f"{at}: method '{node.name}' must match {NAME_RE.pattern!r}")
+            if node.name in RESERVED_METHODS or node.name in HOOKS:
+                raise ManifestError(f"{at}: '{node.name}' is reserved on Plugin; rename the method")
+            methods.append(dataclasses.replace(_method(at, cap, node), label=label, kind=kind, meta=meta))
     provided = {m.full_name for m in methods}
     for p in policies:
-        if p.name in seen:
-            raise ManifestError(f"{path}: method '{p.name}' is defined twice")
         if p.method not in provided:       # a policy judges one of its own plugin's methods, not another's
             raise ManifestError(f"{path}: @policy(\"{p.method}\") on '{p.name}' names no @capability method of this class; "
                                 f"a policy judges a method of its own plugin, e.g. @policy(\"{next(iter(provided), 'notes.delete')}\")")
@@ -497,33 +489,36 @@ def _written(at: str, node: ast.FunctionDef | ast.AsyncFunctionDef, what: str, p
         raise ManifestError(f"{at}: {what} must be written '{shape}'")
 
 
-def _policy(at: str, node: ast.FunctionDef | ast.AsyncFunctionDef, marks: list, earlier: list[Policy]) -> Policy:
-    """@policy("cap.method") on def method(self, sdk, request)."""
+def _named_by(mark: ast.AST) -> list[str]:
+    """What @policy("notes.delete") or @observe("fs.write", "plugins") names, each once; [] unless all of it is plain text."""
+    args = mark.args if isinstance(mark, ast.Call) and not mark.keywords else []
+    names = [a.value for a in args if isinstance(a, ast.Constant) and isinstance(a.value, str)]
+    return list(dict.fromkeys(names)) if len(names) == len(args) else []
+
+
+def _policies(at: str, node: ast.FunctionDef | ast.AsyncFunctionDef, mark: ast.AST, earlier: list[Policy]) -> list[Policy]:
+    """@policy("cap.method", ...) on def method(self, sdk, request): one for each method it judges."""
     _written(at, node, "a policy", ["request"], "@policy")
-    mark = marks[0]
-    if not (isinstance(mark, ast.Call) and not mark.keywords and len(mark.args) == 1
-            and isinstance(mark.args[0], ast.Constant) and isinstance(mark.args[0].value, str)):
-        raise ManifestError(f"{at}: @policy takes only the method it judges, e.g. @policy(\"notes.delete\")")
-    method = mark.args[0].value
-    if not _METHOD_RE.match(method):
-        raise ManifestError(f"{at}: @policy must name a method by its full name, like \"notes.delete\", not {method!r}")
-    if any(p.method == method for p in earlier):
-        raise ManifestError(f"{at}: '{method}' already has a policy; a method has one policy")
-    return Policy(method, node.name, ast.get_docstring(node) or "")
+    methods = _named_by(mark)
+    if not methods or not all(map(_METHOD_RE.match, methods)):
+        raise ManifestError(f"{at}: @policy takes the methods it judges, by their full names, e.g. @policy(\"notes.delete\")")
+    for p in earlier:
+        if p.method in methods:
+            raise ManifestError(f"{at}: '{p.method}' already has a policy; a method has one policy")
+    return [Policy(method, node.name, ast.get_docstring(node) or "") for method in methods]
 
 
-def _observer(at: str, node: ast.FunctionDef | ast.AsyncFunctionDef, marks: list) -> Observer:
+def _observer(at: str, node: ast.FunctionDef | ast.AsyncFunctionDef, mark: ast.AST) -> Observer:
     """@observe("fs.write", ...) on def method(self, sdk, event)."""
     _written(at, node, "an observer", ["event"], "@observe")
-    args = marks[0].args if isinstance(marks[0], ast.Call) and not marks[0].keywords else []
-    names = [a.value for a in args if isinstance(a, ast.Constant) and isinstance(a.value, str)]
-    if not args or len(names) != len(args):
+    names = _named_by(mark)
+    if not names:
         raise ManifestError(f"{at}: @observe takes the calls or events it hears, e.g. @observe(\"fs.write\", \"plugins\")")
     for n in names:
         if not OBSERVED_RE.fullmatch(n):
             raise ManifestError(f"{at}: @observe hears a call (\"fs.write\", \"fs.*\", \"*\") or one of "
                                 f"{', '.join(EVENTS)}, not {n!r}")
-    return Observer(tuple(dict.fromkeys(names)), node.name)
+    return Observer(tuple(names), node.name)
 
 
 def _capability_of(at: str, mark: ast.AST, method: str) -> tuple[str, str, str, dict]:
@@ -690,7 +685,7 @@ def _grants(path: Path, tree: ast.Module) -> set[str]:
                 continue
             grand = parents.get(parent)
             if isinstance(grand, ast.Attribute) and grand.value is parent:
-                if not (_PART.match(parent.attr) and _PART.match(grand.attr)) or parent.attr in RESERVED_CAPABILITIES:
+                if not (NAME_RE.match(parent.attr) and NAME_RE.match(grand.attr)) or parent.attr in RESERVED_CAPABILITIES:
                     raise ManifestError(f"{at}: 'sdk.{parent.attr}.{grand.attr}' is not a capability method name")
                 after = parents.get(grand)
                 if isinstance(after, ast.Attribute) and after.value is grand:
@@ -734,7 +729,14 @@ def _refuse_aliases(path: Path, tree: ast.Module) -> None:
 
 
 def _subclasses_plugin(cls: ast.ClassDef) -> bool:
-    return any(_dotted(b) in BASE_NAMES for b in cls.bases)
+    return any(_contract(b) == "Plugin" for b in cls.bases)
+
+
+def _contract(node: ast.AST) -> str:
+    """The name in the plugin contract a base class or a decorator is, however it was imported ("capability", for
+    @kernel.capability("db") too); "" for anything else."""
+    name = _dotted(node).removeprefix("kernel.").removeprefix("plugin.")
+    return name if name in CONTRACT_NAMES else ""
 
 
 def _dotted(node: ast.AST) -> str:

@@ -4,6 +4,7 @@ Tenet 10 (timers): a timer runs your own methods only (by name, private ones inc
 can see or cancel it. Tenet 3/4: a tick is the plugin's own work, its calls asked or refused like any.
 Timers end with their plugin and with the kernel.
 """
+import threading
 import time
 
 import pytest
@@ -173,15 +174,14 @@ def test_timers_end_with_their_plugin_and_with_the_kernel(d):
     began = time.monotonic()
     box.stop()
     assert time.monotonic() - began > 0.5                               # stopping waited for it, as for any call in flight
-    assert timers_of(d)._timers == {}
+    assert timers_of(d)._timers.of() == []
     again = open_plugin(plugin("ticker", TICKER), d, where="process")   # a fresh start has none
     assert call(d, "ticker.timers") == []
     call(d, "ticker.start", 0.1)
     again.proc.kill()                                                   # a dead plugin loses its timers
     assert waits_for(lambda: again.dead)
-    assert timers_of(d)._timers == {}
-    thread = timers_of(d)._thread
-    assert thread.is_alive() and thread.daemon
+    assert timers_of(d)._timers.of() == []
+    open_plugin(plugin("ticker", TICKER), d)
+    call(d, "ticker.start", 1000)
     d.close()
-    thread.join(5)
-    assert not thread.is_alive()
+    assert waits_for(lambda: not [t for t in threading.enumerate() if t.name.startswith("timer-")])

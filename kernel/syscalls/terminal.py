@@ -8,9 +8,7 @@ once, on a chain rooted at the person, and only that plugin may then use
     key = sdk.terminal.read("key> ", hidden=True)     # nothing typed is shown
     sdk.terminal.write("hello")
 
-Several reads may wait at once (the main loop's, and a dialog's): the newest
-gets the next line, then the older one resumes and its prompt is printed again.
-A waiting read stops the caller's clocks, as a dialog does.
+One read waits at a time. A waiting read stops the caller's clocks, as a dialog does.
 """
 from __future__ import annotations
 
@@ -19,8 +17,7 @@ import sys
 import threading
 from typing import Any
 
-from kernel.security import Never
-from kernel.syscalls import Caller
+from kernel.security import Caller, Never
 from kernel.plugin import capability, policy
 from kernel.sdk import Failed
 
@@ -38,7 +35,7 @@ class Terminal:
         self.holder = ""                        # the plugin it is lent to; set by main.py
         self._out = threading.Lock()
         self._changed = threading.Condition()
-        self._reads: list[dict] = []            # the reads waiting, oldest first: {"prompt", "hidden", "line", "dropped"}
+        self._read: dict | None = None          # the read waiting for a line: {"hidden", "line"}
         self._shown = True                      # what is typed shows; False while a hidden line is read
         self._closed = False
         self._reader: threading.Thread | None = None
@@ -46,28 +43,32 @@ class Terminal:
     @capability("terminal", label="read what you type")
     def read(self, caller: Caller, prompt: str = "", hidden: bool = False) -> str:
         """Print the prompt and return the next line typed, without its newline. 'hidden'
-        (for a secret): what is typed does not show, unless a read was already waiting.
-        Waits as long as it takes, and the caller's time stops meanwhile. At the
-        end of input, or when Second Brain stops: Failed, code "ended"."""
+        (for a secret): what is typed does not show. Waits as long as it takes, and the
+        caller's time stops meanwhile. At the end of input, or when Second Brain stops:
+        Failed, code "ended"; while another read waits: "in_use"."""
         if not isinstance(prompt, str):
             raise Failed("the prompt must be text", "invalid_argument")
-        me = {"prompt": prompt, "hidden": bool(hidden), "line": None, "dropped": False}
+        me = {"hidden": bool(hidden), "line": None}
         with self._changed:
             if self._closed:
                 raise Failed("the terminal is closed", "ended")
-            self._reads.append(me)
+            if self._read is not None:
+                raise Failed("a read is already waiting at the terminal", "in_use", True)
+            self._read = me
             if self._reader is None:            # one thread reads every line
                 self._reader = threading.Thread(target=self._read_lines, name="terminal", daemon=True)
                 self._reader.start()
             self._changed.notify_all()
-        self.write(caller, prompt, end="")
-        with caller.chain.paused(), self._changed:
-            self._changed.wait_for(lambda: me["line"] is not None or me["dropped"] or self._closed)
-            self._reads.remove(me)
-            older = self._waiting()[-1]["prompt"] if self._waiting() and me["line"] is not None else ""
+        try:
+            self.write(caller, prompt, end="")
+            with caller.chain.paused(), self._changed:
+                self._changed.wait_for(lambda: self._read is not me or self._closed)
+        finally:
+            with self._changed:
+                if self._read is me:            # the prompt could not be printed: the next read may have the line
+                    self._read = None
         if me["line"] is None:
             raise Failed("the terminal is closed", "ended")
-        self.write(caller, older, end="")
         return me["line"]
 
     @capability("terminal", label="write on your terminal")
@@ -79,12 +80,8 @@ class Terminal:
             self.stdout.write(text + end)
             self.stdout.flush()
 
-    @policy("terminal.read")
-    def _read_rule(self, caller: Caller, request: dict) -> Never | None:
-        return self._write_rule(caller, request)
-
-    @policy("terminal.write")
-    def _write_rule(self, caller: Caller, request: dict) -> Never | None:
+    @policy("terminal.read", "terminal.write")
+    def holder_policy(self, caller: Caller, request: dict) -> Never | None:
         """Only the holder — its calls, threads and timers alike — uses the terminal."""
         return None if caller.name == self.holder else Never("only the plugin holding the terminal may use it")
 
@@ -99,14 +96,11 @@ class Terminal:
     _close = close                              # Dispatcher.close calls it too
 
     def _drop(self, box: Any) -> None:
-        """The holder stopped (unloaded, reloaded, died): its waiting reads fail."""
-        with self._changed:
-            for r in self._reads if box.name == self.holder else ():
-                r["dropped"] = True
-            self._changed.notify_all()
-
-    def _waiting(self) -> list[dict]:
-        return [r for r in self._reads if r["line"] is None and not r["dropped"]]
+        """The holder stopped (unloaded, reloaded, died): its waiting read fails."""
+        if box.name == self.holder:
+            with self._changed:
+                self._read = None
+                self._changed.notify_all()
 
     def _show(self, on: bool) -> None:
         """Whether the terminal shows what is typed (set as getpass does; a pipe shows nothing anyway)."""
@@ -128,19 +122,19 @@ class Terminal:
             termios.tcsetattr(self.stdin, termios.TCSADRAIN, mode)
 
     def _read_lines(self) -> None:
-        """Read a line whenever some read waits for one, and give it to the newest."""
+        """Read a line whenever a read waits for one."""
         while True:
             with self._changed:
-                self._changed.wait_for(lambda: self._waiting() or self._closed)
+                self._changed.wait_for(lambda: self._read or self._closed)
                 if self._closed:
                     return
-                self._show(not self._waiting()[-1]["hidden"])
+                self._show(not self._read["hidden"])
             line = self.stdin.readline()
             with self._changed:
                 self._show(True)
                 self._closed = self._closed or not line          # "" is the end of input
-                for r in self._waiting()[-1:] if line else ():   # nobody waits any more: the line is lost
-                    r["line"] = line.removesuffix("\n").removesuffix("\r")
+                if line and self._read:                          # (nobody waits any more: the line is lost)
+                    self._read["line"], self._read = line.removesuffix("\n").removesuffix("\r"), None
                 self._changed.notify_all()
 
 

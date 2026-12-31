@@ -50,7 +50,7 @@ def test_files_and_folders_round_trip_in_the_workspace(fs, monkeypatch):
     assert (paths.WORKSPACE.path / "notes" / "today.md").read_text() == "hello world"   # relative = workspace
     assert fs("read", str(paths.WORKSPACE.path / "notes" / "today.md")) == "hello world"
     blob = bytes(range(256))
-    fs("write_bytes", "blob.bin", blob)
+    fs("write", "blob.bin", blob)
     assert fs("read_bytes", "blob.bin", offset=10, length=4) == bytes([10, 11, 12, 13])
     info = fs("stat", "blob.bin")
     assert info["is_file"] and info["size"] == 256
@@ -59,7 +59,7 @@ def test_files_and_folders_round_trip_in_the_workspace(fs, monkeypatch):
     fs("delete", "gone")
     assert fs("read", "moved/notes/today.md") == "hello world" and not fs("exists", "gone")
     assert code(lambda: fs("read", "nope.txt")) == "not_found"
-    assert code(lambda: fs("write", "x.txt", b"bytes")) == "invalid_argument"
+    assert code(lambda: fs("write", "x.txt", 5)) == "invalid_argument"
     import kernel.syscalls.fs as fsmod
     monkeypatch.setattr(fsmod, "MAX_READ", 10)
     if sys.platform == "linux":
@@ -124,7 +124,7 @@ class Filer(Plugin):
     @capability("filer")
     def roundtrip(self, sdk, text: str, blob: bytes) -> dict:
         sdk.fs.write("filer/t.txt", text)
-        sdk.fs.write_bytes("filer/b.bin", blob)
+        sdk.fs.write("filer/b.bin", blob)
         found = sdk.fs.search("needle", path="filer")
         return {"text": sdk.fs.read("filer/t.txt"), "blob": sdk.fs.read_bytes("filer/b.bin"),
                 "listed": len(sdk.fs.list("filer")["entries"]), "hits": found["results"],
@@ -150,11 +150,9 @@ def test_from_a_plugin(d):
 def test_windows_spellings_of_a_path_are_judged_by_the_plain_name(tmp_path, monkeypatch):
     """On Windows, a '\\\\?\\' prefix, a trailing dot or space and a short name all name the same
     file as the plain spelling; the kernel judges the plain one (pretending to be Windows here)."""
-    from kernel import syscalls
-    from kernel.syscalls import resolve_path
-    monkeypatch.setattr(syscalls, "WINDOWS", True)
-    assert resolve_path("\\\\?\\" + str(tmp_path / "x")) == resolve_path(str(tmp_path / "x"))
+    monkeypatch.setattr(paths, "WINDOWS", True)
+    assert paths.resolve("\\\\?\\" + str(tmp_path / "x")) == paths.resolve(str(tmp_path / "x"))
     for odd in ("settings.json.", "logs "):
-        assert code(lambda: resolve_path(str(tmp_path / odd), link=True)) == "invalid_argument"
+        assert code(lambda: paths.resolve(str(tmp_path / odd), link=True)) == "invalid_argument"
     (tmp_path / "real.txt").write_text("x")
-    assert resolve_path(str(tmp_path / "real.txt"), link=True) == (tmp_path / "real.txt").resolve()
+    assert paths.resolve(str(tmp_path / "real.txt"), link=True) == (tmp_path / "real.txt").resolve()

@@ -173,7 +173,7 @@ def test_subprocess_timeout_and_memory(stop):
     life = kernel(plugins=[("bundled", "slow", SLOW)])
     stop(life)
     box = life.registry.records["slow"].box
-    assert box.where == "process" and box.memory_mb == 512 and box.timeout == 1.0   # bundled, yet its own process
+    assert box.where == "process" and box.manifest.memory_mb == 512 and box.timeout == 1.0   # bundled, yet its own process
     assert call(life, "slow.wait", 0.1) == 0.1
     with pytest.raises(Failed) as err:
         call(life, "slow.wait", 3)
@@ -357,13 +357,19 @@ class Filler(Plugin):
         return sdk.config.write("keeper.count", sdk.dialog.answer("How many?"))
 
     @capability("filler")
+    def file(self, sdk):
+        return sdk.fs.write(sdk.dialog.answer("Which file?", schema={"type": "string"}), "hi")
+
+    @capability("filler")
     def nested(self, sdk):
         return sdk.keeper.both([sdk.dialog.answer("One")], "x")
 """
 
 
-def test_an_answer_goes_into_its_call_never_to_the_asker(stop):
-    person = Person("typed-secret-123", "hello-secret-99", None, {"user": "ann", "password": "pw-secret-77", "pin": 1234}, "notes", 7)
+def test_an_answer_goes_into_its_call_never_to_the_asker(stop, tmp_path):
+    denied = tmp_path / "denied" / "a.txt"
+    person = Person("typed-secret-123", "hello-secret-99", None, {"user": "ann", "password": "pw-secret-77", "pin": 1234}, "notes", 7,
+                    str(denied))
     life = kernel(person, plugins=(("bundled", "keeper", KEEPER), ("workspace", "filler", FILLER)))
     stop(life)
     call(life, "filler.fill")                            # needs approval: one question asks for it and approves
@@ -396,9 +402,13 @@ def test_an_answer_goes_into_its_call_never_to_the_asker(stop):
     assert store.read("settings")["keeper.plain"] == "notes" and "is not given" not in person.seen[4].body
     call(life, "filler.count")                            # no schema: the setting's own (an integer, not secret)
     assert person.seen[5].schema["type"] == "integer" and store.read("settings")["keeper.count"] == 7
+    security.remember("fs.write", [str(denied.parent)], kind="deny")
+    with pytest.raises(Denied) as err:                    # what they typed is in a folder they always deny: not made
+        call(life, "filler.file")
+    assert err.value.code == "refused" and not denied.exists()
     with pytest.raises(Failed, match="never inside a list"):
         call(life, "filler.nested")
-    assert len(person.seen) == 6
+    assert len(person.seen) == 7
 
 
 # --- approvals through a dialog -----------------------------------------------------------------

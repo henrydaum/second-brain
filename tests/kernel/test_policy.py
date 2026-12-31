@@ -8,11 +8,14 @@ import textwrap
 
 import pytest
 
-from kernel import paths, security, rules, store
+from kernel import paths, security, store
 from kernel.boxes import open_plugin
 from kernel.dispatch import Dispatcher
 from kernel.security import FREE, Ask, Chain, Never, Policy, Refused
-from kernel.syscalls import Caller
+from kernel.security import Caller
+from kernel.syscalls.config import Config
+from kernel.syscalls.fs import Fs
+from kernel.syscalls.net import Net
 from kernel.validator import validate
 from kernel import Denied, manifest
 from conftest import SYMLINKS
@@ -124,7 +127,7 @@ def test_a_policys_refusal_is_refused_without_asking_under_any_mode(data_dir):
             check(p, verdict=Refused("you chose to always deny writing in /srv"), call="fs.write")
         assert err.value.code == "refused" and "/srv" in str(err.value), mode
     assert ask.asked == []
-    assert security.strictest(Ask("x"), Refused("r"), FREE) == Refused("r")
+    assert security.strictest(Ask("x"), Refused("r")) == Refused("r")
     assert security.strictest(Refused("r"), Never("n")) == Never("n")
 
 
@@ -142,7 +145,7 @@ def request(key, args):
 
 def test_writes(caller, tmp_path):
     def rule(args):
-        return rules.writes(caller, request("fs.write", args))
+        return Fs().write_policy(caller, request("fs.write", args))
     assert rule({"path": "notes/today.md"}) is FREE                               # relative: in the workspace
     assert rule({"path": str(paths.TEMP / "x")}) is FREE
     outside = rule({"path": str(tmp_path / "elsewhere" / "x.md")})
@@ -171,7 +174,6 @@ def test_writes(caller, tmp_path):
 
 
 def test_deleting_the_whole_workspace_is_the_persons_decision(caller):
-    from kernel.syscalls.fs import Fs
     def rule(path):
         return Fs().delete_policy(caller, request("fs.delete", {"path": path}))
     for path in (".", "sub/..", str(paths.WORKSPACE.path)):
@@ -182,7 +184,7 @@ def test_deleting_the_whole_workspace_is_the_persons_decision(caller):
 
 def test_reaches(caller, tmp_path):
     def rule(args):
-        return rules.reaches(caller, request("net.http", args))
+        return Net().reach_policy(caller, request("net.http", args))
     asked = rule({"url": "https://api.example.com/x", "to_file": None})
     assert isinstance(asked, Ask) and asked.grant == ("api.example.com",) and asked.always is False
     both = rule({"url": "https://example.com/", "to_file": str(tmp_path / "dl" / "x.bin")})      # one yes, so it names both
@@ -216,7 +218,7 @@ def test_reaches(caller, tmp_path):
 
 def test_settings_and_secrets(caller):
     def rule(args):
-        return rules.writes_setting(caller, request("config.write", args))
+        return Config().write_policy(caller, request("config.write", {"value": None, **args}))
     assert rule({"key": "max_results"}) is FREE                                     # its own
     asked = rule({"key": "mail.smtp_host", "value": "x"})
     assert isinstance(asked, Ask) and asked.grant == ("mail.smtp_host",)            # an "always" covers that setting alone

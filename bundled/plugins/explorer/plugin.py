@@ -210,9 +210,9 @@ class Explorer(Plugin):
                 raise Failed(f"there is already something called {_base(path)} here", "exists")
             upload = {"temp": sdk.fs.temp(), "path": path, "at": time.time()}
             token = secrets.token_hex(8)
-            sdk.fs.write_bytes(upload["temp"], chunk)
+            sdk.fs.write(upload["temp"], chunk)
         else:
-            sdk.fs.write_bytes(upload["temp"], chunk, mode="append")
+            sdk.fs.write(upload["temp"], chunk, mode="append")
         upload["at"] = time.time()
         if not last:
             with self._lock:
@@ -274,7 +274,7 @@ class Explorer(Plugin):
 
     # --- hearing ---------------------------------------------------------------------------------------------
 
-    @observe("fs.write", "fs.write_bytes", "fs.move", "fs.delete", "fs.mkdir", "proc.run")
+    @observe("fs.write", "fs.move", "fs.delete", "fs.mkdir", "proc.run")
     def heard(self, sdk, event):
         """Note the folders a call changed something in (and a folder itself, moved or deleted), and wake the pages
         following them."""

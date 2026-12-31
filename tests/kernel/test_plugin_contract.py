@@ -10,6 +10,7 @@ import pytest
 
 from kernel import SDK, manifest
 from kernel.manifest import ManifestError
+from kernel.plugin import provided
 from kernel.sdk import Failed
 
 HEALTH = '''
@@ -99,7 +100,7 @@ def test_manifest_matches_the_imported_class(tmp_path):
     ns = {}
     exec(compile(path.read_text(), str(path), "exec"), ns)
     m = manifest.read(path)
-    assert list(ns["HealthTracker"].methods()) == [x.full_name for x in m.methods]
+    assert list(provided(ns["HealthTracker"])) == [x.full_name for x in m.methods]
 
 
 def test_grants_of_the_old_clear_command(tmp_path):

@@ -82,7 +82,7 @@ PNG from run_python. There is no imaging library, but the standard library can w
         return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
                 + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b""))
 
-    sdk.fs.write_bytes("art/julia.png", png(600, 600, julia))     # julia(x, y): your colour function
+    sdk.fs.write("art/julia.png", png(600, 600, julia))     # julia(x, y): your colour function
 
 Pure Python is slow per pixel: 600 by 600 at 60 steps of a fractal takes some seconds. Keep it
 modest, or use the page.

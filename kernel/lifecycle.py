@@ -23,7 +23,8 @@ from kernel.boxes import open_plugin
 from kernel.syscalls import config
 from kernel.dispatch import Dispatcher
 from kernel.security import Chain
-from kernel.registry import DISABLED, Changes, Record, Registry, State
+from kernel.discovery import Record, State
+from kernel.registry import DISABLED, Changes, Registry
 from kernel.sdk import Denied, Failed
 
 logger = logging.getLogger("kernel.lifecycle")
@@ -33,9 +34,9 @@ RESTARTS = 3                                         # a plugin whose box dies w
 
 
 class Lifecycle:
-    def __init__(self, dispatcher: Dispatcher, registry: Registry | None = None) -> None:
+    def __init__(self, dispatcher: Dispatcher) -> None:
         self.dispatcher = dispatcher
-        self.registry = registry or Registry()
+        self.registry = Registry()
         dispatcher.lifecycle = self
         self._orders: queue.Queue = queue.Queue()
         self._thread: threading.Thread | None = None
@@ -91,10 +92,6 @@ class Lifecycle:
 
     def reload(self, name: str, chain: Chain | None = None, wait: bool = True) -> dict | None:
         return self._order(lambda: self._on_request(name, "reload", chain), wait=wait)
-
-    def install(self, name: str, chain: Chain | None = None, wait: bool = True) -> dict | None:
-        """Install a found plugin now (it loads; on_install runs), or reconcile an installed one; its entry."""
-        return self._order(lambda: self._install(name, chain), wait=wait)
 
     def uninstall(self, name: str, wait: bool = True) -> dict | None:
         """Unload and uninstall a plugin; if its files are still here it is held until loaded again."""
@@ -254,22 +251,6 @@ class Lifecycle:
             also = [n for n in also if (r := self.registry.records.get(n)) and r.state is not State.ACTIVE]
         return {**self.registry.describe(record), "also": also}
 
-    def _install(self, name: str, chain: Chain | None) -> dict:
-        record = self.registry.records.get(name)
-        if record is None:
-            raise Failed(f"no plugin named '{name}'", "not_found")
-        if record.manifest is None:
-            raise Failed(record.error, "invalid")
-        if record.state is State.ACTIVE and installs.entry(name) is not None:
-            installs.prepare(record.manifest, self.dispatcher, chain)      # installed: reconcile
-        else:
-            self._unload(record)                     # running from before the record knew it: load it again
-            self._on_request(name, "load", chain)
-        entry = installs.entry(name)
-        if record.state is State.FAILED or not (entry and entry["installed"]):
-            raise Failed(f"'{name}' is not installed: {self.registry.describe(record)['error']}", "not_installed")
-        return entry
-
     def _uninstall(self, name: str) -> dict:
         record = self.registry.records.get(name)
         if record is None and installs.entry(name) is None:
@@ -289,7 +270,7 @@ class Lifecycle:
                 installs.turn_off(name, False)
             return
         found = self.registry.found
-        now = next((m for m in found.plugins.values() if str(m.path) == entry.get("path")), None) if found else None
+        now = next((r for r in found or () if r.manifest and str(r.path) == entry.get("path")), None)
         if now is not None and now.name != name and installs.entry(now.name) is None:
             installs.rename(name, now.name)          # the same file under a new name: not an uninstall
             return
@@ -355,22 +336,17 @@ class Lifecycle:
             for r in self.registry.records.values():     # one that failed may have failed for want of what this provides
                 if r.state is State.FAILED and set(r.requires) & set(record.provides):
                     r.state = State.PENDING
-        except Denied as e:
-            record.against = {}
-            if e.code in ASKABLE:
+        except Exception as e:  # noqa: BLE001
+            code, record.against = getattr(e, "code", ""), {}
+            if isinstance(e, Denied) and code in ASKABLE:
                 # "'kernel' needs your approval for load x (...)" reads oddly after our own words: keep what and why
                 what = re.sub(r"^'[^']+' needs (your )?approval for ", "", str(e))
                 record.state, record.held = State.PENDING, f"needs your approval: {what}"
                 logger.warning("%s: not loaded, %s", record.name, record.held)
             else:
-                record.state, record.error = State.FAILED, str(e)
-                logger.warning("%s: failed to load: %s", record.name, e)
-        except Failed as e:
-            record.state, record.error, record.against, record.clashed = State.FAILED, str(e), {}, e.code == "conflict"
-            logger.warning("%s: failed to load: %s", record.name, e)
-        except Exception as e:  # noqa: BLE001
-            logger.exception("%s: failed to load", record.name)
-            record.state, record.error, record.against = State.FAILED, f"{type(e).__name__}: {e}", {}
+                record.state, record.clashed = State.FAILED, code == "conflict"
+                record.error = str(e) if isinstance(e, Failed) else f"{type(e).__name__}: {e}"
+                logger.warning("%s: failed to load: %s", record.name, record.error, exc_info=not isinstance(e, Failed))
         finally:
             self._hook = None
 

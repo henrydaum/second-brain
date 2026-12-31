@@ -215,19 +215,16 @@ def tools(sdk, name: str) -> str:
     if not name:
         lines = [f"{len(listed)} tools:"]
         for m in listed:
-            lines.append(f"  {m['name']}({signature(_typed(m))}) - {first_line(m.get('doc', ''))}")
+            lines.append(f"  {m['name']}({signature(m['parameters'])}) - {first_line(m.get('doc', ''))}")
         lines.append('One tool in detail: info(topic="tools", name=<tool>).')
         return "\n".join(lines)
     key = name.replace("__", ".")
     m = next((m for m in listed if m["name"] == key or m["name"].endswith("." + key)), None)
     if m is None:
         raise sdk.Failed(f"no tool '{name}'; the tools are: " + ", ".join(m["name"] for m in listed), "not_found")
-    lines = [f"tool {m['name']} (plugin {m.get('plugin', '')}){'  [runs alone]' if (m.get('meta') or {}).get('exclusive') else ''}",
-             _without_args((m.get("doc") or m.get("label") or "").strip()), "parameters:"]
-    for p in _typed(m):
-        need = "required" if p.get("required") else f"default {json.dumps(p.get('default'), default=str)}"
-        lines.append(f"  {p['name']}: {p.get('type') or 'any'} ({need}) - {p.get('doc', '')}")
-    return "\n".join(lines)
+    alone = "  [runs alone]" if (m.get("meta") or {}).get("exclusive") else ""
+    return "\n".join([f"tool {m['name']}({signature(m['parameters'])}) (plugin {m.get('plugin', '')}){alone}",
+                      (m.get("doc") or m.get("label") or "").strip()])
 
 
 def permissions(sdk) -> str:
@@ -255,23 +252,6 @@ def _said(sdk, key: str) -> str:
     except sdk.Failed:                                    # its plugin is not running now
         return key
     return next((m["label"] for m in found if m["name"] == key and m.get("label")), key)
-
-
-def _without_args(doc: str) -> str:
-    """A docstring without its Args: and Returns: sections (the parameters are listed apart)."""
-    lines = doc.splitlines()
-    cut = next((i for i, ln in enumerate(lines) if ln.strip() in ("Args:", "Returns:")), len(lines))
-    return "\n".join(lines[:cut]).rstrip()
-
-
-def _typed(member: dict) -> list[dict]:
-    """A tool's params, each with its JSON schema type spelled out."""
-    props = (member.get("schema") or {}).get("properties", {})
-    out = []
-    for p in member.get("params", []):
-        t = props.get(p["name"], {}).get("type", "")
-        out.append({**p, "annotation": "", "type": "|".join(t) if isinstance(t, list) else t})
-    return out
 
 
 def methods(sdk, name: str) -> str:

@@ -4,7 +4,7 @@
 
 ## What it is
 
-Second Brain is an operating system that AI agents are installed onto. The **kernel** (`kernel/`, about 10,200 lines of pure Python) loads plugins, runs each in a box, and mediates every single SDK call a plugin makes: who started the work, which plugins it passed through, and whether this call may happen now. Everything else is a plugin in `bundled/plugins/`, including the agent loop, the conversation store, the model backends, the tools, the terminal front end and the HTTP front end. An agent can write a new plugin, and the kernel loads it live and asks the person before it runs code it cannot see inside.
+Second Brain is an operating system that AI agents are installed onto. The **kernel** (`kernel/`, about 10,300 lines of pure Python) loads plugins, runs each in a box, and mediates every single SDK call a plugin makes: who started the work, which plugins it passed through, and whether this call may happen now. Everything else is a plugin in `bundled/plugins/`, including the agent loop, the conversation store, the model backends, the tools, the terminal front end and the HTTP front end. An agent can write a new plugin, and the kernel loads it live and asks the person before it runs code it cannot see inside.
 
 Read these four files, in this order:
 
@@ -53,7 +53,6 @@ On Windows: `py -3 -m venv .venv`, then `.venv\Scripts\python` wherever `.venv/b
 - **A plugin's own `threading.Thread` loses the chain.** Its calls become "a plugin on its own", so its tags, the unattended mark among them, are silently dropped. Always use `sdk.threading.start/join`. The validator points there.
 - **Streams run on the reader's thread.** Never hold a lock, a `threading.local` or a sqlite connection across a `yield`. A read that the provider's stop cuts must raise, never end cleanly; a clean end once recorded a truncated model reply as complete.
 - **Guards judged by spelling leak.** A shell glob (`head ../s*`), a Windows `\\?\` prefix, a trailing dot, or another case on a Mac all reached `settings.json` at some point. Judge what a path actually resolves to or matches, and fold case where the disk does.
-- **The terminal gives the next line to the newest read.** A question asked before the main loop starts reading loses its answer to it.
 - **Names collide.** The kernel's policy module became `security.py` because `kernel.policy` was also the decorator plugins import.
 - **The validator refuses `exec`/`eval` even in bundled code**, and a module-level `timeout` or a misspelt declaration (`sub_process`) is refused on purpose. A plugin that should run may not be able to. Read the error; it says what to write instead.
 - **A `@capability` on a mixin or other base class is ignored without a word.** The kernel reads only the plugin class's own body. Mark methods on the plugin class itself.

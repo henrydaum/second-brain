@@ -65,13 +65,13 @@ def _stat(path: Path, out: set) -> None:
 
 
 class Watcher:
-    def __init__(self, on_change: Callable[[dict[str, list[str]]], None], interval: float = INTERVAL) -> None:
+    def __init__(self, on_change: Callable[[tuple[str, ...]], None], interval: float = INTERVAL) -> None:
         self.on_change = on_change
         self.interval = interval
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-        self._reported: Look = {}
         self._previous: Look = {}
+        self._reported: dict[str, frozenset | None] = {}      # as each was when last reported
 
     def start(self) -> None:
         """Begin watching. What is in the folders now counts as already known."""
@@ -90,32 +90,18 @@ class Watcher:
         self._thread.join()
         self._thread = None
 
-    def check(self, force: bool = False) -> dict[str, list[str]] | None:
-        """One look. Reports the plugins that differ from what was last reported
-        and have looked the same twice running; names the ones still changing.
-        'force' reports even when nothing seems to have changed."""
+    def check(self, force: bool = False) -> None:
+        """One look. Says so if some plugin differs from what was last reported and has looked the same
+        twice running, naming the ones still changing. 'force' says so even when nothing seems to have changed."""
         now, previous = look(), self._previous
         self._previous = now
-        found: dict[str, list[str]] = {"added": [], "changed": [], "removed": [], "changing": []}
-        for path in sorted(set(now) | set(self._reported)):
-            seen, known = now.get(path), self._reported.get(path)
-            if seen == known:
-                continue
-            if seen != previous.get(path):
-                found["changing"].append(path)             # not the same twice yet: wait for the next look
-                continue
-            found["added" if known is None else "removed" if seen is None else "changed"].append(path)
-            if seen is None:
-                del self._reported[path]
-            else:
-                self._reported[path] = seen
-        if not (force or found["added"] or found["changed"] or found["removed"]):
-            return None
-        if found["added"] or found["changed"] or found["removed"]:
-            logger.info("plugin folders changed: %s", ", ".join(
-                f"{len(found[k])} {k}" for k in ("added", "changed", "removed") if found[k]))
-        self.on_change(found)
-        return found
+        differs = [p for p in sorted(now.keys() | self._reported.keys()) if now.get(p) != self._reported.get(p)]
+        changing = tuple(p for p in differs if now.get(p) != previous.get(p))     # not the same twice yet: wait for the next look
+        for path in (p for p in differs if p not in changing):
+            logger.info("changed: %s", path)
+            self._reported[path] = now.get(path)                                  # None: it is gone
+        if force or len(differs) > len(changing):
+            self.on_change(changing)
 
     def _run(self) -> None:
         looks = 0

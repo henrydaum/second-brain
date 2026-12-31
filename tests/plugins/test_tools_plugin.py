@@ -116,10 +116,8 @@ def test_tools_load_from_the_bundled_tree_as_members_of_tool(life):
     for name in TOOLS:                                        # the model reads these: a summary, then every parameter
         m = members[name]
         assert m["doc"].splitlines()[0].strip() and m["label"]
-        for p in m["params"]:
-            assert p["doc"], f"{name}: no Args: line for {p['name']}"
-            assert p["name"] in m["schema"]["properties"]
-    assert members["tools.read_file"]["schema"]["required"] == ["path"]
+        for p in m["parameters"]:
+            assert f"    {p['name']}: " in m["doc"], f"{name}: no Args: line for {p['name']}"
 
 
 # --- files -----------------------------------------------------------------------------------
@@ -301,9 +299,9 @@ def test_info_menu_and_the_sdk_guide_by_section(life):
     kinds = call(life, "tools.info", "kinds")
     assert "tool (by agent" in kinds
     assert "tools.edit_file (tools, active)" in call(life, "tools.info", "kinds", "tool")
-    assert "tools.validate(path: string)" in call(life, "tools.info", "tools")
+    assert "tools.validate(path: str)" in call(life, "tools.info", "tools")
     one = call(life, "tools.info", "tools", "edit_file")
-    assert "replace_all: boolean (default false)" in one
+    assert "replace_all: bool = false" in one and "    replace_all: " in one
     assert "fs.read" in call(life, "tools.info", "methods")
     assert call(life, "tools.info", "methods", "fs.stat").startswith("fs.stat(")
     pages = call(life, "tools.info", "pages")                          # where things are, and what each is for

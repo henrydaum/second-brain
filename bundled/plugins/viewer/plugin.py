@@ -146,7 +146,7 @@ class Viewer(Plugin):
 
     # --- hearing ---------------------------------------------------------------------------------------------
 
-    @observe("fs.write", "fs.write_bytes", "fs.move", "fs.delete", "proc.run")
+    @observe("fs.write", "fs.move", "fs.delete", "proc.run")
     def heard(self, sdk, event):
         """Note the files a call changed, and wake the pages following them."""
         if not event["ok"] or not isinstance(event["result"], dict):

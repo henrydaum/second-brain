@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from kernel.syscalls import Caller
+from kernel.security import Caller
 from kernel.plugin import capability
 
 
@@ -37,11 +37,5 @@ class Log:
         self._write(caller, logging.ERROR, message)
 
     def _write(self, caller: Caller, level: int, message: Any) -> None:
-        logging.getLogger(log_name(caller.name)).log(level, "%s", message)
-
-
-def log_name(name: str, kind: str = "plugin") -> str:
-    """The logger a plugin's lines go under: 'plugin.hello', or 'script.tidy'
-    for the box named 'script:tidy'."""
-    prefix, _, rest = name.rpartition(":")
-    return f"{prefix or kind}.{rest}"
+        prefix, _, name = caller.name.rpartition(":")                    # a script's box is named 'script:tidy'
+        logging.getLogger(f"{prefix or 'plugin'}.{name}").log(level, "%s", message)

@@ -79,7 +79,7 @@ class FileTracker(Plugin):
                              "VALUES (?, ?, ?, ?, 'viewed', '', ?)",
                              [str(tags["turn"]), str(tags.get("call") or ""), str(tags["conversation"]), path, time.time()])
 
-    @observe("fs.write", "fs.write_bytes", "fs.move", "fs.delete", "proc.run")
+    @observe("fs.write", "fs.move", "fs.delete", "proc.run")
     def heard(self, sdk, event):
         """Write down what a call inside a turn did to which files."""
         tags = event["context"]

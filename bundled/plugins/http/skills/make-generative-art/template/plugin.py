@@ -18,5 +18,5 @@ class Art(Plugin):
         if head != "data:image/png;base64" or not data:
             raise sdk.Failed("png must be a PNG's data: address, from canvas.toDataURL()", "invalid_argument")
         path = "art/" + (re.sub(r"[^a-z0-9-]+", "-", name.lower()).strip("-") or "piece") + ".png"
-        sdk.fs.write_bytes(path, base64.b64decode(data))
+        sdk.fs.write(path, base64.b64decode(data))
         return path

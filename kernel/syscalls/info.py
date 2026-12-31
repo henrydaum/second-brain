@@ -4,13 +4,11 @@ finding its way around: what can I call, and how?"""
 from __future__ import annotations
 
 import inspect
-import json
-from typing import Any
 
 from kernel import kinds
-from kernel.handles import Handles
-from kernel.syscalls import Caller
-from kernel.plugin import capability
+from kernel.manifest import Method, Parameter
+from kernel.security import Caller
+from kernel.plugin import LABEL_MARK, capability
 from kernel.sdk import Failed
 
 
@@ -23,65 +21,49 @@ class Info:
         first. Members of closed kinds (a dialog plugin's dialog method) are not
         here: only their definer calls them."""
         return [{"name": m["name"], "provider": m["provider"], "summary": m["doc"].split("\n", 1)[0]}
-                for m in _methods(caller.dispatcher)]
+                for m in methods(caller.dispatcher)]
 
     @capability("info", label="describe a method")
     def describe(self, caller: Caller, name: str) -> list[dict]:
         """One method ('fs.read') or every method of a capability ('fs'), each as
-        {name, provider, doc, parameters: [{name, annotation, default, required}], returns,
-        policy}: 'policy' is what the provider's own rule for the method says of
+        {name, provider, label, doc, parameters: [{name, annotation, default, required}], returns,
+        kind, stream, policy}: 'policy' is what the provider's own rule for the method says of
         itself (its docstring, or True if it has none), False if there is none."""
         if not isinstance(name, str) or not name:
             raise Failed("describe needs a method like 'fs.read' or a capability like 'fs'", "invalid_argument")
-        found = [m for m in _methods(caller.dispatcher) if m["name"] == name or m["name"].startswith(name + ".")]
+        found = [m for m in methods(caller.dispatcher) if m["name"] == name or m["name"].startswith(name + ".")]
         if not found:
             raise Failed(f"nothing called '{name}' can be called now; info.list() shows what can", "not_found")
         return found
 
 
-def _methods(dispatcher) -> list[dict]:
+def methods(dispatcher) -> list[dict]:
+    """Every method that can be called now, as data: the built-ins', then the running plugins' by name. Members
+    of closed kinds are left out: they answer to their definer alone."""
+    streams = {"stream.next": (dispatcher.handles.next, None), "stream.close": (dispatcher.handles.close, None)}
     out = []
-    for name, (fn, rule) in dispatcher.syscalls.items():
-        out.append(_from_function(name, "kernel", fn, skip=1, policy=rule))  # skip the Caller
-    for name in Handles.METHODS:
-        fn = dispatcher.handles.next if name == "stream.next" else dispatcher.handles.close
-        out.append(_from_function(name, "kernel", fn, skip=1))               # the chain
-    provided = []
-    known = kinds.definitions_of(dispatcher)
-    for box in {id(b): b for b in dispatcher.providers.values() if not b.dead}.values():
-        manifest = getattr(box, "manifest", None)
-        described = {m.full_name: m for m in manifest.methods} if manifest else {}
-        policies = {p.method: p.doc or True for p in manifest.policies} if manifest else {}
-        for name in box.methods:
-            m = described.get(name)
-            if m is not None and kinds.hidden(m, known):      # a closed kind's member answers to its definer alone
-                continue
-            provided.append({"name": name, "provider": box.name, "label": m.label if m else "",
-                             "doc": m.doc if m else "", "policy": policies.get(name, False),
-                             "parameters": [{"name": p.name, "annotation": p.annotation, "default": _plain(p.default),
-                                             "required": not p.has_default and not p.name.startswith("*")}
-                                            for p in (m.parameters if m else ())],
-                             "returns": m.returns if m else ""})
+    for name, (fn, rule) in {**dispatcher.syscalls, **streams}.items():
+        out.append({**_builtin(name, fn).data(), "provider": "kernel",
+                    "policy": (inspect.getdoc(rule) or True) if rule else False})    # what the rule says of itself
+    known, provided = kinds.definitions_of(dispatcher), []
+    for box in set(dispatcher.providers.values()):
+        if not box.dead:
+            provided += [{**d, "provider": box.name} for d in box.manifest.described() if not kinds.closed(d["kind"], known)]
     return out + sorted(provided, key=lambda m: m["name"])
 
 
-def _from_function(name: str, provider: str, fn, skip: int, policy=None) -> dict:
-    sig = inspect.signature(fn)
-    params = list(sig.parameters.values())[skip:]
-    return {"name": name, "provider": provider, "label": getattr(fn, "__label__", ""), "doc": inspect.getdoc(fn) or "",
-            "policy": (inspect.getdoc(policy) or True) if policy else False,    # what the kernel's own rule says of itself
-            "parameters": [{"name": ("*" if p.kind is p.VAR_POSITIONAL else "**" if p.kind is p.VAR_KEYWORD else "") + p.name,
-                            "annotation": p.annotation if isinstance(p.annotation, str) else
-                            ("" if p.annotation is p.empty else getattr(p.annotation, "__name__", str(p.annotation))),
-                            "default": None if p.default is p.empty else _plain(p.default),
-                            "required": p.default is p.empty and p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)}
-                           for p in params],
-            "returns": sig.return_annotation if isinstance(sig.return_annotation, str) else ""}
+def _builtin(name: str, fn) -> Method:
+    """A built-in as a manifest would have it, read from its function (whose first argument is the kernel's own)."""
+    signature, parameters = inspect.signature(fn), []
+    for p in list(signature.parameters.values())[1:]:
+        has_default = p.default is not p.empty
+        parameters.append(Parameter(("**" if p.kind is p.VAR_KEYWORD else "") + p.name, _text(p.annotation),
+                                    p.default if has_default else None, has_default))
+    capability, _, method = name.partition(".")
+    returns = _text(signature.return_annotation)
+    return Method(capability, method, tuple(parameters), returns, inspect.getdoc(fn) or "", getattr(fn, LABEL_MARK, ""),
+                  stream=returns.startswith("Iterator"))
 
 
-def _plain(value: Any) -> Any:
-    try:
-        json.dumps(value)
-        return value
-    except (TypeError, ValueError):
-        return repr(value)
+def _text(annotation) -> str:
+    return annotation if isinstance(annotation, str) else ""

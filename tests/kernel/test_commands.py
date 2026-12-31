@@ -1,4 +1,4 @@
-"""The shell command rule behind sdk.proc (kernel/commands.py, rules.runs).
+"""The shell command rule behind sdk.proc (kernel/commands.py, kernel/syscalls/proc.py).
 
 Tenets pinned: 4 (the policy decides by arguments: free, ask or never; standing answers per
 grant) and 10 (commands: what is safe runs, the rest asks). A tripwire per principle, not a
@@ -8,10 +8,11 @@ import os
 
 import pytest
 
-from kernel import commands, paths, security, rules
+from kernel import commands, paths, security
 from kernel.commands import command_prefix, read_only, segments
 from kernel.security import FREE, Ask, Chain, Never, Refused
-from kernel.syscalls import Caller
+from kernel.security import Caller
+from kernel.syscalls.proc import Proc
 
 
 @pytest.fixture(autouse=True)
@@ -34,7 +35,7 @@ def run(caller):
     def verdict(argv, shell=None, cwd=None, env=None):
         request = {"args": {"argv": argv, "shell": shell, "cwd": cwd, "env": env}, "caller": {"name": "notes", "chain": "user → notes"},
                    "standing": security.standing("proc.run")}
-        return rules.runs(caller, request)
+        return Proc().run_policy(caller, request)
     return verdict
 
 
@@ -226,6 +227,6 @@ def test_a_cd_is_followed(run):
     up = os.path.relpath(paths.DATA_DIR, inner).replace(os.sep, "/")       # from there it reaches the records
     root = os.path.relpath(paths.ROOT_DIR, inner).replace(os.sep, "/") if paths.ROOT_DIR.drive == inner.drive else ""
     for line in (f"cd repo/sub && head {up}/settings.json", f"cd {up} && head settings.json", "cd - && head a", "cd re* && git log",
-                 "pushd .. && head settings.json", *([f"cd repo/sub && cd {root} && rm kernel/rules.py"] if root else [])):
+                 "pushd .. && head settings.json", *([f"cd repo/sub && cd {root} && rm kernel/kinds.py"] if root else [])):
         verdict = run(line, "default")
         assert isinstance(verdict, Ask) and offered(verdict) is None, line

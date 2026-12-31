@@ -16,10 +16,9 @@ import threading
 from dataclasses import dataclass, field
 from typing import Any, TYPE_CHECKING
 
-from kernel import wire
 from kernel.security import Cancel
 from kernel.sandbox import RELEASE, STREAM_NEXT, Owned, check_arguments
-from kernel.sdk import Failed, Handle
+from kernel.sdk import Failed, Handle, walk
 
 if TYPE_CHECKING:
     from kernel.boxes import Box
@@ -97,7 +96,7 @@ class Handles:
                                  "close some (end streams, release handles) first", "too_many")
                 self._entries[token] = _Entry(owner, h.token, h.stream, {holder})
             return Handle(token, h.stream)
-        return wire.walk(value, mint)
+        return walk(value, mint)
 
     def localize(self, target: "Box", value: Any, caller: str) -> Any:
         """Prepare arguments 'caller' is sending to 'target': tokens 'target' owns
@@ -109,7 +108,7 @@ class Handles:
             with self._lock:
                 entry.holders.add(target.name)
             return h
-        return wire.walk(value, swap)
+        return walk(value, swap)
 
     def call(self, chain: "Chain", method: str, args: list, kwargs: dict) -> Any:
         """stream.next(handle) / stream.close(handle), for the last

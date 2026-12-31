@@ -1,8 +1,7 @@
 """app — the application itself."""
 from __future__ import annotations
 
-from kernel.security import Ask, Verdict
-from kernel.syscalls import Caller
+from kernel.security import Ask, Caller, Verdict
 from kernel.plugin import capability, policy
 from kernel.sdk import Failed
 

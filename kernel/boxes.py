@@ -42,7 +42,6 @@ LOAD_TIMEOUT = 60.0        # seconds on_load may run — or the plugin's own 'ti
 LOAD_TIMEOUT_MAX = 600.0   # ...up to this: a hanging on_load holds up every other load, and shutdown
 STOP_GRACE = 5.0           # seconds for calls in flight to finish, then for on_unload, then to exit
 TIMEOUT_GRACE = 2.0        # seconds a call over its time limit gets to end once its waits are cancelled
-MEMORY_MB = 4096           # memory ceiling for a process box (Linux)
 MAX_REQUESTS = 64          # requests one process box may have waiting on the kernel at once
 MAX_CALLS = 128            # calls one box may be running at once; more are refused as 'busy'
 ENV_KEEP = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE",                 # nothing else is passed on
@@ -64,23 +63,18 @@ class Box:
     'key' ('<tree>:<name>') is who it is to the security policy."""
     where = ""
 
-    def __init__(self, name: str, dispatcher: Dispatcher, *, mode: str = "plugin", tree: str = "",
-                 root: Path, files: dict[str, str], entry: str, class_name: str = "",
-                 methods: tuple[str, ...] = (), provides: tuple[str, ...] = (),
-                 grants: tuple[str, ...] = (), settings: dict | None = None,
-                 declared: dict | None = None, report: validator.Report | None = None) -> None:
-        self.name, self.dispatcher, self.mode, self.tree = name, dispatcher, mode, tree or "elsewhere"
-        self.key = f"{self.tree}:{name}"
+    def __init__(self, name: str, dispatcher: Dispatcher, manifest: Manifest, tree: str, report: validator.Report,
+                 settings: dict | None = None) -> None:
+        self.name, self.dispatcher, self.tree, self.key = name, dispatcher, tree, f"{tree}:{name}"
+        self.manifest = manifest                      # what its code declares and calls
         self.report = report                          # what the validator saw: decides whether its code may run freely
-        self.manifest: Manifest | None = None          # a plugin's manifest: its methods' parameters and docs
-        self.root, self.files, self.entry, self.class_name = root, files, entry, class_name
-        self.methods, self.provides, self.grants = tuple(methods), tuple(provides), tuple(grants)
+        self.mode = "plugin" if manifest.class_name else "script"
+        self.methods = {m.full_name: m for m in manifest.methods}     # the methods it provides, by full name
         self.settings = settings or {}
-        self.declared = declared or {}            # the settings the plugin declares
         self.package = f"{loader.PREFIX}{re.sub(r'[^a-z0-9_]', '_', name)}_{next(_numbers)}"
         self.dead = False
         self.loading = False                         # in on_install / on_load: its threads are its own work (threads.py)
-        self.timeout: float | None = None            # how long one call may run; a plugin's manifest sets it
+        self.timeout = manifest.timeout              # how long one call may run
         self.why = ""                                    # why it stopped, for error messages
         self.log = logging.getLogger(f"box.{name.replace(':', '.')}")
         self._busy = 0
@@ -166,11 +160,11 @@ class Box:
         raise NotImplementedError
 
     def _start_message(self) -> dict:
+        m = self.manifest
         return {"k": "start", "mode": self.mode, "name": self.name,       # a script's files are the package 'scripts'
                 "package": "scripts" if self.mode == "script" else self.package,
-                "root": str(self.root), "files": self.files, "entry": self.entry,
-                "class_name": self.class_name, "methods": list(self.methods), "settings": self.settings,
-                "policies": [p.method for p in self.manifest.policies] if self.manifest else []}
+                "root": str(m.root), "files": m.files, "entry": m.entry, "class_name": m.class_name,
+                "methods": list(self.methods), "settings": self.settings, "policies": [p.method for p in m.policies]}
 
 
 # --- process boxes -------------------------------------------------------------
@@ -211,9 +205,8 @@ class _Call(Cancel):
 class ProcessBox(Box):
     where = "process"
 
-    def __init__(self, *a, memory_mb: int | None = MEMORY_MB, **kw) -> None:
+    def __init__(self, *a, **kw) -> None:
         super().__init__(*a, **kw)
-        self.memory_mb = memory_mb
         self.proc: subprocess.Popen | None = None
         self.ids = itertools.count(1)
         self.write_lock = threading.Lock()
@@ -237,7 +230,7 @@ class ProcessBox(Box):
             t = threading.Thread(target=target, name=f"{self.package}-{target.__name__}", daemon=True)
             t.start()
             self.threads.append(t)
-        self._send({**self._start_message(), "memory_mb": self.memory_mb})
+        self._send({**self._start_message(), "memory_mb": self.manifest.memory_mb})
         if not self.ready.wait(START_TIMEOUT):
             self.why = f"it did not start within {START_TIMEOUT:.0f}s"
             self._end()
@@ -429,7 +422,7 @@ class InlineBox(Box):
     def start(self) -> None:
         self.owned = Owned()
         try:
-            self.module = loader.load(self.package, self.root, self.files, self.entry)
+            self.module = loader.load(self.package, self.manifest.root, self.manifest.files, self.manifest.entry)
             self.sdk = SDK(self.name, self._transport)
             prepare(self, self.module, {**self._start_message(), "settings": wire.roundtrip(self.settings)})
         except BaseException as e:
@@ -520,20 +513,20 @@ def _with_grace(fn, timeout: float, clock: _Call, box: Box):
 
 # --- opening plugins and running scripts -----------------------------------------
 
-def _where(name: str, root: Path, files: dict[str, str]) -> tuple[str, str, validator.Report]:
+def _where(name: str, m: Manifest) -> tuple[str, str, validator.Report]:
     """Which tree the code lives in, whether it needs a process, and the
     validator's report — checked against exactly the bytes the manifest hashed."""
     sources = {}
-    for rel, sha in files.items():
-        data = (root / rel).read_bytes()
+    for rel, sha in m.files.items():
+        data = (m.root / rel).read_bytes()
         if hashlib.sha256(data).hexdigest() != sha:
             raise Failed(f"{rel} changed after the kernel read it; read the plugin again", "changed")
         sources[rel] = data
     report = validator.validate(sources)
     if not report.ok:
         raise Failed(f"'{name}' was refused by the validator: " + "; ".join(str(f) for f in report.errors), "invalid")
-    trees = {(paths.locate(root / rel, resolve=False) or (None,))[0] for rel in files}
-    tree = trees.pop().name if len(trees) == 1 and None not in trees else "elsewhere"
+    trees = {paths.tree_of(m.root / rel) for rel in m.files}
+    tree = trees.pop() if len(trees) == 1 else "elsewhere"
     if tree == "bundled":                       # ships with the app: trusted as it is, and run inline
         return tree, "inline", report
     for w in report.warnings:
@@ -541,13 +534,13 @@ def _where(name: str, root: Path, files: dict[str, str]) -> tuple[str, str, vali
     return tree, "process", report
 
 
-def open_plugin(manifest: Manifest, dispatcher: Dispatcher, where: str | None = None,
-                settings: dict | None = None, chain: Chain | None = None, installed: Callable[[], None] | None = None) -> Box:
+def open_plugin(manifest: Manifest, dispatcher: Dispatcher, where: str | None = None, chain: Chain | None = None,
+                installed: Callable[[], None] | None = None) -> Box:
     """Start a plugin's box, run on_install (if 'installed' is given, which is then called), then on_load, and make
     its capabilities callable.
     Code runs inline only if it ships with the app (the bundled tree is trusted
     as it is); 'where' may force a process, never the other way round."""
-    tree, needed, report = _where(manifest.name, manifest.root, manifest.files)
+    tree, needed, report = _where(manifest.name, manifest)
     if where == "inline" and needed == "process":
         reasons = "; ".join(str(w) for w in report.warnings) or f"it lives in the {tree} tree, not the app's own"
         raise Failed(f"'{manifest.name}' must run in a process: {reasons}", "invalid")
@@ -555,14 +548,8 @@ def open_plugin(manifest: Manifest, dispatcher: Dispatcher, where: str | None = 
     dispatcher.policy.check(chain, dispatcher.caller(chain).key, f"load {manifest.name}",
                             security.code(manifest.name, tree, report), label=f"load the plugin '{manifest.name}'")
     process = (where or needed) == "process" or (manifest.subprocess and where != "inline")
-    extra = {"memory_mb": manifest.memory_mb} if process else {}
-    box = (ProcessBox if process else InlineBox)(manifest.name, dispatcher, tree=tree, root=manifest.root, files=manifest.files,
-               entry=manifest.entry, class_name=manifest.class_name,
-               methods=tuple(m.full_name for m in manifest.methods), provides=manifest.provides,
-               grants=manifest.grants, declared=manifest.settings, report=report,
-               settings={**config.values(manifest.name, manifest.settings), **(settings or {})}, **extra)
-    box.manifest = manifest
-    box.timeout = manifest.timeout
+    box = (ProcessBox if process else InlineBox)(manifest.name, dispatcher, manifest, tree, report,
+                                                 config.values(manifest.name, manifest.settings))
     dispatcher.enlist(box)
     try:
         box.start()
@@ -571,7 +558,7 @@ def open_plugin(manifest: Manifest, dispatcher: Dispatcher, where: str | None = 
         dispatcher.forget(box)
         raise
     for key, value in config.values(manifest.name, manifest.settings).items():
-        if key not in (settings or {}) and box.settings.get(key) != value:     # written while it was starting
+        if box.settings.get(key) != value:           # written while it was starting
             box.setting(key, value)
     try:
         limit = max(LOAD_TIMEOUT, min(box.timeout or 0, LOAD_TIMEOUT_MAX))
@@ -591,18 +578,16 @@ def open_plugin(manifest: Manifest, dispatcher: Dispatcher, where: str | None = 
 
 
 def run_script(path: str | Path, dispatcher: Dispatcher, entry: str = "main", chain: Chain | None = None,
-               timeout: float | None = None, args: list | None = None, kwargs: dict | None = None,
-               shown: str = "") -> Any:
-    """Run a script's entry(sdk, *args, **kwargs), main by default, in a fresh process box; return
+               kwargs: dict | None = None, shown: str = "") -> Any:
+    """Run a script's entry(sdk, **kwargs), main by default, in a fresh process box; return
     {"value": what it returns, "printed": what it printed}. 'path': the .py file, or a folder script (the
-    folder or its main.py). Its own declarations set its time and memory limits ('timeout' overrides the
-    time). 'shown': what to call it in a question when there is no file to name (scripts.run_code: "Python code")."""
-    args, kwargs = list(args or []), dict(kwargs or {})
+    folder or its main.py). Its own declarations set its time and memory limits. 'shown': what to call it
+    in a question when there is no file to name (scripts.run_code: "Python code")."""
     sm = read_script(path)
     if entry not in sm.functions:
         raise Failed(f"{sm.path.name} has no function '{entry}(sdk, ...)'", "unavailable")
     name = f"script:{sm.name}"
-    tree, _, report = _where(name, sm.root, sm.files)
+    tree, _, report = _where(name, sm)
     chain = chain or Chain("kernel")
     dispatcher.policy.check(chain, dispatcher.caller(chain).key, f"run {shown or sm.path.name}",
                             security.code(name, tree, report, "it" if shown else ""),
@@ -615,11 +600,10 @@ def run_script(path: str | Path, dispatcher: Dispatcher, entry: str = "main", ch
     with _naming:
         if name in dispatcher.boxes:                   # the same script already running: number this run
             name = f"{name}_{next(_numbers)}"
-        box = ProcessBox(name, dispatcher, mode="script", tree=tree, root=sm.root,
-                         files=sm.files, entry=sm.entry, grants=sm.grants, report=report, memory_mb=sm.memory_mb)
+        box = ProcessBox(name, dispatcher, sm, tree, report)
         dispatcher.enlist(box)
     try:
         box.start()
-        return box.call(entry, list(args), kwargs, chain=chain, timeout=sm.timeout if timeout is None else timeout)
+        return box.call(entry, [], kwargs, chain=chain, timeout=sm.timeout)
     finally:
         box.stop(unload=False)

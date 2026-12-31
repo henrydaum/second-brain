@@ -20,8 +20,7 @@ def test_trees_in_precedence_order(data_dir):
     assert [t.name for t in paths.TREES] == ["workspace", "installed", "bundled"]
     assert paths.dirs("plugins") == [t.path / "plugins" for t in paths.TREES]
     f = paths.WORKSPACE.path / "plugins" / "helpers" / "x.py"
-    assert paths.locate(f) == (paths.WORKSPACE, "plugins", Path("helpers/x.py"))
-    assert paths.locate("/etc/passwd") is None
+    assert paths.tree_of(f) == "workspace" and paths.tree_of("/etc/passwd") == "elsewhere"
     paths.ensure_layout()
     for d in [paths.LOGS, paths.TEMP] + [t.path / r for t in paths.TREES for r in paths.ROOTS]:
         assert d.is_dir(), d

@@ -166,9 +166,9 @@ def test_the_web_tools_are_members_of_tool_with_their_docs(life):
     for name in ("web.fetch_url", "web.web_search"):
         m = members[name]
         assert m["label"] and m["doc"].splitlines()[0].strip()
-        assert all(p["doc"] for p in m["params"]), name
+        assert all(f"    {p['name']}: " in m["doc"] for p in m["parameters"]), name
         assert "asked" in m["doc"]                             # the model knows the person may be asked
-    assert members["web.fetch_url"]["schema"]["required"] == ["url"]
+    assert [p["name"] for p in members["web.fetch_url"]["parameters"] if p["required"]] == ["url"]
 
 
 def test_fetch_url_answers_each_kind_of_page_readably(life, server):

@@ -8,6 +8,8 @@ and turns a tool's answer into text the model can read.
 import json
 import re
 
+from .schema import arguments
+
 RESULT_CAP = 32 * 1024                         # characters a tool result may carry inline: above every bundled
                                                # tool's own limit, so a tool's own "read on with start=" note shows
 PREVIEW = 2048                                 # characters of a spilled result's start shown to the model
@@ -75,7 +77,7 @@ def tool_list(members):
     shipped = [mt for x, mt in zip(members, methods) if x.get("tree") == "bundled"]
     for m, method in zip(members, methods):
         meta = m.get("meta") or {}
-        schema = meta.get("schema") or m.get("schema") or {"type": "object", "properties": {}}
+        schema = meta.get("schema") or arguments(m)
         # "remember", unless two tools share it; then a tool that ships with the app keeps the name it was taught by
         plain = methods.count(method) == 1 or (m.get("tree") == "bundled" and shipped.count(method) == 1)
         name = method if plain else model_name(m["name"])
@@ -90,7 +92,7 @@ ARGS = re.compile(r"\n[ \t]*Args:[ \t]*\n.*?(?=\n[ \t]*(?:Returns|Raises|Yields)
 
 def described(doc, schema):
     """A tool's description: its docstring without the Args section when every parameter carries its own
-    description in the schema (the kernel takes them from there), so the model is not sent each one twice."""
+    description in the schema (schema.py takes them from there), so the model is not sent each one twice."""
     props = (schema or {}).get("properties") or {}
     if props and all(isinstance(p, dict) and p.get("description") for p in props.values()):
         doc = ARGS.sub("", doc)

@@ -79,7 +79,7 @@ def hold() -> IO | None:
     return file
 
 
-def run(argv: list[str] = ()) -> int:
+def main(argv: list[str]) -> int:
     paths.ensure_layout()
     if (lock := hold()) is None:                       # two would run every timer twice and overwrite each other's records
         print(f"Second Brain is already running with the data folder {paths.DATA_DIR}")
@@ -111,9 +111,5 @@ def run(argv: list[str] = ()) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
-    return run(sys.argv[1:] if argv is None else argv)
-
-
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

@@ -154,7 +154,7 @@ def test_the_mode_outlasts_a_restart(life):
     switch(life, "to", "lockdown")
     assert store.read("settings")["kernel.approval_mode"] == "lockdown"
     fresh = Dispatcher()                                              # a new kernel reads the same settings
-    assert fresh.policy.mode == "lockdown"
+    assert fresh.policy.chosen() == "lockdown"
 
 
 def test_one_plugin_per_mode_name(life):

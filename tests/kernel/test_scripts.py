@@ -49,7 +49,7 @@ def script_boxes(d):
 
 def test_a_scripts_limits_are_read_from_its_source_and_checked(d):
     plain = manifest.read_script(script("plain.py", "def main(sdk):\n    return 1\n"))
-    assert (plain.timeout, plain.memory_mb) == (60.0, boxes.MEMORY_MB)
+    assert (plain.timeout, plain.memory_mb) == (60.0, manifest.MEMORY_MB)
     own = manifest.read_script(script("own.py", '"""Tidy up."""\ntimeout = 300\nmemory_mb: int = 512\n\ndef main(sdk):\n    return 1\n'))
     assert (own.timeout, own.memory_mb, own.doc) == (300.0, 512, "Tidy up.")
     for line in ("timeout = 0", "timeout = 60 * n", "memory_mb = 32"):
@@ -63,7 +63,7 @@ def test_a_scripts_limits_are_read_from_its_source_and_checked(d):
 def test_a_script_gets_the_time_and_memory_it_declares(d, monkeypatch):
     seen = []
     start = boxes.ProcessBox.start
-    monkeypatch.setattr(boxes.ProcessBox, "start", lambda box: (seen.append(box.memory_mb), start(box))[1])
+    monkeypatch.setattr(boxes.ProcessBox, "start", lambda box: (seen.append(box.manifest.memory_mb), start(box))[1])
     script("small.py", "memory_mb = 512\n\ndef main(sdk):\n    return 'ran'\n")
     assert value(d, "small.py") == "ran" and seen == [512]
     script("short.py", "timeout = 1\n" + NAP)

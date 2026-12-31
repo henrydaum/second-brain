@@ -14,8 +14,7 @@ from typing import Any
 
 from kernel import observers, values
 from kernel.dialogs import Dialog
-from kernel.security import Ask
-from kernel.syscalls import Caller
+from kernel.security import Ask, Caller
 from kernel.plugin import capability
 from kernel.sdk import Denied, Failed
 
@@ -106,9 +105,7 @@ class DialogSyscall:
     @staticmethod
     def _ask(caller: Caller, dialog: Dialog) -> Any:
         dialogs = caller.dispatcher.dialogs         # the person's lockdown governs approvals only
-        if not caller.chain.attended or not dialogs.can_answer(caller.chain):
-            raise Denied(f"'{caller.name}' asked you \"{dialog.title}\", and nobody was there to answer"
-                         + (" (the work runs unattended)" if caller.chain.unattended else ""), "unattended")
+        caller.dispatcher.policy.someone_there(caller.chain, f"'{caller.name}' needs your answer to \"{dialog.title}\"")
         answer = dialogs.ask(dialog, caller.chain)
         caller.chain.check()                         # cancelled while it was open: not "nobody answered"
         if answer is None and dialogs.closed:

@@ -112,7 +112,7 @@ library from elsewhere:
 
 | What breaks | Why | Fix |
 |---|---|---|
-| Scripts, styles, fonts or pictures from the web (a CDN, Google Fonts) | a page has no network | Fetch the file once in run_python (sdk.net.http, then sdk.fs.write_bytes into the page's folder) and point to the copy. A font can go: the kit's is there already. |
+| Scripts, styles, fonts or pictures from the web (a CDN, Google Fonts) | a page has no network | Fetch the file once in run_python (sdk.net.http, then sdk.fs.write into the page's folder) and point to the copy. A font can go: the kit's is there already. |
 | fetch, XMLHttpRequest, WebSocket, EventSource | no network | A page member in plugin.py does the work with sdk.net.http, and the page calls it with sb.call (section 2). |
 | localStorage, sessionStorage, IndexedDB, cookies | the page has no origin of its own, so these throw, often at load, and the page dies | `sb.keep(key, value)` and `sb.keep(key)` for a small value on this device (read after `await sb.ready()`). For data that must last or reach another device, a page member that writes a file or a table. |
 | alert, confirm, prompt | not allowed, so they do nothing | Draw the message or the question in the page. |

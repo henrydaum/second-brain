@@ -19,6 +19,7 @@ from kernel.boxes import open_plugin
 from kernel.dispatch import Dispatcher
 from kernel.security import Chain
 from kernel.syscalls import standard
+from kernel.syscalls.kept import Kept
 from kernel import Failed
 from test_boxes import plugin
 
@@ -217,7 +218,7 @@ def test_stopping_a_plugin_does_not_wait_for_its_threads(d, tree):
     began = time.monotonic()
     box.stop()
     assert time.monotonic() - began < 3
-    assert next(o for o in d.syscall_objects if o.name == "threading")._threads == {}   # and they are forgotten
+    assert next(o for o in d.syscall_objects if o.name == "threading")._threads.of() == []   # and they are forgotten
 
 
 LONG = ["ping", "-n", "30", "127.0.0.1"] if os.name == "nt" else ["sleep", "30"]
@@ -251,3 +252,30 @@ def test_a_cancel_ends_the_command_or_join_the_work_waits_in(d, tree):
     box.stop()                                                             # when its plugin stops: the command ends
     waiting.join(5)
     assert not waiting.is_alive() and time.monotonic() - began < 3
+
+
+@pytest.mark.parametrize("kind,start,cap", [("threading", lambda o, me: o.start(me, "_wait"), 32),
+                                            ("timers", lambda o, me: o.every(me, 3600, "_wait"), 32)])
+def test_calls_at_the_same_moment_stay_within_the_cap(d, monkeypatch, kind, start, cap):
+    open_plugin(plugin("worker", WORKER, tree="bundled"), d)
+    obj, me = next(o for o in d.syscall_objects if o.name == kind), d.caller(Chain("user", ("worker",)))
+    count, made, refused = Kept.of, [], []
+
+    def slow_count(*args):                         # every call counts before any has added, unless the two are one step
+        found = count(*args)
+        time.sleep(0.01)
+        return found
+    monkeypatch.setattr(Kept, "of", slow_count)
+
+    def one():
+        try:
+            made.append(start(obj, me))
+        except Failed as e:
+            refused.append(e.code)
+    callers = [threading.Thread(target=one) for _ in range(cap + 8)]
+    for c in callers:
+        c.start()
+    for c in callers:
+        c.join()
+    call(d, "worker.let_go")
+    assert len(made) == cap and refused == ["too_many"] * 8

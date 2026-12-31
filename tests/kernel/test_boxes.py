@@ -19,7 +19,7 @@ import time
 import pytest
 
 from conftest import log_lines, needs_symlinks
-from kernel import paths
+from kernel import paths, store
 from kernel.syscalls.log import Log
 from kernel.boxes import InlineBox, ProcessBox, boot, open_plugin, run_script
 from kernel.dispatch import Dispatcher
@@ -145,7 +145,8 @@ def open_(d, m, where=None, **kw):
 @pytest.mark.parametrize("where", WHERE)
 def test_a_plugin_behaves_the_same_in_either_box(dispatcher, logfile, where):
     """Settings arrive, values cross as JSON, a plugin's error fails the call and the box lives on."""
-    box = open_(dispatcher, plugin("hello", HELLO), where, settings={"greeting": "Howdy"})
+    store.write("settings", {"hello.greeting": "Howdy"})
+    box = open_(dispatcher, plugin("hello", HELLO), where)
     assert box.where == where
     assert box.call("hello.greet", ["Henry"]) == "Howdy, Henry"
     assert box.call("hello.echo", [{"t": (1, 2), "b": b"\x00"}]) == {"t": [1, 2], "b": b"\x00"}

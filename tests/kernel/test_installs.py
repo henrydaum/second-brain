@@ -118,8 +118,8 @@ ADMIN = textwrap.dedent('''
         name = "admin"
 
         @capability("admin")
-        def install(self, sdk, name):
-            return sdk.plugins.install(name)
+        def load(self, sdk, name):
+            return sdk.plugins.load(name)
 
         @capability("admin")
         def uninstall(self, sdk, name):
@@ -297,12 +297,13 @@ def test_install_and_uninstall_on_request(life, asker):
     life.start()
     assert state(life, "lazy")["installed"] is False
     with pytest.raises(Failed) as err:
-        call(life, "admin.install", "lazy")                  # turned off: installing would run it
+        call(life, "admin.load", "lazy")                     # turned off: loading would run it
     assert err.value.code == "unavailable" and "turned off" in str(err.value)
     call(life, "admin.enable", "lazy")                         # turned on: its first load installs it
     e = installs.entry("lazy")
     assert e["path"].endswith("lazy.py") and state(life, "lazy")["installed"] is True
-    assert call(life, "admin.install", "lazy") == e          # installed: reconciled, nothing changes
+    call(life, "admin.load", "lazy")
+    assert installs.entry("lazy") == e                         # installed already: nothing changes
     asker.answers = ["no"]                                     # uninstalling needs a yes
     with pytest.raises(Denied):
         call(life, "admin.uninstall", "keep")

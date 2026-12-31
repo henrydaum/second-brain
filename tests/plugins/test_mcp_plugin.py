@@ -432,9 +432,9 @@ def test_a_stdio_server_that_exits_is_started_again_and_ends_with_the_plugin(lif
         tools(life, "local/quit")                                       # it exits mid-call
     assert tools(life, "local/echo", text="two") == "two!"              # a fresh one
     proc = next(o for o in life.dispatcher.syscall_objects if o.name == "proc")
-    running = [e["popen"] for e in proc._procs.values() if e["popen"].poll() is None]
+    running = [e["popen"] for e in proc._procs.of() if e["popen"].poll() is None]
     assert len(running) == 1 and "chatter on stderr" in open(next(
-        e["log"] for e in proc._procs.values() if e["popen"].poll() is None)).read()
+        e["log"] for e in proc._procs.of() if e["popen"].poll() is None)).read()
     life.unload("mcp")
     deadline = time.monotonic() + 10
     while running[0].poll() is None and time.monotonic() < deadline:

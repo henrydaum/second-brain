@@ -119,7 +119,7 @@ The event stream. Every event is one "id:" line and one "data:" line of JSON wit
                   "title" for a page: the shell shows those in a card, or on Home's map
     pages         {"type": "pages"}: a plugin or a page came, went or changed state: read GET /api/pages again
     page_changed  {"type": "page_changed", "plugin", "page"}: a file of that page changed (page "": any of the
-                  plugin's pages); heard from fs.write, write_bytes, delete, move and proc.run's 'changed'
+                  plugin's pages); heard from fs.write, delete, move and proc.run's 'changed'
     used          {"type": "used", "plugin"}: the plugin was used in a way that may change what its pages show (it
                   wrote a file or a setting, or one of its kind members was called): its open pages read again
     web_changed   {"type": "web_changed", "web"}: the shell's own files changed; "web" is what they are now (a stamp,
@@ -729,7 +729,7 @@ class Http(Plugin):
                     self._queue(conn, frame)
             self._drain(sdk, conns)
 
-    @observe("fs.write", "fs.write_bytes", "fs.delete", "fs.move", "fs.mkdir", "proc.run", "config.write", "kinds.call")
+    @observe("fs.write", "fs.delete", "fs.move", "fs.mkdir", "proc.run", "config.write", "kinds.call")
     def _heard(self, sdk, event):
         """What may change what a plugin's pages show, and its pages' own files changing.
 
@@ -954,7 +954,7 @@ class Http(Plugin):
         member, args = self._member(sdk, body)
         base = self._frame_key(sdk, body)["base"]
         stream = bool(member.get("stream"))
-        windowed = not stream and {"offset", "length"} <= {p.get("name") for p in member.get("params") or []}
+        windowed = not stream and {"offset", "length"} <= {p["name"] for p in member["parameters"]}
         same = json.dumps([body["plugin"], body["page"], member["name"], args], sort_keys=True, default=str)
         now = time.monotonic()
         with self._lock:
@@ -1004,7 +1004,7 @@ class Http(Plugin):
                 if not isinstance(chunk, (bytes, bytearray)):
                     sdk.log.warning(f"an sb.url stream yielded {type(chunk).__name__}, not bytes: it was ended")
                     break
-                if not sdk.net.push(rid, bytes(chunk)):
+                if not sdk.net.send(rid, bytes(chunk)):
                     break
         except (sdk.Denied, sdk.Failed) as exc:
             sdk.log.info(f"an sb.url stream ended: {exc}")
@@ -1522,7 +1522,7 @@ class Http(Plugin):
                         break
                     out["busy"], data = True, "".join(out["q"])
                     out["q"].clear()
-                sent = sdk.net.push(conn, data)
+                sent = sdk.net.send(conn, data)
                 with self._streams:
                     out["busy"] = False
                     if not sent:

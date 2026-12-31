@@ -61,14 +61,14 @@ def test_a_file_is_described_by_kind_and_its_text_read_in_its_own_encoding(life)
     assert {p["name"]: p["state"] for p in life.list()}["viewer"] == "active"
     call(life, "fs.write", "notes/a.py", "print('hi')\n")
     call(life, "fs.write", "notes/read me.md", "# Hi\n")
-    call(life, "fs.write_bytes", "notes/ps.txt", codecs.BOM_UTF16_LE + "café\r\n".encode("utf-16-le"))
-    call(life, "fs.write_bytes", "notes/old.txt", "café".encode("cp1252"))
-    call(life, "fs.write_bytes", "notes/blob.bin", bytes(range(256)))
-    call(life, "fs.write_bytes", "notes/pic.png", b"\x89PNG\r\n\x1a\n")
+    call(life, "fs.write", "notes/ps.txt", codecs.BOM_UTF16_LE + "café\r\n".encode("utf-16-le"))
+    call(life, "fs.write", "notes/old.txt", "café".encode("cp1252"))
+    call(life, "fs.write", "notes/blob.bin", bytes(range(256)))
+    call(life, "fs.write", "notes/pic.png", b"\x89PNG\r\n\x1a\n")
     call(life, "fs.write", "notes/empty.txt", "")
     call(life, "fs.write", "notes/sums.csv", "name,total\nAnn,3\n")
     call(life, "fs.write", "notes/sums.tsv", "name\ttotal\n")
-    call(life, "fs.write_bytes", "notes/paper.pdf", b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    call(life, "fs.write", "notes/paper.pdf", b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
     kinds = {name: call(life, "viewer.describe", f"notes/{name}")["kind"]
              for name in ("a.py", "read me.md", "ps.txt", "old.txt", "blob.bin", "pic.png", "empty.txt", "sums.csv",
                           "paper.pdf")}

@@ -5,7 +5,7 @@ running its code at all. The answer is free, ask (the approval mode decides
 how; with nobody to decide, refused) or never, worked out fresh for every call
 from the chain, the arguments, what the validator saw and the person's standing
 answers; a yes covers that one call. A syscall's rule is beside it
-(kernel/rules.py). The standing answers are written only by the person's
+(kernel/syscalls). The standing answers are written only by the person's
 "always". Only the kernel's own work may not ask: it is refused.
 """
 from __future__ import annotations
@@ -14,12 +14,14 @@ import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
-from typing import Any, Callable, Iterable, Mapping
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Mapping
 
 from kernel import store
-from kernel.sandbox import is_policy_answer
 from kernel.plugin import BUILTIN_MODES
 from kernel.sdk import UNATTENDED, Denied, Failed, merge_tags
+
+if TYPE_CHECKING:
+    from kernel.dispatch import Dispatcher
 
 MAX_DEPTH = 16                 # longest chain of plugins calling plugins
 MODE_SETTING = "kernel.approval_mode"     # where the chosen approval mode is kept
@@ -70,31 +72,38 @@ class Refused:
 
 FREE = None
 Verdict = Ask | Never | Refused | None
-INVALID = object()            # from_data's answer for something that is not a verdict
 
 
-def from_data(answer: Any) -> Any:
-    """A verdict from the plain data a plugin's policy returns: None (free),
-    {"verdict": "ask", "title", "detail", "grant", "always"}, or
-    {"verdict": "never", "reason"} — as sdk.ask() and sdk.never() build them.
-    Anything else: INVALID."""
-    if not is_policy_answer(answer):                 # one rule, checked in the box too
-        return INVALID
+def from_data(answer: Any) -> Verdict:
+    """The verdict in the plain data a plugin's policy returns: None (free), or what sdk.ask() and sdk.never()
+    build. Anything else is Failed, saying what a policy may answer."""
     if answer is None:
         return FREE
-    if answer["verdict"] == "never":
-        return Never(answer["reason"])
-    grant = answer.get("grant")
-    return Ask(answer["title"], answer.get("detail", ""), tuple(grant) if grant else None, answer.get("always", True))
+    said = answer if isinstance(answer, dict) else {}
+    title, detail, grant, always = said.get("title"), said.get("detail", ""), said.get("grant") or [], said.get("always", True)
+    if said.get("verdict") == "never" and _words(said.get("reason")):
+        return Never(said["reason"])
+    if said.get("verdict") == "ask" and _words(title) and isinstance(detail, str) and isinstance(always, bool) \
+            and isinstance(grant, list) and all(map(_words, grant)):
+        return Ask(title, detail, tuple(grant) or None, always)
+    raise Failed(f"it answered {answer!r}; a policy answers None (free), sdk.ask(title, detail) or sdk.never(reason)", "invalid")
 
 
-def strictest(*verdicts: Verdict) -> Verdict:
-    """never beats refused beats ask beats free."""
-    for kind in (Never, Refused, Ask):
-        for v in verdicts:
-            if isinstance(v, kind):
-                return v
-    return FREE
+def _words(value: Any) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def strictness(verdict: Verdict) -> int:
+    """Free 0, an approval 1, the person's alone 2, an "always deny" 3, never 4."""
+    return 0 if verdict is FREE else 4 if isinstance(verdict, Never) else 3 if isinstance(verdict, Refused) else 1 + verdict.person
+
+
+def strictest(a: Verdict, b: Verdict) -> Verdict:
+    """The stricter of two verdicts on one call; when both ask, one question that names both."""
+    if not (isinstance(a, Ask) and isinstance(b, Ask)):
+        return max(a, b, key=strictness)
+    grant = tuple(dict.fromkeys(a.grant + b.grant)) if a.grant and b.grant else None
+    return Ask(a.title, f"{a.detail}, and {b.detail}", grant, always=False)
 
 
 # --- the call chain -----------------------------------------------------------------
@@ -179,6 +188,16 @@ class Chain:
 
     def __str__(self) -> str:
         return " → ".join((self.root, *self.links))
+
+
+@dataclass(frozen=True)
+class Caller:
+    """Who is making a built-in call, as the built-in and its rule receive it. Built by dispatch from the chain."""
+    name: str                  # the plugin's name, 'script:<stem>', or 'kernel'
+    key: str                   # '<tree>:<name>': who it is to the policy
+    tree: str                  # 'bundled' | 'installed' | 'workspace' | 'kernel' | ...
+    chain: Chain
+    dispatcher: "Dispatcher"
 
 
 # --- the standing answers -----------------------------------------------------------
@@ -298,6 +317,11 @@ class Question:
         what = self.label or self.call
         return f"'{asker}' wants to {what}" + (f": {self.detail}" if self.detail else "")
 
+    @property
+    def why(self) -> str:
+        """The kernel's words: what would happen, and why it asks."""
+        return f"{self.title}: {self.detail}" if self.detail else self.title
+
     def data(self) -> dict:
         """The whole question as plain data — everything an approval mode, a front
         end or a log could want to know:
@@ -359,19 +383,12 @@ Judge = Callable[[str, Question], "tuple[bool | None, str]"]
 
 
 class Policy:
-    def __init__(self, approver: Approver | None = None, can_ask: Callable[[Chain], bool] | None = None,
+    def __init__(self, approver: Approver | None = None, can_ask: Callable[[], bool] | None = None,
                  judge: Judge | None = None, offered: Callable[[str], str] | None = None) -> None:
         self.approver = approver
-        self.can_ask = can_ask                        # is anyone there to answer a question from this chain?
+        self.can_ask = can_ask                        # is anyone there to put a question to the person?
         self.judge = judge                            # runs a plugin's approval mode
         self.offered = offered                        # the plugin offering this mode just now, or ""
-
-    @property
-    def mode(self) -> str:
-        """The approval mode the person chose, kept in the kernel's settings so it
-        outlasts a restart (chosen() is the one in force)."""
-        value = store.read("settings").get(MODE_SETTING, "ask")
-        return value if isinstance(value, str) and value else "ask"
 
     def choose(self, name: str, provider: str = "") -> None:
         """Record the person's choice of mode, and the plugin offering it — a
@@ -406,14 +423,13 @@ class Policy:
         which unattended work (Chain.unattended) is refused instead. 'answering': the call waits for an
         answer of the person's (dialog.answer); asking them for it is the approval, one question, not two."""
         if verdict is FREE:
-            return
+            return None
         if isinstance(verdict, Never):
             raise Denied(f"{call} is not allowed: {verdict.reason}", "never")
         if isinstance(verdict, Refused):
             raise Denied(f"'{who}' may not {call}: {verdict.reason}", "refused")
         key = key or (call if " " not in call else "code")
         covers = verdict.grant or ((WHOLE,) if verdict.always else ())   # what an "always" answer is about
-        allowed = False
         if not verdict.person:
             held = standing(key)
             # A deny of the whole method refuses every request to it, even one the
@@ -422,46 +438,27 @@ class Policy:
             if WHOLE in held["deny"] or any(c in held["deny"] for c in covers):
                 denied = (WHOLE,) if WHOLE in held["deny"] else covers
                 raise Denied(f"'{who}' may not {call}: you chose to always deny {_named_grant(key, denied)}", "refused")
-            allowed = bool(covers) and (WHOLE in held["allow"] or all(c in held["allow"] for c in covers))
-        if allowed:
-            return "standing"                        # the person's own "always" outranks every mode, and any plugin
-        mode = self.chosen()
+            if covers and (WHOLE in held["allow"] or all(c in held["allow"] for c in covers)):
+                return "standing"                        # the person's own "always" outranks every mode, and any plugin
+        grant = (key, covers) if covers and not verdict.person else None
+        question = Question(who, call, verdict.title, verdict.detail, dict(args or {}), chain, _options(verdict.person, grant, label),
+                            verdict.person, grant, dict(caller or {}), self.chosen(), label)
         # Lockdown still lets through a question only the person may answer, so they can always switch it off.
-        if mode == "lockdown" and not verdict.person:
-            raise Denied(f"'{who}' needs approval for {call} ({_what(verdict)}), and the approval mode is "
+        if question.mode == "lockdown" and not verdict.person:
+            raise Denied(f"'{who}' needs approval for {call} ({question.why}), and the approval mode is "
                          f"lockdown: refused without asking", "lockdown")
-        question = self._question(who, call, verdict, args, caller, chain, mode, key, covers, label)
-        if not verdict.person and answering is None:     # the person is asked for an answer anyway: theirs approves
-            allowed, reason = self._mode_allows(question, who, call)
+        if not verdict.person:
+            if answering is not None:                    # they are asked for an answer anyway: theirs approves
+                answering(question)                      # (it raises if they closed it)
+                return "person"
+            allowed, reason = self._mode_allows(question)
             if allowed:
                 return "mode"
             question = replace(question, reason=reason)
-        if answering is not None and not verdict.person:     # raises if they closed it; the person's own is asked as itself
-            answering(question)
-            return "person"
-        answer = self._ask_person(chain, question, who, call, verdict)
-        self._record(answer, question, who, call)
+        self._record(self._ask_person(question), question)
         return "person"
 
-    @staticmethod
-    def _question(who, call, verdict: Ask, args, caller, chain, mode, key, covers, label="") -> "Question":
-        """The question as the person (or a mode) sees it, with its four answers:
-        Allow once; Always allow (the grants the policy offered, else the whole
-        method); Deny once; Always deny (the same). A question only the person
-        may answer, or one nothing can stand for, offers no "always"; the person's own says plain Allow and Deny."""
-        grant = (key, tuple(covers)) if covers and not verdict.person else None
-        options = [("once", "Allow" if verdict.person else "Allow once")]     # the person's own: no "once" about it
-        shown = _shown_grant(label, *grant) if grant else ""
-        shown = shown if shown.startswith(":") else f" {shown}"
-        if grant:
-            options.append(("always", f"Always allow{shown}"))
-        options.append(("no", "Deny" if verdict.person else "Deny once"))
-        if grant:
-            options.append(("never", f"Always deny{shown}"))
-        return Question(who, call, verdict.title, verdict.detail, dict(args or {}), chain, tuple(options),
-                        verdict.person, grant, dict(caller or {}), mode, label)
-
-    def _mode_allows(self, question: "Question", who: str, call: str) -> tuple[bool, str]:
+    def _mode_allows(self, question: "Question") -> tuple[bool, str]:
         """The person's mode answers: yolo allows, a plugin's mode judges (its no
         refuses, with its reason in the error, for the agent to read), ask leaves it to
         the person (False). Returns (allowed, the mode's reason)."""
@@ -470,57 +467,67 @@ class Policy:
         if mode not in BUILTIN_MODES and self.judge:
             answer, reason = self.judge(mode, question)
         if answer is False:
-            raise Denied(f"approval mode '{mode}' did not allow '{who}' to {call}" + (f": {reason}" if reason else ""),
-                         "refused")
+            raise Denied(f"approval mode '{mode}' did not allow '{question.who}' to {question.call}"
+                         + (f": {reason}" if reason else ""), "refused")
         return answer is True, reason
 
-    def _ask_person(self, chain: Chain, question: "Question", who: str, call: str, verdict: Ask) -> str:
-        if not chain.attended or self.approver is None or (self.can_ask and not self.can_ask(chain)):
-            raise Denied(f"'{who}' needs your approval for {call} ({_what(verdict)}), and nobody was there "
-                         f"to give it{' (the work runs unattended)' if chain.unattended else ''}"
-                         + (f". Approval mode '{question.mode}' asked because {question.reason}" if question.reason else ""),
+    def someone_there(self, chain: Chain, needs: str) -> None:
+        """Refuse, unless this work may ask the person and somebody can put it to them. 'needs' says who
+        needs what of them: "'notes' needs your approval for fs.write"."""
+        if not chain.attended or self.approver is None or (self.can_ask and not self.can_ask()):
+            raise Denied(f"{needs}, and nobody was there to give it" + (" (the work runs unattended)" if chain.unattended else ""),
                          "unattended")
-        with chain.paused():
+
+    def _ask_person(self, question: "Question") -> str:
+        needs = f"'{question.who}' needs your approval for {question.call} ({question.why})" + \
+            (f", which approval mode '{question.mode}' asks about because {question.reason}" if question.reason else "")
+        self.someone_there(question.chain, needs)
+        with question.chain.paused():
             answer = self.approver(question)
         if answer is None:
-            raise Denied(f"'{who}' needs your approval for {call} ({_what(verdict)}), "
-                         f"and it was not given (the question was closed, or nobody answered)", "unattended")
+            raise Denied(f"{needs}, and it was not given (the question was closed, or nobody answered)", "unattended")
         return answer
 
     @staticmethod
-    def _record(answer: str, question: "Question", who: str, call: str) -> None:
+    def _record(answer: str, question: "Question") -> None:
         """Act on the person's answer: remember an "always", refuse a no."""
         if answer == "always" and question.grant:
             remember(*question.grant, kind="allow")
         elif answer == "never" and question.grant:
             remember(*question.grant, kind="deny")
-            raise Denied(f"you chose to always deny {_named_grant(*question.grant)}, so '{who}' may not {call}",
+            raise Denied(f"you chose to always deny {_named_grant(*question.grant)}, so '{question.who}' may not {question.call}",
                          "refused")
         elif answer not in ("once", "always"):
-            raise Denied(f"you did not allow '{who}' to {call}", "refused")
+            raise Denied(f"you did not allow '{question.who}' to {question.call}", "refused")
 
 
-def _named_grant(key: str, entries) -> str:
+def _options(person: bool, grant: tuple | None, label: str) -> tuple[tuple[str, str], ...]:
+    """The answers a question offers: Allow once; Always allow (the grants the policy offered, else the
+    whole method); Deny once; Always deny (the same). One that nothing can stand for offers no
+    "always"; the person's own says plain Allow and Deny."""
+    if person:
+        return ("once", "Allow"), ("no", "Deny")
+    if grant is None:
+        return ("once", "Allow once"), ("no", "Deny once")
+    shown = _shown_grant(label, *grant)
+    return ("once", "Allow once"), ("always", f"Always allow{shown}"), ("no", "Deny once"), ("never", f"Always deny{shown}")
+
+
+def _named_grant(key: str, entries: tuple[str, ...]) -> str:
     """How an "always" answer names what it covers: "proc.run: git push, make",
     "calculator.add" (the whole method), or just the libraries for code."""
-    entries = tuple(entries)
     if key == "code":
         return ", ".join(entries)
     return key if entries == (WHOLE,) else f"{key}: {', '.join(entries)}"
 
 
-def _shown_grant(label: str, key: str, entries) -> str:
+def _shown_grant(label: str, key: str, entries: tuple[str, ...]) -> str:
     """An "always" button's words after "Always allow" / "Always deny", for the
     person: the method's label instead of its name — ": run a command — git
     push", ": add two numbers" (the whole method)."""
-    entries = tuple(entries)
     if key == "code" or not label:
-        return _named_grant(key, entries)
+        return f" {_named_grant(key, entries)}"
     return f": {label}" if entries == (WHOLE,) else f": {label} — {', '.join(entries)}"
-
-
-def _what(verdict: Ask) -> str:
-    return f"{verdict.title}: {verdict.detail}" if verdict.detail else verdict.title
 
 
 # --- running code -------------------------------------------------------------------

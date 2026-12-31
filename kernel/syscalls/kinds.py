@@ -2,7 +2,7 @@
 which kinds are defined.
 
     sdk.kinds.defined()                                   -> [{name, definer, description, ...}]
-    sdk.kinds.list("tool")                                -> [{name, plugin, label, doc, params, schema, ...}]
+    sdk.kinds.list("tool")                                -> [{name, plugin, label, doc, parameters, ...}]
     sdk.kinds.call("tool", "weather.forecast", {"city": "Paris"})
 
 kinds.call is the one way to call a method whose name is chosen at run time. It
@@ -16,7 +16,7 @@ from __future__ import annotations
 from typing import Any
 
 from kernel import kinds
-from kernel.syscalls import Caller
+from kernel.security import Caller
 from kernel.plugin import capability
 from kernel.sdk import Denied, Failed
 
@@ -35,11 +35,9 @@ class Kinds:
     @capability("kinds", label="list the members of a kind")
     def list(self, caller: Caller, kind: str) -> list[dict]:
         """The members of a kind among the running plugins, one per method, by name:
-        {name, capability, method, plugin, tree, label, doc, params: [{name, type,
-        default, required, doc}], schema, stream, meta}. 'schema' is a JSON Schema
-        for the arguments, from the annotations and the docstring's Args: lines;
-        'stream' says the method yields; 'meta' is the kind's defaults under the
-        member's own keywords."""
+        {name, capability, method, plugin, tree, label, doc, parameters: [{name,
+        annotation, default, required}], returns, kind, stream, meta}. 'stream' says
+        the method yields; 'meta' is the kind's defaults under the member's own keywords."""
         known = self._known(caller, kind)
         return [kinds.describe(box, m, known) for box, m in kinds.members(caller.dispatcher, kind)]
 
@@ -51,8 +49,7 @@ class Kinds:
         if args is not None and not isinstance(args, dict):
             raise Failed("args are the member's arguments by name, a dict", "invalid_argument")
         box = caller.dispatcher.providers.get(str(name).partition(".")[0])    # kinds.members, for this one name
-        if not (box and not box.dead and name in box.methods and any(
-                m.full_name == name and m.kind == kind for m in getattr(getattr(box, "manifest", None), "methods", ()))):
+        if not (box and not box.dead and name in box.methods and box.methods[name].kind == kind):
             raise Failed(f"'{name}' is not a member of the kind '{kind}'; kinds.list('{kind}') names them", "not_found")
         return caller.dispatcher.dispatch(caller.chain, name, [], dict(args or {}), via=kind)
 

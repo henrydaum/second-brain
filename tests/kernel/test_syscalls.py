@@ -37,7 +37,6 @@ def as_plugin(name):
 
 def test_every_syscall_that_acts_carries_a_policy():
     d = Dispatcher()
-    assert set(syscalls.NAMES) == set(syscalls.names(d.syscall_objects))
     judged = {m for m, (_, p) in d.syscalls.items() if p}
     assert {"fs.write", "fs.delete", "net.http", "proc.run", "proc.start", "config.write",
             "app.shutdown", "terminal.write"} <= judged
@@ -52,9 +51,8 @@ def test_a_plugin_cannot_provide_a_syscall_capability(data_dir):
         (folder / f"fake_{cap}.py").write_text(
             "from kernel import Plugin, capability\n"
             f"class P(Plugin):\n    name = 'fake_{cap}'\n    @capability('{cap}')\n    def info(self, sdk, message): pass\n")
-    found = discovery.discover(paths.dirs("plugins"))
-    assert found.plugins == {} and len(found.errors) == 3
-    assert all("kernel" in str(e) for e in found.errors)
+    found = discovery.discover()
+    assert len(found) == 3 and all(r.manifest is None and "kernel" in r.error for r in found)
 
 
 # --- log ------------------------------------------------------------------------------

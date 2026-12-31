@@ -101,17 +101,6 @@ def decode(value: Any, held: list | None = None) -> Any:
     return value
 
 
-def walk(value: Any, fn) -> Any:
-    """Rebuild a decoded value, replacing every Handle h in it with fn(h)."""
-    if isinstance(value, Handle):
-        return fn(value)
-    if isinstance(value, list):
-        return [walk(v, fn) for v in value]
-    if isinstance(value, dict):
-        return {k: walk(v, fn) for k, v in value.items()}
-    return value
-
-
 def roundtrip(value: Any) -> Any:
     """What the other side of a wire would receive — same values, same errors,
     same size limit. Inline boxes use this so both kinds behave alike. Bytes go through as they are (encode's

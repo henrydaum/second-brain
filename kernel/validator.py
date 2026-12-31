@@ -158,7 +158,7 @@ FRAME_ATTRS = frozenset({
 # Effect-shaped method names (pathlib and friends): will not load unless called on the SDK. Not rename: chats have one.
 EFFECT_METHODS = {
     "read_text": "sdk.fs.read", "read_bytes": "sdk.fs.read_bytes", "write_text": "sdk.fs.write",
-    "write_bytes": "sdk.fs.write_bytes", "unlink": "sdk.fs.delete", "rmdir": "sdk.fs.delete",
+    "write_bytes": "sdk.fs.write", "unlink": "sdk.fs.delete", "rmdir": "sdk.fs.delete",
     "mkdir": "sdk.fs.mkdir", "iterdir": "sdk.fs.list",
 }
 

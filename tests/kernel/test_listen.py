@@ -65,7 +65,7 @@ class Srv(Plugin):
             return {"body": "late"}
         if path == "/events":
             self.streams.append(request["id"])
-            sdk.net.push(request["id"], "data: early\\n\\n")          # before the head: held, then sent after it
+            sdk.net.send(request["id"], "data: early\\n\\n")          # before the head: held, then sent after it
             return {"headers": {"Content-Type": "text/event-stream"}, "stream": True}
         if path == "/header":
             return {"headers": {"X-Title": "caf\u00e9"}, "body": "never sent"}
@@ -75,7 +75,7 @@ class Srv(Plugin):
 
     @capability("srv")
     def say(self, sdk, text: str) -> list:
-        return [sdk.net.push(id, f"data: {text}\\n\\n") for id in self.streams]
+        return [sdk.net.send(id, f"data: {text}\\n\\n") for id in self.streams]
 
     @capability("srv")
     def heard_so_far(self, sdk) -> list:

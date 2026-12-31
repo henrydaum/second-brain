@@ -118,10 +118,10 @@ def test_a_scripts_timeout_includes_the_plugins_it_calls(d):
     open_plugin(plugin("slow", SLOW), d, where="process")
     script = paths.BUNDLED.path / "scripts" / "patient.py"
     script.parent.mkdir(parents=True, exist_ok=True)
-    script.write_text("def main(sdk):\n    for _ in range(3):\n        sdk.slow.wait(1)\n    return 'finished'\n")
+    script.write_text("timeout = 1.5\ndef main(sdk):\n    for _ in range(3):\n        sdk.slow.wait(1)\n    return 'finished'\n")
     from kernel.boxes import run_script
     with pytest.raises(Failed) as err:                                  # 3 s of calls against a 1.5 s clock
-        run_script(script, d, timeout=1.5)
+        run_script(script, d)
     assert err.value.code == "timeout"
 
 

@@ -24,6 +24,7 @@ import threading
 import urllib.parse
 
 from kernel.sdk import Failed, when_closed
+from kernel.syscalls.kept import Kept
 
 ACCEPT = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"      # RFC 6455's constant for the handshake
 MAX_MESSAGE = 10 * 1024 * 1024                      # bytes of one message, as net.http's bodies; a bigger one ends the stream
@@ -35,8 +36,7 @@ class Sockets:
     """The connections open now, by id, each with the box that opened it."""
 
     def __init__(self) -> None:
-        self._open: dict[str, dict] = {}
-        self._lock = threading.Lock()
+        self._open = Kept()
 
     def connect(self, caller, url: str, headers: dict, timeout: float):
         """The stream net.websocket answers. It connects when the first item is asked for."""
@@ -44,11 +44,11 @@ class Sockets:
         key, sock = base64.b64encode(secrets.token_bytes(16)).decode(), None
         try:
             sock = socket.create_connection((parts.hostname, parts.port or (443 if parts.scheme == "wss" else 80)), timeout)
-            when_closed(lambda: _hang_up(sock))         # a reader that lets go wakes the read under it, handshake too
+            when_closed(lambda: hang_up(sock))         # a reader that lets go wakes the read under it, handshake too
             if parts.scheme == "wss":
                 sock = ssl.create_default_context().wrap_socket(sock, server_hostname=parts.hostname)
             head = {"Host": parts.netloc, "Upgrade": "websocket", "Connection": "Upgrade", "Sec-WebSocket-Key": key,
-                    "Sec-WebSocket-Version": "13", "User-Agent": "SecondBrain/1.0", **headers}
+                    "Sec-WebSocket-Version": "13", **headers}
             target = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
             sock.sendall(f"GET {target} HTTP/1.1\r\n{''.join(f'{k}: {v}\r\n' for k, v in head.items())}\r\n".encode())
             reader = sock.makefile("rb")
@@ -56,12 +56,9 @@ class Sockets:
         except BaseException as e:
             if sock is not None:                        # a handshake that failed leaves nothing open
                 sock.close()
-            if isinstance(e, TimeoutError):
-                raise Failed(f"no reply within {timeout:g} seconds", "timeout", retryable=True) from None
             if isinstance(e, OSError):
-                raise Failed(f"could not reach the server ({e})", "unreachable", retryable=True) from None
+                raise no_reply(e, timeout) from None
             raise
-        entry = {"id": secrets.token_urlsafe(12), "sock": sock, "owner": caller.key, "writing": threading.Lock()}
         with sock, reader:
             if status != 101:                           # an answer, as net.http's error statuses are: the stream ends
                 yield {"status": status, "headers": answer}
@@ -69,22 +66,16 @@ class Sockets:
             if answer.get("sec-websocket-accept") != base64.b64encode(hashlib.sha1((key + ACCEPT).encode()).digest()).decode():
                 raise Failed("the server did not open a WebSocket (its handshake does not match)", "bad_response")
             sock.settimeout(None)                       # open: a read waits as long as it takes
-            with self._lock:
-                self._open[entry["id"]] = entry
+            entry = self._open.add(caller.key, sock=sock, writing=threading.Lock(), server=False)
             try:
                 yield {"id": entry["id"], "status": status, "headers": answer}
                 yield from _messages(reader, entry)
             finally:
-                with self._lock:
-                    self._open.pop(entry["id"], None)
-                _send(entry, CLOSE, b"", wait=1) or _hang_up(sock)
+                self._open.drop(entry)
+                _send(entry, CLOSE, b"", wait=1) or hang_up(sock)
 
     def send(self, caller, id: str, message: str | bytes) -> bool:
-        with self._lock:
-            entry = self._open.get(id) if isinstance(id, str) else None
-        if not isinstance(message, (str, bytes)):
-            raise Failed("a message is text or bytes", "invalid_argument")
-        if entry is None or entry["owner"] != caller.key:        # over, and someone else's, look the same
+        if (entry := self._open.get(caller.key, id)) is None:
             return False
         if isinstance(message, str):
             return _send(entry, TEXT, message.encode("utf-8", errors="replace"))
@@ -92,36 +83,29 @@ class Sockets:
 
     def serve(self, box, id: str, sock) -> dict:
         """A client's WebSocket to one of the box's listeners, open now: its frames come masked, ours go plain."""
-        entry = {"id": id, "sock": sock, "owner": box.key, "writing": threading.Lock(), "server": True}
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO,    # a read waits for ever, a write no more than this
                         struct.pack("I", WRITE_WAIT * 1000) if os.name == "nt" else struct.pack("qq", WRITE_WAIT, 0))
-        with self._lock:
-            self._open[id] = entry
-        return entry
+        return self._open.add(box.key, id=id, sock=sock, writing=threading.Lock(), server=True)
 
     def end(self, entry: dict) -> None:
         """A served WebSocket is over: our close goes, if it can, and the connection with it."""
-        with self._lock:
-            self._open.pop(entry["id"], None)
+        self._open.drop(entry)
         _send(entry, CLOSE, b"", wait=1)
-        _hang_up(entry["sock"])
+        hang_up(entry["sock"])
 
     def close(self, caller, id: str) -> bool:
         """Close a WebSocket opened to the caller (net.close): the read under it ends. False if it is not open."""
-        with self._lock:
-            entry = self._open.get(id) if isinstance(id, str) else None
-        if entry is None or entry["owner"] != caller.key or not entry.get("server"):
+        entry = self._open.get(caller.key, id)
+        if entry is None or not entry["server"]:
             return False
         _send(entry, CLOSE, b"", wait=1)
-        _hang_up(entry["sock"])
+        hang_up(entry["sock"])
         return True
 
     def drop(self, box=None) -> None:
         """Close the connections a box opened (every one, with no box): their streams then fail."""
-        with self._lock:
-            going = [e for e in self._open.values() if box is None or e["owner"] == box.key]
-        for entry in going:
-            _hang_up(entry["sock"])
+        for entry in self._open.of(box and box.key):
+            hang_up(entry["sock"])
 
 
 def _head(reader) -> tuple[int, dict[str, str]]:
@@ -144,18 +128,18 @@ def _messages(reader, entry: dict):
     """Each message the other side sends, put together from its frames. A close ends the stream;
     a connection that drops without one fails it, so a cut read never looks finished. A client
     masks every frame it sends, and a server none."""
-    who = "client" if entry.get("server") else "server"
+    who = "client" if entry["server"] else "server"
     kind, parts = None, bytearray()
     while True:
         first, second = _exactly(reader, 2)
         n = second & 0x7F
         if n >= 126:
             n = int.from_bytes(_exactly(reader, 2 if n == 126 else 8), "big")
-        if bool(second & 0x80) != bool(entry.get("server")):
-            raise Failed(f"the {who} sent a frame {'un' if entry.get('server') else ''}masked", "bad_response")
+        if bool(second & 0x80) != bool(entry["server"]):
+            raise Failed(f"the {who} sent a frame {'un' if entry["server"] else ''}masked", "bad_response")
         if len(parts) + n > MAX_MESSAGE:
             raise Failed(f"a message ran past {MAX_MESSAGE} bytes", "too_large")
-        mask = _exactly(reader, 4) if entry.get("server") else b""
+        mask = _exactly(reader, 4) if entry["server"] else b""
         op, data = first & 0x0F, _masked(_exactly(reader, n), mask)
         if op == PING:                                  # answered now, or by whoever holds the connection: the reader
             entry["pong"] = data                        # never waits on a sender stuck on a server that is writing to it
@@ -193,15 +177,15 @@ def _send(entry: dict, op: int | None, data: bytes, wait: float = -1) -> bool:
             if entry.get("over"):                       # nothing may follow a close
                 return False
             if (pong := entry.pop("pong", None)) is not None:
-                entry["sock"].sendall(_frame(PONG, pong, not entry.get("server")))
+                entry["sock"].sendall(_frame(PONG, pong, not entry["server"]))
             if op is not None:
-                entry["sock"].sendall(_frame(op, data, not entry.get("server")))
+                entry["sock"].sendall(_frame(op, data, not entry["server"]))
                 entry["over"] = op == CLOSE
             sent, op, wait = True, None, 0
         except OSError:                                 # a served client that took nothing for WRITE_WAIT is let go:
-            if entry.get("server"):                     # what was written of the frame left it unreadable anyway
+            if entry["server"]:                     # what was written of the frame left it unreadable anyway
                 entry["over"] = True
-                _hang_up(entry["sock"])
+                hang_up(entry["sock"])
             return False
         finally:
             entry["writing"].release()
@@ -226,7 +210,7 @@ def _masked(data: bytes, mask: bytes) -> bytes:
     return (int.from_bytes(data, "big") ^ int.from_bytes((mask * (n // 4 + 1))[:n], "big")).to_bytes(n, "big")
 
 
-def _hang_up(sock) -> None:
+def hang_up(sock) -> None:
     """End the connection under a read that is waiting on it (closing alone would not wake it)."""
     try:
         sock.shutdown(socket.SHUT_RDWR)
@@ -234,3 +218,11 @@ def _hang_up(sock) -> None:
             socket.close(sock.detach())
     except OSError:
         pass
+
+
+def no_reply(e: BaseException, timeout: float) -> Failed:
+    """A request that got no answer: worth trying again later."""
+    reason = getattr(e, "reason", e)
+    if isinstance(reason, TimeoutError):
+        return Failed(f"no reply within {timeout:g} seconds", "timeout", retryable=True)
+    return Failed(f"could not reach the server ({reason})", "unreachable", retryable=True)

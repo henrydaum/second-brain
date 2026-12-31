@@ -11,7 +11,7 @@ from kernel.dispatch import Dispatcher
 from kernel.lifecycle import Lifecycle
 from kernel.security import Chain
 from kernel import Denied, Failed, manifest
-from kernel.manifest import ManifestError, Method, Parameter
+from kernel.manifest import ManifestError
 
 AGENT = '''
 from kernel import Plugin, capability
@@ -405,8 +405,8 @@ def test_list_describes_every_member(life):
     assert forecast["plugin"] == "weather" and forecast["label"] == "look up the weather"
     assert forecast["meta"] == {"safe": True} and tools["weather.alerts"]["meta"] == {"safe": False}   # the kind's default
     assert tools["weather.alerts"]["stream"] is True and forecast["stream"] is False
-    assert forecast["schema"]["required"] == ["city"]
-    assert forecast["schema"]["properties"]["days"] == {"type": "integer", "description": "how many days ahead, 1 to 7", "default": 3}
+    assert [p["name"] for p in forecast["parameters"] if p["required"]] == ["city"]
+    assert forecast["parameters"][1] == {"name": "days", "annotation": "int", "default": 3, "required": False}
     with pytest.raises(Failed) as err:
         call(life, "kinds.list", "tol")
     assert err.value.code == "not_found"
@@ -414,16 +414,6 @@ def test_list_describes_every_member(life):
     with pytest.raises(Failed) as err:                                           # and keeps a closed kind closed
         call(life, "agent.members", "frontend")
     assert err.value.code == "closed"
-
-
-@pytest.mark.parametrize("annotation,schema", [
-    ("", {}), ("list[int]", {"type": "array", "items": {"type": "integer"}}),
-    ("Optional[int]", {"type": ["integer", "null"]}), ("Literal['a'] | None", {"enum": ["a", None]}),
-    ("int | str", {}),
-])
-def test_the_schema_rules(annotation, schema):
-    m = Method("c", "m", (Parameter("x", annotation),))
-    assert kinds.schema(m) == {"type": "object", "properties": {"x": schema}, "required": ["x"]}
 
 
 def test_call_is_the_callers_own_call(life):

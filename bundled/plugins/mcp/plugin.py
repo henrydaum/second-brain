@@ -917,7 +917,7 @@ class Mcp(Transport, Plugin):
         except ValueError:
             return None
         path = sdk.fs.temp(suffix=suffix)
-        sdk.fs.write_bytes(path, data)
+        sdk.fs.write(path, data)
         return path
 
 

@@ -6,23 +6,24 @@ hops within the same host.
 """
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json as jsonlib
 import os
-import socket
+import re
 import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
 import zlib
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
-from kernel import rules, security
-from kernel.security import Ask, Verdict
-from kernel.syscalls import Caller, resolve_path
+from kernel import paths, security
+from kernel.security import FREE, Ask, Caller, Refused, Verdict, strictest
+from kernel.syscalls.fs import write_verdict
 from kernel.syscalls.listen import Listeners
-from kernel.syscalls.websocket import Sockets
+from kernel.syscalls.websocket import Sockets, hang_up, no_reply
 from kernel.syscalls.config import KERNEL, KERNEL_SETTINGS, values
 from kernel.plugin import capability, policy
 from kernel.sdk import Failed, when_closed
@@ -49,6 +50,18 @@ def host_of(url: Any) -> str:
     if any(c in netloc for c in "@%\\") or not netloc.isascii() or any(c.isspace() for c in netloc):
         return ""
     return host.lower().rstrip(".")
+
+
+def _site(url: Any) -> str:
+    """The site an answer about this URL is for: its host. On this computer each port is a service of its own, so
+    there it is '127.0.0.1:9222' (KI-167); an answer for the bare host still covers all of its ports."""
+    host = host_of(url)
+    if host in ("localhost", "::1") or host.startswith("127."):
+        with contextlib.suppress(ValueError):            # a port that is not a number: the bare host, then
+            parts = urllib.parse.urlsplit(str(url))
+            port = parts.port or (443 if parts.scheme.lower() in ("https", "wss") else 80)
+            return f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+    return host
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -100,11 +113,7 @@ class Net:
                          "invalid_argument")
         if not isinstance(method, str) or not method.isalpha():
             raise Failed(f"method {method!r} is not an HTTP method like 'GET' or 'POST'", "invalid_argument")
-        if headers is not None and not isinstance(headers, dict):
-            raise Failed("headers must be a dict of name -> value", "invalid_argument")
-        if any(str(k).strip().lower() in FORBIDDEN_HEADERS for k in (headers or {})):
-            raise Failed("headers may not set Host, Content-Length or Transfer-Encoding; they follow from the URL and body",
-                         "invalid_argument")
+        headers, timeout = _checked(headers, FORBIDDEN_HEADERS, timeout)
         if body is not None and not isinstance(body, (str, bytes)):
             raise Failed("body must be text or bytes; to send data as JSON, pass json= instead", "invalid_argument")
         if json is not None and body is not None:
@@ -117,18 +126,13 @@ class Net:
         if stream and (parse or to_file):
             raise Failed("stream=True cannot be combined with parse= or to_file=: a stream hands over the "
                          "body line by line, as it arrives", "invalid_argument")
-        if timeout is None:
-            timeout = TIMEOUT
-        elif isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0 < timeout <= MAX_TIMEOUT:
-            raise Failed(f"timeout must be a number of seconds between 0 and {MAX_TIMEOUT:g}", "invalid_argument")
         if max_bytes is not None and (type(max_bytes) is not int or max_bytes < 1):
             raise Failed("max_bytes must be a positive whole number of bytes", "invalid_argument")
-        dest = resolve_path(to_file) if to_file is not None else None
+        dest = paths.resolve(to_file) if to_file is not None else None
         if dest is not None and dest.is_dir():
             raise Failed(f"to_file {str(dest)!r} is a folder; name the file to create", "invalid_argument")
 
         shown = _with_params(url, params)
-        headers = {"User-Agent": "SecondBrain/1.0", **{str(k): str(v) for k, v in (headers or {}).items()}}   # Cloudflare refuses Python's
         if json is not None:
             try:
                 body = jsonlib.dumps(json)
@@ -153,15 +157,32 @@ class Net:
             answer["body"] = _parsed(answer)
         return answer
 
-    @policy("net.http")
-    def http_policy(self, caller: Caller, request: dict) -> Verdict:
-        """Free for a site you always allowed (and its subdomains); otherwise ask. A
-        download must also be a free write."""
-        return rules.reaches(caller, request)
+    @policy("net.http", "net.websocket")
+    def reach_policy(self, caller: Caller, request: dict) -> Verdict:
+        """Free for a site you always allowed (and its subdomains); otherwise ask. What net.http may reach,
+        a live connection may too. A download must also be a free write."""
+        args, http = request["args"], security.standing("net.http")
+        host, site = host_of(args["url"]), _site(args["url"])
+
+        def covering(answer: str) -> str | None:         # the standing answer that covers this site, if one does
+            entries = (e.lower().lstrip(".") for e in (*request["standing"][answer], *http[answer]))
+            return next((e for e in entries if host and (e in (site, host) or host.endswith("." + e))), None)
+        if (denied := covering("deny")):
+            reach = Refused(f"you chose to always deny {denied}")
+        elif covering("allow"):
+            reach = FREE
+        else:
+            reach = Ask("Reach a site on the internet", f"{site or args['url']!r} is not on your allowed sites",
+                        (site,) if site else None, always=False)
+        if args.get("to_file") is None:
+            return reach
+        # A download is a write too: fs.write's rule judges it, with fs.write's own standing answers.
+        return strictest(reach, write_verdict(args["to_file"], security.standing("fs.write"), caller.name))
 
     # --- live connections: kernel/syscalls/websocket.py ---------------------------------
     @capability("net", label="open a live connection to a site")
-    def websocket(self, caller: Caller, url: str, headers: dict | None = None, timeout: float | None = None):
+    def websocket(self, caller: Caller, url: str, headers: dict | None = None,
+                  timeout: float | None = None) -> Iterator[dict | str | bytes]:
         """Open a WebSocket (ws:// or wss://) and answer a stream: first {id, status, headers} (a
         status other than 101 is an answer, and the stream ends there), then each message as it
         arrives, text as str and binary as bytes, and {closed, reason} last if the server closes
@@ -175,33 +196,19 @@ class Net:
         except ValueError:                              # urlsplit's own: a port that is not a number from 1 to 65535
             raise Failed(f"{url!r} is not a ws:// or wss:// URL with a plain host name, a port from 1 to 65535 "
                          "and no spaces (escape them as %20)", "invalid_argument") from None
-        if headers is not None and not isinstance(headers, dict):
-            raise Failed("headers must be a dict of name -> value", "invalid_argument")
-        if any(str(k).strip().lower() in FORBIDDEN_HEADERS + WEBSOCKET_HEADERS for k in (headers or {})):
-            raise Failed("headers may not set Host or the handshake's own (Upgrade, Connection, Sec-WebSocket-Key, "
-                         "Sec-WebSocket-Version, Sec-WebSocket-Extensions)", "invalid_argument")
-        if not all(str(x).isprintable() for pair in (headers or {}).items() for x in pair) or \
-                any(c in str(k) for k in headers or {} for c in " :"):
-            raise Failed("a header name has a space or a colon, or a name or value a line break or another "
-                         "control character (a token read from a file keeps its newline: strip it)", "invalid_argument")
-        if timeout is not None and (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
-                                    or not 0 < timeout <= MAX_TIMEOUT):
-            raise Failed(f"timeout must be a number of seconds between 0 and {MAX_TIMEOUT:g}", "invalid_argument")
-        return self._sockets.connect(caller, url, {str(k): str(v) for k, v in (headers or {}).items()},
-                                     timeout or TIMEOUT)
-
-    @policy("net.websocket")
-    def websocket_policy(self, caller: Caller, request: dict) -> Verdict:
-        """As net.http: free for a site you always allowed, for either; otherwise ask."""
-        http = security.standing("net.http")
-        both = {k: list(request["standing"][k]) + list(http[k]) for k in ("allow", "deny")}
-        return rules.reaches(caller, request | {"standing": both})
+        return self._sockets.connect(caller, url, *_checked(headers, FORBIDDEN_HEADERS + WEBSOCKET_HEADERS, timeout))
 
     @capability("net", label="send on a live connection")
     def send(self, caller: Caller, id: str, message: str | bytes) -> bool:
-        """Send one message on a WebSocket you opened, or one opened to you (listen): text as a
-        text message, bytes as binary. False once the connection is over (or if it is not yours)."""
-        return self._sockets.send(caller, id, message)
+        """Send on a connection of yours: one message on a WebSocket you opened, or one opened to you (listen),
+        text as a text message and bytes as binary; or the next piece of a reply you left open, as it is (text as
+        UTF-8). False once it is over (closed, the client gone or not taking what is written), or if it is not yours."""
+        if not isinstance(message, (str, bytes)):
+            raise Failed("a message is text or bytes", "invalid_argument")
+        if self._sockets.send(caller, id, message):
+            return True
+        reply = self._listeners.reply(caller, id)
+        return reply is not None and reply.write(message.encode("utf-8") if isinstance(message, str) else message)
 
     # --- inbound: kernel/syscalls/listen.py ---------------------------------------------
     @capability("net", label="listen for connections on this computer")
@@ -210,7 +217,7 @@ class Net:
         answer the port. Each request runs one of your own methods ('handle':
         self.handle(sdk, request)) with {id, method, path, query, headers, body (bytes)};
         it returns {status, headers, body}, or {..., "stream": True} to leave the reply
-        open for push(id, chunk) and close(id). A WebSocket's request has websocket: True;
+        open for send(id, piece) and close(id). A WebSocket's request has websocket: True;
         answering {"status": 101} opens it: each message then comes to the same method as
         {id, message} (text as str, binary as bytes), in order, and {id, closed: True} last,
         and send(id, message) writes to it. Listening ends with the plugin."""
@@ -222,15 +229,6 @@ class Net:
         port = request["args"].get("port")
         return Ask("Listen for connections on this computer", f"port {port}, reachable from this computer only",
                    (f"{caller.name}:{port}",))
-
-    @capability("net", label="write to a reply left open")
-    def push(self, caller: Caller, id: str, chunk: str | bytes) -> bool:
-        """Write a chunk to one of your replies left open (text goes as UTF-8). False once
-        the reply is over: closed, the client gone, or not taking what is written."""
-        if not isinstance(chunk, (str, bytes)):
-            raise Failed("a chunk is text or bytes", "invalid_argument")
-        reply = self._listeners.reply(caller, id)
-        return reply is not None and reply.write(chunk.encode("utf-8") if isinstance(chunk, str) else chunk)
 
     @capability("net", label="end a reply left open")
     def close(self, caller: Caller, id: str) -> bool:
@@ -251,6 +249,21 @@ class Net:
     def _close(self) -> None:
         self._listeners.drop()
         self._sockets.drop()
+
+
+def _checked(headers: Any, forbidden: tuple[str, ...], timeout: Any) -> tuple[dict[str, str], float]:
+    """A request's headers, as text and with our name, and its timeout. 'forbidden': the ones the kernel writes itself."""
+    if not isinstance(headers, (dict, type(None))):
+        raise Failed("headers must be a dict of name -> value", "invalid_argument")
+    headers = {"User-Agent": "SecondBrain/1.0", **{str(k): str(v) for k, v in (headers or {}).items()}}   # Cloudflare refuses Python's
+    if (ours := [k for k in headers if k.strip().lower() in forbidden]):
+        raise Failed(f"headers may not set {', '.join(ours)}: the kernel writes that itself, from the URL and the body", "invalid_argument")
+    if any(re.search(r"[^!-9;-~]", k) or re.search(r"[\x00-\x08\n-\x1f\x7f]", v) for k, v in headers.items()):     # (a tab in a value is fine)
+        raise Failed("a header name has a space or a colon, or a name or value a line break or another "
+                     "control character (a token read from a file keeps its newline: strip it)", "invalid_argument")
+    if timeout is not None and (isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0 < timeout <= MAX_TIMEOUT):
+        raise Failed(f"timeout must be a number of seconds between 0 and {MAX_TIMEOUT:g}", "invalid_argument")
+    return headers, timeout or TIMEOUT
 
 
 def _with_params(url: str, params: Any) -> str:
@@ -277,14 +290,6 @@ def _ceiling(max_bytes: int | None) -> int:
 
 # --- talking to the server -------------------------------------------------------------
 
-def _no_reply(e: BaseException, timeout: float = TIMEOUT) -> Failed:
-    """A request that got no answer: worth trying again later."""
-    reason = getattr(e, "reason", e)
-    if isinstance(reason, (TimeoutError, socket.timeout)):
-        return Failed(f"no reply within {timeout:g} seconds", "timeout", retryable=True)
-    return Failed(f"could not reach the server ({reason})", "unreachable", retryable=True)
-
-
 def _open(request: urllib.request.Request, timeout: float = TIMEOUT):
     """The response (HTTPError for an error status or a redirect), or Failed if none came."""
     try:
@@ -295,7 +300,7 @@ def _open(request: urllib.request.Request, timeout: float = TIMEOUT):
         raise Failed(f"cannot send this request ({e}); a URL or header may not contain spaces "
                      "or control characters — put query values in params=", "invalid_argument") from None
     except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
-        raise _no_reply(e, timeout) from None
+        raise no_reply(e, timeout) from None
 
 
 def _read(response, n: int, timeout: float = TIMEOUT, some: bool = False) -> bytes:
@@ -303,7 +308,7 @@ def _read(response, n: int, timeout: float = TIMEOUT, some: bool = False) -> byt
     try:
         return response.read1(n) if some else response.read(n)
     except (OSError, http.client.HTTPException) as e:
-        raise _no_reply(e, timeout=timeout) from None
+        raise no_reply(e, timeout) from None
 
 
 def _headers(response) -> dict[str, str]:
@@ -395,7 +400,8 @@ def _stream(request, timeout: float, cap: int | None):
     except urllib.error.HTTPError as e:
         response = e                                # an error status is an answer, with a body to stream too
     with response:
-        when_closed(lambda: _hang_up(response))     # a reader that lets go mid-read is not kept waiting
+        sock = getattr(getattr(response.fp, "raw", None), "_sock", None)
+        when_closed(lambda: sock and hang_up(sock))     # a reader that lets go mid-read is not kept waiting
         headers = _headers(response)
         yield {"status": response.status, "headers": headers}
         inflater = _inflater(headers)
@@ -421,15 +427,6 @@ def _stream(request, timeout: float, cap: int | None):
                 raise Failed(f"a line of the reply ran past {MAX_LINE} bytes; net.http streams lines", "too_large")
         if pending:
             yield bytes(pending).decode(charset, errors="replace")
-
-
-def _hang_up(response) -> None:
-    """End the connection under a read that is waiting on it (closing alone would not wake it)."""
-    sock = getattr(getattr(response.fp, "raw", None), "_sock", None)
-    if sock is not None:
-        sock.shutdown(socket.SHUT_RDWR)
-        if os.name == "nt":                         # Windows wakes the read only when the socket is really closed,
-            socket.close(sock.detach())             # and close() waits for the reader to let go of it first
 
 
 # --- downloads ----------------------------------------------------------------------------

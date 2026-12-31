@@ -1,69 +1,19 @@
-"""The registry: what the kernel knows about every plugin.
+"""The registry: what the kernel knows about every plugin, one record per name (kernel/discovery.py).
 
-One record per plugin name: where it lives, its manifest, its state, its box
-while it runs, its last error and, while ACTIVE, which plugin it loaded against
-for each capability it requires. It answers who provides a capability and who
-depends on a plugin, lives in memory and is rebuilt from the plugin folders at
-every start. It never loads or stops anything; only the lifecycle changes a
-record's state. The states (docs/KERNEL.md §6): PENDING, LOADING, ACTIVE,
-UNLOADING, FAILED (left alone until the file changes), DISPOSED (file gone).
+It answers who provides a capability and who depends on a plugin, lives in
+memory and is rebuilt from the plugin folders at every start. It never loads or
+stops anything; only the lifecycle changes a record's state.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING
 
-from kernel import discovery, installs, kinds, paths, store, syscalls
-from kernel.manifest import Manifest
-
-if TYPE_CHECKING:
-    from kernel.boxes import Box
+from kernel import discovery, installs, kinds, paths, syscalls
+from kernel.discovery import Record, State
+from kernel.manifest import ManifestError
 
 DISABLED = "turned off; plugins.enable turns it on"
-
-
-class State(str, Enum):
-    PENDING = "pending"
-    LOADING = "loading"
-    ACTIVE = "active"
-    UNLOADING = "unloading"
-    FAILED = "failed"
-    DISPOSED = "disposed"
-
-
-@dataclass
-class Record:
-    name: str
-    path: Path                              # the file, or the folder
-    tree: str                               # "workspace" | "installed" | "bundled"
-    manifest: Manifest | None = None        # None: the file could not be read as a plugin (see error)
-    trusted: bool = False                   # the validator vouches for its code (everything it does goes through the SDK)
-    state: State = State.PENDING
-    box: "Box | None" = None
-    error: str = ""                         # why it is FAILED, or why it is still PENDING
-    held: str = ""                          # why it stays PENDING until asked to load ("unloaded on request", "needs your approval: ...")
-    against: dict[str, str] = field(default_factory=dict)   # while ACTIVE: capability -> the provider it loaded against
-    crashes: int = 0                        # times its box died while running, since it was last read
-    clashed: bool = False                   # its last load lost a clash over a capability or kind: tried again, last, when a plugin stops
-    broken: str = ""                        # while ACTIVE: why its file, saved since, does not read (the last good copy runs)
-
-    @property
-    def requires(self) -> tuple[str, ...]:
-        return self.manifest.requires if self.manifest else ()
-
-    @property
-    def provides(self) -> tuple[str, ...]:
-        return self.manifest.provides if self.manifest else ()
-
-    @property
-    def grants(self) -> tuple[str, ...]:
-        return self.manifest.grants if self.manifest else ()
-
-    def same_code(self, other: "Record") -> bool:
-        return self.path == other.path and (self.manifest.digest if self.manifest else self.error) == \
-            (other.manifest.digest if other.manifest else other.error)
 
 
 @dataclass
@@ -79,28 +29,31 @@ class Changes:
 class Registry:
     def __init__(self) -> None:
         self.records: dict[str, Record] = {}
-        self.found: discovery.Discovery | None = None   # the last scan's discovery (the install sweep reads it)
+        self.found: list[Record] | None = None   # every plugin file the last scan found (the install sweep reads it)
 
     # --- reading the folders -----------------------------------------------------------
     def scan(self) -> dict[str, Record]:
-        """What the plugin folders hold right now: one fresh record per plugin name,
-        the most specific tree winning; a file that is not a loadable plugin gets a
-        FAILED record under its file name, unless a good plugin in the same or a more
-        specific tree has that name. A broken draft that hides a good plugin in a less
-        specific tree says so: the good one is not loaded until the draft is fixed or removed."""
-        found = self.found = discovery.discover(paths.dirs("plugins"))
-        off = installs.disabled()
-        fresh = {name: Record(name, m.path, _tree(m.path), m, trusted=found.trusted.get(name, False) or _tree(m.path) == "bundled",
-                              held=DISABLED if name in off else "")
-                 for name, m in found.plugins.items()}
-        for path, why in found.broken.items():
-            if path.stem in fresh:             # a good plugin of that name wins, or a broken file found first
-                continue
-            hidden = found.hidden.get(path.stem)
-            if hidden:
-                why += (f"\nThis broken copy hides the {_tree(hidden.path)} plugin '{path.stem}' ({hidden.path}), "
-                        "which is not loaded until this copy is fixed or removed.")
-            fresh[path.stem] = Record(path.stem, path, _tree(path), None, state=State.FAILED, error=why)
+        """What the plugin folders hold right now: one fresh record per plugin name. The most specific tree
+        that has the name wins, and in that tree a good plugin. A broken draft hides a good plugin in a less
+        specific tree, and says so: the breakage shows, instead of the shipped copy quietly taking over."""
+        self.found = discovery.discover()
+        off, fresh = installs.disabled(), {}
+        for r in self.found:
+            fresh.setdefault(r.name, r)
+        # Members are checked against the kinds every plugin found defines (and the
+        # kernel's), so a definer later in the folders or not running still counts.
+        known = kinds.definitions(r.manifest for r in fresh.values() if r.manifest)
+        for r in fresh.values():
+            r.held = DISABLED if r.name in off else ""
+            hidden = next((o for o in self.found if o.name == r.name and o.manifest), None)
+            if r.manifest is None and hidden:
+                r.error += (f"\nThis broken copy hides the {hidden.tree} plugin '{r.name}' ({hidden.path}), "
+                            "which is not loaded until this copy is fixed or removed.")
+            elif r.manifest:
+                try:
+                    kinds.check(r.manifest, known)
+                except ManifestError as e:
+                    r.manifest, r.state, r.error = None, State.FAILED, str(e)
         return fresh
 
     def diff(self, fresh: dict[str, Record]) -> Changes:
@@ -118,12 +71,12 @@ class Registry:
     def replaces(self, name: str, path: Path) -> list[str]:
         """A note for each plugin in a less specific tree that the one at 'path' runs instead of, for having its name."""
         order = [t.name for t in paths.TREES]
-        mine = order.index(_tree(path)) if _tree(path) in order else -1        # a draft elsewhere: once it is moved in
-        others = {m.path for m, _ in self.found.shadowed if m.name == name} if self.found else set()
+        mine = order.index(paths.tree_of(path)) if paths.tree_of(path) in order else -1        # a draft elsewhere: once it is moved in
+        others = {r.path for r in self.found or () if r.name == name and r.manifest}
         if name in self.records:                       # the one running before a file just written is found
             others.add(self.records[name].path)
-        return [f"runs instead of the {_tree(p)} plugin '{name}', because it has the same name (rename it if that is not meant)"
-                for p in sorted(others - {path}) if _tree(p) in order[mine + 1:]]
+        return [f"runs instead of the {paths.tree_of(p)} plugin '{name}', because it has the same name (rename it if that is not meant)"
+                for p in sorted(others - {path}) if paths.tree_of(p) in order[mine + 1:]]
 
     # --- the questions that order everything ----------------------------------------------
     def provider(self, capability: str) -> Record | None:
@@ -222,8 +175,3 @@ class Registry:
                 "error": self.waiting(record) if record.state is State.PENDING else
                          f"still running the last good copy; {record.broken}" if record.broken and record.state is State.ACTIVE
                          else record.error}
-
-
-def _tree(path: Path) -> str:
-    located = paths.locate(path, resolve=False)
-    return located.tree.name if located else "elsewhere"

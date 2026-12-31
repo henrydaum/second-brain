@@ -279,8 +279,8 @@ All of this is in `_request` and `_check`.
 - **The first frames.** Every connection starts with `: connected` and a live `hello {connection}`.
   - A client that gives its last id (`Last-Event-ID`, which EventSource sends on its own reconnects, or `?after=`) is sent what it missed, if the ring of the last 2,000 events still holds it.
   - Otherwise it is sent a `snapshot`, and listeners replace what they held.
-- **No gap between replay and live.** `_open` registers the subscriber and builds the replay under the same lock (`_streams`) that `_emit` holds to number, keep and send an event. Pushes made before the handler returns are held by the kernel and sent after the first frames.
-- **Keep-alives.** A `:` line every 15 s (`_beat`). A push that fails is how a closed tab is noticed.
+- **No gap between replay and live.** `_open` registers the subscriber and builds the replay under the same lock (`_streams`) that `_emit` holds to number, keep and send an event. What is sent before the handler returns is held by the kernel and goes after the first frames.
+- **Keep-alives.** A `:` line every 15 s (`_beat`). A send that fails is how a closed tab is noticed.
 - **Sending.** Every frame for a connection is queued under the lock, in order, and sent outside it (`_queue`, `_drain`). One thread sends to a connection at a time; another that finds it busy leaves its frames to that one. The kernel waits up to 30 s on a client that stops reading (a phone asleep). That holds up only the thread sending to it, never the other devices, new connections or the dialogs.
 
 | type | carries | kept |
@@ -311,7 +311,7 @@ The server owns all state. Devices hold copies and are told when to read again.
 - events are deduplicated by id (series and n);
 - where there are no Web Locks (a plain `http://` address that isn't localhost), every tab has its own stream.
 
-**"Used" tells pages to read again.** `_heard` observes `fs.write`, `fs.write_bytes`, `fs.delete`, `fs.move`, `fs.mkdir`, `proc.run`, `config.write` and `kinds.call`. A plugin with a `pages/` folder is used when:
+**"Used" tells pages to read again.** `_heard` observes `fs.write`, `fs.delete`, `fs.move`, `fs.mkdir`, `proc.run`, `config.write` and `kinds.call`. A plugin with a `pages/` folder is used when:
 - it writes a file or a setting;
 - a command it runs changed files (`proc.run`'s `changed`);
 - another plugin writes one of its settings;

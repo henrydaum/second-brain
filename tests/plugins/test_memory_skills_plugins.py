@@ -70,7 +70,7 @@ def test_the_tools_are_members_the_model_can_read(life):
     for name in ["memory.remember", "memory.recall", "memory.forget", "skills.use_skill", "skills.save_skill"]:
         m = members[name]
         assert m["doc"].splitlines()[0].strip() and m["label"]
-        assert all(p["doc"] for p in m["params"]), name
+        assert all(f"    {p['name']}: " in m["doc"] for p in m["parameters"]), name
 
 
 def test_remember_recall_forget_and_the_index_stays_put(life):

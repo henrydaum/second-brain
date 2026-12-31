@@ -86,7 +86,7 @@ class Dialogs:
         """The running plugins' dialog methods: [(box, "screen.show")], by method name."""
         return [(box, m.full_name) for box, m in kinds.members(self.dispatcher, "dialog")]
 
-    def can_answer(self, chain: Chain | None = None) -> bool:
+    def can_answer(self) -> bool:
         """Is there anyone to put a dialog to?"""
         return bool(self.native or self.plugins())
 

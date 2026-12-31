@@ -5,7 +5,7 @@ whether a command is *safe* — no program can decide that about another — so
 everything is asked by default, and this module only finds reasons not to ask:
 segments() splits a line into its commands, command_prefix() names one
 ("git push"), read_only() knows the look-don't-touch ones. The rule for
-sdk.proc (kernel/rules.py, runs) puts them together; docs/POLICY.md §2.
+sdk.proc (kernel/syscalls/proc.py) puts them together; docs/POLICY.md §2.
 named() and changed() tell proc.run which named files a line changed (never for a verdict).
 
 Every function can only say "I recognise this" or stay silent. A mistake in
@@ -371,16 +371,16 @@ def _cat(words: list[str], cwd: Any) -> bool:
     """cat of files fs.read would hand over anyway — regular files, none of the
     kernel's own records, within fs.read's size limit — so allowing it removes
     a question, not a boundary."""
-    from kernel.syscalls import fs, resolve_path
+    from kernel.syscalls import fs
     operands = _operands(words, CAT_SHORT, CAT_LONG)
     if not operands or any(word == "-" or _expands(word) for word in operands):
         return False
     try:
         base, total = folder(cwd), 0
         for word in operands:
-            target = resolve_path(word, base=base)
+            target = paths.resolve(word, base=base)
             info = os.stat(target)
-            if fs._protected(target) or not stat.S_ISREG(info.st_mode):
+            if paths.protected(target) or not stat.S_ISREG(info.st_mode):
                 return False
             total += info.st_size
         return total <= fs.MAX_READ
@@ -394,7 +394,6 @@ def named(argv: Any, shell: Any, cwd: Any, limit: int = 50) -> dict[Path, tuple 
     """The paths a line names (every word but the programs and flags; a glob expanded where a
     shell would), each as it is now: a guess that changed() checks against the disk after.
     Anything else that changes one of them meanwhile (a server writing the log a line reads) counts too."""
-    from kernel.syscalls import resolve_path
     base, words, found = folder(cwd), [], {}
     for part in segments(argv, shell) or []:
         for word in (w for w in part[1:] if not w.startswith("-")):
@@ -402,7 +401,7 @@ def named(argv: Any, shell: Any, cwd: Any, limit: int = 50) -> dict[Path, tuple 
             words += itertools.islice(glob.iglob(os.path.join(base, word)), limit) if globbed else [word]
     for word in words[:limit]:
         try:
-            p = resolve_path(word, base=base, link=True)
+            p = paths.resolve(word, base=base, link=True)
         except Exception:                        # not a path at all: nothing to look at
             continue
         found[p] = _stamp(p)
@@ -425,10 +424,28 @@ def _stamp(p: Path) -> tuple | None:
         return None
 
 
-def possible_paths(part: list[str], folder: Path):
+def names_own_file(part: list[str], reads: bool, folder: Path) -> bool:
+    """Whether a command run in this folder names, written out, one of Second Brain's own files:
+    the app's code, the kernel's own part of the data folder (paths.protected), a
+    folder that holds either, or a link to the kernel's records. One that only
+    reads may name what fs.read hands over (the code, the logs), not the records
+    or a folder they are in: 'diff -r .. x' prints them. Without this, one "always allow cat" would also
+    allow 'cat settings.json' — every secret, no question: what fs refuses must
+    not have a cheaper door here. It only takes the free pass away; the command
+    is asked, never refused. Names written out in full count ('--out=<path>'
+    too), and so does every file a word a shell would expand matches now
+    ('head ../s*')."""
+    program = program_name(part[0])
+    looks = program in NAMES_ONLY
+    if program in SEARCHES_HERE and paths.holds_records(folder):
+        return True
+    return any(paths.protected(target, writing=not (reads or looks)) or (not looks and paths.holds_records(target))
+               for target in _possible_paths(part, folder))
+
+
+def _possible_paths(part: list[str], folder: Path):
     """Paths the command could name, including flag values and up to MAX_GLOB matches per pattern.
     Unlike named(), this considers even a word that might be a flag or a literal."""
-    from kernel.syscalls import resolve_path
     for word in part[1:]:
         for name in {word, word.partition("=")[2]} - {""}:
             names = [name]
@@ -437,7 +454,7 @@ def possible_paths(part: list[str], folder: Path):
                 names = itertools.islice(glob.iglob(pattern, root_dir=folder), MAX_GLOB)
             for written in names:
                 try:
-                    yield resolve_path(written, base=folder)
+                    yield paths.resolve(written, base=folder)
                 except Exception:
                     continue                             # not something a path can be, so not one of our files either
 
@@ -449,7 +466,6 @@ def folders(parts: list[list[str]], cwd: Any) -> list[list[Path]] | None:
     """For each command of a line, every folder it may run in: where the line starts, and where each cd
     before it leads. Whether a cd worked, or ran in a subshell ('cd x | y'), can't be known, so no
     folder is dropped. None when a cd can't be followed ('cd -', a pattern)."""
-    from kernel.syscalls import resolve_path
     here, found = [folder(cwd)], []
     for part in parts:
         found.append(here)
@@ -460,7 +476,7 @@ def folders(parts: list[list[str]], cwd: Any) -> list[list[Path]] | None:
         target = os.path.expanduser(to[0])
         if program.endswith(".") or len(to) > 1 or target.startswith("-") or _expands(target):      # cmd takes 'cd..'
             return None
-        here = list(dict.fromkeys([*here, *(resolve_path(target, base=f) for f in here)]))
+        here = list(dict.fromkeys([*here, *(paths.resolve(target, base=f) for f in here)]))
         if len(here) > 16:
             return None
     return found
@@ -468,5 +484,4 @@ def folders(parts: list[list[str]], cwd: Any) -> list[list[Path]] | None:
 
 def folder(cwd: Any) -> Path:
     """Where proc runs a command given this 'cwd' (as proc does: the workspace by default)."""
-    from kernel.syscalls import resolve_path
-    return paths.WORKSPACE.path if cwd is None else resolve_path(cwd)
+    return paths.WORKSPACE.path if cwd is None else paths.resolve(cwd)

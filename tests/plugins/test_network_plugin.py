@@ -266,7 +266,7 @@ def test_an_invitation_connects_two_computers_for_good(alone):
 
 def test_another_computers_sdk_works_as_this_ones_does(laptop):
     assert laptop.run("tower.fs.write('a.txt', 'hi')\nreturn [tower.fs.read('a.txt'), sdk.fs.exists('a.txt')]") == ["hi", False]
-    assert laptop.run("tower.fs.write_bytes('b', bytes([0, 255]))\nreturn list(tower.fs.read_bytes('b'))") == [0, 255]
+    assert laptop.run("tower.fs.write('b', bytes([0, 255]))\nreturn list(tower.fs.read_bytes('b'))") == [0, 255]
     assert laptop.run("with sdk.scope(job='j1'):\n    return tower.photos.who()['job']") == "j1"
     assert laptop.run("return list(tower.photos.each(100))") == list(range(100))
     laptop.run("tower.fs.delete('each_ended.txt')")
@@ -327,7 +327,7 @@ def test_the_computer_that_works_decides_and_asks_where_the_work_started(laptop)
         with pytest.raises(Failed):
             laptop.run(f"with {node}.scope(unattended=True):\n    {write}")
     assert len(laptop.asked) == 2
-    laptop.run(f"sdk.fs.write_bytes('big.bin', bytes(8_000_000))\nsdk.network.copy('big.bin', {f'Tower:{outside}'!r})")
+    laptop.run(f"sdk.fs.write('big.bin', bytes(8_000_000))\nsdk.network.copy('big.bin', {f'Tower:{outside}'!r})")
     assert outside.stat().st_size == 8_000_000 and len(laptop.asked) == 3      # one question, though it takes several calls
 
 
@@ -418,7 +418,7 @@ def test_the_agents_work_on_both_computers_and_the_one_spoken_to_asks_nobody(tmp
         for node in ("sdk", "tower"):
             until(lambda: laptop.run(f"return any(p['name'] == 'scripted' and p['running'] for p in {node}.plugins.list())"))
         laptop.asked.clear()
-        laptop.run("tower.fs.write_bytes('cat.png', bytes(9))")        # a tool of the agent's, there: what it is to see comes here
+        laptop.run("tower.fs.write('cat.png', bytes(9))")        # a tool of the agent's, there: what it is to see comes here
         seen = laptop.run("return sdk.network.run_on_node('Tower', 'read_file', {'path': 'cat.png'})")
         assert laptop.run(f"return sdk.fs.stat({seen['attachments'][0]!r})['size']") == 9
         chat = laptop.run("chat = sdk.conversations.create('Plans')\nsdk.agent.say(chat, 'TELL THE TOWER')\nreturn chat")

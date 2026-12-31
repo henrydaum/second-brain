@@ -25,12 +25,11 @@ import subprocess
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from kernel import commands, paths
-from kernel import rules
-from kernel.security import Verdict
-from kernel.syscalls import Caller, resolve_path
+from kernel.security import FREE, Ask, Caller, Refused, Verdict
+from kernel.syscalls.kept import Kept
 from kernel.plugin import capability, policy
 from kernel.sdk import Failed, when_closed
 
@@ -50,8 +49,7 @@ class Proc:
     name = "proc"                # status and stop are free
 
     def __init__(self) -> None:
-        self._procs: dict[str, dict[str, Any]] = {}
-        self._lock = threading.Lock()
+        self._procs = Kept()
 
     @capability("proc", label="run a command")
     def run(self, caller: Caller, argv: list[str] | str, timeout: float = 120.0,
@@ -96,11 +94,46 @@ class Proc:
         return {"code": popen.returncode, "stdout": out.text(), "stderr": err.text(), "command": command,
                 "truncated": out.truncated or err.truncated, "changed": commands.changed(before)}
 
-    @policy("proc.run")
+    @policy("proc.run", "proc.start")
     def run_policy(self, caller: Caller, request: dict) -> Verdict:
-        """Free when every command on the line only reads or is one you always
-        allowed; otherwise ask (kernel/rules.py, kernel/commands.py)."""
-        return rules.runs(caller, request)
+        """Free when every command on the line only reads ('git status', 'ls') or is one you always
+        allowed; otherwise ask, offering to always allow the ones that aren't. kernel/commands.py splits
+        the line ('a && b | c' is three commands), names each one and knows the read-only ones.
+
+        No "always" is offered when any part has no name: a line with a redirection or $(...), a program
+        given by path, a shell or an interpreter. Remembering the rest would leave the question coming back.
+        A start that sets variables (env) is free only when always allowed: a variable can make a command
+        that only reads run something else (GIT_EXTERNAL_DIFF)."""
+        args = request["args"]
+        argv, shell, env = args["argv"], args["shell"], args.get("env")
+        line = argv if isinstance(argv, str) else shlex.join(map(str, argv)) if isinstance(argv, list) else repr(argv)
+        if env and isinstance(env, dict):
+            line += f" (setting {', '.join(sorted(map(str, env)))})"
+        parts = commands.segments(argv, shell)
+        try:
+            folders = commands.folders(parts, args["cwd"]) if parts else None
+        except Exception:
+            folders = None
+        if folders is None:                              # no telling what would run, or where
+            return Ask("Run a command", line, always=False)
+        reads = [not env and any(commands.read_only(part, shell, str(f)) for f in where) for part, where in zip(parts, folders)]
+        if any(commands.names_own_file(part, only, f) for part, only, where in zip(parts, reads, folders) for f in where):
+            return Ask("Run a command", f"{line} (asked every time: it names one of Second Brain's own files)",
+                       always=False)
+        allowed, denied = ([" ".join(e.lower().split()) for e in request["standing"][k]] for k in ("allow", "deny"))
+
+        def covering(entries: list[str], prefix: str) -> str | None:     # 'git' covers 'git push'; nothing covers a part without a name
+            return next((e for e in entries if prefix and f"{prefix} ".startswith(f"{e} ")), None)
+        missing = []                                     # the names of the commands nothing covers; "" for one without a name
+        for part, only_reads in zip(parts, reads):
+            prefix = commands.command_prefix(part)
+            if (refused := covering(denied, prefix)):    # a denied command anywhere on the line refuses the line
+                return Refused(f"you chose to always deny the command {refused!r}")
+            if not only_reads and not covering(allowed, prefix):
+                missing.append(prefix)
+        if not missing:
+            return FREE
+        return Ask("Run a command", line, tuple(dict.fromkeys(missing)) if all(missing) else None, always=False)
 
     @capability("proc", label="start a program in the background")
     def start(self, caller: Caller, argv: list[str] | str, cwd: str | None = None,
@@ -128,29 +161,19 @@ class Proc:
                 log.unlink()
                 raise
         threading.Thread(target=popen.wait, name=f"proc-{popen.pid}", daemon=True).start()   # reaps it
-        entry = {"id": key, "popen": popen, "owner": caller.key, "command": command, "log": str(log),
-                 "label": str(label or ""), "started": time.time(), "lines": None, "reading": False,
-                 "writing": threading.Lock()}
+        lines = queue.Queue(LINES) if stdio else None
         if stdio:
-            entry["lines"] = queue.Queue(LINES)
-            threading.Thread(target=_drain, args=(popen.stdout, entry["lines"]), daemon=True).start()
-        with self._lock:
-            self._procs[key] = entry
-            self._forget_oldest()
+            threading.Thread(target=_drain, args=(popen.stdout, lines), daemon=True).start()
+        entry = self._procs.add(caller.key, id=key, popen=popen, command=command, log=str(log), label=str(label or ""),
+                                lines=lines, reading=threading.Lock(), writing=threading.Lock())
+        self._forget_oldest()
         return _described(entry)
-
-    @policy("proc.start")
-    def start_policy(self, caller: Caller, request: dict) -> Verdict:
-        """As proc.run; with env, a command that only reads asks too, unless always allowed."""
-        return rules.runs(caller, request)
 
     @capability("proc", label="check on a program")
     def status(self, caller: Caller, id: str | None = None, tail: int = 4000) -> dict | list[dict]:
         """One process with the last 'tail' characters of its output, or (no id) all of yours."""
         if id is None:
-            with self._lock:
-                mine = [e for e in self._procs.values() if e["owner"] == caller.key]
-            return [_described(e) for e in sorted(mine, key=lambda e: e["started"])]
+            return [_described(e) for e in self._procs.of(caller.key)]
         if isinstance(tail, bool) or not isinstance(tail, int) or not 0 <= tail <= MAX_TAIL:
             raise Failed(f"tail must be a whole number of characters from 0 to {MAX_TAIL}", "invalid_argument")
         entry = self._mine(caller, id)
@@ -163,8 +186,7 @@ class Proc:
         _end([entry["popen"]])
         code = entry["popen"].poll()
         if code is not None:                    # one that outlived even SIGKILL stays listed
-            with self._lock:
-                self._procs.pop(id, None)
+            self._procs.drop(entry)
         return {"id": id, "code": code, "stopped": code is not None, "log": entry["log"]}
 
     @capability("proc", label="write to a program")
@@ -183,10 +205,10 @@ class Proc:
         return {"id": id, "bytes": len(raw)}
 
     @capability("proc", label="read from a program")
-    def read(self, caller: Caller, id: str):
+    def read(self, caller: Caller, id: str) -> Iterator[str]:
         """The output of a program you started with stdio=True, as a stream of lines (without their
         line endings); it ends when the program does. One reader at a time."""
-        return _lines(self._piped(caller, id), self._lock)
+        return _lines(self._piped(caller, id))
 
     def _piped(self, caller: Caller, id: Any) -> dict:
         entry = self._mine(caller, id)
@@ -198,32 +220,21 @@ class Proc:
         """A box is going: the programs it started go with it (kernel/dispatch.py, withdraw). A script's
         background programs outlive it (a script ending is not its work going away); its stdio ones do not."""
         script = box.name.startswith("script:")
-        with self._lock:
-            popens = [e["popen"] for e in self._procs.values() if e["owner"] == box.key
-                      and not (script and e["lines"] is None)
-                      and (e["popen"].poll() is None or _group_alive(e["popen"]))]   # as _close: never one long gone
-        _end(popens)
+        _end_running(e for e in self._procs.of(box.key) if e["lines"] is not None or not script)
 
     def _close(self) -> None:
         """End every process still running — for the kernel, at shutdown."""
-        with self._lock:
-            popens = [e["popen"] for e in self._procs.values() if e["popen"].poll() is None or _group_alive(e["popen"])]
-        _end(popens)
-
-    _stop_all = _close
+        _end_running(self._procs.of())
 
     def _mine(self, caller: Caller, id: Any) -> dict:
-        with self._lock:
-            entry = self._procs.get(id) if isinstance(id, str) else None
-        if entry is None or entry["owner"] != caller.key:      # someone else's looks like no one's
+        if (entry := self._procs.get(caller.key, id)) is None:
             raise Failed(f"no process {id!r} of yours; proc.status() lists the ones you started", "not_found")
         return entry
 
     def _forget_oldest(self) -> None:
-        finished = sorted((e for e in self._procs.values() if e["popen"].poll() is not None),
-                          key=lambda e: e["started"])
-        for entry in finished[:max(0, len(self._procs) - KEEP)]:
-            del self._procs[entry["id"]]
+        every = self._procs.of()
+        for entry in [e for e in every if e["popen"].poll() is not None][:max(0, len(every) - KEEP)]:
+            self._procs.drop(entry)
             Path(entry["log"]).unlink(missing_ok=True)
 
 
@@ -288,7 +299,7 @@ def _folder(cwd: Any) -> Path:
     if cwd is None:
         paths.WORKSPACE.path.mkdir(parents=True, exist_ok=True)
         return paths.WORKSPACE.path
-    folder = resolve_path(cwd)
+    folder = paths.resolve(cwd)
     if not folder.is_dir():
         raise Failed(f"cwd {folder} is not a folder", "not_found")
     return folder
@@ -307,13 +318,11 @@ def _drain(pipe, lines: queue.Queue) -> None:
         lines.put_nowait(None)
 
 
-def _lines(entry: dict, lock: threading.Lock):
+def _lines(entry: dict):
     """proc.read's stream: the queued lines, until the end; closing it lets go of the queue.
     It claims the process at its first read, so a stream never read holds nothing."""
-    with lock:
-        if entry["reading"]:
-            raise Failed("this process is being read already; one reader at a time", "in_use", True)
-        entry["reading"] = True
+    if not entry["reading"].acquire(blocking=False):
+        raise Failed("this process is being read already; one reader at a time", "in_use", True)
     gone = threading.Event()
     when_closed(gone.set)
     try:
@@ -327,7 +336,7 @@ def _lines(entry: dict, lock: threading.Lock):
                 return
             yield line
     finally:
-        entry["reading"] = False
+        entry["reading"].release()
 
 
 def _popen(cmd: list[str] | str, folder: Path, stdin: Any = subprocess.DEVNULL, env: dict | None = None,
@@ -409,6 +418,11 @@ def _end(popens: list[subprocess.Popen], grace: float = GRACE) -> None:
     for p in popens:
         with contextlib.suppress(subprocess.TimeoutExpired):
             p.wait(3.0)
+
+
+def _end_running(entries) -> None:
+    """End those of these started processes that still run, or whose group does (never one long gone)."""
+    _end([e["popen"] for e in entries if e["popen"].poll() is None or _group_alive(e["popen"])])
 
 
 def _signal(popens: list[subprocess.Popen], sig: int) -> None:

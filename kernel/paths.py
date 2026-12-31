@@ -17,7 +17,9 @@ import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any
+
+from kernel.sdk import Failed
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 
@@ -29,7 +31,8 @@ class Tree:
 
 
 ROOTS = ("plugins", "scripts")
-FOLD_CASE = os.name == "nt" or sys.platform == "darwin"    # the disk ignores case, so a second spelling names the same file
+WINDOWS = os.name == "nt"
+FOLD_CASE = WINDOWS or sys.platform == "darwin"    # the disk ignores case, so a second spelling names the same file
 
 
 def fold(p: Path) -> Path:
@@ -96,7 +99,6 @@ def use_workspace(folder: str | Path | None) -> bool:
 
 def dirs(root: str) -> list[Path]:
     """<tree>/<root> for every tree, most specific first."""
-    _check_root(root)
     return [tree.path / root for tree in TREES]
 
 
@@ -107,28 +109,13 @@ def tree(name: str) -> Tree:
     raise KeyError(f"no tree named {name!r}")
 
 
-class Located(NamedTuple):
-    tree: Tree
-    root: str | None   # None if the path is in a tree but not under a known root
-    rel: Path          # the rest of the path, below the root (or the tree)
-
-
-def locate(path: str | Path, resolve: bool = True) -> Located | None:
-    """Which tree and root a path is in, or None if it is in no tree.
-    The kernel uses this to decide how to treat a file (e.g. workspace code is
-    always boxed). resolve=False judges the path as written, without following
-    symlinks — what trust decisions need, so a link in the workspace pointing at
-    bundled code still counts as the workspace's."""
-    p = Path(path).resolve() if resolve else Path(os.path.abspath(path))
-    for t in TREES:
-        try:
-            rel = p.relative_to(t.path)
-        except ValueError:
-            continue
-        if rel.parts and rel.parts[0] in ROOTS:
-            return Located(t, rel.parts[0], Path(*rel.parts[1:]))
-        return Located(t, None, rel)
-    return None
+def tree_of(path: str | Path) -> str:
+    """The name of the tree a path is in, or "elsewhere". The kernel uses this to
+    decide how to treat a file (e.g. workspace code is always boxed). The path is
+    judged as written, without following symlinks — what trust decisions need, so a
+    link in the workspace pointing at bundled code still counts as the workspace's."""
+    p = Path(os.path.abspath(path))
+    return next((t.name for t in TREES if p.is_relative_to(t.path)), "elsewhere")
 
 
 def ensure_layout() -> None:
@@ -141,6 +128,53 @@ def ensure_layout() -> None:
             (t.path / r).mkdir(parents=True, exist_ok=True)
 
 
-def _check_root(root: str) -> None:
-    if root not in ROOTS:
-        raise KeyError(f"no root named {root!r}; roots are {ROOTS}")
+# --- the paths a call names ------------------------------------------------------------
+
+def resolve(path: Any, base: Path | None = None, link: bool = False) -> Path:
+    """The real path a plugin's path points at: '~' expanded, relative paths
+    taken from 'base' (default: the agent workspace — never the box's working
+    folder), and symlinks followed, so what the policy judges is what the act
+    touches. link=True keeps the last part unresolved, for acts on a link
+    itself (delete it, move it)."""
+    if not isinstance(path, str) or not path or "\x00" in path:
+        raise Failed(f"{path!r} is not a path", "invalid_argument")
+    if WINDOWS and path.startswith("\\\\?\\"):   # Windows: the '\\?\' spelling names the same file; judge the plain one
+        path = "\\\\" + path[8:] if path[4:8].upper() == "UNC\\" else path[4:]
+    p = Path(os.path.expanduser(path))
+    if not p.is_absolute():
+        p = (base or WORKSPACE.path) / p
+    p = Path(os.path.normpath(p))
+    if link:
+        if WINDOWS and p.name[-1:] in ". ":      # Windows drops a trailing dot or space: a second spelling of any name
+            raise Failed(f"{path!r} ends in a dot or a space", "invalid_argument")
+        if WINDOWS and os.path.lexists(p) and not (os.path.islink(p) or os.path.isjunction(p)):
+            return Path(os.path.realpath(p))              # a short name (SETTIN~1.JSO) is judged by its real name
+        return Path(os.path.realpath(p.parent)) / p.name
+    return Path(os.path.realpath(p))
+
+
+def protected(p: Path, follow: bool = True, writing: bool = False) -> str:
+    """Why the kernel keeps this path to itself, or "" — by real path, folded
+    (a Mac's disk ignores case). Its own records (settings.json, installed.json
+    and their temp files) are never read or written through the SDK; the app's
+    code, the data folder itself, its logs, the installed plugins and the
+    uninstall copies are never written ('writing'), nor is a folder that holds
+    the code or the data: deleting it takes them with it. The rest of the data folder
+    is a folder like any other. follow=False judges a link itself."""
+    def low(q: Path) -> Path:
+        return Path(str(q).casefold())
+    real = Path(os.path.realpath(p)) if follow else Path(os.path.realpath(p.parent)) / p.name
+    target, data = low(real), low(Path(os.path.realpath(DATA_DIR)))
+    if target.parent == data and target.suffix in (".json", ".tmp"):
+        return "it is one of the kernel's own records"
+    own = (ROOT_DIR, LOGS, INSTALLED.path, DATA_DIR / "uninstall")
+    if writing and (target == data or any(target.is_relative_to(low(place)) for place in own)):
+        return "it belongs to Second Brain itself"
+    if writing and any(target in low(place).parents for place in (ROOT_DIR, data)):
+        return "it holds Second Brain's own files"
+    return ""
+
+
+def holds_records(folder: Path) -> bool:
+    """Whether the kernel's own records are somewhere under this folder: the data folder, or one above it."""
+    return Path(os.path.realpath(DATA_DIR).casefold()).is_relative_to(os.path.realpath(folder).casefold())

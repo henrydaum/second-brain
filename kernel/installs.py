@@ -117,7 +117,7 @@ def prepare(m: Manifest, dispatcher, chain: Chain | None) -> bool:
     if old is not None:
         reconcile(m, old, dispatcher, chain)
         return not old.get("installed")
-    e = {"tree": _tree(m), "path": str(m.path), "pip": add_pip(m, list(m.pip), dispatcher, chain),
+    e = {"tree": paths.tree_of(m.path), "path": str(m.path), "pip": add_pip(m, list(m.pip), dispatcher, chain),
          "settings": list(m.settings), "uninstall_hook": False, "installed": ""}
     store.update(RECORD, lambda d: d.__setitem__(m.name, e))
     return True
@@ -184,7 +184,7 @@ def reconcile(m: Manifest, old: dict, dispatcher, chain: Chain | None) -> None:
     new = [s for s in m.pip if s not in pip]                  # new, or gone missing since
     if new:
         pip.update({s: v or ours.get(dist(s), False) for s, v in add_pip(m, new, dispatcher, chain).items()})
-    e = {**old, "tree": _tree(m), "path": str(m.path), "pip": pip,
+    e = {**old, "tree": paths.tree_of(m.path), "path": str(m.path), "pip": pip,
          "settings": list(dict.fromkeys([*m.settings, *old_settings])),       # one an edit left out keeps its value until uninstall
          "uninstall_hook": bool(old.get("installed")) and keep_copy(m)}
     if e != old:
@@ -218,7 +218,7 @@ def moved(m: Manifest) -> None:
     """The plugin now lives somewhere else (a same-named copy in another tree took over)."""
     old = entry(m.name)
     if old is not None and old.get("path") != str(m.path):
-        store.update(RECORD, lambda d: d[m.name].update(tree=_tree(m), path=str(m.path)))
+        store.update(RECORD, lambda d: d[m.name].update(tree=paths.tree_of(m.path), path=str(m.path)))
 
 
 # --- uninstalling ---------------------------------------------------------------------------
@@ -263,15 +263,12 @@ def run_uninstall_hook(name: str, e: dict, dispatcher) -> None:
         return
     if name in dispatcher.boxes:
         raise Failed(f"not run: a box named '{name}' is running", "busy", True)
-    tree, _, report = _where(name, m.root, m.files)
+    tree, _, report = _where(name, m)
     chain = Chain("kernel")
     if not from_copy:                           # code nobody approved to load: judge it like any code
         dispatcher.policy.check(chain, dispatcher.caller(chain).key, f"run {name}'s on_uninstall",
                                 security.code(name, tree, report), label=f"run the on_uninstall of '{name}'")
-    box = ProcessBox(name, dispatcher, tree=tree, root=m.root, files=m.files, entry=m.entry, class_name=m.class_name,
-                     methods=tuple(x.full_name for x in m.methods), provides=m.provides, grants=m.grants, declared=m.settings, report=report,
-                     settings=values(name, m.settings), memory_mb=m.memory_mb)
-    box.manifest = m
+    box = ProcessBox(name, dispatcher, m, tree, report, values(name, m.settings))
     dispatcher.enlist(box)
     try:
         box.start()
@@ -305,13 +302,11 @@ def remove_pip(name: str, specs: list[str]) -> None:
 
 def same_named(name: str, path: Path) -> list[Manifest]:
     """The discovered plugins called 'name' other than the one at 'path', shadowed ones included."""
-    found = discovery.discover(paths.dirs("plugins"))
-    ms = list(found.plugins.values()) + [loser for loser, _ in found.shadowed]
-    return [m for m in ms if m.name == name and m.path != path]
+    return [r.manifest for r in discovery.discover() if r.name == name and r.manifest and r.path != path]
 
 
 # --- when the files are gone -----------------------------------------------------------------
-def unsafe(name: str, e: dict, found: discovery.Discovery | None) -> str:
+def unsafe(name: str, e: dict, found: list[discovery.Record] | None) -> str:
     """Why an entry whose plugin was not found must NOT be uninstalled ('' = it may be).
     A false positive loses the person's settings, so anything doubtful keeps it."""
     try:
@@ -327,19 +322,14 @@ def unsafe(name: str, e: dict, found: discovery.Discovery | None) -> str:
         return f"{path} is not in the {e.get('tree')} plugin folder {folder} (was the workspace moved?)"
     if found is None:
         return "the plugin folders were not read"
-    broken = [p for p in found.broken if p.parent == folder]
+    broken = [r for r in found if r.manifest is None and r.path.parent == folder]
     if broken:
         return f"{len(broken)} plugin file(s) in {folder} could not be read as plugins; one may be this one"
     if os.path.lexists(path):
-        other = next((m for m in found.plugins.values() if m.path == path), None)
+        other = next((r for r in found if r.path == path), None)
         if other is None or other.name == name:
             return f"{path} is still there"
     return ""
-
-
-def _tree(m: Manifest) -> str:
-    located = paths.locate(m.path, resolve=False)
-    return located.tree.name if located else "elsewhere"
 
 
 def _copy(name: str) -> Path:

@@ -10,6 +10,7 @@ import textwrap
 
 import pytest
 
+from conftest import bundled_module
 from kernel import installs, paths, store
 from kernel.dispatch import Dispatcher
 from kernel.lifecycle import Lifecycle
@@ -145,10 +146,7 @@ def test_the_system_text_setting_replaces_system_md(tmp_path, logfile, monkeypat
 # --- reasoning ------------------------------------------------------------------------------------
 
 def test_reasoning_is_kept_but_never_sent_back():
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("agent_compose", paths.ROOT_DIR / "bundled/plugins/agent/compose.py")
-    compose = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(compose)
+    compose = bundled_module("agent", "compose")
     said = {"kind": "ModelSaid", "body": {"text": "four", "tool_calls": [], "reasoning": "two and two make four"}}
     noted = {"kind": "ContextNoted", "body": {"text": "Today: Monday"}}
     out = compose.messages([{"kind": "UserSaid", "body": {"text": "2+2?"}}, said, noted])

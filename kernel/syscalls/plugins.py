@@ -1,5 +1,5 @@
-"""plugins — what is there, what state each plugin is in, loading, unloading,
-installing and uninstalling them, and checking a plugin's code. All free but
+"""plugins — what is there, what state each plugin is in, loading, unloading
+and uninstalling them, and checking a plugin's code. All free but
 uninstall, which asks: whether a plugin's *code* may run is judged when it
 loads (docs/POLICY.md §3), and installing its pip packages asks then too."""
 from __future__ import annotations
@@ -8,9 +8,8 @@ from dataclasses import replace
 from typing import Any
 
 from kernel import discovery, kinds, paths, security, validator
-from kernel.security import FREE, Ask, Verdict
-from kernel.syscalls import Caller, config, resolve_path, terminal
-from kernel.syscalls.fs import _protected
+from kernel.security import FREE, Ask, Caller, Verdict
+from kernel.syscalls import config, terminal
 from kernel import manifest
 from kernel.manifest import ManifestError
 from kernel.plugin import capability, policy
@@ -27,10 +26,7 @@ class Plugins:
     def list(self, caller: Caller) -> list[dict]:
         """Every plugin found in the three trees, with its state (pending, loading,
         active, unloading, failed) and, if it is not running, why."""
-        life = caller.dispatcher.lifecycle
-        if life is None:
-            raise Failed("nothing here is managing plugins", "unavailable")
-        return life.list()
+        return caller.dispatcher.lifecycle.list()
 
     @capability("plugins", label="describe a plugin")
     def describe(self, caller: Caller, name: str) -> dict:
@@ -38,12 +34,11 @@ class Plugins:
         if name == config.KERNEL:
             return {"name": name, "description": "Second Brain itself", "settings": {
                 "type": "object", "properties": config.KERNEL_SETTINGS, "additionalProperties": False}}
-        held = caller.dispatcher.lifecycle and caller.dispatcher.lifecycle.get(name)   # as read: rediscovering is slow
-        found = None if held and held.manifest else discovery.discover(paths.dirs("plugins")).plugins
-        m = held.manifest if found is None else found.get(name)
-        if m is None:
-            raise Failed(f"no plugin named '{name}'", "not_found")
-        return _describe(m, kinds.definitions_of(caller.dispatcher) if found is None else kinds.definitions(found.values()))
+        record = caller.dispatcher.lifecycle.get(name) or \
+            next((r for r in discovery.discover() if r.name == name), None)      # just written: not registered yet
+        if record is None or record.manifest is None:
+            raise Failed(f"no plugin named '{name}'" + (f" that can be read: {record.error}" if record else ""), "not_found")
+        return _describe(record.manifest, kinds.definitions_of(caller.dispatcher))
 
     @capability("plugins", label="check a plugin's code")
     def validate(self, caller: Caller, path: str) -> dict:
@@ -52,10 +47,10 @@ class Plugins:
         'warnings' include a member whose kind nobody defines (a misspelt kind) and a name that another
         plugin has, which this one would run instead of; 'unapproved' is what
         its pre_approve asks for that the person has not always allowed yet."""
-        target = resolve_path(path, base=paths.WORKSPACE.path / "plugins")
+        target = paths.resolve(path, base=paths.WORKSPACE.path / "plugins")
         if target.name == manifest.ENTRY and target.parent not in paths.dirs("plugins"):
             target = target.parent                            # a folder plugin, named by its entry file
-        if _protected(target):
+        if paths.protected(target):
             raise Denied(f"{path} is one of the kernel's own records, not a plugin", "protected")
         known = kinds.definitions_of(caller.dispatcher)       # the kinds its members must fit
         try:
@@ -70,10 +65,9 @@ class Plugins:
                 return {"ok": False, "errors": [f"{m.path}: would fail to load: the kind '{kind}' is already defined by '{definer}'"],
                         "warnings": []}
         report = validator.validate({rel: m.root / rel for rel in m.files})
-        located = paths.locate(m.path, resolve=False)
         life = caller.dispatcher.lifecycle
         replaces = life.registry.replaces(m.name, m.path) if life else []
-        shipped = report.ok and located is not None and located.tree.name == "bundled"    # loads inline and trusted as it is
+        shipped = report.ok and paths.tree_of(m.path) == "bundled"    # loads inline and trusted as it is
         return {"ok": report.ok, "trusted": report.trusted or shipped,
                 "verdict": "Passes: trusted (it ships with the app)." if shipped else report.render(),
                 "errors": [str(f) for f in report.errors],         # (what ships is trusted whatever the validator would warn of)
@@ -92,7 +86,8 @@ class Plugins:
 
     @capability("plugins", label="load a plugin")
     def load(self, caller: Caller, name: str) -> dict:
-        """Load a plugin that is pending or failed. Answers its entry from list()."""
+        """Load a plugin that is pending or failed; its first load installs it (its pip packages, asking
+        first; its on_install). Answers its entry from list()."""
         return self._order(caller, "load", name)
 
     @capability("plugins", label="unload a plugin")
@@ -117,9 +112,7 @@ class Plugins:
     @policy("plugins.enable")
     def enable_policy(self, caller: Caller, request: dict) -> Verdict:
         """Free, unless it needs plugins that were turned off: then it asks, naming them."""
-        life, name = caller.dispatcher.lifecycle, request["args"].get("name")
-        if life is None:
-            return FREE                              # the call itself then fails: nothing manages plugins
+        life, name = caller.dispatcher.lifecycle, request["args"]["name"]
         with life._lock:                             # records are not added or removed while we read
             also = life.registry.needs(name)
         one = len(also) == 1
@@ -129,8 +122,8 @@ class Plugins:
     @policy("plugins.disable")
     def disable_policy(self, caller: Caller, request: dict) -> Verdict:
         """Turning off another plugin asks, naming what stops with it: it stays off at every start. Your own is free."""
-        life, name = caller.dispatcher.lifecycle, request["args"].get("name")
-        if name == caller.name or life is None:
+        life, name = caller.dispatcher.lifecycle, request["args"]["name"]
+        if name == caller.name:
             return FREE
         with life._lock:
             stops = life.registry.stops(name)
@@ -143,21 +136,6 @@ class Plugins:
         """Unload and load a plugin again, with whatever depends on it."""
         return self._order(caller, "reload", name)
 
-    @capability("plugins", label="install a plugin")
-    def install(self, caller: Caller, name: str) -> dict:
-        """Install a plugin found in the folders now — its pip packages (asking
-        first), its settings' defaults, its on_install — by loading it; if it is
-        installed already, bring its install in line with its current code.
-        Answers its install record: {tree, path, pip, settings, uninstall_hook, installed}."""
-        life = caller.dispatcher.lifecycle
-        if life is None:
-            raise Failed("nothing here is managing plugins", "unavailable")
-        if life.get(name) is None:
-            raise Failed(f"no plugin named '{name}'", "not_found")
-        if not life.can_wait(caller.chain.links, name, stops=True):
-            raise Failed(f"'{name}' cannot be installed from inside its own work; ask again afterwards", "busy", True)
-        return life.install(name, chain=caller.chain)
-
     @capability("plugins", label="uninstall a plugin")
     def uninstall(self, caller: Caller, name: str) -> dict:
         """Uninstall a plugin: unload it, run its on_uninstall, remove its settings, delete its storage
@@ -166,23 +144,18 @@ class Plugins:
         time it loads it is installed again (settings back to their defaults, on_install runs). Use it to
         clean up a plugin the kernel would not uninstall by itself, or to reset one."""
         life = caller.dispatcher.lifecycle
-        if life is None:
-            raise Failed("nothing here is managing plugins", "unavailable")
         wait = life.can_wait(caller.chain.links, name, stops=True)
         return life.uninstall(name, wait=wait) or {"name": name, "scheduled": "uninstall"}
 
     @policy("plugins.uninstall")
     def uninstall_policy(self, caller: Caller, request: dict) -> Verdict:
         """Always asks: it removes the plugin's settings, its stored data and the Python packages it installed."""
-        name = request["args"].get("name")
-        return Ask(f"Uninstall '{name}'", "remove its settings, delete its stored data (its storage folder) "
+        return Ask(f"Uninstall '{request['args']['name']}'", "remove its settings, delete its stored data (its storage folder) "
                    "and remove the Python packages it installed", always=False)
 
     @staticmethod
     def _order(caller: Caller, what: str, name: str) -> dict:
         life = caller.dispatcher.lifecycle
-        if life is None:
-            raise Failed("nothing here is managing plugins", "unavailable")
         if life.get(name) is None:
             raise Failed(f"no plugin named '{name}'", "not_found")
         holder = terminal.of(caller.dispatcher).holder
@@ -203,12 +176,6 @@ def _names(names: list[str]) -> str:
     return " and ".join([", ".join(quoted[:-1]), quoted[-1]] if len(quoted) > 1 else quoted)
 
 
-def _policy_doc(m: manifest.Manifest, method: str) -> Any:
-    """What the plugin's @policy for a method says of itself: its docstring, True if
-    it has none, False if the method has no policy."""
-    return next((p.doc or True for p in m.policies if p.method == method), False)
-
-
 def _describe(m: manifest.Manifest, known: dict[str, dict]) -> dict[str, Any]:
     """'known' is every kind defined (kernel/kinds.py): a member's meta shows the kind's defaults filled in."""
     return {
@@ -219,10 +186,5 @@ def _describe(m: manifest.Manifest, known: dict[str, dict]) -> dict[str, Any]:
         "settings": {"type": "object", "properties": m.settings, "additionalProperties": False},   # one schema
         "files": list(m.files), "kinds": m.kinds, "notes": kinds.notes(m, known),
         "policies": [{"method": p.method, "doc": p.doc} for p in m.policies],    # its own rules for its methods
-        "methods": [{"name": x.full_name, "label": x.label, "doc": x.doc, "returns": x.returns,
-                     "policy": _policy_doc(m, x.full_name), "kind": x.kind, "stream": x.stream,
-                     "meta": {**known.get(x.kind, {}).get("meta", {}), **x.meta} if x.kind else {},
-                     "parameters": [{"name": p.name, "annotation": p.annotation, "default": p.default,
-                                     "required": not p.has_default and not p.name.startswith("**")}
-                                    for p in x.parameters]} for x in m.methods],
+        "methods": [{**d, "meta": kinds.meta_of(x, known)} for d, x in zip(m.described(), m.methods)],
     }

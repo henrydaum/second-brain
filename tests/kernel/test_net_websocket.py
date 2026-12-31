@@ -15,8 +15,7 @@ import pytest
 from kernel import Failed, security
 from kernel.dispatch import Dispatcher
 from kernel.sdk import SDK
-from kernel.security import Ask, Chain
-from kernel.rules import Refused
+from kernel.security import Ask, Chain, Refused
 from kernel.syscalls import net
 from kernel.syscalls.websocket import ACCEPT
 
@@ -167,7 +166,7 @@ def test_a_refusal_is_an_answer_and_bad_arguments_fail(d, server):
 
 def test_a_site_is_judged_as_net_http_judges_it():
     caller = types.SimpleNamespace(name="tester")
-    judge = lambda url: net.Net().websocket_policy(caller, {"args": {"url": url}, "caller": caller, "context": {},
+    judge = lambda url: net.Net().reach_policy(caller, {"args": {"url": url}, "caller": caller, "context": {},
                                                             "standing": security.standing("net.websocket")})
     assert isinstance(judge("wss://stream.example.com/feed"), Ask)
     security.remember("net.http", ["example.com"])                         # allowed for net.http covers it here

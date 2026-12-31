@@ -23,8 +23,8 @@ import types
 from typing import Any, Callable
 
 from kernel import loader, wire
-from kernel.plugin import Plugin
-from kernel.sdk import SDK, Failed, Handle, Kept, Terminated, _feeding
+from kernel.plugin import OBSERVE_MARK, Plugin, marked, policies, provided
+from kernel.sdk import SDK, Failed, Handle, Kept, Terminated, _feeding, walk
 
 # Methods the kernel calls on a box for streams and handles (never plugin methods:
 # those always look like 'capability.method').
@@ -79,19 +79,12 @@ class Owned:
 
     def export(self, value: Any) -> Any:
         """A method's return value, with generators and handle(obj) replaced by local Handles."""
-        if inspect.isgenerator(value):
-            return self._keep(_Feed(value), True)
-        if isinstance(value, Kept):
-            return self._keep(value.obj, False)
-        if isinstance(value, list):
-            return [self.export(v) for v in value]
-        if isinstance(value, dict):
-            return {k: self.export(v) for k, v in value.items()}
-        return value
+        return walk(value, lambda v: self._keep(v.obj, False) if isinstance(v, Kept) else self._keep(_Feed(v), True),
+                    (Kept, types.GeneratorType))
 
     def resolve(self, value: Any) -> Any:
         """Arguments, with this box's local Handles replaced by the objects they stand for."""
-        return wire.walk(value, lambda h: self.objects.get(h.token, h))
+        return walk(value, lambda h: self.objects.get(h.token, h))
 
     def next(self, lid: str, here: Any = _feeding) -> dict:
         """Run the stream's body to its next yield, on this thread: {items: [that item], done}."""
@@ -152,15 +145,15 @@ def prepare(box, module, msg: dict) -> None:
     cls = getattr(module, msg["class_name"], None)
     if not (isinstance(cls, type) and issubclass(cls, Plugin)):
         raise Failed(f"{msg['entry']} has no Plugin class named {msg['class_name']}", "mismatch")
-    box.functions = cls.methods()
+    box.functions = provided(cls)
     if sorted(box.functions) != sorted(msg.get("methods", [])):
         raise Failed(f"the code provides {sorted(box.functions)} but its manifest says "
                      f"{sorted(msg.get('methods', []))}; it was not loaded", "mismatch")
-    box.policies = cls.policies()
+    box.policies = policies(cls)
     if sorted(box.policies) != sorted(msg.get("policies", [])):
         raise Failed(f"the code has policies for {sorted(box.policies)} but its manifest says "
                      f"{sorted(msg.get('policies', []))}; it was not loaded", "mismatch")
-    box.observers = cls.observers()
+    box.observers = marked(cls, OBSERVE_MARK)
     box.instance = cls(msg.get("settings") or {})
 
 
@@ -216,36 +209,12 @@ def _invoke(box, method: str, args: list, kwargs: dict) -> Any:
         fn = box.policies.get(method[len(POLICY):])
         if fn is None:
             raise Failed(f"this plugin has no policy for {method[len(POLICY):]!r}", "unavailable")
-        answer = fn(box.instance, box.sdk, *args)
-        if not is_policy_answer(answer):
-            raise Failed(f"the policy for {method[len(POLICY):]!r} answered {answer!r}; it must answer None (free), "
-                         "sdk.ask(title, detail) or sdk.never(reason)", "invalid")
-        return answer
+        return fn(box.instance, box.sdk, *args)          # judged by the kernel (security.from_data)
     fn = box.functions.get(method)
     if fn is None:
         raise Failed(f"this plugin does not provide {method!r}", "unavailable")
     check_arguments(fn, [box.instance, box.sdk, *args], kwargs, method)
     return box.owned.export(fn(box.instance, box.sdk, *args, **kwargs))
-
-
-def is_policy_answer(answer: Any) -> bool:
-    """Is this what a policy may answer: None, or a dict as sdk.ask() / sdk.never()
-    build them? The kernel judges by the same rule (kernel.security.from_data);
-    checking here too means a plugin hears about a bad answer where it was made."""
-    if answer is None:
-        return True
-    if not isinstance(answer, dict):
-        return False
-    kind = answer.get("verdict")
-    if kind == "never":
-        return isinstance(answer.get("reason"), str) and bool(answer["reason"].strip())
-    if kind == "ask":
-        grant = answer.get("grant")
-        if grant is not None and not (isinstance(grant, list) and grant and all(isinstance(g, str) and g for g in grant)):
-            return False
-        return (isinstance(answer.get("title"), str) and bool(answer["title"].strip())
-                and isinstance(answer.get("detail", ""), str) and isinstance(answer.get("always", True), bool))
-    return False
 
 
 def signature(fn) -> inspect.Signature:

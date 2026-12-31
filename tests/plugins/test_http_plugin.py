@@ -109,10 +109,10 @@ class Pagey(Plugin):
         return getattr(self, "closed", 0)
 
     @capability("pagey", kind="page")
-    def blob(self, sdk, offset: int = 0, length: int = 0) -> dict:
+    def blob(self, sdk, offset: int = 0, length: int = 1000) -> dict:
         \"\"\"Bytes, a window at a time (sb.url).\"\"\"
         data = bytes(range(256)) * 40
-        return {"size": len(data), "data": data[offset:offset + length] if length else data[offset:]}
+        return {"size": len(data), "data": data[offset:offset + length]}
 
     @capability("pagey")
     def hidden(self, sdk) -> str:

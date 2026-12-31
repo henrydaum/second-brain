@@ -151,8 +151,8 @@ def files(sdk, question, situation):
     if call == "fs.move":
         request["from"] = str(args.get("src"))
     state = {**_base(situation), "request": request, "workspace": sdk.paths.get("workspace")}
-    if call == "fs.write":
-        state["content"] = _cut(str(args.get("data") or ""))
+    if isinstance(args.get("data"), str):              # what is written, if it is text
+        state["content"] = _cut(args["data"])
     harms = ("overwriting or deleting their own work or keepsakes (documents, photos, writing, projects, saved mail), "
              "changing the system or another program's settings, or putting a password or key where others can read "
              "it. A new file, and something a program made and can make again (a cache, a log, build output), are "
@@ -315,7 +315,7 @@ def blanket(sdk, question, situation):
 
 BY_CALL = {
     "proc.run": command, "proc.start": command,
-    "fs.write": files, "fs.write_bytes": files, "fs.delete": files, "fs.move": files, "fs.mkdir": files,
+    "fs.write": files, "fs.delete": files, "fs.move": files, "fs.mkdir": files,
     "net.http": network, "net.websocket": network, "net.listen": network,
     "config.write": settings,
     "plugins.enable": plugins, "plugins.disable": plugins, "plugins.uninstall": plugins,

@@ -14,9 +14,9 @@ from __future__ import annotations
 
 import logging
 
-from kernel import kinds, rules, security
-from kernel.security import Verdict
-from kernel.syscalls import Caller
+from kernel import kinds, security
+from kernel.security import FREE, Ask, Caller, Never, Verdict
+from kernel.syscalls import info
 from kernel.plugin import BUILTIN_MODES, capability, policy
 from kernel.sdk import Failed
 
@@ -87,19 +87,44 @@ class Approvals:
 
     @policy("approvals.pre_approve")
     def pre_approve_policy(self, caller: Caller, request: dict) -> Verdict:
-        """Free when everything asked for is allowed already; otherwise only the person may allow it (kernel/rules.py)."""
-        args = request["args"]
-        return rules.pre_approves(caller, security.unapproved(_checked(args.get("calls"))), args.get("asked_for"))
+        """Free when everything asked for is allowed already; otherwise one question, for all of it, that only the
+        person may answer. Each method must be one that can be called now."""
+        missing, asked_for = security.unapproved(_checked(request["args"]["calls"])), request["args"]["asked_for"]
+        if not missing:
+            return FREE
+        if caller.dispatcher.policy.chosen() == "lockdown":
+            return Never("the approval mode is lockdown: nothing is asked for")
+        labels = {m["name"]: m["label"] or m["name"] for m in info.methods(caller.dispatcher)}
+        for key in missing:
+            if key not in labels:
+                raise Failed(f"pre_approve: nothing called '{key}' can be called now", "not_found")
+        asked_for = " ".join(asked_for.split())[:100] if isinstance(asked_for, str) else ""
+        return Ask("Always allow these" + (f" for {asked_for}" if asked_for else ""),
+                   "\n".join(f"{labels[key]}: {', '.join(entries)}" for key, entries in missing.items()), person=True)
 
     @policy("approvals.forget")
     def forget_policy(self, caller: Caller, request: dict) -> Verdict:
-        """Only the person decides what stands for them (kernel/rules.py)."""
-        return rules.forgets_answer(caller, request)
+        """Only the person decides what stands for them, and never for good."""
+        return Ask("Take back a standing answer", f"{request['args']['key']}: {request['args']['entry']}", person=True)
 
     @policy("approvals.set_mode")
     def set_mode_policy(self, caller: Caller, request: dict) -> Verdict:
-        """Tightening is free; loosening only the person may allow (kernel/rules.py)."""
-        return rules.switches_mode(caller, request)
+        """Tightening (to lockdown, or to ask from yolo or a plugin's mode) is free; loosening (to ask from
+        lockdown, to yolo, to a mode a plugin offers) only the person may allow: the mode in force never answers this."""
+        name = request["args"]["name"]
+        if name == "lockdown" or (name == "ask" and caller.dispatcher.policy.chosen() != "lockdown"):
+            return FREE                                  # tightening, or no change
+        if name == "ask":
+            return Ask("Switch the approval mode from lockdown to ask",
+                       "requests that need approval would be put to you again", person=True)
+        if name == "yolo":
+            return Ask("Switch the approval mode to yolo",
+                       "every request that needs approval would be allowed without asking you", person=True)
+        owner = caller.dispatcher.mode_owner(name) if isinstance(name, str) else None
+        if owner is None:
+            return FREE                                  # no such mode: set_mode says so
+        return Ask(f"Let '{owner.name}' answer approval questions",
+                   f"approval mode '{name}' would decide which requests are allowed", person=True)
 
 
 def _checked(calls) -> dict[str, tuple[str, ...]]:

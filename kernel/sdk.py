@@ -16,14 +16,13 @@ from __future__ import annotations
 import contextlib
 import json
 import math
-import re
 import threading
 from dataclasses import dataclass
 from typing import Any, Callable
 
-Transport = Callable[[str, list, dict], Any]     # (method, args, kwargs) -> value
+from kernel.plugin import NAME_RE
 
-_PART = re.compile(r"^[a-z][a-z0-9_]*$")
+Transport = Callable[[str, list, dict], Any]     # (method, args, kwargs) -> value
 
 
 class Failed(Exception):
@@ -69,6 +68,17 @@ class Handle:
     The token is minted by the kernel and means nothing anywhere else."""
     token: str
     stream: bool = False
+
+
+def walk(value: Any, fn: Callable[[Any], Any], what: Any = Handle) -> Any:
+    """Rebuild a value (its lists and dicts), with every Handle in it, or every 'what', replaced by fn(it)."""
+    if isinstance(value, what):
+        return fn(value)
+    if isinstance(value, list):
+        return [walk(v, fn, what) for v in value]
+    if isinstance(value, dict):
+        return {k: walk(v, fn, what) for k, v in value.items()}
+    return value
 
 
 class Kept:
@@ -154,17 +164,6 @@ class Stream:
                 self._sdk._transport("stream.close", [self.handle], {})
 
 
-def _streams(sdk: "SDK", value: Any) -> Any:
-    """Turn every stream Handle in a result into a Stream the caller can iterate."""
-    if isinstance(value, Handle):
-        return Stream(sdk, value) if value.stream else value
-    if isinstance(value, list):
-        return [_streams(sdk, v) for v in value]
-    if isinstance(value, dict):
-        return {k: _streams(sdk, v) for k, v in value.items()}
-    return value
-
-
 class Namespace:
     """sdk.<capability>: attribute access gives a caller for sdk.<capability>.<method>."""
 
@@ -174,7 +173,7 @@ class Namespace:
         self._sdk, self._capability = sdk, capability
 
     def __getattr__(self, method: str) -> Callable[..., Any]:
-        if not _PART.match(method):
+        if not NAME_RE.match(method):
             raise AttributeError(method)
         name = f"{self._capability}.{method}"
         return lambda *args, **kwargs: self._sdk.call(name, *args, **kwargs)
@@ -291,9 +290,10 @@ class SDK:
 
     def call(self, name: str, /, *args: Any, **kwargs: Any) -> Any:   # '/' so a method may take a 'name' argument
         parts = name.split(".") if isinstance(name, str) else []
-        if len(parts) != 2 or not all(_PART.match(p) for p in parts):
+        if len(parts) != 2 or not all(NAME_RE.match(p) for p in parts):
             raise Failed(f"{name!r} is not a method name like 'db.insert'", "invalid_argument")
-        return _streams(self, self._transport(name, list(args), kwargs))
+        value = self._transport(name, list(args), kwargs)
+        return walk(value, lambda h: Stream(self, h) if h.stream else h)      # a stream's Handle, as what the caller iterates
 
     def node(self, name: str) -> "SDK":
         """The SDK of another node: sdk.node("Windows").fs.read(path) runs there, and that node judges it. Each call
@@ -307,7 +307,7 @@ class SDK:
         return there
 
     def __getattr__(self, capability: str) -> Namespace:
-        if not _PART.match(capability):
+        if not NAME_RE.match(capability):
             raise AttributeError(capability)
         return Namespace(self, capability)
 

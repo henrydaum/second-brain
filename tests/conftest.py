@@ -1,7 +1,9 @@
+import importlib
 import logging
 import os
 import sys
 import tempfile
+import types
 from pathlib import Path
 
 import pytest
@@ -52,3 +54,11 @@ def log_lines(path, prefix=""):
         if rest.startswith(prefix):
             out.append(rest)
     return out
+
+
+def bundled_module(plugin, module):
+    """One of a bundled plugin's own files ("agent", "compose"), with the files beside it in reach, as its box has it."""
+    package = types.ModuleType(f"bundled_{plugin}")
+    package.__path__ = [str(Path(__file__).resolve().parent.parent / "bundled" / "plugins" / plugin)]
+    sys.modules[package.__name__] = package
+    return importlib.import_module(f"{package.__name__}.{module}")

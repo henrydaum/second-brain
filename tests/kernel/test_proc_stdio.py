@@ -76,7 +76,7 @@ def test_a_plugin_talks_to_its_program_alone_and_the_program_ends_with_it(life, 
         call(life, "talker.begin", {"PATH": "elsewhere"})               # one it would change is refused
     proc = next(o for o in life.dispatcher.syscall_objects if o.name == "proc")
     quiet = call(life, "talker.background")                            # one with no stdio: KI-13
-    popens = [proc._procs[p]["popen"] for p in (pid, keyed, quiet)]
+    popens = [e["popen"] for e in proc._procs.of() if e["id"] in (pid, keyed, quiet)]
     life.unload("talker")
     deadline = time.monotonic() + 10
     while any(p.poll() is None for p in popens) and time.monotonic() < deadline:
