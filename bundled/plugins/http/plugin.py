@@ -100,7 +100,7 @@ It offers exactly these (the code names each, so the kernel grants them; anythin
     info        list, describe {name}
     fs          list {path, ...} (the path picker)
     paths       get {name}
-    app         restart, shutdown
+    app         restart, update, shutdown
 A POST may carry an "Idempotency-Key" header (the shell sends one with each call, the same when it tries again): a
 repeat of a key it saw in the last 10 minutes is not done again, and gets the first one's answer; the same key with
 another body is refused.
@@ -192,7 +192,7 @@ STATUS = {"not_found": 404, "invalid_argument": 400, "illegal": 409, "busy": 409
 HERE = ("127.0.0.1", "localhost", "[::1]")       # the Host names that mean this computer
 AGENT = re.compile(r"(?:^|;)\s*second_brain_agent=")   # the cookie an agent's browser carries (the browser plugin)
 PERSON_ONLY = {"config.write", "approvals.set_mode", "plugins.enable", "plugins.disable", "commands.run", "app.restart",
-               "app.shutdown", "http.change_setting", "http.take_back"}   # the person's controls, besides answering
+               "app.update", "app.shutdown", "http.change_setting", "http.take_back"}   # the person's controls, besides answering
 BEAT = 15                        # seconds between keep-alives, which is also how soon a closed tab is noticed
 WEB_CHECK = 2                    # seconds between looks at the shell's own files (an editor's edit is not heard)
 STAND_CHECK = 60                 # seconds between tries to have listening allowed for good, while nobody is there
@@ -717,12 +717,13 @@ class Http(Plugin):
         if event.get("ok"):
             self._emit(sdk, {"type": "mode", "mode": event.get("result")})
 
-    @observe("app.shutdown", "app.restart")
+    @observe("app.shutdown", "app.restart", "app.update")
     def _stopping(self, sdk, event):
-        """The person said yes to shutting down or restarting: every device's Home shows it, whoever asked. A last word:
+        """The person said yes to shutting down, restarting or updating: every device's Home shows it, whoever asked. A last word:
         it may not get out before this plugin is unloaded too."""
-        if event.get("ok"):
-            frame = f"data: {json.dumps({'type': 'stopping', 'restart': event['observed'] == 'app.restart', 'live': True})}\n\n"
+        updating = event["observed"] == "app.update"
+        if event.get("ok") and not (updating and not event["result"]["restarting"]):      # (nothing new: nothing stops)
+            frame = f"data: {json.dumps({'type': 'stopping', 'restart': event['observed'] != 'app.shutdown', 'live': True})}\n\n"
             with self._streams:
                 conns = list(self._subs)
                 for conn in conns:
@@ -1372,6 +1373,7 @@ class Http(Plugin):
             "fs.list": lambda **kw: sdk.fs.list(**kw),
             "paths.get": lambda **kw: sdk.paths.get(**kw),
             "app.restart": lambda **kw: sdk.app.restart(**kw),
+            "app.update": lambda **kw: sdk.app.update(**kw),
             "app.shutdown": lambda **kw: sdk.app.shutdown(**kw),
         }
 

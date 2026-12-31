@@ -29,6 +29,7 @@ class Kernel:
         self.dispatcher.on_stop = self.request_stop
         self._stop = threading.Event()
         self.restart = False
+        self.update = ""                    # the commit to change to before the restart (kernel/update.py)
         self.running = False
 
     def start(self) -> None:
@@ -39,10 +40,10 @@ class Kernel:
             self.watcher.start()
         logger.info("started; %d plugin(s) active", sum(p["running"] for p in self.lifecycle.list()))
 
-    def request_stop(self, restart: bool = False) -> None:
-        """Ask the app to shut down (what sdk.app.shutdown and restart do). The
+    def request_stop(self, restart: bool = False, update: str = "") -> None:
+        """Ask the app to shut down (what sdk.app.shutdown, restart and update do). The
         one who called start() carries it out, after wait() returns."""
-        self.restart = bool(restart)
+        self.restart, self.update = bool(restart), update
         self._stop.set()
 
     @property

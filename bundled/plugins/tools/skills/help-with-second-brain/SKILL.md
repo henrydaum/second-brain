@@ -44,6 +44,9 @@ You can do, with their approval when asked:
   environment variables).
 - Add a model: sdk.models.add("llm", name, backend, provider, model), then its key as above (the
   backend's settings name the key for each provider), then try it with a short message.
+- Update Second Brain itself: sdk.app.update() in run_python. They are asked, and told what is new; then it
+  restarts, which ends your turn, so say what you have to say first. Never use git in its folder for this:
+  the plugins would change under a kernel that is still the old one.
 - Schedule work, write files, write or change plugins and pages, turn a plugin on or off
   (sdk.plugins.enable / disable), look at what is running and why something is not.
 

@@ -199,7 +199,7 @@ depending on the case (the row says when).
 | `cancelled`        | Failed | no      | the work was stopped: /stop, a cancelled thread, or the plugin stopping                                                                                                                |
 | `changed`          | Failed | no      | a plugin's file changed after the kernel read it                                                                                                                                       |
 | `closed`           | Denied | no      | a member of a closed kind, which only the kind's definer may list or call                                                                                                              |
-| `conflict`         | Failed | no      | the name is taken: a capability, a kind, an approval mode or a running plugin                                                                                                          |
+| `conflict`         | Failed | no      | the name is taken: a capability, a kind, an approval mode or a running plugin; or what an update would do changed while the person was asked                                                                                                          |
 | `denied`           | Denied | no      | a `Denied` raised without a code (the kernel always gives one)                                                                                                                       |
 | `ended`            | Failed | no      | the terminal's input has ended, or Second Brain is stopping                                                                                                                            |
 | `error`            | Failed | no      | an exception that was not a `Failed`: a bug, in a plugin or the kernel; the message names the exception                                                                              |
@@ -900,7 +900,9 @@ sdk.plugins.enable(name)                     # turn it back on and load it, with
                                              # first); what a person's UI offers, with disable, instead of load and
                                              # unload ("Installing and uninstalling")
 sdk.app.shutdown()                           # unload everything and stop Second Brain; always asks
-sdk.app.restart()                            # ...and start it again; always asks
+sdk.app.restart()                            # ...and start it again; asks, unless always allowed
+sdk.app.update()                             # bring Second Brain's own code up to date and restart; asks if there is anything new, unless
+                                             # always allowed, and always if it would throw work away: {restarting, changes: [...]}
 sdk.approvals.modes()                        # the approval modes: lockdown, ask, yolo, and any a plugin offers (see "Kinds")
 sdk.approvals.mode()                         # the person's choice; it outlasts a restart
 sdk.approvals.set_mode(name)                 # tightening is free (to lockdown; to ask, unless from lockdown); anything looser asks

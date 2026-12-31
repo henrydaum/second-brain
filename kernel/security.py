@@ -49,7 +49,8 @@ class Ask:
     says whether the whole method may be always allowed or denied (False:
     nothing can stand for this request — a command with no name, a plugin's
     own yes-or-no question). 'person': only the person may answer — never an
-    approval mode (switching modes is one), and never with an "always"."""
+    approval mode (switching modes is one), and with an "always" only if a
+    grant names it (restarting is one: grant=(WHOLE,))."""
     title: str                                           # "Change files outside the workspace"
     detail: str = ""                                     # "/home/me/notes.md is not in a folder you allowed"
     grant: tuple[str, ...] | None = None
@@ -429,8 +430,8 @@ class Policy:
         if isinstance(verdict, Refused):
             raise Denied(f"'{who}' may not {call}: {verdict.reason}", "refused")
         key = key or (call if " " not in call else "code")
-        covers = verdict.grant or ((WHOLE,) if verdict.always else ())   # what an "always" answer is about
-        if not verdict.person:
+        covers = verdict.grant or ((WHOLE,) if verdict.always and not verdict.person else ())   # what an "always" answer is about
+        if covers or not verdict.person:
             held = standing(key)
             # A deny of the whole method refuses every request to it, even one the
             # policy says nothing can stand for; an allow only ever covers what
@@ -440,7 +441,7 @@ class Policy:
                 raise Denied(f"'{who}' may not {call}: you chose to always deny {_named_grant(key, denied)}", "refused")
             if covers and (WHOLE in held["allow"] or all(c in held["allow"] for c in covers)):
                 return "standing"                        # the person's own "always" outranks every mode, and any plugin
-        grant = (key, covers) if covers and not verdict.person else None
+        grant = (key, covers) if covers else None
         question = Question(who, call, verdict.title, verdict.detail, dict(args or {}), chain, _options(verdict.person, grant, label),
                             verdict.person, grant, dict(caller or {}), self.chosen(), label)
         # Lockdown still lets through a question only the person may answer, so they can always switch it off.
@@ -504,8 +505,8 @@ class Policy:
 def _options(person: bool, grant: tuple | None, label: str) -> tuple[tuple[str, str], ...]:
     """The answers a question offers: Allow once; Always allow (the grants the policy offered, else the
     whole method); Deny once; Always deny (the same). One that nothing can stand for offers no
-    "always"; the person's own says plain Allow and Deny."""
-    if person:
+    "always"; then the person's own says plain Allow and Deny."""
+    if person and grant is None:
         return ("once", "Allow"), ("no", "Deny")
     if grant is None:
         return ("once", "Allow once"), ("no", "Deny once")

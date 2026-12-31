@@ -60,7 +60,7 @@ class Dispatcher:
         self.policy = Policy(self._approve, self.dialogs.can_answer, self._judge,
                              lambda mode: getattr(self.mode_owner(mode), "name", ""))
         self.reserved = {*syscalls.NAMES, *(o.name for o in self.syscall_objects)}
-        self.on_stop = None                        # set by whoever runs the app: on_stop(restart: bool)
+        self.on_stop = None                        # set by whoever runs the app: on_stop(restart: bool, update: str = "")
         self.lifecycle = None                      # set by kernel.lifecycle.Lifecycle, when plugins are managed
         self.boxes: dict[str, "Box"] = {}          # every running box, by name
         self.providers: dict[str, "Box"] = {}      # capability -> the box providing it

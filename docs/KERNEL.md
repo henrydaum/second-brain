@@ -159,7 +159,7 @@ the same name. Each receives a **Caller** from the kernel (who is asking, and
 through which chain), so a plugin can't act under another's name. They are
 the only doors to the outside world: `log`, `fs`, `net.http` / `websocket` / `listen`, `proc`,
 `scripts`, `config`, `paths.get`, `plugins`, `app.shutdown` /
-`restart`, `info`, `approvals`, `dialog`, `kinds`, `timers`, `threading`,
+`restart` / `update`, `info`, `approvals`, `dialog`, `kinds`, `timers`, `threading`,
 `terminal` — plus `stream.next` / `close`, which the SDK calls itself. The
 reference: [SDK.md](SDK.md).
 
@@ -576,7 +576,7 @@ refused instead; the user's "always allow" outranks every mode.
 ## 6. Loading and unloading plugins
 
 Code: `kernel/discovery.py`, `registry.py`, `watcher.py`, `lifecycle.py`,
-`installs.py`, and `run.py`, which starts the dispatcher, lifecycle and watcher together.
+`installs.py`, `run.py`, which starts the dispatcher, lifecycle and watcher together, and `update.py`, which updates the checkout.
 
 ### Three parts, one job each
 
@@ -721,7 +721,9 @@ As SDK methods:
 | `plugins.disable(name)` | asks, unless it is the caller's own | turn it off: unload it, and keep it unloaded through restarts and edits; what needs it stops until it is back |
 | `plugins.enable(name)` | free, unless it needs plugins that are off | turn it back on and load it, with the plugins it needs that were off |
 | `plugins.uninstall(name)` | always | unload it, run `on_uninstall`, remove its settings and the packages it installed |
-| `app.shutdown()`, `app.restart()` | always | unload everything and stop, or start again |
+| `app.shutdown()` | always | unload everything and stop |
+| `app.restart()` | unless always allowed | ...and start again |
+| `app.update()` | when there is something new, unless always allowed; always when it would throw work away | download it, unload everything, make the checkout what its branch is on GitHub, start again (`kernel/update.py`) |
 
 "Free" is about the call. Whether a plugin's *code* may run is still judged
 when it loads: code the validator can't see inside needs its libraries on the

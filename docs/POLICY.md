@@ -58,7 +58,9 @@ rather than in a box with the 10-second limit — the only differences.
 | proc.run / start | every command on the line only reads (git status, git log, ls, cat of a file fs.read would return, wc, head, …) or is on the allowed list ("git push", or "git" for all of git) | anything else (offer: always allow the commands not yet covered — all of them together, or no offer if one has no name); always asks, with no offer, when the command names one of Second Brain's own files or a folder that holds them (`grep -r word ~`, `rm -rf ~`). One that only reads may name the app's code and the logs, as fs.read may; `ls`, `du` and the like may name any folder, since they show no contents. A start that sets variables (`env`) is free only when every command is on the allowed list: reading is not enough, since a variable can change what a command runs. `env` may only add variables, never change one Second Brain passes on (`PATH`) | |
 | config.write | your own settings | anyone else's, one setting at a time (an "always" covers that setting); kernel.workspace only the person | the standing answers (§4), kernel.approval_mode |
 | approvals.forget | | always; only the person may allow it | |
-| app.shutdown, app.restart | | always, only the person | |
+| app.shutdown | | always, only the person | |
+| app.restart | | only the person (offer: always allow it) | |
+| app.update | nothing new | anything new, only the person (offer: always allow it); one that would throw away work in Second Brain's own folder asks every time, and lists it | |
 | plugins.uninstall | | always | |
 | plugins.enable | a plugin whose requirements are on, or met | one that needs plugins the person turned off: they come on with it, and the question names them | |
 | plugins.disable | the caller turning itself off | turning off any other plugin, since it stays off at every start (an "always" covers every plugin); the question names what stops with it | turning off the plugin that holds the terminal, or one it needs (it would lock the person out) |
@@ -232,7 +234,8 @@ raises and is passed over. Every dialog plugin is trusted with this, wherever it
 | never | Always deny <what> | adds the same to the method's deny list; this call refused |
 
 A question only the person may answer offers two answers instead, Allow and
-Deny: it is never "once" about anything.
+Deny, unless its policy names what an "always" would cover, as restarting and
+updating do.
 
 Both "always" answers only touch requests that need approval — what is free
 stays free. The order in `Policy.check`: a standing deny first; then a

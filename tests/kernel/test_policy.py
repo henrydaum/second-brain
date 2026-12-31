@@ -306,3 +306,13 @@ def test_plugins_cannot_widen_their_own_permissions(writer):
     with pytest.raises(Denied) as err:
         writer.call("writer.standing", chain=Chain("user"))
     assert err.value.code == "never" and writer.ask.asked == []
+
+
+def test_an_always_answers_for_the_person_only_where_the_question_offers_it(data_dir):
+    asked = []
+    policy = security.Policy(lambda q: asked.append(q) or "always" if any(a == "always" for a, _ in q.options) else asked.append(q) or "once")
+    restart, shutdown = Ask("Restart", grant=(security.WHOLE,), person=True), Ask("Shut down", person=True)
+    for _ in range(2):
+        policy.check(Chain("user", ("x",)), "bundled:x", "app.restart", restart)
+        policy.check(Chain("user", ("x",)), "bundled:x", "app.shutdown", shutdown)
+    assert [q.title for q in asked] == ["Restart", "Shut down", "Shut down"]

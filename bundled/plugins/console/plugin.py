@@ -292,10 +292,10 @@ class Console(Plugin):
         """The commands."""
         return commands.help_(sdk, args)
 
-    @capability("console", kind="command", usage="[restart]")
+    @capability("console", kind="command")
     def update(self, sdk, args):
-        """Bring Second Brain's code up to date (git pull); "restart" restarts it after."""
-        return commands.update(sdk, args)
+        """Bring Second Brain's own code up to date and restart it, after asking you."""
+        return "updating, then starting again" if sdk.app.update()["restarting"] else "Second Brain is up to date"
 
     @capability("console", kind="command")
     def restart(self, sdk, args):

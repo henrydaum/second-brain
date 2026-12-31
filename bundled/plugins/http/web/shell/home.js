@@ -89,22 +89,20 @@ function Controls() {
   <//>`;
 }
 
-// Updating, restarting and quitting, behind one button, as a computer's power menu is. Update is the console's /update:
-// the code made exactly what GitHub has, whatever else was in its folder thrown away, asked about each time (and
-// saying what it threw away). Changed plugins reload by themselves; a changed kernel needs a restart.
-// What an update answers shows in the row until the next choice; the map shows the rest (cells.js).
+// Updating, restarting and quitting, behind one button, as a computer's power menu is. An update restarts it too,
+// and its question says what is new and what it would throw away. That there was nothing new shows in the row until
+// the next choice; the map shows the rest (cells.js).
 function Power() {
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState("");
   const run = async (what) => {
     setBusy(true);
     setSaid("");
-    if (what.startsWith("update")) power.updating(true);
+    if (what === "update") power.updating(true);
     try {
-      const out = what === "restart" || what === "shutdown" ? await call("app", what)     // the kernel asks first
-        : await call("commands", "run", { name: "console.update", args: what === "update-restart" ? "restart" : "" });
-      if (what === "restart" || what === "shutdown") power.stopping(what === "restart");       // it said it will
-      else setSaid(String(out || ""));
+      const out = await call("app", what);                              // the kernel asks first
+      if (what === "update" && !out.restarting) setSaid("Second Brain is up to date.");
+      else power.stopping(what !== "shutdown");                         // it said it will
     } catch (error) {
       if (error.code !== "refused") setSaid(error.message);             // the person said no: nothing to say
     }
@@ -112,8 +110,7 @@ function Power() {
     setBusy(false);
   };
   const items = [
-    { label: "Update", icon: "download", onClick: () => run("update") },
-    { label: "Update and restart", icon: "download", onClick: () => run("update-restart") },
+    { label: "Update and restart", icon: "download", onClick: () => run("update") },
     { label: "Restart", icon: "refresh", onClick: () => run("restart") },
     { label: "Quit", icon: "power", danger: true, onClick: () => run("shutdown") },
   ];

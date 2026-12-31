@@ -17,7 +17,7 @@ import threading
 import time
 from typing import IO
 
-from kernel import kinds, log, paths
+from kernel import kinds, log, paths, update
 from kernel.security import Chain
 from kernel.run import Kernel
 from kernel.syscalls import terminal
@@ -103,6 +103,8 @@ def main(argv: list[str]) -> int:
     terminal.of(kernel.dispatcher).close()              # a read waiting on the person fails "ended" now
     restart = kernel.restart
     kernel.stop()
+    if kernel.update:
+        update.apply(kernel.update)                    # nothing runs now: the kernel and its plugins change together
     lock.close()                                       # for the copy a restart starts
     if restart and os.name == "nt":                    # execv there leaves the old process beside the new one
         return subprocess.call([sys.executable, *sys.argv])
