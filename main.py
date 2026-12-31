@@ -84,9 +84,9 @@ def run(argv: list[str] = ()) -> int:
     if (lock := hold()) is None:                       # two would run every timer twice and overwrite each other's records
         print(f"Second Brain is already running with the data folder {paths.DATA_DIR}")
         return 1
-    for stream in (sys.stdin, sys.stdout):             # an undecodable byte typed, or one the console cannot show, is replaced
+    for stream in filter(None, (sys.stdin, sys.stdout)):   # None under pythonw; a byte that cannot be read or shown is replaced
         stream.reconfigure(errors="replace")
-    repl = sys.stdin.isatty() and "--no-repl" not in argv
+    repl = bool(sys.stdin) and sys.stdin.isatty() and "--no-repl" not in argv
     log.setup(console=not repl)                        # on a terminal the REPL owns the screen; the log file stays
     logger.info("starting; data folder %s", paths.DATA_DIR)
     kernel = Kernel()
