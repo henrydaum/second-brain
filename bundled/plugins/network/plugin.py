@@ -28,8 +28,9 @@ Messages (messages.py) are JSON objects, "t" saying which:
   item     id, item                AHEAD of them at most before the reader has taken some:
   more     id, count               the reader took so many
   cancel   id                      nobody waits for this call any more
-  ask      id, question, dialog    work this call started needs an answer from a person
-  answer   question, answer        theirs (null: they declined); or passed: true, when nobody could be asked
+  ask      id, question, dialog, at    work this call started needs an answer from a person. at: the way to the node that
+                                   asks, when it is not the sender: a node passes on what is not its own to answer
+  answer   question, answer        theirs (null: they declined); or passed: true, when nobody could be asked. Sent as bytes
   drop     id, question            it was answered somewhere else: take it down
   plugins  names                   these plugins of mine started, stopped or were edited
   view     name, nodes, plugins, web    what I am called and how the network looks from here, for your page (_tell_view)
@@ -38,8 +39,10 @@ Messages (messages.py) are JSON objects, "t" saying which:
 
 The thread that reads a connection never waits (_heard). A call from another node runs on a thread of ours (_serve),
 with the tags of the work that made it and two more: from_node, the node it came from, and remote_call, which brings
-a question back to the call it belongs to, or to that node when the call is over and the work it began goes on. There
-the approval mode answers first, through approve: in auto, by the judge that the same call there would have (judge).
+a question back to the call it belongs to, or to that node when the call is over and the work it began goes on. from_node
+is always the node before, so a question goes back the way the calls came: a node whose own work came from another one
+passes it on (_put), and the first one answers (_decide). There the approval mode answers first, through approve: in
+auto, by the judge that the same call there would have (judge).
 """
 
 import contextlib
@@ -55,13 +58,14 @@ from kernel import Plugin, capability, observe, policy, when_closed
 
 from . import messages, standin, tailscale
 
-SPEAKS = 2                    # the version of the messages above: two nodes must speak the same
+SPEAKS = 3                    # the version of the messages above: two nodes must speak the same
 INVITED = 600                 # seconds an invitation is good for
 PING, SILENT = 15, 60         # seconds between pings, and after which a connection that brings nothing is given up
 PATIENCE = 5                  # seconds ping gives a node to answer
 WAIT = 30                     # the longest wait before a node is dialed again, in seconds
 SETTLE = 5                    # seconds a lost connection has to come back before the plugins used from its node stop
 AHEAD = 32                    # items of a stream sent before the reader has taken them
+BEHIND = 1000                 # calls made for other nodes' work whose origin is remembered
 PART = 1_000_000              # bytes of a file copied in one call: a slow connection must get it through well within SILENT
 OURS = ("threading", "timers", "terminal", "stream")      # calls about the plugin that makes them: there, that is this one
 PERSON = ("user → console", "user → http")               # who types a command: judged by the chain, which no caller can set
@@ -134,13 +138,16 @@ class Network(Plugin):
         self._invitations = {}                # code -> until when
         self._port = None                     # the port we listen on
         self._deaf = ""                       # why we don't, though we should
+        self._behind = {}                     # a call we made for another node's work -> its tags from_node and remote_call,
+                                              # for a question that comes when it is over (the newest BEHIND of them)
         self._weighing = {}                   # the questions the approval mode here is judging: id -> {node, asks, why}
         self._later = []                      # (method, args): threads of ours that could not start yet
         self._ticks = 0
         self._news, self._moves = Condition(), 0        # something the page shows changed: watch() waits for it
-        self._told = ""                       # the name the other nodes were told last
+        self._called = ""                     # what this computer is called: the setting, once no other here has that name
         if not self.settings["id"]:
             sdk.config.write("id", secrets.token_urlsafe(12))
+        self._take_name(sdk)
         self._try_listen(sdk)
         sdk.timers.every(1, "_tend")
 
@@ -177,11 +184,14 @@ class Network(Plugin):
         Returns what it returns there (a stream, if it yields there) and raises what it raises.
 
         Args:
-            node: The computer, as nodes() names it.
+            node: The computer, as nodes() names it. "Tower/Attic" is the Attic as the Tower names it, called through the Tower.
             method: What to call there, "capability.method".
             args: Its arguments, in order.
             kwargs: Its arguments by name.
         """
+        node, _, beyond = node.partition("/")
+        if beyond:
+            method, args, kwargs = "network.call", [beyond, method, args or [], kwargs or {}], {}
         node = self._known(sdk, node)
         if node == self.settings["id"]:
             value = self._run(sdk, method, args or [], kwargs or {})
@@ -189,6 +199,10 @@ class Network(Plugin):
         conn, id, replies = self._connected(sdk, node), secrets.token_urlsafe(9), Queue()
         with self._lock:
             conn.calls[id] = replies
+            if sdk.context.get("from_node"):
+                self._behind[id] = {k: sdk.context.get(k) for k in ("from_node", "remote_call")}
+                if len(self._behind) > BEHIND:
+                    del self._behind[next(iter(self._behind))]
             if conn.id not in self._conns:                    # it ended meanwhile, and _left has been past
                 replies.put({"t": "lost"})
         try:
@@ -443,10 +457,11 @@ class Network(Plugin):
             self._conns.pop(conn.id, None)
         if hello is None or "key" not in hello:
             raise sdk.Failed("the other computer hung up. Both must run the same version of Second Brain", "refused")
-        node, name = hello["id"], self._enroll(sdk, hello["name"], address, hello["key"], hello["id"])
+        again, node = self._instead(hello["id"]), hello["id"]
+        name = self._enroll(sdk, hello["name"], address, hello["key"], node)
         for _ in range(100):
             if node in self._at:
-                return f"Connected to {name}."
+                return f"Connected to {name}.{again}"
             self._gone.wait(0.1)
         return f"{name} is on the network now, but not connected yet: {self._why.get(node, 'it is taking its time')}"
 
@@ -465,14 +480,20 @@ class Network(Plugin):
         name = self._label(node)
         if node == self.settings["id"]:
             raise sdk.Failed("that is this computer: name the other one", "invalid_argument")
-        for plugin in list(self.settings["computers"][node]["uses"]):
-            self.use(sdk, plugin, "here")
+        uses, left = self.settings["computers"][node]["uses"], ""
         self._write_down(sdk, lambda computers, keys: (computers.pop(node, None), keys.pop(node, None)))
         conn = self._at.get(node)
         if conn:
             self._tell(sdk, conn, {"t": "removed"})
             self._hang_up(sdk, conn, "it was removed")
-        return f"{name} is no longer on the network here."
+        for plugin in uses:                                   # after the key: a file that is held must not keep that alive
+            path = f"{sdk.paths.get('plugins')}/{plugin}.py"
+            try:
+                if sdk.fs.exists(path):
+                    sdk.fs.delete(path)
+            except sdk.Failed as e:
+                left += f" The file of {plugin}, which was used from it, is still here. Delete it yourself: {e}"
+        return f"{name} is no longer on the network here.{left}"
 
     @capability("network", label="check that a plugin runs on another computer")
     def need(self, sdk, node: str, plugin: str) -> None:
@@ -696,8 +717,7 @@ class Network(Plugin):
             web = str(sdk.config.read("http.public_url") or "")
         except sdk.Failed:
             web = ""
-        self._told = self._name()
-        view = {"t": "view", "name": self._told, "plugins": sum(p["running"] for p in sdk.plugins.list()), "web": web,
+        view = {"t": "view", "name": self._name(), "plugins": sum(p["running"] for p in sdk.plugins.list()), "web": web,
                 "nodes": [{k: n[k] for k in ("id", "name", "connected", "uses")} for n in self.nodes(sdk)[1:]]}
         for conn in list(self._at.values()):
             self._tell(sdk, conn, view)
@@ -706,7 +726,30 @@ class Network(Plugin):
     # --- the nodes we know ------------------------------------------------------------------------------
 
     def _name(self):
+        return self._called
+
+    def _wanted(self):
         return self.settings["name"].strip() or platform.node().partition(".")[0] or "Second Brain"
+
+    def _take_name(self, sdk):
+        """Be called what the setting says. A node here that has this name gets a number first, so that a name never means
+        two computers; and one that had a number because of our old name loses it."""
+        new, old, moved = self._wanted(), self._called.lower(), []
+
+        def change(computers, keys):
+            for id, k in computers.items():
+                name = self._free(k["says"], {i: o for i, o in computers.items() if i != id}, new)
+                if k["name"].lower() == new.lower() or name.lower() == old and name.lower() != k["name"].lower():
+                    moved.append((id, k["name"], name))
+                    k["name"] = name
+        if self.settings["computers"]:
+            self._write_down(sdk, change)
+        self._called = new
+        for id, was, name in moved:
+            self._begin(sdk, "_announce", text=f"The computer {was} is called {name} here now, as this one is called {new}.")
+            if id in self._at:
+                self._at[id].name = name
+                self._begin(sdk, "_sync", node=id)
 
     def _label(self, node):
         """What a node is called here."""
@@ -761,6 +804,11 @@ class Network(Plugin):
             return name
         return self._write_down(sdk, change)
 
+    def _instead(self, id):
+        """What to tell the person when a node joins that is here already: "" for a new one."""
+        known = self.settings["computers"].get(id)
+        return f" It takes the place of {known['name']}, which was here before. If that is another computer, it has to join again." if known else ""
+
     def _renamed(self, sdk, conn, says):
         """A node says what it is called: when that changed, so does its name here, and what we wrote for it."""
         known = self.settings["computers"].get(conn.node)
@@ -775,10 +823,11 @@ class Network(Plugin):
         sdk.log.info(f"{before} is called {conn.name} now")
         self._begin(sdk, "_sync", node=conn.node)
 
-    def _free(self, says, computers):
-        """A name for a node that calls itself so: that one, with a number when another of these, or this one, has it."""
+    def _free(self, says, computers, ours=""):
+        """A name for a node that calls itself so: that one, with a number when another of these, or this one ('ours', its
+        name if not the one it has), has it."""
         name = " ".join("".join(c if c.isprintable() and c not in ":/\\" else " " for c in str(says)).split())[:40] or "Second Brain"
-        taken, label, n = {"here", "localhost", self._name().lower(), *(k["name"].lower() for k in computers.values())}, name, 2
+        taken, label, n = {"here", "localhost", (ours or self._name()).lower(), *(k["name"].lower() for k in computers.values())}, name, 2
         while label.lower() in taken:
             label, n = f"{name} {n}", n + 1
         return label
@@ -843,7 +892,8 @@ class Network(Plugin):
         self._ticks += 1
         if self._ticks % 10 == 0:
             self._try_listen(sdk)
-        if self._name() != self._told:                        # it is called something else since
+        if self._wanted() != self._called:                    # the setting was changed
+            self._take_name(sdk)
             self._tell_view(sdk)
         now, computers = time.monotonic(), self.settings["computers"]
         for node, known in computers.items():
@@ -866,7 +916,7 @@ class Network(Plugin):
         try:
             stream = self._socket(sdk, address, self.settings["secret_keys"].get(node, ""))
             for item in stream:
-                if isinstance(item, str):
+                if isinstance(item, (str, bytes)):
                     self._heard(sdk, conn, item)
                 elif item.get("status") == 101:
                     conn = self._conns[item["id"]] = Connection(item["id"], node, self._label(node), stream)
@@ -912,12 +962,13 @@ class Network(Plugin):
         if hello["speaks"] != SPEAKS:
             return self._hang_up(sdk, conn, "it runs another version of Second Brain: update both")
         if not conn.node:
-            if self._invitations.pop(conn.code, None) is None:
-                return self._hang_up(sdk, conn, "its invitation was used by another")
+            if self._invitations.pop(conn.code, 0) < time.monotonic():
+                return self._hang_up(sdk, conn, "its invitation was used by another, or is too old")
             key = secrets.token_urlsafe(32)
+            again = self._instead(hello["id"])
             name = self._enroll(sdk, hello["name"], "", key, hello["id"])
             self._send(sdk, conn, self._hello(sdk, key=key))  # it comes back with the key, on a connection of its own
-            return self._begin(sdk, "_announce", text=f"{name} joined the network: it is connected to {self._name()} now.")
+            return self._begin(sdk, "_announce", text=f"{name} joined the network: it is connected to {self._name()} now.{again}")
         before, conn.platform = self._at.get(conn.node), hello["platform"]
         self._at[conn.node] = conn
         self._why.pop(conn.node, None)
@@ -978,7 +1029,10 @@ class Network(Plugin):
 
     def _send(self, sdk, conn, message):
         """Send a message. Raises when it can't go, or the connection is over."""
-        if not sdk.net.send(conn.id, messages.pack(message, conn.name)):
+        text = messages.pack(message, conn.name)
+        # An answer goes as bytes, of which an observer of net.send hears only the size: it may be a secret, and where it is
+        # only passed on, the kernel does not know that.
+        if not sdk.net.send(conn.id, text.encode() if message["t"] == "answer" else text):
             raise sdk.Failed(f"{conn.name} is not connected", "unreachable", True)
 
     def _tell(self, sdk, conn, message):
@@ -993,12 +1047,15 @@ class Network(Plugin):
         conn.heard = time.monotonic()
         m = messages.unpack(text, conn.name)
         kind, id = m["t"], m.get("id")
+        if not conn.node and kind != "hello":                 # it came with an invitation, and may do nothing before it is paired
+            return self._hang_up(sdk, conn, "it is not paired")
         if kind in ("result", "stream", "item", "ask"):
             with self._lock:
                 if id in conn.calls:
                     return conn.calls[id].put(m)
             if kind == "ask":                                 # the call is over, and the work it began there goes on
-                self._show(sdk, conn, m)
+                with sdk.scope(**self._behind.get(id, {})):
+                    self._show(sdk, conn, m)
         elif kind == "call":
             job = conn.jobs[id] = Job(m)
             try:
@@ -1161,8 +1218,8 @@ class Network(Plugin):
 
     @capability("network", kind="dialog")
     def ask_there(self, sdk, dialog):
-        """A question of the kernel's here. When work from another node raised it, it goes to that node too, and
-        whoever answers first, here or there, ends it."""
+        """A question of the kernel's here. When work from another node raised it, it is that node's to answer (the web app
+        and the terminal here leave it alone)."""
         id = dialog["id"]
         if dialog["kind"] == "cancel":
             for conn in list(self._conns.values()):
@@ -1170,14 +1227,24 @@ class Network(Plugin):
                     waiting.put({"passed": True})
                     self._tell(sdk, conn, {"t": "drop", "question": id})
             return None
-        tags = dialog["detail"].get("context") or {}
+        return self._ask_node(sdk, dialog["detail"].get("context") or {}, id, dialog, [])
+
+    def _ask_node(self, sdk, tags, id, dialog, at):
+        """The answer of the node that work with these tags came from. 'at' is the way from here to the node that asks."""
         conn = self._at.get(self._find(tags.get("from_node") or ""))
         if conn is None:
             raise sdk.Failed("no other computer's work asks this", "unavailable")
-        waiting = conn.asked[id] = Queue()
+        waiting, answer = Queue(), None
+        conn.asked[id] = waiting
         try:
-            self._send(sdk, conn, {"t": "ask", "id": tags.get("remote_call"), "question": id, "dialog": dialog})
-            answer = waiting.get()                            # an answer, or _left, on_unload or a cancel lets go of it
+            self._send(sdk, conn, {"t": "ask", "id": tags.get("remote_call"), "question": id, "dialog": dialog, "at": at})
+            while answer is None:                             # an answer, or _left, on_unload or a cancel lets go of it
+                try:
+                    answer = waiting.get(timeout=0.2)
+                except Empty:
+                    if sdk.threading.cancelled():             # one passed on, which nobody waits for any more
+                        self._tell(sdk, conn, {"t": "drop", "question": id})
+                        raise sdk.Failed("cancelled", "cancelled") from None
         finally:
             conn.asked.pop(id, None)
         if "passed" in answer:
@@ -1189,49 +1256,56 @@ class Network(Plugin):
         question = m["question"]
         if conn.shown.pop(question, None) is not None:        # it was answered there already
             return
-        if conn.asked and conn.stream is not None:            # each has a question open that waits for the other's screen,
-            return self._tell(sdk, conn, {"t": "answer", "question": question, "passed": True})     # so one lets go
         conn.shown[question] = ""
         try:
-            thread = sdk.threading.start("_put", {"conn": conn.id, "call": m["id"], "question": question, "dialog": m["dialog"]})
+            thread = sdk.threading.start("_put", {"conn": conn.id, "call": m["id"], "question": question, "dialog": m["dialog"],
+                                                    "at": m.get("at") or []})
         except sdk.Failed:
             conn.shown.pop(question, None)
             return self._tell(sdk, conn, {"t": "answer", "question": question, "passed": True})
         if question in conn.shown:                            # (or it is answered already)
             conn.shown[question] = thread
 
-    def _put(self, sdk, conn, call, question, dialog):
-        """Ask the person here a question of another node's, on the chain of the work that led to it, and send the
-        answer back. An approval is their approval mode's to give first, as for work here: lockdown refuses it, and
-        yolo or auto (which can read the chat the work came from, as the other node can't) may allow it. Why a mode
-        refused is kept for the call's error (_next)."""
+    def _put(self, sdk, conn, call, question, dialog, at):
+        """Get a question of another node's answered, on the chain of the work that led to it, and send the answer back.
+        It is for the node where the work started alone: when ours came from another node too, it goes on to that one
+        as it is, and nothing here answers it. 'at': the nodes between that one and us, the nearest first."""
         conn = self._conns.get(conn)
         if conn is None:
             return
-        reply = {"t": "answer", "question": question, "answer": None}
         try:
-            detail, body, mode, said, why = dialog["detail"], dialog["body"], "ask", None, ""
-            if dialog["kind"] == "approval":                  # in the words of the work here: there, it says that this computer started it
-                body = detail["text"].replace(f"'{self.name}'", f"'{sdk.caller}'", 1)
-                mode = "ask" if detail["person"] else sdk.approvals.mode()
-            if mode == "lockdown":
-                said = "no"
-            elif mode != "ask":
-                said, why = self._allowed(sdk, conn.name, question, body, detail)
-            if said:
-                reply["answer"] = said
-                if said == "no":
-                    conn.refused[call] = f"the approval mode {mode} did not allow it" + (f": {why}" if why else "")
+            if sdk.context.get("from_node"):
+                reply = {"answer": self._ask_node(sdk, sdk.context, secrets.token_urlsafe(9), dialog, [conn.name, *at])}
             else:
-                body += f"\nWhy the approval mode {mode} asks: {why}" if why else ""
-                reply["answer"] = sdk.dialog.ask(f"On {conn.name}: {dialog['title']}"[:200], body, dialog["schema"])
-                if reply["answer"] is None and dialog["kind"] == "approval":     # closed, or nobody is at a screen here: a no
-                    reply = {"t": "answer", "question": question, "passed": True}       # is an answer, and this is none
+                reply = {"answer": self._decide(sdk, conn, call, question, dialog, [conn.name, *at])}
         except sdk.Failed:
-            reply = {"t": "answer", "question": question, "passed": True}
+            reply = {"passed": True}
         finally:
             conn.shown.pop(question, None)
-        self._tell(sdk, conn, reply)
+        self._tell(sdk, conn, {"t": "answer", "question": question, **reply})
+
+    def _decide(self, sdk, conn, call, question, dialog, at):
+        """The answer to a question that work of ours raised on another node. An approval is the approval mode's to give
+        first, as for work here: lockdown refuses it, and yolo or auto (which can read the chat the work came from, as
+        the other node can't) may allow it. Then the person's. Why a mode refused is kept for the call's error (_next).
+        Raises when nobody could be asked."""
+        detail, body, mode, why = dialog["detail"], dialog["body"], "ask", ""
+        if dialog["kind"] == "approval":                      # in the words of the work here: there, it says that this computer started it
+            body = detail["text"].replace(f"'{self.name}'", f"'{sdk.caller}'", 1)
+            mode = "ask" if detail["person"] else sdk.approvals.mode()
+        if mode != "ask":
+            said, why = ("no", "") if mode == "lockdown" else self._allowed(sdk, "/".join(at), secrets.token_urlsafe(9), body, detail)
+            if said == "no":
+                conn.refused[call] = f"the approval mode {mode} did not allow it" + (f": {why}" if why else "")
+            if said:
+                return said
+            body += f"\nWhy the approval mode {mode} asks: {why}" if why else ""
+        *through, there = at
+        where = f"On {there}" + (f", through {' and '.join(through)}" if through else "")
+        answer = sdk.dialog.ask(f"{where}: {dialog['title']}"[:200], body, dialog["schema"])
+        if answer is None and dialog["kind"] == "approval":   # closed, or nobody is at a screen here: a no is an answer, and this is none
+            raise sdk.Failed("nobody answered", "unavailable")
+        return answer
 
     def _allowed(self, sdk, node, question, what, asks):
         """What the approval mode here answers without the person, and why: "once", "no", or None to ask them."""

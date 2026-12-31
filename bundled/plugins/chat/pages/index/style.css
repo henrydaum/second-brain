@@ -395,6 +395,9 @@ button.line:hover, button.line:focus-visible { color: var(--sb-fg); }
   padding: 0 0 max(1rem, env(safe-area-inset-bottom));
   background: linear-gradient(to bottom, transparent, var(--sb-bg) 1.25rem);
 }
+.chat-app.small { grid-template-columns: minmax(0, 1fr); }
+.chat-app.small .centre { grid-column: 1; }
+.chat-app.small .scroll { padding-top: 1rem; }
 .scroll.empty .dock { position: static; margin: 0 auto; background: none; }
 /* back to the end of a column scrolled up: a round button with an arrow, just above the composer; a dot on it once
    something new came below */

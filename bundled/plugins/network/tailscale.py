@@ -5,11 +5,11 @@ PROGRAMS = ("tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale")
 
 
 def address(sdk, plugin: str, port: int) -> str:
-    """Have Tailscale lead https on port 8443 to this port, and return the address. Asks the person once, for that and for
-    the port to be listened on."""
+    """Have Tailscale lead https on port 8443 to this port, and return the address. Asks the person twice: for the port and
+    a look at Tailscale's state, which stand, and for this one 'serve', as a standing yes to it covers any port or folder."""
     for program in PROGRAMS:
         try:
-            sdk.approvals.pre_approve({"proc.run": [f"{program} status", f"{program} serve"], "net.listen": [f"{plugin}:{port}"]},
+            sdk.approvals.pre_approve({"proc.run": [f"{program} status"], "net.listen": [f"{plugin}:{port}"]},
                                       asked_for="the network, to give this computer an address only your own devices reach")
             said = sdk.proc.run([program, "status", "--json"], timeout=20)
             break

@@ -164,7 +164,9 @@ def _version(sdk, node):
 The node that runs a call judges it like any other call there: by its free folders, the person's standing answers, and its approval mode.
 
 - What is free there runs. What is always denied there is refused, and so is all that needs a yes while that node is in lockdown.
-- When it has to ask, the question is put on that node ("started by the computer Mac Mini, through network") and also sent to the one where the work started. There the approval mode has the first word (yolo and auto may allow it, lockdown refuses it), and then the person. The first answer counts, from either node.
+- When it has to ask, the question goes to the node where the work started, and to no other. There the approval mode has the first word (yolo and auto may allow it, lockdown refuses it), and then the person. When nobody is there to answer, the call is refused.
+- **Through a node in between** it is the same. When the Mac Mini calls Windows and that calls the Tower, a question of the Tower's goes to the Mac Mini ("On Tower, through Windows"). Windows passes it on, and neither its approval mode nor the person there answers it.
+- **What a plugin or script there asks the person** (`sdk.dialog.ask`, `sdk.dialog.answer`) goes the same way, and what they type goes back to it. No approval mode answers that.
 - **In auto**, the node where the work started judges the call as it would judge the same one there, by what the person said in the chat it came from. It looks at the files and plugins of the node that works. What it refuses fails with the reason, and what it is unsure of goes to the person with the reason.
 - **Always allow** is kept on the node that does the work. From then on it covers that action there, whichever node wants it.
 - **Only your own calls can ask.** An agent on another node that you sent a message works unattended: what would need a yes there is refused, on both computers. That holds for all it does in that chat because of your message, its tasks too. What the person writes in that chat themselves is answered attended, as anywhere.
@@ -191,7 +193,7 @@ In the terminal the same is `/network invite <address>` on one, and `/network jo
 
 The address is kept, so it is given once. The page also shows which computers are connected to each other and which plugin one uses from another, and it is where the person tests a connection, removes a computer or chooses what to use from it. The command `/network` does the same in words: `/network use photos from Windows`, `/network ping Windows`, `/network remove Windows`.
 
-What a computer is called is its setting `network.name`, at first the computer's own name. It can be changed at any time, and the connected computers learn the new name, for the plugins they use from it too. A script that has the old name written in it has to be changed by hand. If two computers have the same name, the others call the second one "Windows 2".
+What a computer is called is its setting `network.name`, at first the computer's own name. It can be changed at any time, and the connected computers learn the new name, for the plugins they use from it too. A script that has the old name written in it has to be changed by hand. If two computers have the same name, the others call the second one "Windows 2", and so does a computer that is given the name of a connected one.
 
 ## 7. When something goes wrong
 
@@ -214,7 +216,7 @@ What fails on another node arrives as the same `sdk.Failed` or `sdk.Denied`, wit
 - A call, its result and each item of a stream can hold 10 MB, which is about 7 MB of bytes.
 - A node runs about 30 calls from other nodes at once, and connects to about 30 nodes.
 - Each plugin used from another node takes about 20 MB of memory here.
-- One question at a time is open on a node. A second one waits until the first is answered.
+- The person at a node is asked one question at a time. A second one waits until the first is answered. One that is asked on another node holds up none here.
 - A live object given to another node is kept there for you until its plugin stops. Take what you need from it rather than many of them.
 - `@observe` hears the calls made on its own node. An observer that passes on what it hears to another node, where one does the same back, never stops. Leave out what `network` calls (`event["caller"]`).
 - A question put to the person can only be answered by them: `sdk.dialog.answer` does nothing from another node.

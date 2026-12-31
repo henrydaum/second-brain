@@ -225,6 +225,18 @@ def test_nobody_means_no_answer_and_a_late_answer_is_waited_for():
     assert dialogs.ask(Dialog("Anyone?")) == "late" and time.monotonic() - started >= 1.0   # waited, however long
 
 
+def test_a_question_for_another_computer_holds_up_none_here():
+    answered = threading.Event()
+    dialogs = Dialogs(Dispatcher())
+    dialogs.add(lambda dialog: answered.wait(20) and "there" if dialog.title == "theirs" else "here")
+    asked = threading.Thread(target=dialogs.ask, args=(Dialog("theirs"), Chain("the computer Mac Mini", ("network",))), daemon=True)
+    asked.start()
+    began = time.monotonic()
+    assert dialogs.ask(Dialog("ours"), Chain("user")) == "here" and time.monotonic() - began < 10
+    answered.set()
+    asked.join(20)
+
+
 def test_stopping_the_kernel_ends_an_open_dialog():
     dialogs = Dialogs(FakeDispatcher())
     silent = Person(None, delay=30.0)

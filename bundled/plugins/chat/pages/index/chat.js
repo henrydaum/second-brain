@@ -326,7 +326,8 @@ const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 // up, it stays where they left it, and Latest offers the way back (saying so when something new came meanwhile).
 // When they send something (sent()), it goes as they like it (after: the after_sending setting): "top" takes their
 // message up near the top of the column and keeps still while the answer is written under it, room being made below
-// so there is somewhere to go (scrolled to the end by hand, it follows again); "follow" keeps it at its end. A message
+// so there is somewhere to go (scrolled to the end by hand, it follows again); "follow" keeps it at its end;
+// "start" is for a column that begins with their message (key says which): it stays at its top. A message
 // taken up stays exactly there until the person scrolls (a touch, the wheel, a key): the room under it is only just
 // enough, so anything under it that shrinks, or a column that grows (the box written in, a phone's keyboard), would
 // otherwise cut the scroll back and drop the view to something earlier.
@@ -395,8 +396,9 @@ export function useEnd(scroller, key, last, after = "top") {
   };
 
   useEffect(() => {
-    atEnd.current = true; waiting.current = null; held.current = null; ours.current = null; pinned.current = false;
+    atEnd.current = after !== "start"; waiting.current = null; held.current = null; ours.current = null; pinned.current = false;
     if (scroller.current) setRoom(scroller.current, 0);
+    if (scroller.current && after === "start") scroller.current.scrollTo({ top: 0, behavior: "instant" });
     setAway(false); setMissed(false);
   }, [key]);
   useEffect(() => {                                              // what grows later (words, a picture loading), and
@@ -405,7 +407,7 @@ export function useEnd(scroller, key, last, after = "top") {
     const grew = new ResizeObserver(() => {
       if (held.current) pin(el);
       if (atEnd.current) toEnd(el);
-      else measure(el);
+      else requestAnimationFrame(() => measure(el));                 // it may redraw: not while sizes are being told
     });
     grew.observe(el);
     for (const child of el.children) grew.observe(child);
@@ -448,6 +450,7 @@ export function useEnd(scroller, key, last, after = "top") {
     if (el) { setRoom(el, 0); glide(el, el.scrollHeight); }
   };
   const sent = () => {
+    if (after === "start") return;                               // what is sent comes first by itself
     const el = scroller.current;
     pinned.current = false;
     if (after === "follow" || !el) { atEnd.current = true; held.current = null; if (el) setRoom(el, 0); return; }

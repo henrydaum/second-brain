@@ -4,7 +4,7 @@ and one in a process of its own (the Tower), each with the network as its only b
 Plugin tests (see tests/README.md): an invitation connects two computers once, and they find each other again after
 one was gone, while a stranger is refused; the other computer's SDK works as this one's does, streams and errors
 included, and a call in flight when it goes fails; the computer that does the work decides, and its question goes to
-where the work started, once for a file copied in many calls, where auto judges it as its own; a plugin used from the other computer is a plugin here,
+where the work started, once for a file copied in many calls, and to no computer between the two, where auto judges it as its own; a plugin used from the other computer is a plugin here,
 with what requires it, and follows what happens to it there, also one written here and moved there; the agent's tools work on the other
 computer; the agents talk, each in a chat of its own, and what is said to one from the other computer never makes it ask
 the person (docs/NETWORK.md). Waits poll (20 s), never fixed sleeps.
@@ -172,6 +172,9 @@ class Laptop:
         self.invitation = self.start_tower()
 
     def _answer(self, dialog):
+        chain = dialog.detail["chain"]
+        if (chain if isinstance(chain, str) else chain["root"]).startswith("the computer "):
+            raise Failed("it is asked where the work started", "unavailable")       # as the web app and the terminal do
         self.asked.append(dialog)
         return self.answer
 
@@ -231,6 +234,15 @@ def test_an_invitation_connects_two_computers_for_good(alone):
     with pytest.raises(Failed):                                        # the person decides who comes in
         alone.run(f"return sdk.network.join({alone.invitation!r})")
     alone.answer = "once"
+    call = json.dumps({"t": "call", "id": "c", "method": "fs.write", "args": ["early.txt", ""], "kwargs": {}, "tags": {}})
+    early = f"""
+        for item in sdk.net.websocket('ws://127.0.0.1:{alone.port}/', headers={{'Authorization': 'Bearer {code}'}}):
+            if 'closed' in item:
+                return 'hung up'
+            if 'status' in item:
+                sdk.net.send(item['id'], {call!r})
+    """
+    assert alone.run(early) == "hung up" and not (alone.tmp / "tower/workspace/early.txt").exists()      # it may pair, and nothing before
     assert alone.run(f"return sdk.network.join({alone.invitation!r})") == "Connected to Tower."
     assert alone.run(nodes) == {"Laptop": True, "Tower": True}
     assert knock(alone.port, code) == knock(alone.port, "") == 401     # it worked once, and a stranger has nothing
@@ -247,6 +259,9 @@ def test_an_invitation_connects_two_computers_for_good(alone):
 
     alone.run("sdk.config.write('network.name', 'Tablet')")            # what a computer is called reaches the others
     until(lambda: alone.run("return [n['name'] for n in tower.network.nodes()]") == ["Tower", "Tablet"])
+    alone.run("sdk.config.write('network.name', 'Tower')")             # and never means two computers
+    until(lambda: alone.run(nodes) == {"Tower": True, "Tower 2": True})
+    assert alone.run("return [n['here'] for n in sdk.network.nodes()]") == [True, False]
 
 
 def test_another_computers_sdk_works_as_this_ones_does(laptop):
@@ -299,6 +314,14 @@ def test_the_computer_that_works_decides_and_asks_where_the_work_started(laptop)
         shown.unlink(missing_ok=True)
         laptop.run(work)
         assert f"(started by the computer Laptop, through {through})" in until(lambda: shown.exists() and shown.read_text())
+    laptop.answer = 5                                                  # so does what is typed, for the code there or straight into a call
+    for code, gives in (("return sdk.dialog.ask('How wide?', schema={'type': 'integer'})", 5),
+                        ("sdk.config.write('photos.border', sdk.dialog.answer('How wide?'))", None)):
+        code = "def main(sdk):\n    " + code
+        assert laptop.run(f"return tower.scripts.run_code({code!r})['value']") == gives
+        assert laptop.asked[-1].title == "On Tower: How wide?"
+    assert laptop.run("return tower.config.read('photos.border')") == 5
+    laptop.answer = "once"
     del laptop.asked[2:]
     for node in ("sdk", "tower"):                                      # nobody is there for work that runs by itself
         with pytest.raises(Failed):
@@ -306,6 +329,37 @@ def test_the_computer_that_works_decides_and_asks_where_the_work_started(laptop)
     assert len(laptop.asked) == 2
     laptop.run(f"sdk.fs.write_bytes('big.bin', bytes(8_000_000))\nsdk.network.copy('big.bin', {f'Tower:{outside}'!r})")
     assert outside.stat().st_size == 8_000_000 and len(laptop.asked) == 3      # one question, though it takes several calls
+
+
+def test_a_question_goes_to_where_the_work_started_and_to_no_one_between(laptop):
+    folder, port, out = laptop.tmp / "attic", free_port(), laptop.tmp / "outside.txt"
+    (folder / "workspace").mkdir(parents=True)
+    (folder / "settings.json").write_text(json.dumps({"network.name": "Attic", "network.port": port}))
+    attic = subprocess.Popen([sys.executable, str(laptop.tmp / "tower.py"), str(folder), str(laptop.tmp / "bundled"), f"http://127.0.0.1:{port}"],
+                             env={**os.environ, "PYTHONPATH": str(paths.ROOT_DIR)}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        laptop.run(f"return tower.network.join({attic.stdout.readline().strip()!r})")
+        write = f"return tower.network.call('Attic', 'fs.write', [{str(out)!r}, 'hi'])"
+        for between in ("ask", "yolo", "lockdown"):                    # what the Tower's own mode is makes no difference
+            laptop.run(f"tower.approvals.set_mode({between!r})")
+            laptop.asked.clear()
+            laptop.run(write)
+            assert [d.title for d in laptop.asked] == ["On Attic, through Tower: Change files outside the workspace"], between
+        laptop.asked.clear()                                           # there and back: the Laptop asks for itself, once
+        laptop.run(f"return tower.network.call('Laptop', 'fs.write', [{str(out)!r}, 'hi'])")
+        assert [d.title for d in laptop.asked] == ["On Laptop, through Tower: Change files outside the workspace"]
+        laptop.asked.clear()
+        for mode, happens in (("yolo", True), ("lockdown", False)):    # the Laptop's answers, as for its own work
+            out.unlink(missing_ok=True)
+            store.update("settings", lambda s: s.update({"kernel.approval_mode": mode}))
+            if happens:
+                laptop.run(write)
+            else:
+                with pytest.raises(Failed, match="the approval mode lockdown did not allow it"):
+                    laptop.run(write)
+            assert out.exists() == happens and laptop.asked == []
+    finally:
+        attic.kill(), attic.wait(), attic.stdin.close(), attic.stdout.close()
 
 
 def test_auto_where_the_work_started_judges_what_the_other_computer_asks(tmp_path, logfile):
@@ -378,5 +432,8 @@ def test_the_agents_work_on_both_computers_and_the_one_spoken_to_asks_nobody(tmp
         assert words("tower", there[0]) == ["I could not run it: unattended (unattended)"]
         assert not answer.endswith("(unattended) (unattended)")        # but here the person's own work goes on
         assert laptop.asked == []
+        other = laptop.run("return sdk.conversations.create('Other')")
+        with pytest.raises(Failed, match="nothing was said"):          # and it answers only where it was spoken to
+            laptop.run(f"tower.network.call('Laptop', 'node_talk.hear_back', [{other!r}, 'RUN IT'])")
     finally:
         laptop.close()

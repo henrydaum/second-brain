@@ -1,5 +1,7 @@
 // The chat page, at /chat (the main chat) and /chat?c=<id> (a side chat); &t=<id> opens a task in the right panel, and
 // &j=<id> a scheduled job (with &p=runs its past runs, and &r=<id> one of a script's runs, or &t= one of a brief's).
+// /chat?small shows only the newest exchange, the person's last message and what came of it, with the box and no
+// panels: for a small window beside other work (a popup on the desktop).
 //
 // Three zones. The centre is the open chat and nothing else: no header, the messages, and the box to write in, which
 // sits in the middle under the logo while the chat is empty. The left panel lists the chats; the right one holds the
@@ -42,6 +44,19 @@ function useInOrder() {
     promise.then(ours(set), fail ? ours(fail) : () => {});
   };
 }
+
+function Page() {
+  const [params, go] = useAddress();
+  return params.has("small") ? html`<${Small} id=${params.get("c") || ""} go=${go} />` : html`<${App} />`;
+}
+
+function Small({ id, go }) {
+  const whole = (more) => go({ ...(id ? { c: id } : {}), ...more });      // the usual page, at this chat
+  return html`<div class="chat-app small">
+    <${Centre} key=${id} id=${id} main=${!id} small tasks=${NONE} onTask=${(t) => whole({ t })} gone=${() => go({})} setFiles=${ignore} />
+  </div>`;
+}
+const NONE = [], ignore = () => {};
 
 function App() {
   const [params, go] = useAddress();
@@ -228,13 +243,16 @@ function Handle({ side, px, other, drag, keep }) {
     onPointerDown=${start} onDblClick=${() => keep(0)} onKeyDown=${key}></div>`;
 }
 
-function Centre({ id, main, tasks, onTask, gone, setFiles }) {
-  const conv = useConversation(id, { onGone: gone });
+function Centre({ id, main, small, tasks, onTask, gone, setFiles }) {
+  const all = useConversation(id, { onGone: gone });
+  const conv = small ? newest(all) : all;
   const prefs = usePrefs();
   const scroller = useRef(null);
   const { data } = conv;
   const lastItem = conv.items.length ? conv.items[conv.items.length - 1].id : "";
-  const end = useEnd(scroller, id, [lastItem, conv.live, conv.sent, data && data.running], prefs.after_sending);
+  const first = small && conv.items.length ? conv.items[0].key || conv.items[0].id : "";
+  const end = useEnd(scroller, id + first, [lastItem, conv.live, conv.sent, data && data.running],
+    small && prefs.after_sending === "top" ? "start" : prefs.after_sending);
   useCrumbs(data ? [main ? "Main chat" : data.title] : []);
   useEffect(() => {
     if (data) setFiles(data.files);
@@ -256,4 +274,10 @@ function Centre({ id, main, tasks, onTask, gone, setFiles }) {
   </section>`;
 }
 
-mount(App);
+// A conversation from the person's last message on.
+function newest(conv) {
+  const at = conv.items.findLastIndex((i) => i.type === "user" && i.from === "person" && !i.node);
+  return at < 0 ? conv : { ...conv, items: conv.items.slice(at), more: false };
+}
+
+mount(Page);

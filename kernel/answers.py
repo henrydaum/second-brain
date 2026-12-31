@@ -45,7 +45,8 @@ def ask(dispatcher, chain: Chain, method: str, answer: dict, question: Question 
         if answer["to"] != chain.caller and values.has_secret(schema) else ""
     body = "\n\n".join(filter(None, [prompt["body"],
                                      f"Your answer goes only to {answer['where']}.{told}", approves]))
-    value = dispatcher.dialogs.ask(Dialog(title, body, schema, detail={"who": chain.caller, "chain": str(chain)}), chain)
+    value = dispatcher.dialogs.ask(Dialog(title, body, schema, detail={"who": chain.caller, "chain": str(chain),
+                                                                         "context": dict(chain.tags)}), chain)
     chain.check()
     if value is None:
         raise Denied(f"you did not answer \"{title}\", so {method} was not made", "refused")

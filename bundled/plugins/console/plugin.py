@@ -170,6 +170,10 @@ class Console(Plugin):
         """Put a question from the kernel (an approval, a plugin's question) on the terminal; the next line answers it."""
         if dialog.get("kind") == "cancel":
             return self._withdraw(sdk, dialog.get("id"))
+        about = dialog.get("detail") or {}
+        root = about["chain"]["root"] if isinstance(about.get("chain"), dict) else str(about.get("chain"))
+        if (about.get("context") or {}).get("from_node") and root.startswith("the computer "):
+            raise sdk.Failed("it is asked on the computer where the work started", "unavailable")      # by the network plugin
         if not self._holding:                            # headless, or the console stopped: leave it to the others
             raise sdk.Failed("the console is not holding a terminal", "unavailable")
         question = {"id": dialog.get("id"), "dialog": dialog, "prompt": render.plain(render.dialog_prompt(dialog)),

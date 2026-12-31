@@ -87,6 +87,7 @@ class NodeTalk(Plugin):
         if rounds >= ROUNDS:
             raise sdk.Failed(f"the agent on {there['name']} has answered {rounds} times since the person last spoke, the most allowed: "
                              "tell the person where it stands and let them decide", "limit")
+        sdk.conversations.set(chat, "spoke_to", sorted({*(info["meta"].get("spoke_to") or []), there["id"]}))    # who may answer
         sdk.node(there["name"]).node_talk.hear(chat, info["title"], text)
         return f"Sent to {there['name']}. Its agent's answer will come back here as a message."
 
@@ -121,7 +122,10 @@ class NodeTalk(Plugin):
             chat: The chat here that spoke to it.
             text: What it says.
         """
-        name = self._speaker(sdk)["name"]
+        node = self._speaker(sdk)
+        name = node["name"]
+        if node["id"] not in (sdk.conversations.info(chat)["meta"].get("spoke_to") or []):
+            raise sdk.Failed(f"nothing was said to the agent on {name} in this chat, so it has nothing to answer here", "illegal")
         with sdk.scope(by=None, conversation=chat, turn=None, call=None):
             sdk.conversations.act(chat, "UserSaid", {"text": text, "from": "agent", "node": name, "preface": BACK.format(node=name)})
         self._answered.add(chat)

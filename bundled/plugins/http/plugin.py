@@ -1543,6 +1543,10 @@ class Http(Plugin):
                 entry["done"].set()
                 self._emit(sdk, {"type": "dialog_closed", "id": dialog.get("id")})
             return None
+        about = dialog.get("detail") or {}
+        root = about["chain"]["root"] if isinstance(about.get("chain"), dict) else str(about.get("chain"))
+        if (about.get("context") or {}).get("from_node") and root.startswith("the computer "):
+            raise sdk.Failed("it is asked on the computer where the work started", "unavailable")      # by the network plugin
         with self._streams:
             connected = bool(self._subs)
         if not connected:                                 # nobody is connected: leave it to the other front ends

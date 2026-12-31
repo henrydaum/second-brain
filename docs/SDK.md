@@ -1278,7 +1278,10 @@ and the plugin providing it.
 **Answering dialogs.** A plugin that puts questions in front of the person
 — a chat window, a phone app — offers one member of the kind `dialog`. The
 kernel sends it every dialog (approvals included) at the same time as every
-other answerer, and the first to return ends it for everyone:
+other answerer, and the first to return ends it for everyone. A question that
+another computer's work raised comes too, also while one is open: its chain
+starts with "the computer ...", and it is that computer's to answer, so raise
+(below).
 
 ```python
 from kernel import Plugin, capability

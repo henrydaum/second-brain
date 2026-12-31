@@ -389,7 +389,7 @@ A stream goes one way, over the one event connection every page shares, and keep
 - An answer closes the dialog on every device (`dialog_closed`), and so does the kernel's cancel.
 - With no browser connected, `ask` raises `unavailable` and the kernel asks another front end.
 - An approval has a drawing of its chain over it (`signal.js`), made from `detail.chain`, `detail.caller` and `detail.capability`. It plays once, in under a second, and the buttons work all along. A plugin between the first and the last is a bead: pointed at or touched, it shows its name. A dialog with nothing to type in takes the focus itself, not its first button, so that the Enter of somebody typing never answers it. The answer is sent at once; then the drawing shows how it ended (about 0.7 s), while the page under it is free again. One answered on another device just closes.
-- The kernel asks one question at a time.
+- The person here is asked one question at a time. One that is asked on another computer (NETWORK.md) can be open meanwhile.
 - `POST /api/ask` puts a sample question, so the dialogs can be tried with no other plugin (the tests use it; the diagnostic page uses the member `try_question`, which waits for the answer).
 
 **The bar.** The one thing the shell draws on every page: a thin row of its own at the top (2 rem, 2.25 on a touch screen, plus the notch), so nothing a page draws goes under it. Plain black on white, white on black in the dark, in JetBrains Mono.

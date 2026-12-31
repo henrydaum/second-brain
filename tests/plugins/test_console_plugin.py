@@ -15,7 +15,7 @@ import urllib.request
 
 import pytest
 
-from kernel import installs, kinds, paths, store
+from kernel import Failed, installs, kinds, paths, store
 from kernel.dispatch import Dispatcher
 from kernel.lifecycle import Lifecycle
 from kernel.security import Chain
@@ -115,6 +115,17 @@ def test_a_question_is_answered_by_typing_and_checked_by_the_kernel(life):
     person.type("")                                             # an empty line: declined
     approved.join(20)
     assert approved.result == [False]
+
+
+def test_a_question_of_another_computers_work_is_left_to_that_computer(life):
+    person = Person(life)
+    asked = {"kind": "approval", "id": "d0", "title": "Run it?", "body": "", "schema": {"type": "string"},
+             "detail": {"chain": {"root": "the computer Mac Mini"}, "context": {"from_node": "Mac Mini"}}}
+    with pytest.raises(Failed, match="where the work started"):
+        life.dispatcher.boxes["console"].call("console.ask", [asked], chain=Chain("kernel"))
+    ask(life, "Your name?")
+    person.sees("Your name?")
+    person.type("Ann")
 
 
 def test_a_question_answered_elsewhere_leaves_no_prompt_waiting(life):

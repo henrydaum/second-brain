@@ -42,7 +42,7 @@ def pack(message: dict, node: str) -> str:
     return text
 
 
-def unpack(text: str, node: str) -> dict:
+def unpack(text: str | bytes, node: str) -> dict:
     """A message a node sent."""
     def back(d):
         if len(d) == 1:

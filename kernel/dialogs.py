@@ -17,6 +17,7 @@ docs/SDK.md, "Asking the person".
 """
 from __future__ import annotations
 
+import contextlib
 import itertools
 import logging
 import queue
@@ -74,7 +75,7 @@ class Dialogs:
     def __init__(self, dispatcher: "Dispatcher") -> None:
         self.dispatcher = dispatcher
         self.native: list[Answerer] = []
-        self._lock = threading.Lock()          # one dialog at a time, as one person answers them
+        self._lock = threading.Lock()          # one dialog at a time, as one person answers them here
         self._closed = threading.Event()       # the kernel is stopping: open dialogs end unanswered
 
     def add(self, answerer: Answerer) -> None:
@@ -94,7 +95,8 @@ class Dialogs:
         could, every answerer passed, the kernel stopped, or the chain's work was cancelled). Time spent here
         does not count against the callers' timeouts."""
         chain = chain or Chain()
-        with chain.paused(), self._lock:
+        elsewhere = chain.root not in ("user", "plugin", "kernel")      # another computer's work: asked there, so not in line here
+        with chain.paused(), contextlib.nullcontext() if elsewhere else self._lock:
             return self._broadcast(dialog, chain)
 
     def close(self) -> None:
@@ -110,7 +112,7 @@ class Dialogs:
         natives, plugins = list(self.native), self.plugins()
         askers = [(f"native #{i + 1}", fn, None) for i, fn in enumerate(natives)]
         askers += [(box.name, None, (box, method)) for box, method in plugins]
-        if not askers or self._closed.is_set():
+        if not askers or self._closed.is_set() or chain.cancelled:      # (cancelled while it waited in line)
             return None
         for label, fn, box in askers:
             threading.Thread(target=self._one, args=(dialog, label, fn, box, answers),
