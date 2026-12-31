@@ -952,6 +952,7 @@ there; these are the differences.
 | closing a `net.http` or `net.websocket` stream from another thread | ends a read waiting on it only once the socket is really closed, so `_hang_up` detaches and closes it after the shutdown (on Linux the shutdown alone does it) | `_hang_up`, kernel/syscalls/net.py and websocket.py |
 | a connection to a closed port on this computer | refused after about 2 s of retries, not at once; below that `timeout=` it is reported as `timeout`, not `unreachable` | kernel/syscalls/net.py |
 | the data folder | `%LOCALAPPDATA%\Second Brain` | kernel/paths.py |
+| started with `pythonw`, so with no console | a command it runs can open a terminal window for a moment, since there is no console to share; started with a hidden console, none does (the script is in README.md, Install) | `GROUP`, kernel/syscalls/proc.py |
 | a virus scanner or indexer holding a file just written | the kernel's own swaps into place wait for it, up to 1 s, and so does a plugin's `fs.move` | `replace`, kernel/store.py |
 
 ### The settings, for comparison

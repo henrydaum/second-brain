@@ -70,6 +70,45 @@ Don't change any of Second Brain's settings or files beyond these steps. If some
 </details>
 
 <details>
+<summary><b>Starting it when you sign in, with no window</b></summary>
+
+The easy way is to ask Second Brain itself: *"start yourself whenever I sign in to this computer, with no window."* To do it by hand:
+
+**Windows**
+
+Save this as `start.pyw` in `%LOCALAPPDATA%\Second Brain`:
+
+```python
+import subprocess
+import sys
+
+python = sys.executable.replace("pythonw.exe", "python.exe")
+main = sys.executable.replace(r".venv\Scripts\pythonw.exe", "main.py")
+sys.exit(subprocess.call([python, main, "--no-repl"], creationflags=subprocess.CREATE_NO_WINDOW,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+```
+
+Then, in PowerShell, from the folder you cloned:
+
+```powershell
+$action = New-ScheduledTaskAction -Execute "$PWD\.venv\Scripts\pythonw.exe" -Argument "`"$env:LOCALAPPDATA\Second Brain\start.pyw`""
+$trigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
+$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit 0 -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+Register-ScheduledTask "Second Brain" -Action $action -Trigger $trigger -Settings $settings
+Start-ScheduledTask "Second Brain"
+```
+
+Don't point the task at `pythonw main.py`. It runs, but with no console to share, commands the agent runs can open a terminal window for a moment. The script gives Second Brain one hidden console that they all share. The settings matter too: by default, Windows stops a task after three days and won't start it on battery power.
+
+**macOS or Linux**
+
+Have launchd, or a systemd user service, run `.venv/bin/python main.py --no-repl`. No script is needed.
+
+A restart keeps the way it was started. So after changing any of this, quit Second Brain and start it again.
+
+</details>
+
+<details>
 <summary><b>Using it from your phone, and other notes</b></summary>
 
 - **Your phone:** put [Tailscale](https://tailscale.com/) in front with `tailscale serve`, then set `http.public_url` and `http.secret_token`. Open it in Safari and choose Share, Add to Home Screen. Never publish the port to the open internet.

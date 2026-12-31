@@ -78,6 +78,8 @@ Where the common things are (a plugin may have changed or be off, so check with 
 - What they always allowed or denied: [Permissions](/http/permissions).
 - Backups of the workspace: [Backups](/backups). The files: [File explorer](/explorer/browse).
 - Your tools, as your model sees them: [Tools](/agent/tools). Your skills: [Skills](/skills).
+- Starting by itself when they sign in, with no window: info(topic="docs", name="README",
+  section="Install") has the script and the commands. Use them as they are.
 - Home (/): the command bar (commands, pages and settings by name; Ctrl+K on any page of a
   computer), the approval mode, light or dark, restart, and the plugins with their on/off switches.
 
