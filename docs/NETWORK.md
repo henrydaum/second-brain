@@ -32,6 +32,7 @@ Contents:
 
 ```python
 sdk.network.nodes()                        # every node: its name, its id, whether it is connected, its platform
+sdk.network.ping("Windows")                # does it answer now? The milliseconds it took, or why it does not (§7)
 win = sdk.node("Windows")                  # may be kept in a variable, unlike sdk itself
 win.plugins.list()                         # the plugins there
 win.plugins.describe("photos")             # what one of them offers: each method, its arguments and what it does
@@ -133,6 +134,7 @@ The node that runs a call judges it like any other call there: by its free folde
 
 - What is free there runs. What is always denied there is refused, and so is all that needs a yes while that node is in lockdown.
 - When it has to ask, the question is put on that node ("started by the computer Mac Mini, through network") and also sent to the one where the work started. There the approval mode has the first word (yolo and auto may allow it, lockdown refuses it), and then the person. The first answer counts, from either node.
+- **In auto**, the node where the work started judges the call as it would judge the same one there, by what the person said in the chat it came from. It looks at the files and plugins of the node that works. What it refuses fails with the reason, and what it is unsure of goes to the person with the reason.
 - **Always allow** is kept on the node that does the work. From then on it covers that action there, whichever node wants it.
 - **Only your own calls can ask.** An agent on another node that you sent a message works unattended: what would need a yes there is refused, on both computers. That holds for all it does in that chat because of your message, its tasks too. What the person writes in that chat themselves is answered attended, as anywhere.
 - Other work marked unattended is never asked about either. Before you schedule such work, do it once while the person is there, so that they can choose Always allow.
@@ -156,7 +158,7 @@ The address is where the other computer reaches the one that invites:
 
 In the terminal the same is `/network invite <address>` on one, and `/network join <invitation>` on the other.
 
-The address is kept, so it is given once. The page also shows which computers are connected to each other and which plugin one uses from another, and it is where the person removes a computer or chooses what to use from it. The command `/network` does the same in words: `/network use photos from Windows`, `/network remove Windows`.
+The address is kept, so it is given once. The page also shows which computers are connected to each other and which plugin one uses from another, and it is where the person tests a connection, removes a computer or chooses what to use from it. The command `/network` does the same in words: `/network use photos from Windows`, `/network ping Windows`, `/network remove Windows`.
 
 What a computer is called is its setting `network.name`, at first the computer's own name. It can be changed at any time, and the connected computers learn the new name, for the plugins they use from it too. A script that has the old name written in it has to be changed by hand. If two computers have the same name, the others call the second one "Windows 2".
 
@@ -168,6 +170,7 @@ What fails on another node arrives as the same `sdk.Failed` or `sdk.Denied`, wit
 |---|---|---|
 | `not_found` | no | no node has that name. The message lists the ones there are |
 | `unreachable` | yes | the node is not connected, so the call was not made |
+| `timeout` | yes | `ping` got no answer for 5 seconds |
 | `connection_lost` | no | the connection ended during the call, which may have run. Look before you repeat it |
 | `unavailable` | yes | the plugin is not running on that node just now |
 | `busy` | yes | that node is running as many calls for other nodes as it can |

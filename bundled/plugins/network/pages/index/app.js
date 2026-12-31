@@ -19,6 +19,7 @@ function App() {
   const net = useCall("overview");
   useFollow("watch", {}, net.reload);
   const [joined, setJoined] = useState("");        // the computer connected a moment ago: the drawing lets it grow in
+  const [tested, testing] = useTest();
   const chosen = params.get("c") || "", adding = params.has("add");
   useCrumbs(chosen ? [chosen] : adding ? ["connect a computer"] : []);
   const d = net.data;
@@ -39,11 +40,12 @@ function App() {
         action=${html`<${Button} size="sm" onClick=${() => go("?add=1")}>Connect a computer<//>`}>Install Second Brain on another computer, then connect the two.<//>`
       : html`<${Drawing} d=${d} joined=${joined} seen=${() => setJoined("")} choose=${(name) => go(to(name))} />
       <${Section} title="Computers" actions=${html`<${Button} size="sm" icon="plus" onClick=${() => go("?add=1")}>Connect a computer<//>`}>
+        ${tested}
         <${List}>
           <${Row} title=${html`${d.name}<${Pill}>this one<//>`} detail=${`${SYSTEMS[d.platform] || d.platform}, ${count(d.plugins, "plugin")} running`} />
           ${mine.map((n) => html`<${Row} key=${n.name} onClick=${() => go(to(n.name))}
             title=${html`${n.name}<${Pill} tone=${n.connected ? "" : "caution"}>${n.connected ? "connected" : "away"}<//>`}
-            detail=${n.connected ? `${SYSTEMS[n.platform] || n.platform}, ${count(n.plugins, "plugin")} running` : sentence(n.why)} />`)}
+            detail=${n.connected ? `${SYSTEMS[n.platform] || n.platform}, ${count(n.plugins, "plugin")} running` : sentence(n.why)} actions=${testing(n.name)} />`)}
           ${others.map((n) => html`<${Row} key=${n.name} title=${n.name} detail=${`Connected to ${beside(d, n.name)}, not to this computer`} />`)}
         <//>
       <//>
@@ -52,6 +54,22 @@ function App() {
           title=${u.plugin} detail=${`Runs on ${u.node}, used by ${u.by}`} meta=${u.runs ? null : "not running"} />`)}<//>
       <//>` : null}`}
   <//>`;
+}
+
+// Testing a connection: [what the last test came to, the button that runs one].
+function useTest() {
+  const [tested, setTested] = useState(null);        // {name, text, tone}, with no text while it runs
+  const test = async (name) => {
+    setTested({ name });
+    try {
+      setTested({ name, tone: "good", text: `${name} answered in ${await sb.call("ping", { node: name })} ms.` });
+    } catch (error) {
+      setTested({ name, tone: "bad", text: sentence(error.message) });
+    }
+  };
+  const busy = tested && !tested.text;
+  return [tested && tested.text ? html`<${Callout} tone=${tested.tone}>${tested.text}<//>` : null,
+    (name) => html`<${Button} variant="secondary" size="sm" busy=${busy && tested.name === name} disabled=${busy} onClick=${() => test(name)}>Test<//>`];
 }
 
 const beside = (d, name) => d.links.filter((l) => l.includes(name)).map(([a, b]) => (a === name ? b : a)).join(" and ");
@@ -96,6 +114,7 @@ function Computer({ n, uses, go }) {
   const [instead, setInstead] = useState("");       // a plugin of this computer's own that the other's would take the place of
   const [busy, setBusy] = useState("");
   const more = useCall("their_plugins", { node: n.name });
+  const [tested, testing] = useTest();
   const change = (plugin, node) => {
     setBusy(plugin);
     use({ what: "use", args: { plugin, node } }).then(() => { setInstead(""); more.reload(); }, () => {}).then(() => setBusy(""));
@@ -107,13 +126,14 @@ function Computer({ n, uses, go }) {
   const items = [...(n.web ? [{ label: "Open its pages", icon: "external", onClick: () => sb.open(n.web) }] : []),
     { label: "Remove", icon: "trash", danger: true, onClick: () => setSure(true) }];
   return html`<${Page} title=${n.name} subtitle=${n.connected ? `${SYSTEMS[n.platform] || n.platform}, ${count(n.plugins, "plugin")} running` : null}
-      actions=${html`<${Cluster} gap="0.25rem"><${Back} go=${go} /><${Menu} label="More" items=${items} /><//>`}>
+      actions=${html`<${Cluster} gap="0.25rem"><${Back} go=${go} />${testing(n.name)}<${Menu} label="More" items=${items} /><//>`}>
     ${sure ? html`<${Callout} tone="caution" title=${`Remove ${n.name}?`}>
         <p>The two can no longer reach each other${uses.length ? `, and ${uses.map((u) => u.plugin).join(", ")} ${uses.length === 1 ? "is" : "are"} no longer used from it` : ""}. Connecting them again takes a new invitation.</p>
         <${Cluster}><${Button} variant="danger" size="sm" busy=${removing.busy} onClick=${() => remove({ what: "remove", args: { node: n.name } }).then(() => go(""), () => {})}>Remove<//>
           <${Button} variant="ghost" size="sm" onClick=${() => setSure(false)}>Keep it<//><//>
         ${removing.error ? html`<p class="net-problem">${removing.error.message}</p>` : null}
       <//>` : null}
+    ${tested}
     ${n.connected ? null : html`<${Callout} tone="caution" title="It is away">${sentence(n.why)} It is connected again as soon as it can be reached.<//>`}
     ${using.error ? html`<${Callout} tone="bad">${using.error.message}<//>` : null}
     ${instead ? html`<${Callout} tone="caution" title=${`Use ${n.name}'s ${instead}?`}>

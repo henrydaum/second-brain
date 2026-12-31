@@ -17,6 +17,7 @@
 .net-problem { color: var(--sb-bad); font-size: var(--sb-text-sm); overflow-wrap: anywhere; }
 .sb-row-title .sb-pill { margin-left: 0.5rem; vertical-align: 0.1em; }
 .sb-page > .sb-callout { margin-bottom: 1.5rem; }
+.sb-section > .sb-callout { margin-bottom: 0.75rem; }
 .net-both { margin-top: 1rem; }
 .net-both .sb-collapsible-body { padding-left: 0; }
 .net-half { display: flex; flex-direction: column; align-items: flex-start; gap: 0.75rem; max-width: 40rem; }

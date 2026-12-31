@@ -4,7 +4,7 @@ and one in a process of its own (the Tower), each with the network as its only b
 Plugin tests (see tests/README.md): an invitation connects two computers once, and they find each other again after
 one was gone, while a stranger is refused; the other computer's SDK works as this one's does, streams and errors
 included, and a call in flight when it goes fails; the computer that does the work decides, and its question goes to
-where the work started, once for a file copied in many calls; a plugin used from the other computer is a plugin here,
+where the work started, once for a file copied in many calls, where auto judges it as its own; a plugin used from the other computer is a plugin here,
 with what requires it, and follows what happens to it there; the agents talk, each in a chat of its own, and what is said
 to one from the other computer never makes it ask the person (docs/NETWORK.md). Waits poll (20 s), never fixed sleeps.
 """
@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pytest
 
-from kernel import Failed, paths
+from kernel import Failed, paths, store
 from kernel.boxes import run_script
 from kernel.run import Kernel
 from kernel.security import Chain
@@ -229,12 +229,13 @@ def test_an_invitation_connects_two_computers_for_good(alone):
 
     alone.tower.kill()
     until(lambda: alone.run(nodes) == {"Laptop": True, "Tower": False})
-    with pytest.raises(Failed) as away:
-        alone.run("return tower.paths.get('platform')")
-    assert (away.value.code, away.value.retryable) == ("unreachable", True)
+    for call in ("tower.paths.get('platform')", "sdk.network.ping('Tower')"):
+        with pytest.raises(Failed) as away:
+            alone.run(f"return {call}")
+        assert (away.value.code, away.value.retryable) == ("unreachable", True)
     alone.tower.wait(), alone.start_tower()
     until(lambda: alone.run(nodes) == {"Laptop": True, "Tower": True})
-    assert alone.run("return tower.paths.get('platform')") == sys.platform
+    assert alone.run("return tower.paths.get('platform')") == sys.platform and alone.run("return sdk.network.ping('tower')") < 5000
 
     alone.run("sdk.config.write('network.name', 'Tablet')")            # what a computer is called reaches the others
     until(lambda: alone.run("return [n['name'] for n in tower.network.nodes()]") == ["Tower", "Tablet"])
@@ -291,6 +292,24 @@ def test_the_computer_that_works_decides_and_asks_where_the_work_started(laptop)
     assert len(laptop.asked) == 2
     laptop.run(f"sdk.fs.write_bytes('big.bin', bytes(8_000_000))\nsdk.network.copy('big.bin', {f'Tower:{outside}'!r})")
     assert outside.stat().st_size == 8_000_000 and len(laptop.asked) == 3      # one question, though it takes several calls
+
+
+def test_auto_where_the_work_started_judges_what_the_other_computer_asks(tmp_path, logfile):
+    laptop = Laptop(tmp_path, bundled=("auto_approve",))
+    try:
+        laptop.run(f"return sdk.network.join({laptop.invitation!r})")
+        store.update("settings", lambda s: s.update({"kernel.approval_mode": "auto", "kernel.approval_mode_from": "auto_approve"}))
+        laptop.asked.clear()
+        new = tmp_path / "new"
+        laptop.run(f"tower.fs.mkdir({str(new)!r})")                    # three that auto settles by rule, with no model
+        assert new.is_dir() and laptop.asked == []
+        with pytest.raises(Failed, match="On Tower: the approval mode auto did not allow it: it reaches the cloud metadata") as refused:
+            laptop.run("tower.net.http('http://169.254.169.254/latest')")
+        assert refused.value.code == "refused" and laptop.asked == []
+        laptop.run("tower.config.write('auto_approve.caution', 'relaxed')")
+        assert len(laptop.asked) == 1 and "Why the approval mode auto asks: it changes a setting of" in laptop.asked[0].body
+    finally:
+        laptop.close()
 
 
 def test_a_plugin_used_from_another_computer_is_a_plugin_here(laptop):

@@ -38,7 +38,8 @@ Messages (messages.py) are JSON objects, "t" saying which:
 
 The thread that reads a connection never waits (_heard). A call from another node runs on a thread of ours (_serve),
 with the tags of the work that made it and two more: from_node, the node it came from, and remote_call, which brings
-a question back to the call it belongs to, or to that node when the call is over and the work it began goes on.
+a question back to the call it belongs to, or to that node when the call is over and the work it began goes on. There
+the approval mode answers first, through approve: in auto, by the judge that the same call there would have (judge).
 """
 
 import contextlib
@@ -57,6 +58,7 @@ from . import messages, standin, tailscale
 SPEAKS = 2                    # the version of the messages above: two nodes must speak the same
 INVITED = 600                 # seconds an invitation is good for
 PING, SILENT = 15, 60         # seconds between pings, and after which a connection that brings nothing is given up
+PATIENCE = 5                  # seconds ping gives a node to answer
 WAIT = 30                     # the longest wait before a node is dialed again, in seconds
 SETTLE = 5                    # seconds a lost connection has to come back before the plugins used from its node stop
 AHEAD = 32                    # items of a stream sent before the reader has taken them
@@ -86,6 +88,7 @@ class Connection:
         self.jobs = {}                        # id -> the Job we do for it
         self.asked = {}                       # question -> a Queue for the answer, for those we sent there
         self.shown = {}                       # question -> the thread that asks it here, for those that came
+        self.refused = {}                     # a call of ours -> why the approval mode here refused what it asked
 
 
 class Job:
@@ -131,6 +134,7 @@ class Network(Plugin):
         self._invitations = {}                # code -> until when
         self._port = None                     # the port we listen on
         self._deaf = ""                       # why we don't, though we should
+        self._weighing = {}                   # the questions the approval mode here is judging: id -> {node, asks, why}
         self._later = []                      # (method, args): threads of ours that could not start yet
         self._ticks = 0
         self._news, self._moves = Condition(), 0        # something the page shows changed: watch() waits for it
@@ -200,6 +204,31 @@ class Network(Plugin):
             return items
         self._done(sdk, conn, id)
         return reply["value"]
+
+    @capability("network", kind="page", label="test the connection to another computer")
+    def ping(self, sdk, node: str) -> int:
+        """Whether another computer answers now: the milliseconds a small call took, there and back. One that is away is
+        tried again first. Raises "unreachable", which says why, or "timeout" when nothing came for 5 seconds.
+
+        Args:
+            node: The computer, as nodes() names it.
+        """
+        id, end = self._known(sdk, node), time.monotonic() + PATIENCE
+        if id not in self._at and self.settings["computers"].get(id, {}).get("address"):
+            self._due.pop(id, None)                           # _tend dials it now, and the end of a dial sets this again
+            while id not in self._at and (id in self._dialing or id not in self._due) and time.monotonic() < end:
+                time.sleep(0.05)
+        thread = sdk.threading.start("_answers", {"node": self._label(id)})
+        took = sdk.threading.join([thread], PATIENCE)
+        if took is None:
+            sdk.threading.cancel(thread)
+            raise sdk.Failed(f"{self._label(id)} did not answer in {PATIENCE} seconds", "timeout", True)
+        return took[0]
+
+    def _answers(self, sdk, node):
+        began = time.perf_counter()
+        self.call(sdk, node, "paths.get", ["platform"])
+        return round((time.perf_counter() - began) * 1000)
 
     @capability("network", label="copy between computers")
     def copy(self, sdk, source: str, to: str) -> str:
@@ -427,15 +456,25 @@ class Network(Plugin):
             raise sdk.Failed(f"{plugin} is not running on {conn.name}", "unavailable", True)
 
     @capability("network", label="go on with your work on another computer")
-    def approve(self, sdk, node: str, what: str) -> bool:
+    def approve(self, sdk, node: str, what: str, question: str = "") -> bool:
         """For the network itself: whether work that began here may go on with what the computer it runs on has to ask
         about. The approval mode here answers, or the person.
 
         Args:
             node: The computer the work runs on.
             what: What it wants to do there.
+            question: Which of the questions being put here it is.
         """
         return True
+
+    @capability("network", kind="auto_policy", covers=["network.approve"])
+    def judge(self, sdk, question: dict, caution: str, situation: dict) -> dict:
+        """In the auto approval mode here: what work that began here needs a yes for on another computer is judged as
+        the same call on this one would be, by what the person said in the chat here."""
+        work = self._weighing[question["args"]["question"]]
+        got = sdk.auto_approve.judge_there(work["node"], work["asks"], caution, situation)
+        work["why"] = got["why"]
+        return got
 
     # --- the page, /network (pages/index) ------------------------------------------------------------------
 
@@ -551,17 +590,19 @@ class Network(Plugin):
 
     @policy("network.network")
     def network_policy(self, sdk, request):
-        """The command is free for the person, who types it. Anyone else's asks, unless it only shows the computers."""
+        """The command is free for the person, who types it. Anyone else's asks, unless it only shows the computers or tests one."""
         line = str(request["args"].get("args") or "").strip()
-        return None if not line or self._persons(request) else sdk.ask(f"Run /network {line.partition('#')[0]}"[:200], CHANGES, always=False)
+        if not line or line.partition(" ")[0] == "ping" or self._persons(request):
+            return None
+        return sdk.ask(f"Run /network {line.partition('#')[0]}"[:200], CHANGES, always=False)
 
     # --- for the person and the prompt ------------------------------------------------------------------
 
     @capability("network", kind="command", label="show and connect the person's computers",
-                usage="[invite [address] | join <invitation> | use <plugin> from <computer> | use <plugin> here | remove <computer>]")
+                usage="[invite [address] | join <invitation> | use <plugin> from <computer> | use <plugin> here | ping <computer> | remove <computer>]")
     def network(self, sdk, args):
         """Your computers: which are connected, and what is used from each. invite makes an invitation, a link that
-        join takes on the other computer; use runs a plugin there as if it were here."""
+        join takes on the other computer; use runs a plugin there as if it were here; ping tests a connection."""
         verb, _, rest = args.strip().partition(" ")
         rest = rest.strip()
         if verb == "invite":
@@ -571,10 +612,12 @@ class Network(Plugin):
         if verb == "use" and rest:
             plugin, _, node = rest.partition(" ")
             return self.use(sdk, plugin, node.strip().removeprefix("from ").strip() or "here")
+        if verb == "ping" and rest:
+            return f"{self._label(self._known(sdk, rest))} answered in {self.ping(sdk, rest)} ms."
         if verb == "remove" and rest:
             return self.remove(sdk, rest)
         if verb:
-            return "/network invite, /network join <invitation>, /network use <plugin> from <computer> or /network remove <computer>"
+            return "/network invite, /network join <invitation>, /network use <plugin> from <computer>, /network ping <computer> or /network remove <computer>"
         lines = []
         for n in self.nodes(sdk)[1:]:
             lines.append(f"{n['name']} is connected ({SYSTEMS.get(n['platform'], n['platform'])})." if n["connected"]
@@ -974,7 +1017,8 @@ class Network(Plugin):
                 raise sdk.Failed(f"the connection to {conn.name} was lost during the call, which may have run", "connection_lost")
             elif "error" in m:
                 e = m["error"]
-                text = f"On {conn.name}: {e['message']}"
+                why = conn.refused.get(m["id"]) if e["code"] == "refused" else ""
+                text = f"On {conn.name}: {why or e['message']}"
                 raise sdk.Denied(text, e["code"]) if e["denied"] else sdk.Failed(text, e["code"], e["retryable"])
             else:
                 return m
@@ -1001,6 +1045,7 @@ class Network(Plugin):
         """Nobody waits for this call any more. A question that came with its result is still put."""
         with self._lock:
             replies = conn.calls.pop(id, None)
+        conn.refused.pop(id, None)
         while replies and not replies.empty():
             m = replies.get()
             if m["t"] == "ask" and not cancel:
@@ -1115,31 +1160,37 @@ class Network(Plugin):
             return self._tell(sdk, conn, {"t": "answer", "question": question, "passed": True})     # so one lets go
         conn.shown[question] = ""
         try:
-            thread = sdk.threading.start("_put", {"conn": conn.id, "question": question, "dialog": m["dialog"]})
+            thread = sdk.threading.start("_put", {"conn": conn.id, "call": m["id"], "question": question, "dialog": m["dialog"]})
         except sdk.Failed:
             conn.shown.pop(question, None)
             return self._tell(sdk, conn, {"t": "answer", "question": question, "passed": True})
         if question in conn.shown:                            # (or it is answered already)
             conn.shown[question] = thread
 
-    def _put(self, sdk, conn, question, dialog):
+    def _put(self, sdk, conn, call, question, dialog):
         """Ask the person here a question of another node's, on the chain of the work that led to it, and send the
         answer back. An approval is their approval mode's to give first, as for work here: lockdown refuses it, and
-        yolo or auto (which can read the chat the work came from, as the other node can't) may allow it."""
+        yolo or auto (which can read the chat the work came from, as the other node can't) may allow it. Why a mode
+        refused is kept for the call's error (_next)."""
         conn = self._conns.get(conn)
         if conn is None:
             return
         reply = {"t": "answer", "question": question, "answer": None}
         try:
-            detail, body, mode = dialog["detail"], dialog["body"], "ask"
+            detail, body, mode, said, why = dialog["detail"], dialog["body"], "ask", None, ""
             if dialog["kind"] == "approval":                  # in the words of the work here, not "started by you, through network"
                 body = detail["text"].replace(f"'{self.name}'", f"'{sdk.caller}'", 1)
                 mode = "ask" if detail["person"] else sdk.approvals.mode()
             if mode == "lockdown":
-                reply["answer"] = "no"
-            elif mode != "ask" and self._allowed(sdk, conn.name, body):
-                reply["answer"] = "once"
+                said = "no"
+            elif mode != "ask":
+                said, why = self._allowed(sdk, conn.name, question, body, detail)
+            if said:
+                reply["answer"] = said
+                if said == "no":
+                    conn.refused[call] = f"the approval mode {mode} did not allow it" + (f": {why}" if why else "")
             else:
+                body += f"\nWhy the approval mode {mode} asks: {why}" if why else ""
                 reply["answer"] = sdk.dialog.ask(f"On {conn.name}: {dialog['title']}"[:200], body, dialog["schema"])
                 if reply["answer"] is None and dialog["kind"] == "approval":     # closed, or nobody is at a screen here: a no
                     reply = {"t": "answer", "question": question, "passed": True}       # is an answer, and this is none
@@ -1149,14 +1200,17 @@ class Network(Plugin):
             conn.shown.pop(question, None)
         self._tell(sdk, conn, reply)
 
-    @staticmethod
-    def _allowed(sdk, node, what):
-        """Whether the approval mode here allows it without the person."""
-        with sdk.scope(unattended=True):                      # so a mode that would ask them refuses, and _put asks
-            try:
-                return sdk.network.approve(node, what)
-            except sdk.Denied:
-                return False
+    def _allowed(self, sdk, node, question, what, asks):
+        """What the approval mode here answers without the person, and why: "once", "no", or None to ask them."""
+        work = self._weighing[question] = {"node": node, "asks": asks, "why": ""}
+        try:
+            with sdk.scope(unattended=True):                  # so a mode that would ask them refuses, and _put asks
+                sdk.network.approve(node, what, question)
+            return "once", ""
+        except sdk.Denied as e:
+            return "no" if e.code == "refused" else None, work["why"]
+        finally:
+            del self._weighing[question]
 
     # --- plugins used from another node -----------------------------------------------------------------
 

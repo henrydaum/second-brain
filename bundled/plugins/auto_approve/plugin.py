@@ -230,6 +230,27 @@ class AutoApprove(Plugin):
         got = own(sdk, question, situation)
         return self.weigh(sdk, got["state"], got["questions"], caution) if "state" in got else got
 
+    @capability("auto_approve", label="judge what another computer asks for the auto approval mode")
+    def judge_there(self, sdk, node: str, question: dict, caution: str, situation: dict) -> dict:
+        """Judge what a call on another computer asks the person, as the same call here is judged, for the auto policy
+        of the plugin that puts it here (network): the section looks at that computer's files and plugins, and the
+        situation is that of the chat here which the call came from.
+
+        Args:
+            node: The computer that asks.
+            question: What an approval mode is given, as the computer that asks made it.
+            caution: The person's setting, relaxed, normal or careful.
+            situation: What the auto policy was given.
+        """
+        with sdk.scope(unattended=True):                 # looking at that computer raises no question of its own
+            got = (sections.section(question) or sections.blanket)(sdk.node(node), question, situation)
+        if "state" not in got:
+            return got
+        # Measured on 2026-12-30 with jev-latest: with this line, emptying a folder on the computer they did not name went
+        # from 0.42 to 0.94. Shutting that one down stays near 0.4, and wordings that catch it ask about wanted work too.
+        where = f"{node}, another computer of the person's. The request runs there, and there is 'this computer'"
+        return self.weigh(sdk, {**got["state"], "computer": where}, got["questions"], caution)
+
     @capability("auto_approve", label="weigh a request for the auto approval mode")
     def weigh(self, sdk, state, questions: dict, caution: str = "normal") -> dict:
         """Ask a decision model yes or no questions about a request, all at once, and answer as an auto policy
