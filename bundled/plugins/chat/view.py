@@ -2,7 +2,7 @@
 
 ENDINGS = {"cancelled": "Stopped", "error": "Something went wrong", "blocked": "Stopped: too many steps"}
 STOPS_TASKS = ("end_task", "subagents__end_task")    # the agent's tool that stops a task, by both its names
-TELLS_NODES = ("message_node", "network__message_node")    # and the one that says something to another computer's agent
+TELLS_NODES = ("message_node", "node_talk__message_node")    # and the one that says something to another computer's agent
 # A turn open on disk that nothing runs: Second Brain stopped in it (a crash, a kill). Shown as the agent will end it
 # at the next message (its _end_orphan), not as working with nothing to stop.
 ORPHANED = {"reason": "cancelled", "label": ENDINGS["cancelled"], "detail": "Second Brain stopped during this turn"}

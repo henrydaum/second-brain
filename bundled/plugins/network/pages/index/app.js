@@ -24,7 +24,7 @@ function App() {
   const d = net.data;
   if (!d) return html`<${Page} title="Network">${net.error ? html`<${Callout} tone="bad">${net.error.message}<//>` : html`<${Spinner} />`}<//>`;
   if (adding) {
-    return html`<${Connect} d=${d} go=${go} done=${(name) => { setJoined(name); net.reload(); go(""); }} />`;
+    return html`<${Connect} d=${d} reload=${net.reload} go=${go} done=${(name) => { setJoined(name); net.reload(); go(""); }} />`;
   }
   if (chosen) {
     const n = d.nodes.find((x) => x.name === chosen && x.known);
@@ -90,15 +90,15 @@ function says(d) {
 
 // One computer: whether it is there, what this one uses from it, and what else runs on it.
 function Computer({ n, uses, go }) {
-  const [use, using] = useAction("page_use");
-  const [remove, removing] = useAction("page_remove");
+  const [use, using] = useAction("change");
+  const [remove, removing] = useAction("change");
   const [sure, setSure] = useState(false);
   const [instead, setInstead] = useState("");       // a plugin of this computer's own that the other's would take the place of
   const [busy, setBusy] = useState("");
   const more = useCall("their_plugins", { node: n.name });
   const change = (plugin, node) => {
     setBusy(plugin);
-    use({ plugin, node }).then(() => { setInstead(""); more.reload(); }, () => {}).then(() => setBusy(""));
+    use({ what: "use", args: { plugin, node } }).then(() => { setInstead(""); more.reload(); }, () => {}).then(() => setBusy(""));
   };
   const row = (p) => html`<${Row} key=${p.name} title=${p.name} detail=${p.description.split(/\r?\n/)[0]}
     actions=${html`<${Button} variant=${p.here ? "ghost" : "secondary"} size="sm" busy=${busy === p.name} disabled=${Boolean(busy)}
@@ -110,7 +110,7 @@ function Computer({ n, uses, go }) {
       actions=${html`<${Cluster} gap="0.25rem"><${Back} go=${go} /><${Menu} label="More" items=${items} /><//>`}>
     ${sure ? html`<${Callout} tone="caution" title=${`Remove ${n.name}?`}>
         <p>The two can no longer reach each other${uses.length ? `, and ${uses.map((u) => u.plugin).join(", ")} ${uses.length === 1 ? "is" : "are"} no longer used from it` : ""}. Connecting them again takes a new invitation.</p>
-        <${Cluster}><${Button} variant="danger" size="sm" busy=${removing.busy} onClick=${() => remove({ node: n.name }).then(() => go(""), () => {})}>Remove<//>
+        <${Cluster}><${Button} variant="danger" size="sm" busy=${removing.busy} onClick=${() => remove({ what: "remove", args: { node: n.name } }).then(() => go(""), () => {})}>Remove<//>
           <${Button} variant="ghost" size="sm" onClick=${() => setSure(false)}>Keep it<//><//>
         ${removing.error ? html`<p class="net-problem">${removing.error.message}</p>` : null}
       <//>` : null}
@@ -138,46 +138,50 @@ function Computer({ n, uses, go }) {
 const sentence = (words) => (words ? `${words[0].toUpperCase()}${words.slice(1).replace(/\.$/, "")}.` : "");
 
 // Connecting another computer. The invitation is made on one and taken on the other, whichever is easier.
-function Connect({ d, go, done }) {
-  const [invite, inviting] = useAction("page_invite");
-  const [tailscale, asking] = useAction("page_tailscale");
-  const [join, joining] = useAction("page_join");
-  const [made, setMade] = useState(null);            // {invitation, until, had: who was connected then}
+function Connect({ d, reload, go, done }) {
+  const [invite, inviting] = useAction("change");
+  const [tailscale, asking] = useAction("change");
+  const [join, joining] = useAction("change");
+  const [made, setMade] = useState("");              // the invitation
+  const had = useRef([]);                            // who was connected when it was made, or one was taken here
   const [address, setAddress] = useState(d.address);
   const [other, setOther] = useState(false);         // the person types this computer's address
   const [taken, setTaken] = useState("");
   const [said, setSaid] = useState("");
   const [copied, setCopied] = useState(false);
   const link = useRef(null);
-  const ask = (at) => invite({ address: at }).then((m) => {
-    setCopied(false);
-    setMade({ ...m, until: new Date(Date.now() + m.minutes * 60000), had: d.nodes.filter((n) => n.connected).map((n) => n.name) });
-  }, () => {});
-  useEffect(() => {                                  // the other computer took it
-    const came = made && !d.invited && d.nodes.find((n) => n.connected && n.known && !made.had.includes(n.name));
+  const before = () => { had.current = d.nodes.filter((n) => n.connected).map((n) => n.name); };
+  const ask = (address) => {
+    before();
+    return invite({ what: "invite", args: { address } }).then((link) => { setCopied(false); setMade(link); reload(); }, () => {});
+  };
+  useEffect(() => {                                  // the other computer took ours, or we took its: it is here now
+    const came = (said || made && !d.invited) && d.nodes.find((n) => n.connected && n.known && !had.current.includes(n.name));
     if (came) done(came.name);
-  }, [d, made]);
-  const over = made && !d.invited && Date.now() > made.until - 5000;
+  }, [d, made, said]);
+  const until = useRef(0);
+  if (d.invited) until.current = d.invited * 1000;
+  const over = until.current && Date.now() > until.current;
   const copy = () => {
     link.current.select();
     setCopied(document.execCommand("copy"));
   };
-  const take = () => join({ invitation: taken }).then(({ said: words, node }) => (node ? done(node) : setSaid(words)), () => {});
+  const take = () => { before(); return join({ what: "join", args: { invitation: taken } }).then((words) => { setSaid(words); reload(); }, () => {}); };
   return html`<${Page} title="Connect a computer" subtitle="One computer makes an invitation, and the other one takes it. Afterwards each can do on the other what your own agent can."
       actions=${html`<${Back} go=${go} />`}>
     <${Section} title=${`Invite it to ${d.name}`}><div class="net-half">
       ${made ? html`
           <p>On the other computer, open Network, choose Connect a computer, and paste this under "I have an invitation".</p>
-          <div class="net-link"><input ref=${link} readonly value=${made.invitation} aria-label="The invitation" onFocus=${(e) => e.target.select()} />
+          <div class="net-link"><input ref=${link} readonly value=${made} aria-label="The invitation" onFocus=${(e) => e.target.select()} />
             <${Button} icon=${copied ? "check" : "copy"} onClick=${copy}>${copied ? "Copied" : "Copy"}<//></div>
           ${over ? html`<p class="net-problem">It is too old now. <${Button} variant="ghost" size="sm" onClick=${() => ask("")}>Make a new one<//></p>`
-            : html`<p class="net-muted"><${Spinner} label="Waiting" /> Waiting for it. The invitation works once, until ${made.until.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.</p>`}`
+            : html`<p class="net-muted"><${Spinner} label="Waiting" /> Waiting for it. The invitation works once${until.current ? `, until ${new Date(until.current).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : ""}.</p>`}`
         : d.address && !other ? html`
           <p>It will reach this computer at <strong>${d.address}</strong>. <${Button} variant="ghost" size="sm" onClick=${() => setOther(true)}>Change<//></p>
           <${Button} busy=${inviting.busy} onClick=${() => ask("")}>Make an invitation<//>`
         : html`
           <p>First, this computer needs an address the other one can reach. Tailscale gives it one that only your own devices reach. It is free, and has to be installed and signed in on both.</p>
-          <${Button} variant=${other ? "secondary" : "primary"} busy=${asking.busy || (inviting.busy && !other)} onClick=${() => tailscale().then((at) => { setAddress(at); setOther(false); return ask(at); }, () => {})}>Use Tailscale<//>
+          <${Button} variant=${other ? "secondary" : "primary"} busy=${asking.busy || (inviting.busy && !other)} onClick=${() => tailscale({ what: "tailscale" }).then((at) => { setAddress(at); setOther(false); return ask(at); }, () => {})}>Use Tailscale<//>
           ${asking.error ? html`<p class="net-problem">${asking.error.message}</p>` : null}
           ${other ? html`
             <${Field} label="Its address" hint=${`An https:// address that leads to port ${d.port} on this computer.`}>

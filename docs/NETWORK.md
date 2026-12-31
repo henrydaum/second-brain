@@ -31,7 +31,7 @@ Contents:
 ## 1. Calling another node
 
 ```python
-sdk.network.nodes()                        # every node: its name, whether it is connected, its platform
+sdk.network.nodes()                        # every node: its name, its id, whether it is connected, its platform
 win = sdk.node("Windows")                  # may be kept in a variable, unlike sdk itself
 win.plugins.list()                         # the plugins there
 win.plugins.describe("photos")             # what one of them offers: each method, its arguments and what it does
@@ -39,7 +39,7 @@ win.photos.crop("cat.jpg", width=400)      # a call
 win.tools.search_files("TODO", path="C:/Code/site")      # the agent's tools work there too
 ```
 
-- **Names** are as `nodes()` gives them, in any case. `sdk.node("here")` is this node.
+- **Names** are as `nodes()` gives them, in any case. `sdk.node("here")` is this node. The person can change a name. A plugin that keeps something about a node keeps its `id`, which never changes.
 - **What you name is on the node you call**: a path, a command, a setting, the id of a chat. `win.fs.read("notes.md")` reads from the workspace on Windows, and a command runs in Windows' shell.
 - **What can cross** is JSON and bytes. A method that yields gives you a stream, as it does here, and leaving the loop ends it there too. A live object, such as a page of the browser, stays on its node: what you get stands for it in further calls to that node.
 - **Tags** set with `sdk.scope(...)` go along. `win.scope(...)` is the same thing.
@@ -132,7 +132,7 @@ def _version(sdk, node):
 The node that runs a call judges it like any other call there: by its free folders, the person's standing answers, and its approval mode.
 
 - What is free there runs. What is always denied there is refused, and so is all that needs a yes while that node is in lockdown.
-- When it has to ask, the question is put on that node and also sent to the one where the work started. There the approval mode has the first word (yolo and auto may allow it, lockdown refuses it), and then the person. The first answer counts, from either node.
+- When it has to ask, the question is put on that node ("started by the computer Mac Mini, through network") and also sent to the one where the work started. There the approval mode has the first word (yolo and auto may allow it, lockdown refuses it), and then the person. The first answer counts, from either node.
 - **Always allow** is kept on the node that does the work. From then on it covers that action there, whichever node wants it.
 - **Only your own calls can ask.** An agent on another node that you sent a message works unattended: what would need a yes there is refused, on both computers. That holds for all it does in that chat because of your message, its tasks too. What the person writes in that chat themselves is answered attended, as anywhere.
 - Other work marked unattended is never asked about either. Before you schedule such work, do it once while the person is there, so that they can choose Always allow.
@@ -158,7 +158,7 @@ In the terminal the same is `/network invite <address>` on one, and `/network jo
 
 The address is kept, so it is given once. The page also shows which computers are connected to each other and which plugin one uses from another, and it is where the person removes a computer or chooses what to use from it. The command `/network` does the same in words: `/network use photos from Windows`, `/network remove Windows`.
 
-What a computer is called is its setting `network.name`, at first the computer's own name. Set it before connecting: a computer that is connected already keeps the name it learned.
+What a computer is called is its setting `network.name`, at first the computer's own name. It can be changed at any time, and the connected computers learn the new name, for the plugins they use from it too. A script that has the old name written in it has to be changed by hand. If two computers have the same name, the others call the second one "Windows 2".
 
 ## 7. When something goes wrong
 
@@ -191,9 +191,9 @@ What fails on another node arrives as the same `sdk.Failed` or `sdk.Denied`, wit
 The kernel knows nothing of other computers. `sdk.node(name)` turns each call into `sdk.network.call(name, method, args, kwargs)`, and the plugin `network` ([bundled/plugins/network/](../bundled/plugins/network/)) does the rest.
 
 - Two nodes share one WebSocket. The one that joined opens it, and opens it again whenever it is lost. Calls go both ways on it, as JSON messages.
-- `message_node` calls `network.hear` on the other node, which puts the words in a chat there and wakes its agent. When that turn ends, the other node calls `network.hear_back` here.
 - On the other side, the network plugin makes the call with `sdk.plugins.call`. The kernel there judges it like any call, with the tags of the work it belongs to.
-- Each pair of nodes has a key of its own, made when they were joined and kept with the secrets of both. Removing a node deletes it here, and the other node can't connect any more, though it lists this one as away until it is removed there too.
+- Each pair of nodes has a key of its own, made when they were joined and kept with the secrets of both. A node is known by an id it made for itself, and its name is only what people and code call it. Removing a node deletes the key here, and the other node can't connect any more, though it lists this one as away until it is removed there too.
+- Talking is a plugin of its own, `node_talk` ([bundled/plugins/node_talk/](../bundled/plugins/node_talk/)), and uses the network like any other plugin. `message_node` calls `node_talk.hear` on the other node, which puts the words in a chat there and wakes its agent. When that turn ends, the other node calls `node_talk.hear_back` here.
 - The port (setting `network.port`) is open on `127.0.0.1` only. What gives it an address for others, such as Tailscale, also encrypts it.
 
 | file | what it does |
@@ -201,6 +201,7 @@ The kernel knows nothing of other computers. `sdk.node(name)` turns each call in
 | `plugin.py` | the connections, the calls both ways, the questions, and the methods and the command above. Its docstring lists the messages. |
 | `messages.py` | how values cross: JSON, bytes, live objects |
 | `standin.py` | writes the plugin files of §3 |
+| `tailscale.py` | gets the computer an address from Tailscale |
 | `pages/index/` | the page `/network`. `map.js` draws the computers |
 
 The tests are `tests/plugins/test_network_plugin.py` (two real nodes) and `tests/kernel/test_nodes.py` (`sdk.node` and `plugins.call`).

@@ -56,7 +56,7 @@ class Passes(Plugin):
     def on(self, sdk, method: str, args: list):
         """Make the call it is told to."""
         try:
-            return sdk.plugins.call(method, args)
+            return sdk.plugins.call(method, args, by="the computer Windows")
         except sdk.Failed as e:
             return e.code
 
@@ -95,6 +95,7 @@ def test_a_call_made_by_its_name_is_judged_like_any_other(d, tmp_path):
     outside = tmp_path / "outside.txt"
     assert passes.call("passes.on", ["fs.write", [str(outside), "hi"]], chain=user) == "refused" and not outside.exists()
     assert (d.asked[0].question.who, d.asked[0].question.call) == ("bundled:passes", "fs.write")
+    assert "(started by the computer Windows, through passes)" in d.asked[0].body
     assert passes.call("passes.on", ["fs.read", [str(paths.DATA_DIR / "settings.json")]], chain=user) == "protected"
 
 

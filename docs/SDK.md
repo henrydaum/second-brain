@@ -895,7 +895,8 @@ sdk.plugins.validate(path)                   # check a plugin before it is loade
 sdk.plugins.load(name)                       # load a pending or failed plugin
 sdk.plugins.unload(name)                     # unload it (what needs it unloads first); stays unloaded
 sdk.plugins.reload(name)                     # unload, then load
-sdk.plugins.call(method, args=None, kwargs=None)  # call a method by its name; only for a plugin that ships with the app
+sdk.plugins.call(method, args=None, kwargs=None, by="")  # call a method by its name ('by': who started the work, in words);
+                                             # only for a plugin that ships with the app
 sdk.plugins.disable(name)                    # turn it off: unload it and keep it unloaded at every start and
                                              # through edits; asks, unless it is your own, naming what stops with it
 sdk.plugins.enable(name)                     # turn it back on and load it, with what it needs that was off (asking

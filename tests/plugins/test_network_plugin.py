@@ -124,7 +124,7 @@ class Scripted(Plugin):
         yield {"type": "done", "text": text, "tool_calls": calls, "usage": {}, "model": "scripted-1",
                "stop": "tool_calls" if calls else "end"}
 '''
-AGENT = ("agent", "conversations", "database", "llm", "models", "prompt", "subagents", "tools")
+AGENT = ("agent", "conversations", "database", "llm", "models", "node_talk", "prompt", "subagents", "tools")
 
 
 def free_port():
@@ -235,6 +235,9 @@ def test_an_invitation_connects_two_computers_for_good(alone):
     alone.tower.wait(), alone.start_tower()
     until(lambda: alone.run(nodes) == {"Laptop": True, "Tower": True})
     assert alone.run("return tower.paths.get('platform')") == sys.platform
+
+    alone.run("sdk.config.write('network.name', 'Tablet')")            # what a computer is called reaches the others
+    until(lambda: alone.run("return [n['name'] for n in tower.network.nodes()]") == ["Tower", "Tablet"])
 
 
 def test_another_computers_sdk_works_as_this_ones_does(laptop):

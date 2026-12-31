@@ -70,6 +70,7 @@ def test_lookalikes_of_forbidden_things_are_fine(tmp_path):
         "x = '__pycache__'\ny = '__main__'\n",
         "x = []\nx.append(1)\nclass A:\n    n = 0\nA.n = 1\nself.y = 2\n",
         "sdk.fs.read_text('x')\n",
+        "win = sdk.node('Windows')\nwin.chat.rename('c', 'Plans')\nwin.fs.read_bytes('x')\n",
         "getattr(self, 'name', None)\nx = self._cache\nsdk.db.insert(1)\n",
         "import posixpath\nx = posixpath.relpath('/a/b/c', '/a')\n",      # builds a path; looks at nothing
     ):

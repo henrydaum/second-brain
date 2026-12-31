@@ -4,6 +4,7 @@ uninstall, which asks: whether a plugin's *code* may run is judged when it
 loads (docs/POLICY.md §3), and installing its pip packages asks then too."""
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 from kernel import discovery, kinds, paths, security, validator
@@ -80,12 +81,14 @@ class Plugins:
                 "needs_process": report.needs_process and not shipped, **_describe(m, known)}
 
     @capability("plugins", label="call a method by name")
-    def call(self, caller: Caller, method: str, args: list | None = None, kwargs: dict | None = None) -> Any:
+    def call(self, caller: Caller, method: str, args: list | None = None, kwargs: dict | None = None, by: str = "") -> Any:
         """Call any method by its name, judged as sdk.<capability>.<method>(...) written out would be. Only for a
-        plugin that ships with the app and passes on what others ask for (network): its own code can't show what."""
+        plugin that ships with the app and passes on what others ask for (network): its own code can't show what.
+        'by' is who started the work, in the words a question about it uses: "started by the computer Windows"."""
         if caller.tree != "bundled":
             raise Denied("only a plugin that ships with Second Brain may call a method by its name", "undeclared")
-        return caller.dispatcher.dispatch(caller.chain, method, list(args or []), dict(kwargs or {}), via=ANY)
+        chain = replace(caller.chain, root=by) if by else caller.chain
+        return caller.dispatcher.dispatch(chain, method, list(args or []), dict(kwargs or {}), via=ANY)
 
     @capability("plugins", label="load a plugin")
     def load(self, caller: Caller, name: str) -> dict:
