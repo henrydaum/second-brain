@@ -5,8 +5,9 @@ Plugin tests (see tests/README.md): an invitation connects two computers once, a
 one was gone, while a stranger is refused; the other computer's SDK works as this one's does, streams and errors
 included, and a call in flight when it goes fails; the computer that does the work decides, and its question goes to
 where the work started, once for a file copied in many calls, where auto judges it as its own; a plugin used from the other computer is a plugin here,
-with what requires it, and follows what happens to it there; the agents talk, each in a chat of its own, and what is said
-to one from the other computer never makes it ask the person (docs/NETWORK.md). Waits poll (20 s), never fixed sleeps.
+with what requires it, and follows what happens to it there, also one written here and moved there; the agent's tools work on the other
+computer; the agents talk, each in a chat of its own, and what is said to one from the other computer never makes it ask
+the person (docs/NETWORK.md). Waits poll (20 s), never fixed sleeps.
 """
 import json
 import os
@@ -40,6 +41,7 @@ alone = []
 
 def answer(dialog):
     if alone:
+        (paths.DATA_DIR / "shown.txt").write_text(dialog.body)
         raise Failed("nobody is at this screen", "unavailable")
     return "once"
 
@@ -70,6 +72,12 @@ class Photos(Plugin):
             yield from range(count)
         finally:
             sdk.fs.write("each_ended.txt", "yes")
+
+    @capability("photos")
+    def export(self, sdk, path: str):
+        """Write a photo, and say so as a stream."""
+        sdk.fs.write(path, "hi")
+        yield path
 
     @capability("photos")
     def who(self, sdk) -> dict:
@@ -286,6 +294,12 @@ def test_the_computer_that_works_decides_and_asks_where_the_work_started(laptop)
     laptop.answer = "once"
     laptop.run(write)
     assert outside.read_text() == "hi" and len(laptop.asked) == 2
+    shown = laptop.tmp / "tower/shown.txt"                             # the Tower's own screen says whose work it is, a stream's too
+    for work, through in ((write, "network"), (f"list(tower.photos.export({str(outside)!r}))", "network and photos")):
+        shown.unlink(missing_ok=True)
+        laptop.run(work)
+        assert f"(started by the computer Laptop, through {through})" in until(lambda: shown.exists() and shown.read_text())
+    del laptop.asked[2:]
     for node in ("sdk", "tower"):                                      # nobody is there for work that runs by itself
         with pytest.raises(Failed):
             laptop.run(f"with {node}.scope(unattended=True):\n    {write}")
@@ -336,14 +350,23 @@ def test_a_plugin_used_from_another_computer_is_a_plugin_here(laptop):
     until(lambda: laptop.state("photos") == "not there" and laptop.state("album") != "active")
     assert laptop.run("return sdk.network.nodes()[1]['uses']") == []
 
+    films = PHOTOS.replace("photos", "films").replace("Photos", "Films")
+    laptop.run(f"sdk.fs.write('plugins/films.py', {films!r})")         # written here, then moved there in one go
+    until(lambda: laptop.state("films") == "active")
+    laptop.run("sdk.network.copy('plugins/films.py', 'Tower:plugins/')\nsdk.fs.delete('plugins/films.py')\nsdk.network.use('films', 'Tower')")
+    assert laptop.run("return sdk.films.who()['from_node']") == "Laptop"
 
-def test_the_agents_talk_and_the_one_spoken_to_asks_nobody(tmp_path, logfile):
+
+def test_the_agents_work_on_both_computers_and_the_one_spoken_to_asks_nobody(tmp_path, logfile):
     laptop = Laptop(tmp_path, bundled=AGENT)
     try:
         laptop.run(f"return sdk.network.join({laptop.invitation!r})")
         for node in ("sdk", "tower"):
             until(lambda: laptop.run(f"return any(p['name'] == 'scripted' and p['running'] for p in {node}.plugins.list())"))
         laptop.asked.clear()
+        laptop.run("tower.fs.write_bytes('cat.png', bytes(9))")        # a tool of the agent's, there: what it is to see comes here
+        seen = laptop.run("return sdk.network.run_on_node('Tower', 'read_file', {'path': 'cat.png'})")
+        assert laptop.run(f"return sdk.fs.stat({seen['attachments'][0]!r})['size']") == 9
         chat = laptop.run("chat = sdk.conversations.create('Plans')\nsdk.agent.say(chat, 'TELL THE TOWER')\nreturn chat")
 
         def words(node, chat):

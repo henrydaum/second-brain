@@ -40,6 +40,12 @@ win.photos.crop("cat.jpg", width=400)      # a call
 win.tools.search_files("TODO", path="C:/Code/site")      # the agent's tools work there too
 ```
 
+An agent needs no Python for a single step. Its tool `run_on_node` uses any of its tools on another node, or one that only that node has:
+
+```
+run_on_node("Windows", "edit_file", {"path": "notes.md", "old": "at 9", "new": "at 10"})
+```
+
 - **Names** are as `nodes()` gives them, in any case. `sdk.node("here")` is this node. The person can change a name. A plugin that keeps something about a node keeps its `id`, which never changes.
 - **What you name is on the node you call**: a path, a command, a setting, the id of a chat. `win.fs.read("notes.md")` reads from the workspace on Windows, and a command runs in Windows' shell.
 - **What can cross** is JSON and bytes. A method that yields gives you a stream, as it does here, and leaving the loop ends it there too. A live object, such as a page of the browser, stays on its node: what you get stands for it in further calls to that node.
@@ -59,7 +65,7 @@ Paths are written as for `scp`: the node's name, a colon, the path there. A path
 - A folder that exists already is copied into, as `scp -r` does: `copy("Windows:C:/Code/site", "site")` makes `site/site` if `site` is there.
 - These stay behind: `.git`, `node_modules`, `__pycache__` and the other folders `fs.list` skips, and links. On a Mac or Linux a program may need its execute permission again.
 
-To read or change a text file you need no copy: `win.tools.read_file(path)`, then `win.tools.edit_file(path, old, new)`, which wants the file read first, as here. Two copies are not kept the same. For a project that is worked on from both computers, use git, or work on the one copy from here.
+To read or change a text file you need no copy: `read_file` and `edit_file` work on it there (§1). To see a picture that is there, `read_file` it there too. Two copies are not kept the same. For a project that is worked on from both computers, use git, or work on the one copy from here.
 
 ## 3. Using a plugin from another node
 
@@ -78,6 +84,18 @@ From then on `photos` counts as a plugin of this node. Other plugins can say `re
 
 For a call now and then, `sdk.node("Windows").photos.crop(...)` is enough.
 
+**Writing a plugin on another node.** A plugin is a file in `workspace/plugins/`, there as here. Write it there, with `run_on_node` and the tools you would use here, and it loads there within a few seconds. Or write it here, try it, and move it:
+
+```python
+sdk.network.copy("plugins/render.py", "Windows:plugins/")     # one that is a folder: "plugins/render"
+sdk.fs.delete("plugins/render.py")                            # or there would be two of that name here
+sdk.network.use("render", "Windows")                          # a plugin here again, which now works on Windows
+```
+
+- **What it had here stays behind**: its settings and its data. Set what it needs there: `win.config.write("render.folder", "D:/clips")`.
+- **To change it later**, edit the file there. What uses it here follows.
+- **One that stays `pending` there** needs a yes, because it uses something that the kernel can't see into, such as `numpy`. A plugin that loads by itself asks nobody. `win.plugins.load("render")` puts the question to the person here.
+
 ## 4. Giving another node a job
 
 Send the work to where the data is. Each call makes a trip over the connection, so one that does much beats many that do little.
@@ -87,6 +105,8 @@ Send the work to where the data is. Each call makes a trip over the connection, 
 | one step | a call: `win.proc.run(["pytest", "-q"], cwd="C:/Code/site")` |
 | several steps you can write down now | a script that runs there |
 | something to be worked out on the way | tell the agent there: `message_node` |
+| something that takes more than ten minutes | start it there and look in on it: `win.proc.start` |
+| something that will come up again | a plugin there (§3) |
 
 **A script.** `run_code` runs the `main` of the text you give it on that node. In it, `sdk` is that node's.
 
@@ -98,6 +118,17 @@ def main(sdk, folder):
 """
 biggest = win.scripts.run_code(code, folder="~/Pictures")["value"]       # and what it printed is in "printed"
 ```
+
+**A long job.** `proc.run` ends a command after ten minutes at the latest. `proc.start` starts one and returns at once, and it goes on there by itself.
+
+```python
+job = win.proc.start(["ffmpeg", "-y", "-i", "film.mov", "film.mp4"], cwd="jobs", label="Convert film.mov")
+win.proc.status(job["id"])       # whether it still runs, its code, and the end of what it printed
+```
+
+- Any later script of yours can ask by the id, also after a restart here. `win.proc.stop(id)` ends it.
+- An agent doesn't wait for it. It gives the waiting to a task (`start_task`), whose report wakes the chat. The skill `run-a-long-job` goes through all of it.
+- It ends when Second Brain on that node restarts. For work that must go on after that, or that will come up again, write a plugin there (§3). It does the work on a thread (`sdk.threading.start`), keeps what is still to be done in a file, and goes on with it in `on_load`. What it runs then needs the person's Always allow, as nobody may be there to ask.
 
 **In words.** Your tool `message_node(node, text)` talks with the agent there. It works in a chat of its own, with that node's files, tools and model, and its answer comes back into your chat as a message.
 
@@ -206,12 +237,12 @@ The kernel knows nothing of other computers. `sdk.node(name)` turns each call in
 | `standin.py` | writes the plugin files of §3 |
 | `tailscale.py` | gets the computer an address from Tailscale |
 | `pages/index/` | the page `/network`. `map.js` draws the computers |
+| `skills/run-a-long-job/` | how an agent runs a job of hours on another node |
 
 The tests are `tests/plugins/test_network_plugin.py` (two real nodes) and `tests/kernel/test_nodes.py` (`sdk.node` and `plugins.call`).
 
 ## 10. Not done yet
 
 - **Joining all at once.** A new computer is connected to one other. It should learn of the rest from it.
-- **The agent's tools have no `node` argument.** An agent reaches the files and commands of another node through Python.
 - **One chat on several computers.** Two agents talk, each in a chat of its own (§4), but a chat can't be opened or taken along to another node.
 - **Other people's nodes.** That needs a way to share only some plugins, and to say who answers the questions.

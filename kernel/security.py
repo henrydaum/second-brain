@@ -120,7 +120,7 @@ class Chain:
     'clocks' are the timeouts running along the way; they stop while a question
     is being answered. 'tags' are the context plugins put on the work with
     sdk.scope(...) — a conversation, a turn; the kernel carries them and reads only 'unattended'."""
-    root: str = "kernel"                    # "user" | "kernel" | "plugin" (a plugin's own thread or timer)
+    root: str = "kernel"                    # "user" | "kernel" | "plugin" (its own thread or timer), or words: "the computer Windows"
     links: tuple[str, ...] = ()
     clocks: tuple = field(default=(), compare=False, repr=False)
     read_only: bool = False                # a policy's chain: only the reading built-ins answer on it
@@ -314,9 +314,9 @@ class Question:
           who         the caller's key, "<tree>:<name>"
           caller      {name, tree, trusted, description, provides, requires}:
                       the plugin asking, as the registry knows it
-          chain       {root, links, attended, text}: who started the work
-                      ("user", "kernel", "plugin"), the plugins it passed through,
-                      whether the person may be asked (not in the kernel's own or unattended work)
+          chain       {root, links, attended, text}: who started the work ("user",
+                      "kernel", "plugin", or words: "the computer Windows"), the plugins it passed
+                      through, whether the person may be asked (not in the kernel's own or unattended work)
           context     the tags on the chain ({"conversation": "c12"}), set by the
                       plugins along it with sdk.scope(...); {} when none
           options     the answers on offer, [{answer, label}]

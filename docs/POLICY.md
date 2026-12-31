@@ -253,7 +253,9 @@ nobody started. A request to a port a plugin listens on (`sdk.net.listen`)
 is the person's own work, `Chain("user", (name,))`, when the plugin lives in
 the bundled or installed tree — a front end speaks with the person's
 authority, and its approvals read "started by you, through http" — and a
-workspace plugin's own, "plugin → name". Only the kernel's own work — loading plugins
+workspace plugin's own, "plugin → name". What the network plugin does for
+another of the person's computers names that one instead: "started by the
+computer Mac Mini, through network". Only the kernel's own work — loading plugins
 at startup, `Chain("kernel")` — and work a plugin marked unattended (§6) may
 not; what the kernel's own work would have to ask about waits instead ("needs
 your approval"). If nobody can answer, the call is refused

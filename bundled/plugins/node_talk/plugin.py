@@ -53,7 +53,7 @@ class NodeTalk(Plugin):
         own that goes on with each message you send from here, so the two of you can work something out together.
 
         Use it for a job there that has to be worked out on the way, or to ask what that agent knows. For a step you can
-        name, call that computer's SDK in Python instead: sdk.node(node). It sees neither this chat nor this computer's
+        name, use run_on_node, or sdk.node(node) in Python. It sees neither this chat nor this computer's
         files: tell it all it needs, and copy files over first (sdk.network.copy). Nobody can approve anything for it, so
         it may tell you that a step was refused. Your own call of that step asks the person here.
 

@@ -79,6 +79,14 @@ weather__forecast if another tool already has that name).
 Call it once on a real case and read the answer. From run_python it is also callable as
 sdk.weather.forecast(city="Paris").
 
+## On another computer
+
+A plugin can live on another of the person's computers, where its data or its programs are. The steps
+are the same, with each tool run there: run_on_node("Windows", "write_file", {"path":
+"plugins/weather.py", "text": ...}), then "validate" and "info". Afterwards, in run_python,
+sdk.network.use("weather", "Windows") makes it a plugin here too, and its tools yours. More:
+info(topic="docs", name="NETWORK", section="Using a plugin from another node").
+
 ## What the usual refusals mean
 
 When validating or loading:

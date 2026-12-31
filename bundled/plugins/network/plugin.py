@@ -285,6 +285,33 @@ class Network(Plugin):
             raise
         return now if there == self.settings["id"] else f"{self._label(there)}:{now}"
 
+    @capability("network", kind="tool", exclusive=True, label="use a tool on another computer")
+    def run_on_node(self, sdk, node: str, tool: str, args: dict | None = None):
+        """Use one of your tools on another of the person's computers. Each works there as it does here, with the same
+        arguments: read, write and edit that computer's files, run its commands, write a plugin in its workspace and check
+        it. Paths and names are that computer's, in what you give and in what comes back. What needs the person's yes is
+        asked here.
+
+        Example: run_on_node(node="Windows", tool="read_file", args={"path": "plugins/render.py"})
+
+        For many steps at once, call its SDK in Python instead: sdk.node(node).
+
+        Args:
+            node: The computer, as the context note names it.
+            tool: The tool's name. That computer may have tools you don't: its tool "info" lists them all, with
+                {"topic": "tools"}.
+            args: The tool's arguments, by name.
+        """
+        there, wanted = self.call(sdk, node, "kinds.list", ["tool"]), tool.replace("__", ".")
+        found = [m for m in there if wanted in (m["name"], m["method"])]
+        if not found:
+            raise sdk.Failed(f"{node} has no tool called {tool!r}. It has {', '.join(sorted(m['method'] for m in there))}", "not_found")
+        member = min(found, key=lambda m: m["tree"] != "bundled")      # of two with one name, the agent there means this one too
+        result = self.call(sdk, node, "kinds.call", ["tool", member["name"], args or {}])
+        if isinstance(result, dict) and isinstance(result.get("attachments"), list):      # files there, for the model to see here
+            result["attachments"] = [self.copy(sdk, f"{node}:{path}", sdk.fs.temp(True)) for path in result["attachments"]]
+        return result
+
     def _held(self, sdk, node, folder):
         """What a folder holds, as fs.list goes through it: {its name from there on, "/src/a.py": its entry}."""
         found = self.call(sdk, self._label(node), "fs.list", [folder], {"recursive": True, "details": True, "limit": 0})
@@ -318,13 +345,17 @@ class Network(Plugin):
                 sdk.fs.delete(path)
             return f"{plugin} is no longer used from another computer."
         there = self._describe(sdk, name, plugin)
-        entry = next((p for p in self.call(sdk, name, "plugins.list") if p["name"] == plugin), {})
-        if not entry.get("running"):
-            raise sdk.Failed(f"{plugin} is not running on {name}: {entry.get('error') or entry.get('state')}", "unavailable", True)
-        mine = {p["name"]: p for p in sdk.plugins.list()}.get(plugin)
-        if not used and mine and mine["tree"] == "workspace":
-            raise sdk.Failed(f"this workspace has a plugin of its own called {plugin} ({mine['path']}): rename or move it "
-                             "first, or its file would be lost", "conflict")
+        for _ in range(20):                                   # one just copied there, or deleted here, is seen within two seconds
+            entry = next((p for p in self.call(sdk, name, "plugins.list") if p["name"] == plugin), {"error": "", "state": "not loaded yet"})
+            mine = next((p for p in sdk.plugins.list() if p["name"] == plugin and p["tree"] == "workspace" and not used), None)
+            if (entry["error"] or entry["state"] == "active") and not (mine and not sdk.fs.exists(mine["path"])):
+                break
+            self._gone.wait(0.5)
+        if entry["state"] != "active":
+            raise sdk.Failed(f"{plugin} is not running on {name}: {entry['error'] or entry['state']}", "unavailable", True)
+        if mine:
+            raise sdk.Failed(f"this workspace has its own {plugin} ({mine['path']}), whose file would be lost: delete it if {name} "
+                             "has it now, or rename it", "conflict")
         if plugin == self.name or any(m["kind"] in ("dialog", "repl") for m in there["methods"]):
             raise sdk.Failed(f"{plugin} serves the person at its own computer, so each computer runs its own", "invalid_argument")
         other = next((n["name"] for n in self.call(sdk, name, "network.nodes") if plugin in n["uses"]), None)
@@ -583,7 +614,8 @@ class Network(Plugin):
     def use_policy(self, sdk, request):
         """Free for a plugin that this computer does not have; asks before one takes the place of its own."""
         plugin, node = request["args"].get("plugin"), request["args"].get("node")
-        if self._used(plugin) or all(p["name"] != plugin for p in sdk.plugins.list()):
+        mine = next((p for p in sdk.plugins.list() if p["name"] == plugin), None)
+        if self._used(plugin) or mine is None or mine["tree"] == "workspace":      # use() itself refuses that last one
             return None
         return sdk.ask(f"Use the plugin {plugin} from {node}"[:200],
                        f"it takes the place of this computer's own {plugin}, whose settings and data stay as they are", always=False)
@@ -642,8 +674,8 @@ class Network(Plugin):
         line = f"This computer is {self._name()}. The person's other computers: {listed}."
         if not there:
             return line
-        return (f'{line}\nsdk.node("{there[0]}") is the SDK of that computer, as sdk is of this one, and sdk.network.copy('
-                f'"{there[0]}:~/a.jpg", "a.jpg") copies a file or folder from it. '
+        return (f'{line}\nrun_on_node uses a tool of yours there. In Python, sdk.node("{there[0]}") is the SDK of that computer, as sdk '
+                f'is of this one, and sdk.network.copy("{there[0]}:~/a.jpg", "a.jpg") copies a file or folder from it. '
                 f'Guide: {self._guide(sdk)}')
 
     @staticmethod
@@ -1067,11 +1099,12 @@ class Network(Plugin):
                 if self._streams(value):
                     job.stream = value
                     self._send(sdk, conn, {"t": "stream", "id": id})
-                    for item in value:
+                    who = f"the computer {conn.name}"         # what it yields it does as the work of whoever reads it: theirs too
+                    while not (read := sdk.plugins.call("stream.next", [value.handle], by=who))["done"]:
                         job.room.acquire()
                         if job.over:
                             break
-                        self._send(sdk, conn, {"t": "item", "id": id, "item": item})
+                        self._send(sdk, conn, {"t": "item", "id": id, "item": read["items"][0]})
                     value = None
             self._send(sdk, conn, {"t": "result", "id": id, "value": value})
         except Exception as e:  # noqa: BLE001 - whatever went wrong, somebody there is waiting to hear it
@@ -1178,7 +1211,7 @@ class Network(Plugin):
         reply = {"t": "answer", "question": question, "answer": None}
         try:
             detail, body, mode, said, why = dialog["detail"], dialog["body"], "ask", None, ""
-            if dialog["kind"] == "approval":                  # in the words of the work here, not "started by you, through network"
+            if dialog["kind"] == "approval":                  # in the words of the work here: there, it says that this computer started it
                 body = detail["text"].replace(f"'{self.name}'", f"'{sdk.caller}'", 1)
                 mode = "ask" if detail["person"] else sdk.approvals.mode()
             if mode == "lockdown":
