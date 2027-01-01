@@ -151,7 +151,8 @@ class Console(Plugin):
         if not found:
             return f"/{name} is not a command: the terminal runs commands only. To chat, open the web page (/web says where)"
         try:
-            output = sdk.kinds.call("command", found[0]["name"], {"args": args})
+            with sdk.scope(by_hand=found[0]["name"]):     # an approval mode then knows that the person typed it
+                output = sdk.kinds.call("command", found[0]["name"], {"args": args})
         except sdk.Failed as exc:                         # its own words may name it already ("/plugins lists them")
             return str(exc) if str(exc).startswith(f"/{name}") else f"/{name}: {exc}"
         return "" if output is None else str(output)

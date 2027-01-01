@@ -37,6 +37,7 @@ NOTICE_TEXT = 500                # characters of a turn's final text a notice ca
 UNTITLED = "New conversation"    # the title of a conversation nobody has named and nobody has spoken in yet
 TITLE_WORDS = 40                 # at most this many characters of the first words make an automatic title
 META_SIZE = 16 * 1024            # characters a conversation's meta may hold, as JSON
+ASKS, ANSWERED = "tools__ask_question", "The person answered: "   # the tool the agent asks the person with, and how its answer begins (said)
 
 
 class Conversations(Plugin):
@@ -351,6 +352,39 @@ class Conversations(Plugin):
             start = node["parent"]
         nodes, more = dag.tail(sdk, start, int(count))
         return {"nodes": nodes, "more": more}
+
+    @capability("conversations", label="read what was said to the agent in a conversation")
+    def said(self, sdk, conversation: str, count: int = 30) -> list:
+        """What was said to the agent in a conversation, however many tool calls ago: the person's messages, and their
+        answers to what it asked them with the tool ask_question. What a hook or a script added is left out.
+
+        Args:
+            conversation: The conversation's id.
+            count: How many, the newest.
+
+        Returns:
+            In order, [{at, text, from, node, after}]: from is "" for the person, else what it came from ("agent" for
+            another agent's words, a task's instruction among them, "schedule" for a job's) and node the computer it
+            came from, when that is another one; after is the question it answers, or what the agent had last said
+            ("" when it had said nothing since the message before).
+        """
+        out, last, asked = [], "", {}
+        for node in self._path(sdk, conversation):
+            kind, body = node["kind"], node["body"]
+            if kind == "ModelSaid":
+                last = str(body["text"]).strip() or last
+            elif kind == "ToolCalled":                   # every call, so that an id used again is not an old question's
+                asked[body["call_id"]] = str((body["args"] or {}).get("question") or "") if body["tool"] == ASKS else ""
+            elif kind == "ToolAnswered":
+                question, text = asked.pop(body["call_id"], ""), str(body["result"] or "")
+                if question and text.startswith(ANSWERED):
+                    out.append({"at": node["at"], "text": text[len(ANSWERED):], "from": "", "node": "", "after": question})
+            elif kind == "UserSaid" and not body.get("hook") and not str(node["by"]).startswith("script:") \
+                    and str(body["text"]).strip():
+                out.append({"at": node["at"], "text": str(body["text"]).strip(), "from": body.get("from") or "",
+                            "node": body.get("node") or "", "after": last})
+                last = ""
+        return out[-max(int(count), 1):]
 
     @capability("conversations", label="name a conversation")
     def title(self, sdk, conversation: str, text: str) -> None:

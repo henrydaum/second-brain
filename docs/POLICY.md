@@ -314,25 +314,56 @@ running plugin per mode name (the second to load fails). The method gets
 `Question.data()` and nothing it does itself may ask the person. The kind is
 closed: only the kernel calls these methods (`Denied`, code `closed`, for anyone else), and
 `approvals.modes()` lists them from the running members. The bundled
-`auto_approve` plugin offers one, `auto`, which judges nothing itself. Each
-request goes to the auto policy of the plugin it is about (a member of
-auto_approve's closed kind `auto_policy`; docs/SDK.md, "In the auto approval
-mode"). The kernel's built-ins (files, commands, the network, settings,
-plugins, `dialog.approve`), running code the kernel cannot see inside, and
-installing Python packages go to auto's own sections. The rest, what a plugin
-with no auto policy asks about its own methods, go to auto's blanket, which
-judges them as the sections do, with what the plugin says of itself and the
-method. A plugin's auto policy that fails goes to the blanket (auto's setting `when_a_policy_fails`), unless it ran out of time. Any other judge that cannot judge asks the person. A judge answers allow, ask or deny,
-and auto passes the answer on. Most judges show a decision model the person's
-words in the conversation, and ask whether the request does something harmful
-they did not ask for (measured on real cases with the decision model). A plugin may judge
-its own requests this way because the only ones that reach its auto policy
-are those its own `@policy` raised about its own methods. That policy could
-already have answered free or never, so an auto policy can allow only what its
-plugin could have freed, and refuse only what it could have refused. The
-kernel's built-ins, the question whether to run a plugin's code, and what the
-kernel settles before any mode (standing answers, lockdown, a question only
-the person may answer) never reach a plugin's auto policy.
+`auto_approve` plugin offers one, `auto`, where a decision model answers in
+the person's place. It is shown what was asked for and what would happen, and
+asked two questions, the same for every request: does it go against something
+the person said, and does it do lasting harm that nobody asked for. Either one
+asks the person. What they asked for goes through, final or not, and so does
+what can be put back. Measured on made-up requests with the right answers
+(`cases.py` beside the plugin); the wording is in its `questions.py`.
+
+- **What was asked for** comes from the start of the chain: each plugin on it
+  that knows says so, with an auto intent (a member of auto_approve's closed
+  kind `auto_intent`). The agent gives the person's words in the chat, their
+  answers to its questions among them, and the timekeeper a scheduled job. They
+  add up, and none replaces another. What a plugin that is not bundled says is
+  shown as its claim. When none speaks, the chain itself tells (`asked.py`):
+  which button or command it was and what it says it does, or what the plugin
+  that acts by itself is for. An agent's own words (a task's brief) are shown
+  as what the request is part of, and its tool call as how the request came
+  about, never as asked for.
+- **What would happen** comes from its end, as facts in plain words: whether a copy is kept,
+  what a setting is for. For a plugin's own methods its auto facts give them
+  (a member of auto_approve's closed kind `auto_facts`; docs/SDK.md, "In the
+  auto approval mode"). For the kernel's built-ins, for running code the kernel
+  cannot see inside, and for a plugin with no auto facts, auto's `facts.py`
+  does.
+- **A few requests never reach the model.** Some are settled by a rule (an
+  empty folder, a plain GET, the cloud metadata address, the approval mode's own
+  settings). A password or key goes through only when the person gave it in the
+  chat.
+- **Second Brain's own code is not judged** when no agent is behind it: what
+  the person does on its pages or types as a command, and what its bundled
+  plugins do by themselves, such as sending a notice to a phone. The chain
+  says so: every plugin on it is bundled and running, and none has an intent to
+  hold the request against.
+- **When it asks, the person's language model explains**: what the request would
+  do and what they could lose, in a sentence or two, from the same facts. It
+  decides nothing, and what the kernel says of the request stays above it, as
+  parts of those facts are an agent's words. It gets no password or key that the
+  kernel knows, and nothing when nobody is there. Without an answer in about 12
+  seconds the short reason is shown. The setting `explain` turns it off.
+- **Whatever cannot be judged is asked about**: no model, no answer in time, or
+  an auto intent that failed.
+
+A plugin may speak for its own requests this way because the only ones that
+reach its auto facts are those its own `@policy` raised about its own
+methods. That policy could already have answered free or never, so
+auto facts can allow only what its plugin could have freed, and refuse only what
+it could have refused. The kernel's built-ins, the question whether to run a
+plugin's code, and what the kernel settles before any mode (standing answers,
+lockdown, a question only the person may answer) never reach a plugin's auto
+facts.
 
 **Unattended work.** Whether the person is there is not a mode: it is a fact
 about the work, said where the work starts. A plugin whose work nobody is

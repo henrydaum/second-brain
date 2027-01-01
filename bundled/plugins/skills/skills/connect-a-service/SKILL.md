@@ -77,6 +77,12 @@ Follow the write-a-plugin skill. What a service adds:
             """Deleting at the service cannot be undone here, so it asks."""
             return sdk.ask("Delete a task in Example Todos", f"task {request['args']['task_id']}, for good")
 
+        @capability("todos", kind="auto_facts", covers=["todos.todos_delete"])
+        def facts(self, sdk, question: dict) -> dict:
+            """What deleting a task does, for the auto approval mode: the name, which the id does not tell."""
+            task = self._call(sdk, "GET", f"/tasks/{question['args']['task_id']}")
+            return {"does": f"delete the task {task['title']}", "copy_kept": "none"}
+
         def _call(self, sdk, method, path, params=None, json=None):
             key = sdk.config.read("secret_key")
             if not key:
@@ -104,6 +110,10 @@ Follow the write-a-plugin skill. What a service adds:
   to do. Only "no reply at all" raises by itself.
 - **A tool that acts on the world** (sends, deletes, pays, posts) gets a `@policy` that asks the
   person, as todos_delete does. A plugin may add questions, never remove them.
+- **In the auto approval mode** a decision model answers that question, from what the person asked
+  for and what the auto facts (facts, above) say would happen. Say what the person would want to
+  know and the call does not show: the task's name, who gets the message, how many, whether a copy is
+  kept. Only facts: whether it is wanted is not yours to say. The rules: info(topic="sdk", name="In the auto approval mode").
 
 ## 4. Put the key in without seeing it
 

@@ -49,6 +49,11 @@ class Pagey(Plugin):
         return f"hello {name}"
 
     @capability("pagey", kind="page")
+    def used(self, sdk) -> str:
+        \"\"\"What the work says the person used, which an approval mode goes by.\"\"\"
+        return sdk.context["by_hand"]
+
+    @capability("pagey", kind="page")
     def edit(self, sdk) -> None:
         \"\"\"Change its own page, as the agent would.\"\"\"
         sdk.fs.write(sdk.paths.get("self") + "/pages/one/app.js", "sb.ready() // edited")
@@ -307,6 +312,7 @@ def test_a_page_is_read_with_its_key_and_reaches_only_its_own_plugins_page_metho
     assert ask(f"{base}/api/health", headers={"Origin": "null"})[0] == 403                    # a frame reaches no /api
     status, answer, _ = ask(f"{base}/api/call", {"plugin": "pagey", "method": "hello", "args": {"name": "Ann"}})
     assert status == 200 and answer == {"value": "hello Ann"}
+    assert ask(f"{base}/api/call", {"plugin": "pagey", "method": "used", "args": {}})[1] == {"value": "pagey.used"}
     for method in ("hidden", "nowhere"):
         assert ask(f"{base}/api/call", {"plugin": "pagey", "method": method, "args": {}})[0] == 404, method
     assert ask(f"{base}/api/frames", {"plugin": "pagey", "page": "two"})[0] == 404

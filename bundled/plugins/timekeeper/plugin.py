@@ -454,7 +454,7 @@ class Timekeeper(Plugin):
         try:
             run = sdk.db.write("INSERT INTO timekeeper_runs (job, started) VALUES (?, ?)",
                                params=[job["id"], time.time()])["last_id"]
-            with sdk.scope(unattended=True):
+            with sdk.scope(unattended=True, job=job["title"][:200]):   # an approval mode then knows what it is for
                 sdk.threading.start("_run_script", {"job": job["id"], "run": run, "script": job["script"],
                                                     "title": job["title"], "notify": bool(job["notify"])})
         except BaseException:
@@ -464,6 +464,12 @@ class Timekeeper(Plugin):
                 sdk.db.write("DELETE FROM timekeeper_runs WHERE id = ?", params=[run])
             raise
         return {"run": run, "title": job["title"]}
+
+    @capability("timekeeper", kind="auto_intent")
+    def asked_for(self, sdk, question: dict) -> dict:
+        """For the auto approval mode: the scheduled job whose script does the work."""
+        job = question["context"].get("job")
+        return {"asked_for": f"The person set up a scheduled job for this: \"{job}\". Nobody is at the computer."} if job else {}
 
     def _run_script(self, sdk, job, run, script, title, notify):
         """One script run, on its own thread: run main(sdk), keep what came of it (and only the job's newest RUNS

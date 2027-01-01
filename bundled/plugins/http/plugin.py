@@ -181,7 +181,6 @@ import re
 import secrets
 import time
 from collections import deque
-from contextlib import nullcontext
 from threading import Event, Lock
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
@@ -943,7 +942,37 @@ class Http(Plugin):
         member, args = self._member(sdk, body)
         if member.get("stream"):
             raise Refused(400, f"{member['name']} yields: read it with sb.stream", "invalid_argument")
-        return self._plain(member["name"], sdk.kinds.call("page", member["name"], args))
+        return self._plain(member["name"], self._pressed(sdk, member["name"], args))
+
+    @staticmethod
+    def _pressed(sdk, name, args):
+        """Call a page's method with its name on the work (the tag by_hand): an approval mode then knows what the person
+        used, and tells it from what a plugin does by itself. A stream has it on its reading too, as it runs while read."""
+        with sdk.scope(by_hand=name):
+            return sdk.kinds.call("page", name, args)
+
+    @capability("http", kind="auto_intent")
+    def asked_for(self, sdk, question: dict) -> dict:
+        """For the auto approval mode: that an agent's browser pressed a button here, not the person."""
+        tags = question["context"]
+        if not tags.get("agent_browser") or tags.get("turn"):        # (in a turn it began, the agent speaks)
+            return {}
+        name = tags.get("by_hand") or ""
+        plugin = name.partition(".")[0]
+        try:
+            about = next((m for m in sdk.plugins.describe(plugin)["methods"] if m["name"] == name), {}) if name else {}
+        except sdk.Failed:                                            # it stopped since
+            about = {}
+        does = " ".join((about.get("doc") or "").split("\n\n")[0].split())[:400]
+        where = f"on the page of the plugin {plugin}. The button it used: {name}" if name else "on one of Second Brain's own pages"
+        return {"asked_for": "The person did not ask for this, as far as is known. An agent did it by itself, in its browser, "
+                             + where + (f', "{does}"' if does else ".")}
+
+    @staticmethod
+    def _typed(sdk, name, args):
+        """Run a command the person typed, with its name on the work, as _pressed does."""
+        with sdk.scope(by_hand=name):
+            return sdk.kinds.call("command", name, {"args": str(args)})
 
     # --- bytes for a page (sb.url) ---------------------------------------------------------------------
 
@@ -1023,10 +1052,11 @@ class Http(Plugin):
                 raise Refused(404, "this address is not known (any more): ask sb.url again", "not_found")
             entry["until"] = now + URL_LIFE
         if entry["stream"]:
-            return self._url_stream(sdk, request, entry)
+            with sdk.scope(by_hand=entry["name"]):
+                return self._url_stream(sdk, request, entry)
 
         def take(**window):
-            return _bytes_of(entry["name"], sdk.kinds.call("page", entry["name"], {**entry["args"], **window}), entry["args"])
+            return _bytes_of(entry["name"], self._pressed(sdk, entry["name"], {**entry["args"], **window}), entry["args"])
 
         match = RANGE.match(request["headers"].get("range", "").strip())
         if match and not match.group(1) and not match.group(2):
@@ -1109,8 +1139,9 @@ class Http(Plugin):
                                        "members": {member_id: {"conn": conn, "lost": None}},
                                        "ring": deque(maxlen=FLOW_RING), "state": "starting", "end": None}
         try:
-            flow["stream"] = sdk.kinds.call("page", member["name"], args)
-            sdk.threading.start("_pump", {"sid": sid})
+            with sdk.scope(by_hand=member["name"]):
+                flow["stream"] = sdk.kinds.call("page", member["name"], args)
+                sdk.threading.start("_pump", {"sid": sid})
         except BaseException:
             with self._lock:
                 self._flows.pop(sid, None)
@@ -1203,7 +1234,8 @@ class Http(Plugin):
             if entry["stream"] is not None:
                 entry["stream"].close()             # the method's finally runs, and the pump ends
             return None
-        with sdk.scope(agent_browser=True) if entry["agent"] else nullcontext():   # the agent's browser stays its own
+        used = entry["name"] if request.get("opened") else entry["receiver"]
+        with sdk.scope(by_hand=used, **({"agent_browser": True} if entry["agent"] else {})):   # the agent's browser stays its own
             if request.get("opened"):
                 try:
                     entry["stream"] = sdk.kinds.call("page", entry["name"], {**entry["args"], "socket": sid})
@@ -1367,7 +1399,7 @@ class Http(Plugin):
             "plugins.disable": lambda **kw: sdk.plugins.disable(**kw),
             "kinds.defined": lambda **kw: sdk.kinds.defined(**kw),
             "kinds.list": lambda **kw: sdk.kinds.list(**kw),
-            "commands.run": lambda name, args="": sdk.kinds.call("command", name, {"args": str(args)}),
+            "commands.run": lambda name, args="": Http._typed(sdk, name, args),
             "info.list": lambda **kw: sdk.info.list(**kw),
             "info.describe": lambda **kw: sdk.info.describe(**kw),
             "fs.list": lambda **kw: sdk.fs.list(**kw),

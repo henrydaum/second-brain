@@ -9,8 +9,7 @@ layer down does not get round the judging.
 What is judged, and how, is in risk.py. Its rules free what changes nothing (a checkbox, a field, a
 link to another page of the site). The rest goes through browse.act, a call of this plugin's own, so the
 kernel asks the person and keeps their "always" answers (one action on one site), and in the auto
-approval mode browse's auto policy (judge) answers in their place: the decision model scores the action
-for the five kinds, and it asks the person when one reaches the line for their caution. A secret is
+approval mode a decision model is asked in their place whether it is of one of the five kinds (judge). A secret is
 never typed by the caller: enter_secret asks the person for it, and everything this plugin returns has
 the secrets the person typed hidden, in the forms a page turns them into too.
 
@@ -25,13 +24,12 @@ import urllib.parse
 from threading import Lock
 from typing import Literal
 
-from kernel import Plugin, capability, policy
+from kernel import Plugin, capability, observe, policy
 
 from . import risk, view
 from .page import BLOCK_TEXT, BLOCKS, CENTER, CONTEXT, CSS_REF, CSS_TEXT
 
 REF = re.compile(r"^(?:aria-ref=)?(e\d+)$")
-MOST_JUDGED = 500       # judgments kept, so the same action on the same page is scored once
 MOST_TOLD = 200         # tool calls whose notes wait for told(), should one never be answered
 SETTLE = 3              # seconds the agent's tool waits, at most, for what an action led to before it looks again
 MOST_BLOCKS = 80        # headings, lists and tables read() offers the decision model besides the controls
@@ -45,8 +43,6 @@ class Browse(Plugin):
 
     def on_load(self, sdk):
         self.lock = Lock()
-        self.judged = {}        # (address, action) -> the decision model's scores, for a repeat on the same page
-        self.passed = set()     # (tool call, site, action) the auto policy let through, which nobody was asked about
         self.secrets = []       # what the person typed into the browser, hidden in everything returned
         self.told = {}          # a tool call (its ToolCalled node) -> what told() says to the agent after it
         self.shown = set()      # (conversation, tab) whose chat was shown the tab live (page)
@@ -277,7 +273,7 @@ class Browse(Plugin):
     @capability("browse", label="type in the browser")
     def type(self, sdk, tab, target: str, text: str, submit: bool = False) -> None:
         """Type text into a field (a ref, or what it is in words), replacing what is in it, and press Enter
-        after when submit. What is typed is judged first (a secret, or data from elsewhere), and what Enter
+        after when submit. What is typed is judged first (is it a secret), and what Enter
         sends is judged as a click is. A password or card field is refused: use enter_secret, so the person
         types it."""
         text = str(text or "")
@@ -320,7 +316,7 @@ class Browse(Plugin):
                                "The agent never sees it.", schema={"type": "string", "writeOnly": True})
         if not value:
             raise sdk.Failed(f"the person gave no {what}", "cancelled")
-        self._tell(sdk, f"The person typed their {what} for {_site(address)} into the page when asked. You never see it.")
+        self._tell(sdk.context.get("call"), f"The person typed their {what} for {_site(address)} into the page when asked. You never see it.")
         with self.lock:
             self.secrets.append(str(value))
         sdk.browser.fill(tab, ref, str(value))
@@ -356,9 +352,9 @@ class Browse(Plugin):
             questions: list | None = None, known: list | None = None) -> bool:
         """The approval before an action that could send something, as a call of its own: the kernel asks
         the person, keeps their "always" answers (one action on one site), and in the auto approval mode
-        lets browse's auto policy (judge) answer in their place. action is the action in words ('click the
+        lets auto answer in their place, by browse's auto facts (facts). action is the action in words ('click the
         button "Place order"'), page {address, title}, element what it acts on (page.py's CONTEXT),
-        questions what to ask the decision model about it (risk.QUESTIONS' names), and known the kinds
+        questions the kinds to ask the decision model about (risk.KINDS' names), and known the kinds
         (risk.KINDS) the rules already found it is. Returns True once allowed, and raises Denied otherwise.
         A script may call it to ask before something it judged itself."""
         return True
@@ -372,42 +368,17 @@ class Browse(Plugin):
         return sdk.ask(f"On {site}, let the browser {action[:200]}",
                        f"{action[:900]}, on {str(page.get('address') or site)[:300]}", grant=[f"{action[:300]} on {site}"])
 
-    @capability("browse", kind="auto_policy", covers=["browse.act"])
-    def judge(self, sdk, question: dict, caution: str, situation: dict) -> dict:
-        """In the auto approval mode, whether an action the rules did not free can go ahead without the person:
-        it asks them when the rules already know what kind of action it is, or when the decision model's score
-        for one of the kinds it was asked about reaches the line for their caution (risk.CAUTION) and the model
-        does not find that the person asked for it, in what they said (situation's person_said)."""
-        args = question.get("args") or {}
-        site, action = str(args.get("site") or ""), str(args.get("action") or "")
+    @capability("browse", kind="auto_facts", covers=["browse.act"])
+    def facts(self, sdk, question: dict) -> dict:
+        """In the auto approval mode, what an action the rules did not free would do, with a question for each kind of
+        action it may be (risk.questions). One that the rules know to be of a kind is asked about."""
+        args = question["args"]
         known = [k for k in args.get("known") or [] if k in risk.KINDS]
         if known:
             return {"answer": "ask", "why": f"it would {risk.phrase(known)}"}
-        page = args.get("page") if isinstance(args.get("page"), dict) else {"address": site}
-        asked = args.get("questions") if isinstance(args.get("questions"), list) else list(risk.KINDS)
-        said = risk.said(situation)
-        key = (str(page.get("address")), action, json.dumps(args.get("element"), sort_keys=True, default=str),
-               tuple(map(str, asked)), tuple(map(str, said)))
-        with self.lock:
-            judged = self.judged.get(key)
-        if judged is None:
-            judged = risk.scores(sdk, page, action, args.get("element"), asked, said)
-            with self.lock:
-                if len(self.judged) >= MOST_JUDGED:
-                    self.judged.pop(next(iter(self.judged)))
-                self.judged[key] = judged
-        scores, wanted = judged
-        line = risk.CAUTION.get(caution, risk.CAUTION["normal"])
-        found = [k for k, score in scores.items() if score >= line]
-        shown = (", ".join(f"{k} {score:.2f}" for k, score in scores.items()) or "nothing to ask the model") + f", asked {wanted:.2f}"
-        if found and wanted < risk.ASKED_LINE:
-            return {"answer": "ask", "why": f"it may {risk.phrase(found)}", "scores": f"{shown}; caution {caution}"}
-        with self.lock:
-            if len(self.passed) >= MOST_TOLD:
-                self.passed.clear()                   # acts never answered: dropping them costs a note at most
-            self.passed.add(((question.get("context") or {}).get("call"), site, action))
-        why = "you asked for it" if found else f"no kind reached {line}"
-        return {"answer": "allow", "why": why, "scores": f"{shown}; caution {caution}"}
+        kinds = args["questions"] if isinstance(args.get("questions"), list) else list(risk.KINDS)
+        return {"does": str(args.get("action") or ""), "page": args.get("page") or {"address": str(args.get("site") or "")},
+                "element": args.get("element"), "harm": False, "questions": risk.questions(kinds)}
 
     # --- the agent's tool ---------------------------------------------------------------------
 
@@ -506,7 +477,7 @@ class Browse(Plugin):
         except sdk.Failed:                             # no agent: nothing to show it in
             shown = False
         if shown:
-            self._tell(sdk, f"The person sees the tab {name} live in the chat, and can use it too.")
+            self._tell(sdk.context.get("call"), f"The person sees the tab {name} live in the chat, and can use it too.")
         else:
             with self.lock:
                 self.shown.discard(key)
@@ -534,9 +505,8 @@ class Browse(Plugin):
             notes = self.told.pop(event.get("node"), [])
         return {"note": "\n".join(notes)} if notes else None
 
-    def _tell(self, sdk, text):
-        """Keep a note for told() to give the agent after the tool call this one is part of."""
-        call = sdk.context.get("call")
+    def _tell(self, call, text):
+        """Keep a note for told() to give the agent after this tool call, the one an action was part of."""
         if not call:
             return
         with self.lock:
@@ -588,25 +558,26 @@ class Browse(Plugin):
 
     def _judge(self, sdk, tab, act, element) -> None:
         """Before an action the rules do not free (risk.py says which): browse.act, so the person decides, or
-        in the auto approval mode browse's auto policy. The agent is told how it went, unless the auto policy
-        let it through, which nobody was asked about."""
+        in the auto approval mode a decision model. The agent is told how it went, when the person was asked
+        (a yes: approved)."""
         if act is None:
             return
         address = sdk.browser.url(tab)
         site, action = _site(address), self._clean(sdk, act["action"][:900])
         page = self._clean(sdk, {"address": address[:300], "title": sdk.browser.title(tab)[:200]})
-        asked = f'"On {site}, let the browser {action[:200]}"'
         try:
             sdk.browse.act(site, action, page, self._clean(sdk, _fit(element)), act["questions"], act.get("known") or [])
         except sdk.Denied:
-            self._tell(sdk, f"{asked} needed approval, and it was refused.")
+            self._tell(sdk.context.get("call"), f'"On {site}, let the browser {action[:200]}" needed approval, and it was refused.')
             raise
-        key = (sdk.context.get("call"), site, action)
-        with self.lock:
-            passed = key in self.passed
-            self.passed.discard(key)
-        if not passed:
-            self._tell(sdk, f"{asked} needed approval, and it was given.")
+
+    @observe("browse.act")
+    def approved(self, sdk, event):
+        """Tell the agent when the person was asked about an action of its and said yes. What a standing answer or an
+        approval mode let through nobody was asked about, and for work from another computer only that one knows."""
+        if event["approval"] == "person" and not event["context"].get("from_node"):
+            self._tell(event["context"].get("call"), f'"On {event["args"]["site"]}, let the browser {event["args"]["action"][:200]}" '
+                                                     "needed approval, and it was given.")
 
     def _clean(self, sdk, value):
         """value with every secret the person typed hidden: the kernel's way (sdk.config.hide), and the

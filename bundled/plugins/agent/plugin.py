@@ -54,7 +54,7 @@ from threading import Lock
 
 from kernel import Plugin, capability
 
-from . import compose
+from . import asked, compose
 
 SEND_BACKS = 3                                 # how often turn_ending may send the model back in one turn
 CUT_OFFS = 3                                   # how often a reply cut off at its length may be carried on in one turn
@@ -690,6 +690,25 @@ class Agent(Plugin):
             return {"error": f"failed ({exc.code}): {exc}"}
         except Exception as exc:  # noqa: BLE001 — a tool's crash is its answer, not the turn's end
             return {"error": f"failed: {type(exc).__name__}: {exc}"}
+
+    @capability("agent", kind="auto_intent")
+    def asked_for(self, sdk, question: dict) -> dict:
+        """For the auto approval mode: what the person asked for in the chat whose tool call the work is part of, and that
+        call."""
+        tags = question["context"]
+        if not tags.get("call"):                             # a turn's own work, such as asking the model
+            return {}
+        try:
+            got = asked.asked_for(sdk, tags["conversation"])
+        except sdk.Failed as exc:
+            if exc.code != "not_found":                      # it is there: auto then asks the person, as it may hold a no
+                raise
+            return {"asked_for": "An agent does this in a chat that was deleted."}
+        try:
+            return {**got, **asked.step(sdk, tags["conversation"], tags["call"], question["call"])}
+        except sdk.Failed as exc:
+            sdk.log.info(f"agent: could not read the tool call for the approval mode ({exc})")
+            return got
 
     def _answer(self, sdk, conversation, call, answer):
         """Append ToolAnswered for one call, spilling a large result to a temp file."""

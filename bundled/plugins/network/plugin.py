@@ -532,14 +532,28 @@ class Network(Plugin):
         """
         return True
 
-    @capability("network", kind="auto_policy", covers=["network.approve"])
-    def judge(self, sdk, question: dict, caution: str, situation: dict) -> dict:
-        """In the auto approval mode here: what work that began here needs a yes for on another computer is judged as
-        the same call on this one would be, by what the person said in the chat here."""
-        work = self._weighing[question["args"]["question"]]
-        got = sdk.auto_approve.judge_there(work["node"], work["asks"], caution, situation)
-        work["why"] = got["why"]
-        return got
+    @capability("network", kind="auto_intent")
+    def asked_for(self, sdk, question: dict) -> dict:
+        """For the auto approval mode: that work from here went on over there after its call was answered. Its question comes on
+        our own thread, so the chain no longer tells who asked for it, and it must not pass for work of our own."""
+        if question["call"] != "network.approve" or not question["context"].get("goes_on"):
+            return {}
+        return {"asked_for": "Work that a call from this computer began goes on by itself on another one. What was asked for is not known any more."}
+
+    @capability("network", kind="auto_facts", covers=["network.approve", "network.invite", "network.join", "network.change",
+                                                        "network.network"])
+    def facts(self, sdk, question: dict) -> dict:
+        """In the auto approval mode here. What work that began here needs a yes for on another computer is judged as the same
+        call on this one would be. Connecting another computer is the person's alone, as it can then do all that their agent can."""
+        args, call = question["args"], question["call"]
+        if call == "network.approve":
+            work = self._weighing[args["question"]]
+            got = sdk.auto_approve.judge_there(work["node"], work["asks"], question)
+            work["why"] = got["why"]
+            return got
+        what = {"network.change": args.get("what"), "network.network": str(args.get("args") or "").strip().partition(" ")[0]}.get(
+            call, call.partition(".")[2])
+        return {"answer": "ask", "why": "only you connect another computer"} if what in ("invite", "join") else {}
 
     # --- the page, /network (pages/index) ------------------------------------------------------------------
 
@@ -1070,7 +1084,7 @@ class Network(Plugin):
                 if id in conn.calls:
                     return conn.calls[id].put(m)
             if kind == "ask":                                 # the call is over, and the work it began there goes on
-                with sdk.scope(**self._behind.get(id, {})):
+                with sdk.scope(goes_on=True, **self._behind.get(id, {})):
                     self._show(sdk, conn, m)
         elif kind == "call":
             job = conn.jobs[id] = Job(m)

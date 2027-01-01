@@ -1395,24 +1395,71 @@ kernel/syscalls/fs.py shows the contract you are writing to.
 ### In the auto approval mode
 
 When the person has chosen the approval mode **auto** (the bundled
-auto_approve plugin), what your policy asks can be judged in their place by
-your plugin's **auto policy**, a member of auto_approve's closed kind
-`auto_policy`. Unlike a policy, it may call anything, a decision model
-included:
+auto_approve plugin), a decision model answers what your policy asks, in
+their place. It is shown the two ends of the chain of provenance:
+
+- **Where the work began: what was asked for.** A plugin that starts work on
+  the person's word says so with an **auto intent** (kind `auto_intent`).
+- **Where it ends: what would happen.** The plugin whose method is called says
+  so with **auto facts** (kind `auto_facts`).
+
+Both are closed kinds of auto_approve's, and both return facts. Most plugins
+need only the second, and auto has a fallback for each.
+
+**What would happen: auto facts.** Unlike a policy, this method may call
+anything:
 
 ```python
-    @capability("notes", kind="auto_policy", covers=["notes.delete"])
-    def judge(self, sdk, question: dict, caution: str, situation: dict) -> dict:
-        """Empty notes go; the rest are weighed against what the person asked for."""
-        path = question["args"]["path"]
-        if sdk.fs.stat(path)["size"] == 0:
-            return {"answer": "allow", "why": f"{path} is empty"}
-        state = {"person_said": situation["person_said"], "note": sdk.fs.read(path)[:2000]}
-        return sdk.auto_approve.weigh(state, {"harm": {
-            "text": "Would the person want to be asked before `note` is deleted? Yes if it holds their own "
-                    "writing and they did not ask for it in `person_said`. No if they asked, or it is scratch.",
-            "action": "ask", "says": "delete a note of yours"}}, caution)
+    @capability("photos", kind="auto_facts", covers=["photos.delete_album"])
+    def facts(self, sdk, question: dict) -> dict:
+        """What deleting an album does, for the auto approval mode."""
+        name = question["args"]["name"]
+        photos = self._photos(sdk, name)
+        if not photos:
+            return {"answer": "allow", "why": "the album is empty"}
+        return {"does": f"delete the album {name}", "photos": len(photos),
+                "copy_kept": "in the trash for 30 days" if self.settings["trash"] else "none"}
 ```
+
+auto asks the same two questions about every request: does it go against
+something the person said, and does it do lasting harm that nobody asked
+for. A likely yes asks the person. So a wanted delete goes through, an
+unwanted one asks, and what can be put back goes through either way. You
+never word a question about harm or permission. You give the facts that
+they are answered from:
+
+- `does` is one sentence: what would happen, and to what. "delete the album
+  Summer", "send an email to sam@work.example". Without it, auto uses your
+  policy's title and detail.
+- Add what somebody who has never seen your plugin would need to know, under
+  names that say what it is: how many, to whom, whether a copy is kept, what
+  putting it back takes. The model knows what `rm -rf` and a newsletter are.
+  It knows nothing about your plugin that you do not say.
+- Say only what is so. That it is safe is for auto to find out, and that the
+  person wants it is for the start of the chain to say.
+- Keep it short: a count instead of a list, the start of a text instead of
+  all of it.
+- `{}` leaves it to auto: your title, detail and arguments, with what the
+  method and your plugin say of themselves. That is also what a plugin with
+  no auto facts gets, so write one only when it can say more.
+
+Instead of facts it may answer, without the model:
+
+- `{"answer": "allow" | "ask" | "deny", "why": text}` settles it, for what is
+  always harmless or always the person's to decide. `why` is plain words: the
+  person reads it in the question, and the agent in a refusal's error.
+- `{"secret": value}` is for a password or a key: it goes through only when
+  the person gave it in the chat, and never to a model.
+
+A question of your own, for something the two do not see, goes among the
+facts as `questions`: `{id: {"text", "action", "why"}}`, about `request` (your
+facts) and `asked_for`. `"ask"` asks the person from the same score as the
+two, `"deny"` refuses at 0.9 and decides nothing below. `yes` and `no` may say
+what each answer means, and `unless` names another question whose yes takes
+this one back (one without an action, if that is all it is for). When yours
+cover the harm, `"harm": False` leaves out auto's second. Measure them on
+made-up cases before you trust them: browse has such questions (`risk.py`) and
+its cases (`cases.py`), and auto_approve has its own.
 
 - It is asked only in auto, and only about what your own policies asked
   about your own methods. `covers` names those methods by full name, or
@@ -1421,37 +1468,66 @@ included:
   never asked.
 - `question` is what an approval mode is given ("Offering an approval
   mode"): `call`, `args`, `title`, `detail`, `caller`, `chain`, `context`
-  and the rest. `caution` is the person's setting, `"relaxed"`, `"normal"`
-  or `"careful"`. `situation` is `{"person_said": the person's messages in
-  this conversation, newest last (for a task, its parent's too);
-  "tool_call": {"tool", "arguments"}, the agent's tool call the request is
-  part of, or None}`.
-- `sdk.auto_approve.weigh(state, questions, caution)` asks a decision model
-  yes or no questions about a state at once and answers as an auto policy
-  does, with the lines every judge shares (ask at 0.6, careful 0.4,
-  relaxed 0.75). Each question is `{"text", "action", "says"}`: `"ask"` asks
-  the person when it reaches the line, `"deny"` refuses at 0.9 and decides
-  nothing below, `"explain"` decides nothing but names the likely harm. The
-  strongest warning decides, never an average. Put the person's words in the
-  state and word the question as "would the person want to be asked ... that
-  they did not ask for in `person_said`": measured, the person's words are
-  what let a judge tell a wanted delete from an unwanted one.
-- It answers `{"answer": "allow" | "ask" | "deny", "why": text}`: allow
-  lets the call go ahead, ask puts it to the person, deny refuses it
-  (`Denied`, code `refused`). `why` is plain words for people: the person
-  reads it in the question when it asks, and the agent in the refusal's
-  error when it denies. Put numbers in an optional `"scores"`, which goes to
-  the log alone (`weigh` does).
+  and the rest. With it come `caution`, the person's setting (`"relaxed"`,
+  `"normal"` or `"careful"`), and `asked_for`, as put together below.
 - It runs as the kernel's own work, where nothing can be put to the person:
-  a call that would ask is refused. It has 10 seconds. If it fails, overruns
-  or answers something else, auto's setting `when_a_policy_fails` decides:
-  the blanket judges the request as if you had no auto policy, or the
-  person is asked.
-- Work that another computer started asks there, and is judged by your auto
-  policy here all the same, with that chat's `situation` and that person's
-  `caution`. `sdk.context["from_node"]` then names that computer.
-- The person's standing answers, lockdown and a question only the person
-  may answer are settled before any approval mode, so they never reach it.
+  a call that would ask is refused. It has 18 seconds. If it fails, auto
+  goes on as if it had returned `{}`. If it takes longer, the person is asked.
+- To be told the answer, call `sdk.auto_approve.weigh(question, facts)`, which
+  gives what auto would answer, and return that.
+- Work that another computer started is judged on that computer, which knows
+  what was asked for. Your auto facts still run here, where the facts are.
+  `sdk.context["from_node"]` then names that computer.
+- What the person does on Second Brain's own pages or types as a command is
+  not judged, and neither is what its bundled plugins do by themselves, as
+  long as no agent is behind it. The person's standing answers, lockdown and a
+  question only the person may answer are settled before any approval mode.
+**What was asked for: an auto intent.** Write one when your plugin starts
+work on somebody's word and knows the word: a chat front end of its own, a
+mail rule, a schedule. Put a tag on the work where it starts, and say what it
+stands for when asked:
+
+```python
+    def _tick(self, sdk):
+        for rule in self._due(sdk):
+            with sdk.scope(mail_rule=rule["id"]):
+                self._apply(sdk, rule)
+
+    @capability("mail_rules", kind="auto_intent")
+    def asked_for(self, sdk, question: dict) -> dict:
+        """For the auto approval mode: the rule the person wrote."""
+        rule = question["context"].get("mail_rule")
+        return {"asked_for": f"The person wrote this rule: {self._rule(sdk, rule)}"} if rule else {}
+```
+
+- It is asked when your plugin is on the chain of a request. `{}` says the
+  work is not of your starting.
+- `asked_for` is a sentence, or a list of `{"when", "said"}` with the person's
+  own words, the newest last. Give what they really asked. What an agent, a
+  page or a mail says is not their word. An agent's own instruction may go
+  beside it as `part_of`, which never counts as asked for.
+- Intents add up, from the start of the chain on, and none replaces another: in
+  a chat, the person's "stop before you send it" is always there too. What a
+  plugin that is not bundled says is shown as that plugin's claim.
+- It may also give the step your plugin took, `"step": {"step": the method,
+  "does": what it says it does, "arguments": ...}`, shown with the request as
+  `came_about_by`. The agent gives its tool call so: a file called `ix2.db` that
+  is deleted makes sense after a search that makes its index again. It is never
+  what was asked for.
+- It has 5 seconds. If it fails, the person is asked, as what it would have
+  said may have been a no.
+- **The fallback**, when no bundled plugin speaks, is what the chain itself
+  tells: the button or command the person used and what its docstring says it
+  does, or else your plugin, by itself, and its `description`. Write both for
+  people. A front end names what was used with the tag `by_hand`, as http and
+  console do: `sdk.scope(by_hand="photos.delete_album")`.
+- The agent gives the person's words in the chat and their answers to its
+  questions, the timekeeper the job, and http says when an agent's browser
+  pressed the button.
+
+Each request leaves a line in the log: `auto: ask photos.delete_album for
+tools: it may do lasting harm you did not ask for (against 0.04, harm 0.93;
+caution normal)`.
 
 ## Observing
 

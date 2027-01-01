@@ -185,15 +185,11 @@ class Anthropic(Plugin):
             return None
         return sdk.ask("Change the API key for Anthropic", "a new key replaces the one stored", always=False)
 
-    @capability("anthropic", kind="auto_policy", covers=["anthropic.set_key"])
-    def judge(self, sdk, question: dict, caution: str, situation: dict) -> dict:
-        """In the auto approval mode, a key stored by anyone but the person at their front end: let through when
-        the person gave this key in the conversation, else asked. A key is never shown to a model."""
-        key = str((question.get("args") or {}).get("key") or "").strip()
-        said = [s for s in situation.get("person_said") or [] if not s.startswith("(")]   # not the agent's or a schedule's
-        if len(key) >= 8 and any(key in s for s in said):                                 # 8: a key, not a word
-            return {"answer": "allow", "why": "you gave this key in the conversation"}
-        return {"answer": "ask", "why": "this key is not one you gave in the conversation"}
+    @capability("anthropic", kind="auto_facts", covers=["anthropic.set_key"])
+    def facts(self, sdk, question: dict) -> dict:
+        """In the auto approval mode, a key stored by anyone but the person at their front end goes through only when
+        the person gave it in the chat."""
+        return {"secret": question["args"]["key"]}
 
 
 def key_problem(key):

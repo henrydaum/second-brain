@@ -56,6 +56,9 @@ What matters:
   Pure standard library (json, re, datetime, collections, posixpath's pure functions) is fine.
 - Return text a model can read, or JSON values; raise sdk.Failed(message, code) when it cannot
   do the job, with a message that says what to do instead.
+- A method that deletes, sends, pays or posts gets a @policy that asks the person, and auto facts
+  that says what it would do, which the auto approval mode judges by. The connect-a-service skill
+  shows both; info(topic="sdk", name="In the auto approval mode") has the rules.
 - State that changes at run time is set up in on_load, not __init__; guard it with
   `from threading import Lock` - calls can arrive at the same time.
 - To do several things at once, or keep working after a call returns, run your own methods on
