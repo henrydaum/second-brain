@@ -418,6 +418,14 @@ def test_a_plugin_used_from_another_computer_is_a_plugin_here(laptop):
 
     laptop.run("text = tower.fs.read('plugins/photos.py')\ntower.fs.write('plugins/photos.py', text.replace('400', '500'))")
     until(lambda: made() == "Cats: cat.jpg, 500 wide, border 2")
+    def listed():
+        """What the page shows of it, for its switch."""
+        return next((p["on"], p["running"]) for p in laptop.run("return sdk.network.their_plugins('Tower')") if p["name"] == "photos")
+
+    laptop.run("tower.plugins.disable('photos')")                      # one turned off there is still listed, to be turned on again
+    assert listed() == (False, False)
+    laptop.run("tower.plugins.enable('photos')")
+    until(lambda: listed() == (True, True) and made())
     laptop.run("tower.plugins.unload('photos')")
     until(lambda: "active" not in (laptop.state("photos"), laptop.state("album")))
     laptop.run("tower.plugins.load('photos')")

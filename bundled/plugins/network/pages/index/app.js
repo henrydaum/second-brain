@@ -1,12 +1,13 @@
 // The Network page, at /network: the person's computers that run Second Brain.
 //   /network            which are connected, drawn (map.js) and in a list, with what one uses from another
-//   /network?c=<name>   one computer: what this one uses from it, what else it runs, and removing it
+//   /network?c=<name>   one computer: its approval mode and power, its plugins (turned on or off there, or used here),
+//                       and removing it
 //   /network?add=1      connecting another one. One of the two makes an invitation and the other takes it, and this view
 //                       has both halves, so it is the same one on either computer.
 // It is read again whenever the plugin says something changed (watch).
 
 import { html, mount, useState, useEffect, useRef, Page, Section, List, Row, Pill, Callout, Empty, Spinner, Button,
-  Collapsible, Field, Menu, Cluster, useCall, useAction, useAddress, useCrumbs, useFollow } from "/kit/v1/ui.js";
+  Field, Menu, Select, Switch, Cluster, useCall, useAction, useAddress, useCrumbs, useFollow } from "/kit/v1/ui.js";
 import { network } from "./map.js";
 import { mark, unfinished } from "./mark.js";
 
@@ -106,7 +107,7 @@ function says(d) {
   return `${d.links.map(([a, b]) => `${a} and ${b} are connected.`).join(" ")}${away.length ? ` Away: ${away.join(", ")}.` : ""}`;
 }
 
-// One computer: whether it is there, what this one uses from it, and what else runs on it.
+// One computer: whether it is there, its controls, what this one uses from it, and its plugins.
 function Computer({ n, uses, go }) {
   const [use, using] = useAction("change");
   const [remove, removing] = useAction("change");
@@ -115,14 +116,28 @@ function Computer({ n, uses, go }) {
   const [busy, setBusy] = useState("");
   const more = useCall("their_plugins", { node: n.name });
   const [tested, testing] = useTest();
+  const [leaving, setLeaving] = useLeaving(n.connected);
+  const [flip, flipping] = useAction("call");
+  const [flipped, setFlipped] = useState("");       // the plugin last turned on or off there
+  useEffect(() => { if (n.connected) more.reload(); }, [n]);       // the overview was read again: something changed
+  const turn = (p) => {
+    setFlipped(p.name);
+    flip({ node: n.name, method: p.on ? "plugins.disable" : "plugins.enable", args: [p.name] })
+      .catch(() => {}).then(() => more.reload());
+  };
   const change = (plugin, node) => {
     setBusy(plugin);
     use({ what: "use", args: { plugin, node } }).then(() => { setInstead(""); more.reload(); }, () => {}).then(() => setBusy(""));
   };
-  const row = (p) => html`<${Row} key=${p.name} title=${p.name} detail=${p.description.split(/\r?\n/)[0]}
-    actions=${html`<${Button} variant=${p.here ? "ghost" : "secondary"} size="sm" busy=${busy === p.name} disabled=${Boolean(busy)}
-      onClick=${() => (p.here ? setInstead(p.name) : change(p.name, n.name))}>Use here<//>`} />`;
-  const own = (more.data || []).filter((p) => !p.here), both = (more.data || []).filter((p) => p.here);
+  const row = (p) => {
+    const failed = flipped === p.name && problem(flipping.error), waits = p.on && !p.running;
+    return html`<${Row} key=${p.name} title=${html`${p.name}${waits ? html`<${Pill} tone="caution">not running<//>` : null}`}
+      detail=${failed ? html`<span class="net-problem">${failed}</span>` : waits && p.error ? sentence(p.error) : p.description.split(/\r?\n/)[0]}
+      actions=${html`${p.usable ? html`<${Button} variant=${p.here ? "ghost" : "secondary"} size="sm" busy=${busy === p.name} disabled=${Boolean(busy)}
+          onClick=${() => (p.here ? setInstead(p.name) : change(p.name, n.name))}>Use here<//>` : null}
+        <${Switch} checked=${p.on} disabled=${flipping.busy} title=${p.on ? "Turn it off there" : "Turn it on there"}
+          aria-label=${`${p.name} on ${n.name}`} onChange=${() => turn(p)} />`} />`;
+  };
   const items = [...(n.web ? [{ label: "Open its pages", icon: "external", onClick: () => sb.open(n.web) }] : []),
     { label: "Remove", icon: "trash", danger: true, onClick: () => setSure(true) }];
   return html`<${Page} title=${n.name} subtitle=${n.connected ? `${SYSTEMS[n.platform] || n.platform}, ${count(n.plugins, "plugin")} running` : null}
@@ -134,26 +149,92 @@ function Computer({ n, uses, go }) {
         ${removing.error ? html`<p class="net-problem">${removing.error.message}</p>` : null}
       <//>` : null}
     ${tested}
-    ${n.connected ? null : html`<${Callout} tone="caution" title="It is away">${sentence(n.why)} It is connected again as soon as it can be reached.<//>`}
+    ${n.connected ? null : leaving === "app.shutdown" ? html`<${Callout} title="It was shut down">Start Second Brain on ${n.name} itself, and it is connected again.<//>`
+      : leaving ? html`<${Callout} title="It is restarting">It is connected again in a moment.<//>`
+      : html`<${Callout} tone="caution" title="It is away">${sentence(n.why)} It is connected again as soon as it can be reached.<//>`}
     ${using.error ? html`<${Callout} tone="bad">${using.error.message}<//>` : null}
     ${instead ? html`<${Callout} tone="caution" title=${`Use ${n.name}'s ${instead}?`}>
         <p>It takes the place of this computer's own ${instead}, whose settings and data stay as they are.</p>
         <${Cluster}><${Button} size="sm" busy=${using.busy} onClick=${() => change(instead, n.name)}>Use it<//>
           <${Button} variant="ghost" size="sm" onClick=${() => setInstead("")}>Keep this one's<//><//>
       <//>` : null}
+    ${n.connected ? html`<${Section} title="Controls"><${List} class="net-controls">
+      <${ApprovalMode} n=${n} /><${Power} n=${n} leaving=${leaving} leave=${setLeaving} /><//><//>` : null}
     <${Section} title="Used on this computer">
       ${uses.length ? html`<${List}>${uses.map((u) => html`<${Row} key=${u.plugin} title=${u.plugin} meta=${u.runs ? null : "not running"}
           actions=${html`<${Button} variant="ghost" size="sm" busy=${busy === u.plugin} onClick=${() => change(u.plugin, "here")}>Stop using it<//>`} />`)}<//>`
         : html`<p class="net-muted">Nothing yet. A plugin you use from ${n.name} works here like any other, and runs there.</p>`}
     <//>
-    ${n.connected ? html`<${Section} title=${`Runs on ${n.name}`}>
+    ${n.connected ? html`<${Section} title=${`Plugins on ${n.name}`}>
       ${more.error ? html`<p class="net-problem">${more.error.message}</p>`
         : !more.data ? html`<${Spinner} />`
-        : html`${own.length ? html`<${List}>${own.map(row)}<//>` : html`<p class="net-muted">Nothing more that this computer doesn't have.</p>`}
-          ${both.length ? html`<${Collapsible} class="net-both" title=${`${count(both.length, "plugin")} that this computer has too`}><${List}>${both.map(row)}<//><//>` : null}`}
+        : html`<${List} class="net-plugins">${more.data.map(row)}<//>`}
     <//>` : null}
   <//>`;
 }
+
+// The controls are plain calls of that computer's SDK ("call" is what sdk.node(...) uses): it judges them, and what has
+// to be asked is asked here. Home has the same two for this computer.
+function ApprovalMode({ n }) {
+  const modes = useCall("call", { node: n.name, method: "approvals.modes" });
+  const [set, setting] = useAction("call");
+  useEffect(() => { modes.reload(); }, [n]);
+  const now = (modes.data || []).find((m) => m.current) || (modes.data || [])[0];
+  const choose = (name) => set({ node: n.name, method: "approvals.set_mode", args: [name] })
+    .catch(() => {}).then(() => modes.reload());
+  const failed = problem(setting.error || modes.error);
+  return html`<${Row} title="Approval mode"
+    detail=${failed ? html`<span class="net-problem">${failed}</span>` : now ? now.description.trim().split(/\r?\n/)[0] : "Reading the modes"}
+    actions=${now ? html`<${Select} options=${modes.data.map((m) => ({ value: m.name, label: modeLabel(m) }))} value=${now.name}
+      disabled=${setting.busy} aria-label=${`Approval mode on ${n.name}`} onChange=${(e) => choose(e.currentTarget.value)} />` : null} />`;
+}
+
+const modeLabel = (m) => {
+  const name = m.name === "yolo" ? "YOLO" : m.name[0].toUpperCase() + m.name.slice(1);
+  return m.provider === "kernel" || m.provider === m.name ? name : `${name} (${m.provider})`;
+};
+
+// Updating, restarting and quitting Second Brain there. The question comes here, and says what an update brings.
+function Power({ n, leaving, leave }) {
+  const [run, running] = useAction("call");
+  const [said, setSaid] = useState("");
+  const act = (method) => {
+    setSaid("");
+    run({ node: n.name, method }).then((out) => {
+      if (method === "app.update" && !out.restarting) setSaid(`${n.name} is up to date.`);
+      else leave(method);
+    }, () => {});
+  };
+  const items = [
+    { label: "Update and restart", icon: "download", onClick: () => act("app.update") },
+    { label: "Restart", icon: "refresh", onClick: () => act("app.restart") },
+    { label: "Quit", icon: "power", danger: true, onClick: () => act("app.shutdown") },
+  ];
+  const failed = problem(running.error);
+  return html`<${Row} title="Power"
+    detail=${failed ? html`<span class="net-problem">${failed}</span>` : leaving ? (leaving === "app.shutdown" ? "Shutting down." : "Restarting.")
+      : said || "Update Second Brain there, restart it, or quit. Once it has quit, it can only be started on that computer."}
+    actions=${running.busy || leaving ? html`<${Spinner} label="Working" />` : html`<${Menu} label="Power" icon="power" items=${items} />`} />`;
+}
+
+// What was done to it, "app.restart" say, from its yes until it is connected again. A restart that takes longer than
+// two minutes is no longer called one: then the page says why it is away.
+function useLeaving(connected) {
+  const [leaving, set] = useState("");
+  const was = useRef(connected);
+  useEffect(() => {
+    if (connected && !was.current) set("");
+    was.current = connected;
+  }, [connected]);
+  useEffect(() => {
+    if (!leaving || leaving === "app.shutdown" && !connected) return undefined;
+    const wait = setTimeout(() => set(""), 120000);
+    return () => clearTimeout(wait);
+  }, [leaving, connected]);
+  return [leaving, set];
+}
+
+const problem = (error) => (error && error.code !== "refused" ? sentence(error.message) : "");       // refused: the person said no
 
 const sentence = (words) => (words ? `${words[0].toUpperCase()}${words.slice(1).replace(/\.$/, "")}.` : "");
 

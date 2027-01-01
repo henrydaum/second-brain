@@ -178,7 +178,7 @@ class Network(Plugin):
                           "why": "" if conn else self._why.get(node, "it has not connected yet")})
         return found
 
-    @capability("network", label="call another computer")
+    @capability("network", kind="page", label="call another computer")
     def call(self, sdk, node: str, method: str, args: list | None = None, kwargs: dict | None = None):
         """Call a method on another computer: sdk.node(node).fs.read(path) is call(node, "fs.read", [path]).
         Returns what it returns there (a stream, if it yields there) and raises what it raises.
@@ -589,13 +589,15 @@ class Network(Plugin):
 
     @capability("network", kind="page")
     def their_plugins(self, sdk, node: str) -> list:
-        """The plugins that run on another computer and are not used from it yet: [{name, description, here}], here whether
-        this computer has one of that name."""
+        """The plugins on another computer, running or not: [{name, description, on, running, error, here, usable}]. on: not
+        turned off, here: this computer has one of that name, usable: it can be used here and is not yet. Those only it has
+        come first. The network is left out: turned off there, it could not be turned on from here."""
         id, mine = self._known(sdk, node), {p["name"] for p in sdk.plugins.list()}
-        there = self.call(sdk, node, "plugins.list")
-        own = [p for p in there if p["running"] and p["name"] != self.name and "(Runs on " not in (p.get("description") or "")]
-        return [{"name": p["name"], "description": p.get("description") or "", "here": p["name"] in mine}
-                for p in sorted(own, key=lambda p: (p["name"] in mine, p["name"])) if self._used(p["name"]) != id]
+        there = [p for p in self.call(sdk, node, "plugins.list") if p["name"] != self.name]
+        return [{"name": p["name"], "description": p["description"], "on": p["enabled"], "running": p["running"],
+                 "error": p["error"], "here": p["name"] in mine,
+                 "usable": p["running"] and "(Runs on " not in p["description"] and self._used(p["name"]) != id}
+                for p in sorted(there, key=lambda p: (p["name"] in mine, p["name"]))]
 
     @capability("network", kind="page")
     def change(self, sdk, what: str, args: dict | None = None) -> str:
@@ -1330,6 +1332,11 @@ class Network(Plugin):
             del self._weighing[question]
 
     # --- plugins used from another node -----------------------------------------------------------------
+
+    @observe("approvals.set_mode")
+    def _mode_changed(self, sdk, event):
+        """The approval mode here changed: the connected nodes' pages, which show it, read it again."""
+        self._tell_view(sdk)
 
     @observe("plugins")
     def _changed(self, sdk, event):

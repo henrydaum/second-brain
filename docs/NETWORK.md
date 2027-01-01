@@ -191,7 +191,7 @@ The address is where the other computer reaches the one that invites:
 
 In the terminal the same is `/network invite <address>` on one, and `/network join <invitation>` on the other.
 
-The address is kept, so it is given once. The page also shows which computers are connected to each other and which plugin one uses from another, and it is where the person tests a connection, removes a computer or chooses what to use from it. The command `/network` does the same in words: `/network use photos from Windows`, `/network ping Windows`, `/network remove Windows`.
+The address is kept, so it is given once. The page also shows which computers are connected to each other and which plugin one uses from another, and it is where the person tests a connection, removes a computer or chooses what to use from it. A connected computer's own page there also has its controls: its approval mode, updating, restarting or quitting Second Brain on it, and a switch for each of its plugins. They are ordinary calls of that computer's SDK, such as `sdk.node("Windows").app.restart()`, so it judges them as any other, and what has to be asked is asked here. After quitting, it has to be started on that computer itself. The command `/network` does the same in words: `/network use photos from Windows`, `/network ping Windows`, `/network remove Windows`.
 
 What a computer is called is its setting `network.name`, at first the computer's own name. It can be changed at any time, and the connected computers learn the new name, for the plugins they use from it too. A script that has the old name written in it has to be changed by hand. If two computers have the same name, the others call the second one "Windows 2", and so does a computer that is given the name of a connected one.
 

@@ -18,8 +18,12 @@
 .sb-row-title .sb-pill { margin-left: 0.5rem; vertical-align: 0.1em; }
 .sb-page > .sb-callout { margin-bottom: 1.5rem; }
 .sb-section > .sb-callout { margin-bottom: 0.75rem; }
-.net-both { margin-top: 1rem; }
-.net-both .sb-collapsible-body { padding-left: 0; }
+.net-controls .sb-row + .sb-row, .net-plugins .sb-row + .sb-row { margin-top: 0; border-top: var(--sb-hairline) solid var(--sb-divider); border-radius: 0; }   /* which buttons are whose */
+@media (max-width: 30rem) {
+  .net-controls .sb-row { flex-wrap: wrap; }
+  .net-controls .sb-row-main { flex-basis: 100%; }
+  .net-controls .sb-row > .sb-actions { padding: 0 0.75rem 0.625rem; }
+}
 .net-half { display: flex; flex-direction: column; align-items: flex-start; gap: 0.75rem; max-width: 40rem; }
 .net-half p { margin: 0; }
 .net-half .sb-field { width: 100%; }
