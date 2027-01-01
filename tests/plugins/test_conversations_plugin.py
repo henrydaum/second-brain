@@ -336,6 +336,8 @@ def test_compacted_stands_in_for_the_span_it_covers(life):
     folded = call(life, "conversations.read", c)
     assert [n["id"] for n in folded] == [summary["id"], nodes[3]["id"]]
     assert len(call(life, "conversations.read", c, until=nodes[1]["id"])) == 2          # before the summary: unfolded
+    part = call(life, "conversations.read", c, folded=False, since=nodes[1]["id"], kinds=[nodes[1]["kind"], "Compacted"])
+    assert part[0]["id"] == nodes[1]["id"] and part[-1]["id"] == summary["id"]
     err = illegal(life, "conversations.act", c, "Compacted", {"summary": "s", "covers": [nodes[2]["id"], nodes[0]["id"]]})
     assert "wrong order" in str(err)
     call(life, "conversations.act", c, "UserSaid", {"text": "more"})

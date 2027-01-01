@@ -470,31 +470,37 @@ class Tools(Plugin):
             [{text, status}], status todo, doing or done; [] when it has none.
         """
         info = sdk.conversations.info(conversation)
-        nodes = sdk.conversations.read(conversation, folded=False)     # a compaction folds nothing away here
-        start = info.get("forked_at") if info["meta"].get("kind") == "task" else None
-        ids = [n["id"] for n in nodes]
-        if start in ids:
-            nodes = nodes[ids.index(start) + 1:]
-        kept, waiting = [], {}                   # the todo calls answered without an error, oldest first
-        for node in nodes:                       # (an answer pairs with the latest call of its id: ids repeat)
+        start = info["forked_at"] if info["meta"].get("kind") == "task" else ""
+        kept, answered = False, {}               # whether a todo call was answered without an error, and the answers seen
+        for node in self._back(sdk, conversation, start):       # (an answer pairs with the latest call of its id: ids repeat)
             body = node["body"]
-            if node["kind"] == "ToolCalled":
-                waiting[body.get("call_id")] = body if body.get("tool") in ("todo", "tools__todo") else None
-            elif node["kind"] == "ToolAnswered" and waiting.get(body.get("call_id")) is not None:
-                if not body.get("error"):
-                    kept.append(waiting[body.get("call_id")])
-                waiting[body.get("call_id")] = None
-        for body in reversed(kept):
-            try:
-                return _plan_items((body.get("args") or {}).get("items"))
-            except ValueError:
-                continue
+            if node["kind"] == "ToolAnswered":
+                answered[body.get("call_id")] = not body.get("error")
+            elif node["kind"] == "ToolCalled" and answered.pop(body.get("call_id"), False) and body.get("tool") in ("todo", "tools__todo"):
+                kept = True
+                try:
+                    return _plan_items((body.get("args") or {}).get("items"))
+                except ValueError:
+                    continue
         if not kept and info["meta"].get("kind") == "task":
             try:
                 return _plan_items(info["meta"].get("plan") or [])
             except ValueError:
                 pass
         return []
+
+    @staticmethod
+    def _back(sdk, conversation, start):
+        """A conversation's nodes from its end back to the node start, a page at a time, the ones a compaction covers too:
+        a long chat is more than one read can hand back, and what is looked for is near the end."""
+        before, more = "", True
+        while more:
+            page = sdk.conversations.tail(conversation, 200, before)
+            for node in reversed(page["nodes"]):
+                if node["id"] == start:
+                    return
+                yield node
+            before, more = page["nodes"][0]["id"] if page["nodes"] else "", page["more"]
 
     @capability("tools", kind="tool", label="read from the database")
     def sql_query(self, sdk, sql: str, params: list | None = None) -> str:

@@ -1514,7 +1514,7 @@ stands for when asked:
   `came_about_by`. The agent gives its tool call so: a file called `ix2.db` that
   is deleted makes sense after a search that makes its index again. It is never
   what was asked for.
-- It has 5 seconds. If it fails, the person is asked, as what it would have
+- It has 10 seconds. If it fails, the person is asked, as what it would have
   said may have been a no.
 - **The fallback**, when no bundled plugin speaks, is what the chain itself
   tells: the button or command the person used and what its docstring says it

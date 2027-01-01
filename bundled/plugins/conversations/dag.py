@@ -192,20 +192,22 @@ def tail(sdk, start, count):
     return nodes, bool(nodes) and nodes[0]["parent"] is not None
 
 
-def path(sdk, head):
-    """The nodes from the root down to `head`, in order; [] when head is None.
+def back(sdk, head, size=PAGE):
+    """The nodes from `head` up to the root, nearest first, read `size` (at most PAGE) at a time as they are asked for."""
+    while head is not None:
+        rows = sdk.db.query(PATH_SQL, params=[head, size - 1], max_rows=size)
+        for r in rows:
+            yield _row(r)
+        head = rows[-1]["parent"] if rows else None     # (a dangling parent: stop at what there is)
 
-    db.query returns at most PAGE rows, so a long path is walked in pages,
-    each starting where the last one ended.
-    """
+
+def path(sdk, head, after=None):
+    """The nodes from the root down to `head`, in order; [] when head is None. after: only those after this node
+    (every one, when it is not above head)."""
     out = []
-    cursor = head
-    while cursor is not None:
-        rows = sdk.db.query(PATH_SQL, params=[cursor, PAGE - 1], max_rows=PAGE)
-        if not rows:
-            break                                   # a dangling parent: stop at what there is
-        page = [_row(r) for r in rows]              # nearest first
-        out.extend(page)
-        cursor = page[-1]["parent"] if len(page) == PAGE else None
+    for n in back(sdk, head):
+        if n["id"] == after:
+            break
+        out.append(n)
     out.reverse()
     return out

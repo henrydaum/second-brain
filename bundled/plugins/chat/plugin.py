@@ -301,10 +301,13 @@ class Chat(Plugin):
         None while it runs; each cut at TOOL_SHOWN characters). called and answered: its nodes, as the transcript's
         part names them."""
         conversation = conversation or sdk.agent.main()
-        nodes = sdk.conversations.read(conversation, until=answered or called, folded=False)
-        found = {n["id"]: n for n in nodes[-READ_PAGE:]} if nodes else {}
-        if called not in found:
-            found = {n["id"]: n for n in nodes}
+        try:
+            nodes = sdk.conversations.read(conversation, since=called, until=answered or called, folded=False)
+        except sdk.Failed as exc:
+            if exc.code != "not_found":
+                raise
+            nodes = []
+        found = {n["id"]: n for n in nodes}
         if called not in found:
             raise sdk.Failed("that tool call is not in this chat", "not_found")
         asked, got = found[called].get("body") or {}, (found.get(answered) or {}).get("body") or {}

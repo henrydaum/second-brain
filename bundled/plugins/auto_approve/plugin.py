@@ -53,7 +53,7 @@ from .facts import facts_about
 FACTS_TIME = 18.0           # seconds auto facts may take, of the 30 the kernel gives the mode
 MODE_TIME = 28.0            # and all of it together
 EXPLAIN_TIME = 12.0         # the language model's explanation, if that much is left
-INTENT_TIME = 5.0           # and the auto intents, all at once
+INTENT_TIME = 10.0          # and the auto intents, all at once: a moment, unless much else goes on
 WHY = 300                   # characters of a reason the kernel shows
 STEP = 2000                 # characters of a step's arguments the model is shown
 ANSWERS = {"allow": True, "ask": None, "deny": False}
@@ -74,7 +74,7 @@ class AutoApprove(Plugin):
                             "approval mode is given. Know your own work by the tags you put on it with sdk.scope "
                             "(question[\"context\"]), and return {} for the rest. Else {\"asked_for\": what was asked, in plain "
                             "words, or a list of {\"when\", \"said\"}}, and only what was really asked, never what an agent, a page or "
-                            "a mail says. It may add \"step\", what your plugin did that led here. It is asked of every plugin on the chain, they add up, and it has 5 seconds. The whole "
+                            "a mail says. It may add \"step\", what your plugin did that led here. It is asked of every plugin on the chain, they add up, and it has 10 seconds. The whole "
                             "contract: docs/SDK.md, \"In the auto approval mode\"."),
             "params": ["question"],
             "closed": True,
@@ -242,7 +242,7 @@ class AutoApprove(Plugin):
         if got is None:
             for thread in threads:
                 sdk.threading.cancel(thread)
-            raise sdk.Failed(f"what was asked for took {' or '.join(on)} more than {INTENT_TIME:g} seconds to say", "timeout")
+            raise sdk.Failed(f"looking up what you asked for took more than {INTENT_TIME:g} seconds", "timeout")
         for name, what in zip(on, got):
             if not isinstance(what, dict) or what and not what.get("asked_for"):
                 raise sdk.Failed(f"{members[name]} should return {{}} or {{\"asked_for\": ...}}, not {str(what)[:100]}", "invalid")

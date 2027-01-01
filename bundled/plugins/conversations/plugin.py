@@ -22,7 +22,7 @@ Kinds defined here:
 
 import json
 from collections import deque
-from threading import Condition, Event, Lock
+from threading import Condition, Event, Lock, RLock
 
 from kernel import Plugin, capability, when_closed
 
@@ -33,6 +33,7 @@ AGENT_POINTS = ("turn_starting", "before_tool", "after_tool", "turn_ending")
 POINTS = KINDS + AGENT_POINTS
 KEEP = 1000                      # ephemeral items kept per conversation for slow followers
 PATHS_KEPT = 16                  # conversations whose path is kept in memory, the most recently used
+SAID_PAGE = 200                  # nodes read at a time, back from the head, for what was said
 NOTICE_TEXT = 500                # characters of a turn's final text a notice carries
 UNTITLED = "New conversation"    # the title of a conversation nobody has named and nobody has spoken in yet
 TITLE_WORDS = 40                 # at most this many characters of the first words make an automatic title
@@ -81,6 +82,7 @@ class Conversations(Plugin):
         self._warned = set()                         # hook members with an unknown point, logged once
         self._paths = {}                             # conversation -> the path to its head as last seen (nodes never
         self._paths_lock = Lock()                    # change once written): each step no longer reads the whole log
+        self._reading = RLock()                      # one reads a whole path at a time: the rest find it kept
 
     # --- the log ---------------------------------------------------------------------------
 
@@ -171,7 +173,8 @@ class Conversations(Plugin):
         return self._enact(sdk, conversation, kind, body)
 
     @capability("conversations", label="read a conversation")
-    def read(self, sdk, conversation: str, until: str | None = None, folded: bool = True) -> list:
+    def read(self, sdk, conversation: str, until: str | None = None, folded: bool = True, since: str = "",
+             kinds: list | None = None) -> list:
         """The nodes from the root to the head, in order, with compacted spans folded.
 
         A Compacted node stands in the place of the nodes it covers, which are skipped.
@@ -179,18 +182,22 @@ class Conversations(Plugin):
         Args:
             conversation: The conversation's id.
             until: Stop at this node (inclusive) instead of the head.
-            folded: False keeps every node, the ones a Compacted node covers too.
+            folded: False keeps every node, the ones a Compacted node covers too. The main chat's are more than one
+                call can hand back (16 MB): ask for a part, with since or kinds, or read back with tail.
+            since: Start at this node (inclusive) instead of the root.
+            kinds: Only nodes of these kinds.
 
         Returns:
             A list of node dicts.
         """
         path = self._path(sdk, conversation)
-        if until is not None:
-            ids = [n["id"] for n in path]
-            if until not in ids:
-                raise sdk.Failed(f"node {until!r} is not on the path of {conversation!r}", "not_found")
-            path = path[:ids.index(until) + 1]
-        return _fold(path) if folded else path
+        ends = [n for n in (until, since or None) if n is not None]
+        ids = [n["id"] for n in path] if ends else []
+        for node in ends:
+            if node not in ids:
+                raise sdk.Failed(f"node {node!r} is not on the path of {conversation!r}", "not_found")
+        path = path[ids.index(since) if since else 0:ids.index(until) + 1 if until is not None else None]
+        return [n for n in (_fold(path) if folded else path) if not kinds or n["kind"] in kinds]
 
     @capability("conversations", label="read a conversation's phase")
     def phase(self, sdk, conversation: str) -> dict:
@@ -368,23 +375,31 @@ class Conversations(Plugin):
             came from, when that is another one; after is the question it answers, or what the agent had last said
             ("" when it had said nothing since the message before).
         """
-        out, last, asked = [], "", {}
-        for node in self._path(sdk, conversation):
+        out, message, answers, count = [], None, {}, max(int(count), 1)     # newest first, back from the head, and no
+        for node in dag.back(sdk, self._head_row(sdk, conversation)["head"], SAID_PAGE):       # further than it takes
             kind, body = node["kind"], node["body"]
-            if kind == "ModelSaid":
-                last = str(body["text"]).strip() or last
-            elif kind == "ToolCalled":                   # every call, so that an id used again is not an old question's
-                asked[body["call_id"]] = str((body["args"] or {}).get("question") or "") if body["tool"] == ASKS else ""
-            elif kind == "ToolAnswered":
-                question, text = asked.pop(body["call_id"], ""), str(body["result"] or "")
-                if question and text.startswith(ANSWERED):
-                    out.append({"at": node["at"], "text": text[len(ANSWERED):], "from": "", "node": "", "after": question})
-            elif kind == "UserSaid" and not body.get("hook") and not str(node["by"]).startswith("script:") \
-                    and str(body["text"]).strip():
-                out.append({"at": node["at"], "text": str(body["text"]).strip(), "from": body.get("from") or "",
-                            "node": body.get("node") or "", "after": last})
-                last = ""
-        return out[-max(int(count), 1):]
+            person = kind == "UserSaid" and not body.get("hook") and not str(node["by"]).startswith("script:") \
+                and str(body["text"]).strip()
+            if person:
+                message = None                            # nothing was said between it and the one after it
+            if len(out) >= count and message is None and not answers:
+                break
+            if person:
+                message = {"at": node["at"], "text": person, "from": body.get("from") or "",
+                           "node": body.get("node") or "", "after": ""}
+                out.append(message)
+            elif kind == "ModelSaid" and message and str(body["text"]).strip():
+                message["after"], message = str(body["text"]).strip(), None
+            elif kind == "ToolAnswered" and str(body["result"] or "").startswith(ANSWERED):
+                answers[body["call_id"]] = {"at": node["at"], "text": str(body["result"])[len(ANSWERED):], "from": "", "node": ""}
+                out.append(answers[body["call_id"]])
+            elif kind == "ToolCalled" and body["call_id"] in answers:      # what it answers, if that was a question
+                answer, asked = answers.pop(body["call_id"]), str((body["args"] or {}).get("question") or "")
+                if body["tool"] == ASKS and asked:
+                    answer["after"] = asked
+                else:
+                    out.remove(answer)
+        return [m for m in reversed(out) if "after" in m][-count:]
 
     @capability("conversations", label="name a conversation")
     def title(self, sdk, conversation: str, text: str) -> None:
@@ -576,15 +591,34 @@ class Conversations(Plugin):
         undo), else read from the database and kept."""
         if head is None:
             return []
+        path = self._kept(conversation, head)
+        if path is None:
+            with self._reading:
+                path = self._kept(conversation, head)
+                if path is None:
+                    path = self._read_path(sdk, conversation, head)
+                    self._keep_path(conversation, list(path))
+        return path
+
+    def _kept(self, conversation, head):
+        """The path kept for the conversation, up to head; None when head is not on it."""
         with self._paths_lock:
-            kept = self._paths.get(conversation)
-        if kept:
-            for i in range(len(kept) - 1, -1, -1):
-                if kept[i]["id"] == head:
-                    return kept[:i + 1]
-        path = dag.path(sdk, head)
-        self._keep_path(conversation, path)
-        return list(path)
+            kept = self._paths.pop(conversation, None)
+            if kept:
+                self._paths[conversation] = kept         # just used: the last to go
+        return next((kept[:i + 1] for i in range(len(kept) - 1, -1, -1) if kept[i]["id"] == head), None) if kept else None
+
+    def _read_path(self, sdk, conversation, head):
+        """The path from the database. A fork's is its parent's, as kept, and what came after: a task forked from a long
+        chat does not read that chat again, nor hold a copy of it."""
+        row = dag.head_row(sdk, conversation) or {}
+        parent, at = dag.head_row(sdk, row["parent_conversation"]) if row.get("forked_at") else None, row.get("forked_at")
+        above = self._path_to(sdk, parent["conversation"], parent["head"]) if parent else []
+        i = next((i for i in range(len(above) - 1, -1, -1) if above[i]["id"] == at), None)
+        if i is None:
+            return dag.path(sdk, head)
+        own = dag.path(sdk, head, after=at)
+        return above[:i + 1] + own if not own or own[0]["parent"] == at else own     # (undone to before the fork: it is all there)
 
     def _keep_path(self, conversation, path):
         with self._paths_lock:

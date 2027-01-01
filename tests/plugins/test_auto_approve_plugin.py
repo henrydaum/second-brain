@@ -209,7 +209,7 @@ def test_the_model_is_shown_what_was_asked_for_whoever_asked(tmp_path, logfile, 
         assert "sk-claimed-789" not in str(call("decision.shown"))
         chats = life.dispatcher.boxes["conversations"].instance
         with monkeypatch.context() as m:                                 # the chat is there and cannot be read: asked, as it may
-            m.setattr(chats, "_path", broken)                            # hold a no
+            m.setattr(chats, "_head_row", broken)                        # hold a no
             call("notes.jot", "anything", **agents)
         assert len(asked) == 5 and "busy" in asked[4] and call("decision.shown") == []
 

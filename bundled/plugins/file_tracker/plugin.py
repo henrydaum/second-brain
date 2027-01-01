@@ -57,6 +57,7 @@ class FileTracker(Plugin):
     def on_load(self, sdk):
         sdk.db.define(SCHEMA)
         self._storage = _plain(sdk.paths.get("data")).rstrip("/") + "/storage/"     # a folder in it per plugin
+        self._read = {}                                # (conversation, only its own part) -> (its head, _nodes' answer)
 
     # --- hearing ---------------------------------------------------------------------------
 
@@ -173,24 +174,32 @@ class FileTracker(Plugin):
     def _turns(self, sdk, conversation, seen, after=""):
         """The ids of the turns on the path (after the node 'after', if given), a helper's after the turn that
         spawned it; the person's words (UserSaid) count as turns of their own, for the files they name."""
+        nodes = self._nodes(sdk, conversation, after, helper=bool(seen))
         seen.add(conversation)
-        out, started = [], not after
-        for node in sdk.conversations.read(conversation, folded=False):
-            kind, body = node["kind"], node["body"]
-            if not started:
-                started = node["id"] == after
-                continue
-            if node["id"] in seen:                              # a forked helper shares its parent's earlier turns
-                continue
-            if (kind == "UserSaid" and not body.get("hook")) or kind == "TurnBegan":
-                seen.add(node["id"])
-                out.append(node["id"])
-            elif kind == "SubagentSpawned" and body.get("child") not in seen:
+        out = []
+        for id, child in nodes:
+            if not child:
+                out.append(id)
+            elif child not in seen:
                 try:
-                    out += self._turns(sdk, body["child"], seen)
+                    out += self._turns(sdk, child, seen)
                 except sdk.Failed:                              # the helper's conversation is gone
                     pass
         return out
+
+    def _nodes(self, sdk, conversation, after, helper):
+        """[(id, the helper it started, or "" for a turn)] on the path: a forked helper's from where it was forked, as its
+        parent has the turns before. Kept until the conversation goes on: a chat may have hundreds of helpers."""
+        info = sdk.conversations.info(conversation)
+        kept = self._read.get((conversation, helper))
+        if after or not kept or kept[0] != info["head"]:
+            since = after or (info["forked_at"] if helper else "")
+            nodes = sdk.conversations.read(conversation, folded=False, since=since, kinds=["UserSaid", "TurnBegan", "SubagentSpawned"])
+            kept = info["head"], [(n["id"], n["body"]["child"] if n["kind"] == "SubagentSpawned" else "") for n in nodes
+                                  if n["id"] != since and not n["body"].get("hook")]
+            if not after:
+                self._read[(conversation, helper)] = kept
+        return kept[1]
 
     def _rows(self, sdk, turns):
         """Every row of these turns, in the order they were written."""
