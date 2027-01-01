@@ -1,17 +1,40 @@
-.net-map { --cell: light-dark(#c4dadc, #123b41); --off: color-mix(in srgb, var(--sb-live) 78%, #000); height: var(--tall); margin-bottom: 2rem; overflow: hidden; background: var(--sb-live); }
-.net-body { fill: var(--cell); }
-.net-cell.known { cursor: pointer; }
-.net-cell.me .net-body { fill: var(--sb-bg); }
-.net-cell.away .net-body { fill: var(--off); }
-.net-map text { font-family: var(--sb-font-title); font-feature-settings: "calt" 0; text-anchor: middle; fill: var(--sb-fg); pointer-events: none; }
-.net-map .away text, .net-map .net-words text { fill: var(--sb-live-fg); }
-.net-map .net-words text { font-size: 13px; }
-.net-bead { fill: var(--cell); stroke: var(--sb-live); stroke-width: 2.5px; }
-.net-bead.me { fill: var(--sb-bg); }
-.net-bead.off, .net-dot.off { fill: transparent; }
-.net-dot { fill: light-dark(var(--sb-live), #7fb4ba); }
-
-@media (max-width: 40rem) { .net-map { height: calc(var(--tall) + 3.5rem); } }      /* the arms need the room */
+/* The drawing (map.js). Its computers are drawn 792 wide and scaled, so their lines are too. */
+.net-map { --cell: light-dark(#c4dadc, #123b41); position: relative; margin-bottom: 2.5rem; }
+.net-map svg { display: block; overflow: visible; }
+.net-case { fill: var(--sb-bg); stroke: var(--sb-fg); stroke-width: 24; }
+.net-thin { fill: none; stroke: var(--sb-fg); stroke-width: 12; stroke-linecap: round; }
+.net-light { fill: var(--sb-line-art); stroke: var(--sb-fg); stroke-width: 12; }
+.net-screen { fill: var(--cell); }
+.me .net-screen { fill: var(--sb-live); }
+.away :is(.net-screen, .net-light) { fill: transparent; }
+.away :is(.net-case, .net-thin, .net-light) { stroke: var(--sb-muted); }
+.net-map text { text-anchor: middle; pointer-events: none; }
+.net-name { font-family: var(--sb-font-title); font-feature-settings: "calt" 0; fill: var(--sb-fg); }
+.net-small { font-size: 11px; fill: var(--sb-muted); }
+.me :is(.net-name, .net-small) { fill: var(--sb-live-fg); }
+.away .net-name { fill: var(--sb-muted); }
+.net-map [role="button"] { cursor: pointer; outline: none; }
+.net-node.known:is(:hover, :focus-visible) .net-screen { fill: color-mix(in srgb, var(--cell) 86%, var(--sb-fg)); }
+.away .net-node.known:is(:hover, :focus-visible) .net-screen { fill: var(--sb-surface); }
+.net-turn rect { fill: transparent; }
+.net-turn path { fill: none; stroke: var(--sb-muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.net-turn:is(:hover, :focus-visible) path { stroke: var(--sb-fg); }
+.me .net-turn path { stroke: var(--sb-live-fg); }
+.net-line { stroke: var(--sb-line-art); stroke-width: 3; stroke-linecap: round; }
+.net-line.cut { stroke: var(--sb-muted); stroke-dasharray: 1 8; }
+.net-reach { stroke: transparent; stroke-width: 26; fill: transparent; cursor: pointer; }      /* a finger's width */
+.net-number circle:not(.net-reach) { fill: var(--sb-bg); stroke: var(--line); stroke-width: 3; }
+.net-number { --line: var(--sb-line-art); }
+.net-number.cut { --line: var(--sb-muted); }
+.net-number text { font: 600 13px var(--sb-font-mono); fill: var(--sb-fg); }
+.net-number:is(:hover, :focus-visible, .open) circle:not(.net-reach) { fill: var(--line); }
+.net-number:is(:hover, :focus-visible, .open) text { fill: var(--sb-bg); }
+.net-map .dim { opacity: 0.2; }
+.net-list { position: absolute; z-index: 2; box-sizing: border-box; width: 250px; max-height: 260px; overflow: auto; scrollbar-width: thin; padding: 0.75rem 1rem; background: var(--sb-card); border: 2px solid var(--sb-line-art); border-radius: 14px; }
+.net-list p { margin: 0 0 0.35rem; color: var(--sb-muted); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
+.net-list ul { list-style: none; margin: 0; padding: 0; }
+.net-list li { margin: 0; overflow-wrap: anywhere; }
+.net-list ul + p { margin-top: 0.75rem; }
 
 .net-muted { color: var(--sb-muted); font-size: var(--sb-text-sm); }
 .net-problem { color: var(--sb-bad); font-size: var(--sb-text-sm); overflow-wrap: anywhere; }

@@ -267,6 +267,9 @@ def test_an_invitation_connects_two_computers_for_good(alone):
     until(lambda: alone.run(nodes) == {"Laptop": True, "Tower": True})
     assert alone.run("return tower.paths.get('platform')") == sys.platform and alone.run("return sdk.network.ping('tower')") < 5000
 
+    machines = until(lambda: all(m := alone.run("return [n['computer'] for n in sdk.network.nodes()]")) and m)
+    assert machines[0] == machines[1]                                  # the page draws both on one computer
+
     alone.run("sdk.config.write('network.name', 'Tablet')")            # what a computer is called reaches the others
     until(lambda: alone.run("return [n['name'] for n in tower.network.nodes()]") == ["Tower", "Tablet"])
     alone.run("sdk.config.write('network.name', 'Tower')")             # and never means two computers

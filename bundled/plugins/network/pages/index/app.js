@@ -19,14 +19,13 @@ function App() {
   const [params, go] = useAddress();
   const net = useCall("overview");
   useFollow("watch", {}, net.reload);
-  const [joined, setJoined] = useState("");        // the computer connected a moment ago: the drawing lets it grow in
   const [tested, testing] = useTest();
   const chosen = params.get("c") || "", adding = params.has("add");
   useCrumbs(chosen ? [chosen] : adding ? ["connect a computer"] : []);
   const d = net.data;
   if (!d) return html`<${Page} title="Network">${net.error ? html`<${Callout} tone="bad">${net.error.message}<//>` : html`<${Spinner} />`}<//>`;
   if (adding) {
-    return html`<${Connect} d=${d} reload=${net.reload} go=${go} done=${(name) => { setJoined(name); net.reload(); go(""); }} />`;
+    return html`<${Connect} d=${d} reload=${net.reload} go=${go} done=${() => { net.reload(); go(""); }} />`;
   }
   if (chosen) {
     const n = d.nodes.find((x) => x.name === chosen && x.known);
@@ -39,7 +38,7 @@ function App() {
     ${d.deaf ? html`<${Callout} tone="caution" title="Your other computers can't reach this one">${d.deaf}<//>` : null}
     ${!mine.length ? html`<${Empty} mark=${unfinished} title=${`Only ${d.name} so far`}
         action=${html`<${Button} size="sm" onClick=${() => go("?add=1")}>Connect a computer<//>`}>Install Second Brain on another computer, then connect the two.<//>`
-      : html`<${Drawing} d=${d} joined=${joined} seen=${() => setJoined("")} choose=${(name) => go(to(name))} />
+      : html`<${Drawing} d=${d} choose=${(name) => go(to(name))} />
       <${Section} title="Computers" actions=${html`<${Button} size="sm" icon="plus" onClick=${() => go("?add=1")}>Connect a computer<//>`}>
         ${tested}
         <${List}>
@@ -79,8 +78,7 @@ function Back({ go }) {
   return html`<${Button} variant="secondary" size="sm" icon="chevron-left" onClick=${() => go("")}>Go back<//>`;
 }
 
-// The drawing. joined: a computer it first shows the network without, so that it is seen to come.
-function Drawing({ d, joined, seen, choose }) {
+function Drawing({ d, choose }) {
   const box = useRef(null), map = useRef(null), latest = useRef(null);
   latest.current = choose;
   useEffect(() => {
@@ -91,15 +89,8 @@ function Drawing({ d, joined, seen, choose }) {
     }
     return () => map.current?.end();
   }, []);
-  useEffect(() => {
-    if (!joined) { map.current?.show(d); return undefined; }
-    map.current?.show({ ...d, nodes: d.nodes.filter((n) => n.name !== joined), links: d.links.filter((l) => !l.includes(joined)),
-      uses: d.uses.filter((u) => u.by !== joined && u.node !== joined) });
-    const wait = setTimeout(seen, 500);
-    return () => clearTimeout(wait);
-  }, [d, joined]);
-  const n = d.nodes.length, tall = n < 3 ? 15 : n < 6 ? 20 : 26;
-  return html`<div ref=${box} class="net-map" style=${`--tall: ${tall}rem`} role="img" aria-label=${says(d)}></div>`;
+  useEffect(() => { map.current?.show(d); }, [d]);
+  return html`<div ref=${box} class="net-map" role="group" aria-label=${says(d)}></div>`;
 }
 
 function says(d) {
@@ -258,7 +249,7 @@ function Connect({ d, reload, go, done }) {
   };
   useEffect(() => {                                  // the other computer took ours, or we took its: it is here now
     const came = (said || made && !d.invited) && d.nodes.find((n) => n.connected && n.known && !had.current.includes(n.name));
-    if (came) done(came.name);
+    if (came) done();
   }, [d, made, said]);
   const until = useRef(0);
   if (d.invited) until.current = d.invited * 1000;

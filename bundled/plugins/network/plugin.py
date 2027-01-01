@@ -33,7 +33,7 @@ Messages (messages.py) are JSON objects, "t" saying which:
   answer   question, answer        theirs (null: they declined); or passed: true, when nobody could be asked. Sent as bytes
   drop     id, question            it was answered somewhere else: take it down
   plugins  names                   these plugins of mine started, stopped or were edited
-  view     name, nodes, plugins, web    what I am called and how the network looks from here, for your page (_tell_view)
+  view     name, computer, nodes, plugins, web    what I am called, the host name of my machine, and how the network looks from here, for your page (_tell_view)
   removed                          the person took you off my list of nodes
   ping                             every PING seconds, so that a connection with nobody behind it is noticed
 
@@ -69,6 +69,7 @@ BEHIND = 1000                 # calls made for other nodes' work whose origin is
 PART = 1_000_000              # bytes of a file copied in one call: a slow connection must get it through well within SILENT
 OURS = ("threading", "timers", "terminal", "stream")      # calls about the plugin that makes them: there, that is this one
 PERSON = ("user → console", "user → http")               # who types a command: judged by the chain, which no caller can set
+HOST = platform.node().partition(".")[0]      # the machine's own name: two nodes with the same one share it
 SYSTEMS = {"win32": "Windows", "darwin": "macOS", "linux": "Linux"}
 REMOVED = "it no longer has this computer on its list, so connecting them again takes a new invitation"
 PAGE = ("This is an invitation to connect two Second Brains. Copy the whole address of this page. On the computer that "
@@ -135,6 +136,7 @@ class Network(Plugin):
         self._dialing = set()                 # the nodes a thread of ours is connecting to, or reading from
         self._due = {}                        # node -> (when to dial it again, the wait after that)
         self._why = {}                        # node -> why it is away
+        self._hosts = {}                      # node -> the host name of the machine it runs on, as it said last, also while it is away
         self._invitations = {}                # code -> until when
         self._port = None                     # the port we listen on
         self._deaf = ""                       # why we don't, though we should
@@ -165,16 +167,17 @@ class Network(Plugin):
         """The person's computers that have a Second Brain, this one first.
 
         Returns:
-            [{name, id, here, connected, platform, uses, why}]: 'id' stays the same when a computer is called something
-            else, 'platform' is sdk.paths.get("platform") there ("" while it is away), 'uses' the plugins used from it
+            [{name, id, here, connected, platform, computer, uses, why}]: 'id' stays the same when a computer is called
+            something else, 'computer' is the host name of the machine it runs on, the same for two on one machine ("" while
+            it is not known), 'platform' is sdk.paths.get("platform") there ("" while it is away), 'uses' the plugins used from it
             here, 'why' says why it is not connected.
         """
         found = [{"name": self._name(), "id": self.settings["id"], "here": True, "connected": True,
-                  "platform": sdk.paths.get("platform"), "uses": [], "why": ""}]
+                  "platform": sdk.paths.get("platform"), "computer": HOST, "uses": [], "why": ""}]
         for node, known in sorted(self.settings["computers"].items(), key=lambda item: item[1]["name"].lower()):
             conn = self._at.get(node)
             found.append({"name": known["name"], "id": node, "here": False, "connected": conn is not None,
-                          "platform": conn.platform if conn else "", "uses": sorted(known["uses"]),
+                          "platform": conn.platform if conn else "", "computer": self._hosts.get(node, ""), "uses": sorted(known["uses"]),
                           "why": "" if conn else self._why.get(node, "it has not connected yet")})
         return found
 
@@ -542,9 +545,10 @@ class Network(Plugin):
 
     @capability("network", kind="page")
     def overview(self, sdk) -> dict:
-        """What the page shows: {name, platform, plugins, address, port, deaf, nodes, links, uses, invited}.
+        """What the page shows: {name, platform, computer, plugins, address, port, deaf, nodes, links, uses, invited}.
 
-        nodes: [{name, connected, platform, why, plugins, web, known}]: the other computers, plugins how many run there, web
+        nodes: [{name, connected, platform, computer, why, plugins, web, known}]: the other computers, computer as nodes() gives
+        it, plugins how many run there, web
         the address of its own web page ("" when it has none), known false for one that only another computer is
         connected to. links: [[name, name]], the computers connected to each other. uses: [{plugin, by, node, runs}],
         the plugins one computer uses from another. invited: until when the newest invitation is good (None: there is none)."""
@@ -554,7 +558,7 @@ class Network(Plugin):
         for n in self.nodes(sdk)[1:]:
             conn = self._at.get(n["id"])
             view = conn.view if conn else {}
-            out.append({**{k: n[k] for k in ("name", "connected", "platform", "why")}, "plugins": view.get("plugins", 0),
+            out.append({**{k: n[k] for k in ("name", "connected", "platform", "computer", "why")}, "plugins": view.get("plugins", 0),
                         "web": view.get("web", ""), "known": True})
             uses += [(p, me, n["id"]) for p in n["uses"]]
             links |= {frozenset((me, n["id"]))} if n["connected"] else set()
@@ -562,12 +566,12 @@ class Network(Plugin):
                 if other["id"] not in names:                  # one that only n is connected to
                     names[other["id"]] = {"name": self._free(other["name"], names)}
                     out.append({"name": names[other["id"]]["name"], "connected": True, "platform": "", "why": "", "plugins": 0,
-                                "web": "", "known": False})
+                                "computer": other.get("computer", ""), "web": "", "known": False})
                 uses += [(p, n["id"], other["id"]) for p in other["uses"]]
                 links |= {frozenset((n["id"], other["id"]))} if other["connected"] else set()
         states = {p["name"]: p for p in sdk.plugins.list()}
         good = [t for t in self._invitations.values() if t > time.monotonic()]
-        return {"name": self._name(), "platform": sdk.paths.get("platform"), "plugins": sum(p["running"] for p in states.values()),
+        return {"name": self._name(), "platform": sdk.paths.get("platform"), "computer": HOST, "plugins": sum(p["running"] for p in states.values()),
                 "address": self.settings["address"], "port": self.settings["port"], "deaf": self._deaf, "nodes": out,
                 "links": sorted(sorted(names[id]["name"] for id in link) for link in links),
                 "uses": [{"plugin": p, "by": names[by]["name"], "node": names[at]["name"],
@@ -729,8 +733,8 @@ class Network(Plugin):
             web = str(sdk.config.read("http.public_url") or "")
         except sdk.Failed:
             web = ""
-        view = {"t": "view", "name": self._name(), "plugins": sum(p["running"] for p in sdk.plugins.list()), "web": web,
-                "nodes": [{k: n[k] for k in ("id", "name", "connected", "uses")} for n in self.nodes(sdk)[1:]]}
+        view = {"t": "view", "name": self._name(), "computer": HOST, "plugins": sum(p["running"] for p in sdk.plugins.list()), "web": web,
+                "nodes": [{k: n[k] for k in ("id", "name", "connected", "computer", "uses")} for n in self.nodes(sdk)[1:]]}
         for conn in list(self._at.values()):
             self._tell(sdk, conn, view)
         self._stir()
@@ -741,7 +745,7 @@ class Network(Plugin):
         return self._called
 
     def _wanted(self):
-        return self.settings["name"].strip() or platform.node().partition(".")[0] or "Second Brain"
+        return self.settings["name"].strip() or HOST or "Second Brain"
 
     def _take_name(self, sdk):
         """Be called what the setting says. A node here that has this name gets a number first, so that a name never means
@@ -1093,7 +1097,7 @@ class Network(Plugin):
             if any(self._used(name) == conn.node for name in m["names"]):
                 self._begin(sdk, "_sync", node=conn.node)
         elif kind == "view":
-            conn.view = m
+            conn.view, self._hosts[conn.node] = m, m.get("computer", "")
             self._stir()
             self._renamed(sdk, conn, m["name"])
         elif kind == "removed":

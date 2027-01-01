@@ -31,7 +31,7 @@ Contents:
 ## 1. Calling another node
 
 ```python
-sdk.network.nodes()                        # every node: its name, its id, whether it is connected, its platform
+sdk.network.nodes()                        # every node: its name, its id, whether it is connected, its platform, the machine it is on
 sdk.network.ping("Windows")                # does it answer now? The milliseconds it took, or why it does not (§7)
 win = sdk.node("Windows")                  # may be kept in a variable, unlike sdk itself
 win.plugins.list()                         # the plugins there
