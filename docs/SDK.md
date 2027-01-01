@@ -1447,6 +1447,9 @@ included:
   or answers something else, auto's setting `when_a_policy_fails` decides:
   the blanket judges the request as if you had no auto policy, or the
   person is asked.
+- Work that another computer started asks there, and is judged by your auto
+  policy here all the same, with that chat's `situation` and that person's
+  `caution`. `sdk.context["from_node"]` then names that computer.
 - The person's standing answers, lockdown and a question only the person
   may answer are settled before any approval mode, so they never reach it.
 

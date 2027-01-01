@@ -233,8 +233,9 @@ class AutoApprove(Plugin):
     @capability("auto_approve", label="judge what another computer asks for the auto approval mode")
     def judge_there(self, sdk, node: str, question: dict, caution: str, situation: dict) -> dict:
         """Judge what a call on another computer asks the person, as the same call here is judged, for the auto policy
-        of the plugin that puts it here (network): the section looks at that computer's files and plugins, and the
-        situation is that of the chat here which the call came from.
+        of the plugin that puts it here (network): by the auto policy of the plugin that asks, which runs there
+        (judge_own), or a section, which looks at that computer's files and plugins. The situation is that of the chat
+        here which the call came from.
 
         Args:
             node: The computer that asks.
@@ -242,14 +243,27 @@ class AutoApprove(Plugin):
             caution: The person's setting, relaxed, normal or careful.
             situation: What the auto policy was given.
         """
+        there = sdk.node(node)
         with sdk.scope(unattended=True):                 # looking at that computer raises no question of its own
-            got = (sections.section(question) or sections.blanket)(sdk.node(node), question, situation)
+            try:
+                got = there.auto_approve.judge_own(question, caution, situation)
+            except sdk.Failed as exc:                    # that one failed, or that computer has an older auto_approve
+                sdk.log.warning(f"auto: no plugin on {node} could judge {question.get('call')}: {exc}")
+                got = None
+            got = got or (sections.section(question) or sections.blanket)(there, question, situation)
         if "state" not in got:
             return got
         # Measured on 2026-12-30 with jev-latest: with this line, emptying a folder on the computer they did not name went
         # from 0.42 to 0.94. Shutting that one down stays near 0.4, and wordings that catch it ask about wanted work too.
         where = f"{node}, another computer of the person's. The request runs there, and there is 'this computer'"
         return self.weigh(sdk, {**got["state"], "computer": where}, got["questions"], caution)
+
+    @capability("auto_approve", label="let a plugin judge its own request for another computer's auto approval mode")
+    def judge_own(self, sdk, question: dict, caution: str, situation: dict) -> dict | None:
+        """What the auto policy of the plugin that asks answers, for the computer where the work started (judge_there).
+        None when that plugin has none."""
+        judge = self._policy_for(sdk, question)
+        return self._ask(sdk, judge, question, caution, situation) if judge else None
 
     @capability("auto_approve", label="weigh a request for the auto approval mode")
     def weigh(self, sdk, state, questions: dict, caution: str = "normal") -> dict:

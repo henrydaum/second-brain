@@ -4,8 +4,9 @@ and one in a process of its own (the Tower), each with the network as its only b
 Plugin tests (see tests/README.md): an invitation connects two computers once, and they find each other again after
 one was gone, while a stranger is refused; the other computer's SDK works as this one's does, streams and errors
 included, and a call in flight when it goes fails; the computer that does the work decides, and its question goes to
-where the work started, once for a file copied in many calls, and to no computer between the two, where auto judges it as its own; a plugin used from the other computer is a plugin here,
-with what requires it, and follows what happens to it there, also one written here and moved there; the agent's tools work on the other
+where the work started, once for a file copied in many calls, and to no computer between the two, where auto judges it as its own,
+by the judge of the plugin that asks when it has one; a plugin used from the other computer is a plugin here,
+with what requires it, and follows what happens to it there, also one written here and moved there, and what its tools show comes here; the agent's tools work on the other
 computer; the agents talk, each in a chat of its own, and what is said to one from the other computer never makes it ask
 the person (docs/NETWORK.md). Waits poll (20 s), never fixed sleeps.
 """
@@ -27,6 +28,8 @@ from kernel import Failed, paths, store
 from kernel.boxes import run_script
 from kernel.run import Kernel
 from kernel.security import Chain
+
+from tests.plugins.test_auto_approve_plugin import NOTES
 
 TOWER = '''
 import sys
@@ -64,6 +67,13 @@ class Photos(Plugin):
     def crop(self, sdk, path: str, width: int = 400) -> str:
         """Crop a photo to a width."""
         return f"{path}, {width} wide, border {self.settings['border']}"
+
+    @capability("photos", kind="tool", label="show a photo")
+    def show(self, sdk):
+        """Show a photo."""
+        path = sdk.fs.temp(suffix=".jpg")
+        sdk.fs.write(path, "a cat")
+        return {"text": "here", "attachments": [path]}
 
     @capability("photos")
     def each(self, sdk, count: int):
@@ -376,6 +386,18 @@ def test_auto_where_the_work_started_judges_what_the_other_computer_asks(tmp_pat
         assert refused.value.code == "refused" and laptop.asked == []
         laptop.run("tower.config.write('auto_approve.caution', 'relaxed')")
         assert len(laptop.asked) == 1 and "Why the approval mode auto asks: it changes a setting of" in laptop.asked[0].body
+
+        laptop.run(f"tower.fs.write('plugins/notes.py', {textwrap.dedent(NOTES)!r})")          # a plugin there with a judge of its own
+        until(lambda: laptop.run("return any(p['name'] == 'notes' and p['running'] for p in tower.plugins.list())"))
+        laptop.asked.clear()
+        assert laptop.run("return tower.notes.jot('allow')") == "allow" and laptop.asked == []
+        with pytest.raises(Failed, match="the approval mode auto did not allow it: the note says so"):
+            laptop.run("tower.notes.jot('deny')")
+        assert laptop.asked == []
+        laptop.run("tower.notes.jot('ask')")
+        assert laptop.asked.pop().body.endswith("Why the approval mode auto asks: the note says so")
+        laptop.run("tower.notes.jot('broken')")                        # its judge fails: the blanket here, with no model, asks
+        assert len(laptop.asked) == 1
     finally:
         laptop.close()
 
@@ -392,6 +414,7 @@ def test_a_plugin_used_from_another_computer_is_a_plugin_here(laptop):
     assert laptop.run("return sdk.network.use('photos', 'Tower')") == "photos is used from Tower now."
     until(lambda: made() == "Cats: cat.jpg, 400 wide, border 2")
     assert laptop.run(learned % "sdk") == laptop.run(learned % "tower")        # whoever reads it here learns the same
+    assert laptop.run("return sdk.fs.read(sdk.photos.show()['attachments'][0])") == "a cat"                # what it shows is here
 
     laptop.run("text = tower.fs.read('plugins/photos.py')\ntower.fs.write('plugins/photos.py', text.replace('400', '500'))")
     until(lambda: made() == "Cats: cat.jpg, 500 wide, border 2")

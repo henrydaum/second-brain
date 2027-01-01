@@ -321,8 +321,18 @@ class Network(Plugin):
         if not found:
             raise sdk.Failed(f"{node} has no tool called {tool!r}. It has {', '.join(sorted(m['method'] for m in there))}", "not_found")
         member = min(found, key=lambda m: m["tree"] != "bundled")      # of two with one name, the agent there means this one too
-        result = self.call(sdk, node, "kinds.call", ["tool", member["name"], args or {}])
-        if isinstance(result, dict) and isinstance(result.get("attachments"), list):      # files there, for the model to see here
+        return self.bring(sdk, node, self.call(sdk, node, "kinds.call", ["tool", member["name"], args or {}]))
+
+    @capability("network", label="bring what a tool shows from another computer")
+    def bring(self, sdk, node: str, result):
+        """A tool's result from another computer, with the files it shows the model ("attachments") copied here: for
+        run_on_node, and for the tools of a plugin used from there.
+
+        Args:
+            node: The computer.
+            result: What the tool returned.
+        """
+        if isinstance(result, dict) and isinstance(result.get("attachments"), list):
             result["attachments"] = [self.copy(sdk, f"{node}:{path}", sdk.fs.temp(True)) for path in result["attachments"]]
         return result
 

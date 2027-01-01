@@ -37,7 +37,7 @@ def source(node: str, plugin: dict, closed: set) -> str:
 
 
 def _method(node: str, m: dict) -> list[str]:
-    """One method: the same name, parameters and words, and a body that calls it on its node."""
+    """One method: the same name, parameters and words, and a body that calls it on its node. What a tool shows comes too."""
     provides, _, name = m["name"].partition(".")
     marks = [repr(provides)]
     if m["label"]:
@@ -57,11 +57,14 @@ def _method(node: str, m: dict) -> list[str]:
                 takes.append("*")
         takes.append(text)
     returns = f" -> {m['returns']}" if m["returns"] else ""
+    call = f"sdk.node({node!r}).call({', '.join([repr(m['name']), *gives])})"
+    if m["kind"] == "tool" and not m["stream"]:
+        call = f"sdk.network.bring({node!r}, {call})"
     return ["",
             f"    @capability({', '.join(marks)})",
             f"    def {name}({', '.join(['self', 'sdk', *takes])}){returns}:",
             *_doc(m["doc"]),
-            f"        {'yield from' if m['stream'] else 'return'} sdk.node({node!r}).call({', '.join([repr(m['name']), *gives])})"]
+            f"        {'yield from' if m['stream'] else 'return'} {call}"]
 
 
 def _doc(text: str) -> list[str]:
