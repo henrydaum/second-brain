@@ -52,7 +52,7 @@ from .facts import facts_about
 
 FACTS_TIME = 18.0           # seconds auto facts may take, of the 30 the kernel gives the mode
 MODE_TIME = 28.0            # and all of it together
-EXPLAIN_TIME = 12.0         # the language model's explanation, if that much is left
+EXPLAIN_TIME = 30.0         # the language model's explanation, or what is left of MODE_TIME
 INTENT_TIME = 10.0          # and the auto intents, all at once: a moment, unless much else goes on
 WHY = 300                   # characters of a reason the kernel shows
 STEP = 2000                 # characters of a step's arguments the model is shown
