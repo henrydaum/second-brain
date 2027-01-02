@@ -144,6 +144,10 @@ and each method has an allow list and a deny list:
   added later.
 - An answer holds for **every plugin** that calls the method: allowing
   `calculator.add` once means no plugin is asked about it again.
+- It also settles the same question already waiting in line (questions are put
+  one at a time): six pages of one site opened at once are one question after
+  an "Always allow" or an "Always deny". One that names something else, a
+  subfolder or a subdomain included, is still asked.
 - Deny entries are matched exactly against what a policy offers (`"*"`
   denies every call to the method that needs approval, except one only the
   person may answer, which no standing answer touches). Allow entries are matched exactly by the

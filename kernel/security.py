@@ -11,7 +11,7 @@ answers; a yes covers that one call. A syscall's rule is beside it
 from __future__ import annotations
 
 import threading
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Callable, Iterable, Mapping
@@ -150,6 +150,11 @@ class Chain:
         """May this work put a question to the person? Everything but the kernel's own and unattended work."""
         return self.root != "kernel" and not self.unattended
 
+    @property
+    def elsewhere(self) -> bool:
+        """Another computer's work: its questions are asked there, so they are not in line with the ones here."""
+        return self.root not in ("user", "plugin", "kernel")
+
     def push(self, name: str) -> "Chain":
         """One plugin longer."""
         return replace(self, links=self.links + (name,))
@@ -241,6 +246,17 @@ def remember(key: str, entries: Iterable[str], kind: str = "allow") -> None:
             entry[other] = [e for e in entry.get(other, []) if e not in entries]
             settings[STANDING_SETTING] = table
         store.update("settings", change)
+
+
+def settled(who: str, call: str, key: str, covers: tuple[str, ...]) -> bool:
+    """Whether the person's standing answers, as they are now, allow this request ('covers': what an "always" about
+    it would name); Denied if they refuse it. A deny of the whole method refuses every request to it, even one the
+    policy says nothing can stand for; an allow only ever covers what the policy offered to be covered."""
+    held = standing(key)
+    if WHOLE in held["deny"] or any(c in held["deny"] for c in covers):
+        denied = (WHOLE,) if WHOLE in held["deny"] else covers
+        raise Denied(f"'{who}' may not {call}: you chose to always deny {_named_grant(key, denied)}", "refused")
+    return bool(covers) and (WHOLE in held["allow"] or all(c in held["allow"] for c in covers))
 
 
 def pre_approval(calls: Any) -> dict[str, tuple[str, ...]]:
@@ -390,6 +406,7 @@ class Policy:
         self.can_ask = can_ask                        # is anyone there to put a question to the person?
         self.judge = judge                            # runs a plugin's approval mode
         self.offered = offered                        # the plugin offering this mode just now, or ""
+        self._line = threading.Lock()                 # one approval at a time, until its "always" is kept: the next may be settled by it
 
     def choose(self, name: str, provider: str = "") -> None:
         """Record the person's choice of mode, and the plugin offering it — a
@@ -431,16 +448,8 @@ class Policy:
             raise Denied(f"'{who}' may not {call}: {verdict.reason}", "refused")
         key = key or (call if " " not in call else "code")
         covers = verdict.grant or ((WHOLE,) if verdict.always and not verdict.person else ())   # what an "always" answer is about
-        if covers or not verdict.person:
-            held = standing(key)
-            # A deny of the whole method refuses every request to it, even one the
-            # policy says nothing can stand for; an allow only ever covers what
-            # the policy offered to be covered.
-            if WHOLE in held["deny"] or any(c in held["deny"] for c in covers):
-                denied = (WHOLE,) if WHOLE in held["deny"] else covers
-                raise Denied(f"'{who}' may not {call}: you chose to always deny {_named_grant(key, denied)}", "refused")
-            if covers and (WHOLE in held["allow"] or all(c in held["allow"] for c in covers)):
-                return "standing"                        # the person's own "always" outranks every mode, and any plugin
+        if (covers or not verdict.person) and settled(who, call, key, covers):
+            return "standing"                            # the person's own "always" outranks every mode, and any plugin
         grant = (key, covers) if covers else None
         question = Question(who, call, verdict.title, verdict.detail, dict(args or {}), chain, _options(verdict.person, grant, label),
                             verdict.person, grant, dict(caller or {}), self.chosen(), label)
@@ -456,8 +465,7 @@ class Policy:
             if allowed:
                 return "mode"
             question = replace(question, reason=reason)
-        self._record(self._ask_person(question), question)
-        return "person"
+        return self._ask_person(question)
 
     def _mode_allows(self, question: "Question") -> tuple[bool, str]:
         """The person's mode answers: yolo allows, a plugin's mode judges (its no
@@ -480,14 +488,19 @@ class Policy:
                          "unattended")
 
     def _ask_person(self, question: "Question") -> str:
+        """Put it to the person when its turn comes, and act on their answer. Returns how it was allowed: "person", or
+        "standing" when an "always" they gave meanwhile, to the same question before it in line, covers it."""
         needs = f"'{question.who}' needs your approval for {question.call} ({question.why})" + \
             (f", which approval mode '{question.mode}' asks about because {question.reason}" if question.reason else "")
         self.someone_there(question.chain, needs)
-        with question.chain.paused():
+        with question.chain.paused(), nullcontext() if question.chain.elsewhere else self._line:
+            if question.grant and settled(question.who, question.call, *question.grant):
+                return "standing"
             answer = self.approver(question)
-        if answer is None:
-            raise Denied(f"{needs}, and it was not given (the question was closed, or nobody answered)", "unattended")
-        return answer
+            if answer is None:
+                raise Denied(f"{needs}, and it was not given (the question was closed, or nobody answered)", "unattended")
+            self._record(answer, question)
+        return "person"
 
     @staticmethod
     def _record(answer: str, question: "Question") -> None:

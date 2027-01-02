@@ -26,7 +26,7 @@ tree belongs in `plugins/`.
    judged like any other), the chain records who called whom, and it is bounded in depth.
 4. **The policy decides: free, ask or never.** Built-in rules judge by arguments (folders, sites,
    commands, settings); a plugin's own @policy can only tighten; standing answers ("always") are kept
-   per method and grant; the approval mode (lockdown, ask, yolo, a plugin's mode) answers, after the
+   per method and grant, and settle the same question already waiting in line; the approval mode (lockdown, ask, yolo, a plugin's mode) answers, after the
    person's "always deny" and "always allow", for unattended work too (sdk.scope(unattended=True)),
    which never reaches the person, down the whole chain; nobody there to answer means no.
 5. **Boxes keep plugins apart and alike.** Process and inline boxes behave the same; only JSON crosses

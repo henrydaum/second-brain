@@ -38,7 +38,8 @@ NOTICE_TEXT = 500                # characters of a turn's final text a notice ca
 UNTITLED = "New conversation"    # the title of a conversation nobody has named and nobody has spoken in yet
 TITLE_WORDS = 40                 # at most this many characters of the first words make an automatic title
 META_SIZE = 16 * 1024            # characters a conversation's meta may hold, as JSON
-ASKS, ANSWERED = "tools__ask_question", "The person answered: "   # the tool the agent asks the person with, and how its answer begins (said)
+ASKS = ("ask_question", "tools__ask_question")      # the tool the agent asks the person with, by both its names (said)
+ANSWERED = "The person answered: "                  # and how its answer begins
 
 
 class Conversations(Plugin):
@@ -395,7 +396,7 @@ class Conversations(Plugin):
                 out.append(answers[body["call_id"]])
             elif kind == "ToolCalled" and body["call_id"] in answers:      # what it answers, if that was a question
                 answer, asked = answers.pop(body["call_id"]), str((body["args"] or {}).get("question") or "")
-                if body["tool"] == ASKS and asked:
+                if body["tool"] in ASKS and asked:
                     answer["after"] = asked
                 else:
                     out.remove(answer)

@@ -95,8 +95,7 @@ class Dialogs:
         could, every answerer passed, the kernel stopped, or the chain's work was cancelled). Time spent here
         does not count against the callers' timeouts."""
         chain = chain or Chain()
-        elsewhere = chain.root not in ("user", "plugin", "kernel")      # another computer's work: asked there, so not in line here
-        with chain.paused(), contextlib.nullcontext() if elsewhere else self._lock:
+        with chain.paused(), contextlib.nullcontext() if chain.elsewhere else self._lock:
             return self._broadcast(dialog, chain)
 
     def close(self) -> None:

@@ -3,7 +3,8 @@ attributes (subprocess, timeout, memory_mb), the kernel's broadcast of
 each dialog to every answerer, sdk.dialog, and approvals answered through a dialog.
 
 Tenets pinned: 11 (a dialog reaches every answerer, the first answer wins and the rest are
-cancelled; it waits until answered; stopping the app ends it), 4 (nobody there means no) and
+cancelled; it waits until answered; stopping the app ends it), 4 (nobody there means no; an "always" settles the same question
+already in line) and
 8 (the kind "dialog" is the kernel's own)."""
 import textwrap
 import threading
@@ -15,7 +16,7 @@ from kernel import boxes, kinds, paths, security, store
 from kernel.dialogs import Dialog, Dialogs
 from kernel.dispatch import Dispatcher
 from kernel.lifecycle import Lifecycle
-from kernel.security import Chain
+from kernel.security import Ask, Chain
 from kernel import Denied, Failed, manifest
 from kernel.manifest import ManifestError
 
@@ -235,6 +236,40 @@ def test_a_question_for_another_computer_holds_up_none_here():
     assert dialogs.ask(Dialog("ours"), Chain("user")) == "here" and time.monotonic() - began < 10
     answered.set()
     asked.join(20)
+
+
+@pytest.mark.parametrize("answer", ["always", "never"])
+def test_an_always_settles_the_same_question_already_waiting_in_line(answer, monkeypatch):
+    keep = security.remember                                            # on a busy computer, keeping it takes a while
+    monkeypatch.setattr(security, "remember", lambda *a, **kw: time.sleep(0.3) or keep(*a, **kw))
+    put_to_them, out, all_there = [], [], threading.Event()
+
+    def person(dialog):
+        put_to_them.append(dialog.detail["detail"])
+        all_there.wait(20)
+        return answer if "example.com" in dialog.detail["detail"] else "once"
+
+    policy = Dispatcher(answerer=person).policy
+    there, in_line = policy.someone_there, []                           # the last thing asked before a question gets in line
+    monkeypatch.setattr(policy, "someone_there", lambda *a: in_line.append(a) or there(*a))
+
+    def reach(site):
+        try:
+            out.append((site, policy.check(Chain("user", ("web",)), "bundled:web", "net.http", Ask("Reach a site", site, (site,)))))
+        except Denied as e:
+            out.append((site, e.code, "you chose to always deny" in str(e)))
+
+    threads = [threading.Thread(target=reach, args=(site,), daemon=True) for site in ["example.com"] * 4 + ["other.org"]]
+    for t in threads:
+        t.start()
+    assert waits_for(lambda: len(in_line) == 5)
+    all_there.set()
+    for t in threads:
+        t.join(20)
+    assert sorted(put_to_them) == ["example.com", "other.org"]          # once each: another site is still asked about
+    first, rest = (("person",), ("standing",)) if answer == "always" else (("refused", True), ("refused", True))
+    assert sorted(o[1:] for o in out if o[0] == "example.com") in ([first] + [rest] * 3, [rest] * 3 + [first])
+    assert ("other.org", "person") in out
 
 
 def test_stopping_the_kernel_ends_an_open_dialog():

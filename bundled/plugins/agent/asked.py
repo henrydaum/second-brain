@@ -10,6 +10,8 @@ the tool call that led to the request (step).
 import json
 import time
 
+from .compose import model_name
+
 MOST = 30                   # how many messages back
 IN_ALL = 12000              # characters of them together, the newest kept
 ONE = 2000                  # characters of one message: its start and its end
@@ -54,14 +56,14 @@ def step(sdk, conversation, call, request) -> dict:
     """{"step": the agent's tool call that led to a request}: the tool, what it says it does, and its arguments. It tells why a
     request that says little by itself is made. {} when the request is that call, or it is not found."""
     called = next((n["body"] for n in reversed(sdk.conversations.tail(conversation, NEAR)["nodes"]) if n["id"] == call), None)
-    name = str((called or {}).get("tool") or "").replace("__", ".")
-    if not name or name == request:
+    if not called:
         return {}
-    try:
-        methods = sdk.plugins.describe(name.partition(".")[0])["methods"]
-    except sdk.Failed:                                       # it stopped since
-        methods = []
-    doc = next((m.get("doc") or "" for m in methods if m["name"] == name), "")
+    # By the name the model used: mostly the method alone ("read_file"), which a tool that ships with the app has first.
+    found = [m for m in sdk.kinds.list("tool") if called["tool"] in (m["method"], model_name(m["name"]))]
+    tool = next((m for m in found if m["tree"] == "bundled"), found[0] if found else {})     # {}: it stopped since
+    name, doc = tool.get("name") or called["tool"], tool.get("doc") or ""
+    if name == request:
+        return {}
     told = json.dumps(sdk.config.hide(called.get("args") or {}), ensure_ascii=False, default=str)
     return {"step": {"step": name, "does": " ".join(doc.split("\n\n")[0].split())[:400],
                      "arguments": told if len(told) <= CODE else f"{told[:CODE]}... (cut)"}}
